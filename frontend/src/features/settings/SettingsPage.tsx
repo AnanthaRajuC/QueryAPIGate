@@ -8,13 +8,16 @@ import { setPref, usePrefValues, type Prefs } from '@/app/prefs';
 import { ExperimentalTag } from '@/components/Experimental';
 import { CopyIcon, LockIcon } from '@/components/icons';
 
-import { lastTab, rememberTab } from './state';
+import { lastGroup, lastTab, rememberGroup, rememberTab } from './state';
 
 // The Settings screen: the server's configuration from /api/v1/settings, read-only, plus this browser's preferences.
 // A tab per area - a section's `area`, several small sections sharing one - and in it a heading per group: a row's
 // `group` where its section has them (General, Security), else the section itself. A row is its name, variable and
 // description, beside its value - "Set by env" only when something set it. The MCP server's tools and reachability
 // live on their own screen (features/mcp/McpPage); the MCP *settings* stay here.
+//
+// A tab long enough to scroll (LONG_TAB settings, in more than one group) is split: a row of its groups under the tabs,
+// one group at a time, each with a link of its own (/settings/<tab>/<group>). Filtering and Changed show it whole.
 //
 // The filter matches a setting's name, description and variable - never its value, so nothing masked can match - in
 // every tab at once, each match under its tab's name. "Changed" keeps what something set (a source other than the
@@ -31,6 +34,16 @@ const AREAS: { id: string; label: string }[] = [
   { id: 'observability', label: 'Observability' },
   { id: 'mcp', label: 'MCP server' },
 ];
+/** More settings than this, in more than one group, and a tab shows one group at a time. */
+const LONG_TAB = 12;
+
+/** A group's part of a link: "Threads & connection pool" is threads-connection-pool. */
+const slug = (title: string) =>
+  title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+
 /** The tab of this browser's preferences - the Console's own, not the server's. */
 const BROWSER = 'browser';
 
@@ -94,7 +107,7 @@ export function SettingsPage() {
   const settings = useSettings();
   const navigate = useNavigate();
   const sections = settings.data ?? [];
-  const asked = useParams().tab;
+  const { tab: asked, group: askedGroup } = useParams();
   // a section's own id (/settings/jwt) opens the tab it is under
   const tab =
     asked === BROWSER || AREAS.some((a) => a.id === asked)
@@ -160,24 +173,28 @@ export function SettingsPage() {
       <span>Stored in this browser only. Nothing is sent to the server.</span>
     </div>
   );
-  /** An area's groups, as kept - titled with the tab's name too while the filter spans every tab. */
-  const serverGroups = (area: { id: string; label: string }) =>
-    groupsOf(kept(sections.filter((sec) => sec.area === area.id)), area.id).map((group) => (
-      <SettingsGroup
-        key={group.key}
-        title={filtering && group.title !== area.label ? `${area.label} · ${group.title}` : group.title}
-        description={group.description}
-      >
-        {group.rows.map((row) => (
-          <SettingRow
-            key={row.env + row.label}
-            row={row}
-            // it applies only with a configuration file (the server refuses it without one)
-            dim={noConfigFile && row.env === 'QUERYAPIGATE_CONFIG_PRUNE'}
-          />
-        ))}
-      </SettingsGroup>
-    ));
+  /** An area's groups, as kept - titled with the tab's name too while the filter spans every tab; `only` one of them. */
+  const serverGroups = (area: { id: string; label: string }, only?: string) =>
+    groupsOf(kept(sections.filter((sec) => sec.area === area.id)), area.id)
+      .filter((group) => only === undefined || slug(group.title) === only)
+      .map((group) => (
+        <SettingsGroup
+          key={group.key}
+          title={filtering && group.title !== area.label ? `${area.label} · ${group.title}` : group.title}
+          description={group.description}
+          // one group of a split tab: the tab above already names it
+          quiet={only !== undefined}
+        >
+          {group.rows.map((row) => (
+            <SettingRow
+              key={row.env + row.label}
+              row={row}
+              // it applies only with a configuration file (the server refuses it without one)
+              dim={noConfigFile && row.env === 'QUERYAPIGATE_CONFIG_PRUNE'}
+            />
+          ))}
+        </SettingsGroup>
+      ));
   const prefGroups = () =>
     changedOnly && filtering
       ? []
@@ -238,10 +255,37 @@ export function SettingsPage() {
       </div>
     );
   } else {
-    const groups = serverGroups(AREAS.find((a) => a.id === tab) ?? { id: tab, label: tab });
+    const area = AREAS.find((a) => a.id === tab) ?? { id: tab, label: tab };
+    // a long tab, browsed: its groups as a row of tabs, one group shown
+    const all = groupsOf(sections, tab);
+    const split = !changedOnly && all.length > 1 && all.reduce((n, g) => n + g.rows.length, 0) > LONG_TAB;
+    const slugs = all.map((g) => slug(g.title));
+    const open = split
+      ? ([askedGroup, lastGroup(tab)].find((g) => g !== undefined && slugs.includes(g)) ?? slugs[0])
+      : undefined;
+    const groups = serverGroups(area, open);
     body = groups.length ? (
       <>
         {readOnly}
+        {split && (
+          <div className="minitabs settings-groups" role="tablist" aria-label={`${area.label} groups`}>
+            {all.map((g, i) => (
+              <button
+                key={g.key}
+                type="button"
+                role="tab"
+                aria-selected={slugs[i] === open}
+                className={'minitab' + (slugs[i] === open ? ' active' : '')}
+                onClick={() => {
+                  rememberGroup(tab, slugs[i]!);
+                  navigate(`/settings/${tab}/${slugs[i]}`);
+                }}
+              >
+                {g.title} <span className="n">{g.rows.length}</span>
+              </button>
+            ))}
+          </div>
+        )}
         {groups}
       </>
     ) : (
@@ -354,15 +398,18 @@ function groupsOf(sections: Section[], area: string): Group[] {
 function SettingsGroup({
   title,
   description,
+  quiet = false,
   children,
 }: {
   title: string;
   description?: string;
+  /** Its heading for a screen reader only - where a tab above already shows its name. */
+  quiet?: boolean;
   children: ReactNode;
 }) {
   return (
     <section className="set-group" aria-label={title}>
-      <h2>{title}</h2>
+      <h2 className={quiet ? 'visually-hidden' : undefined}>{title}</h2>
       {description && <p className="set-group-desc">{description}</p>}
       {children}
     </section>

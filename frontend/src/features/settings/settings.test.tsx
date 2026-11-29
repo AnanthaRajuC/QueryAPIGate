@@ -300,6 +300,98 @@ describe('Settings', () => {
     expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(11); // every server setting: all have a variable
   });
 
+  it('splits a long tab into its groups, one at a time, each with a link of its own', async () => {
+    const many = (prefix: string, n: number, group: string) =>
+      Array.from({ length: n }, (_, i) =>
+        row(`QUERYAPIGATE_${prefix}_${i}`, `${group} setting ${i + 1}`, 'off', 'default', null, { group }),
+      );
+    fakeBackend({
+      ...routes(),
+      'GET /api/v1/settings': () => ({
+        items: [
+          {
+            id: 'security',
+            area: 'security',
+            title: 'Security',
+            description: 'Admin access.',
+            rows: [
+              ...many('AWS', 5, 'AWS'),
+              ...many('VAULT', 5, 'Vault'),
+              row('QUERYAPIGATE_API_KEY', 'Admin API key', 'configured', 'env', null, {
+                group: 'Access',
+                secret: true,
+              }),
+              ...many('NET', 4, 'Network & files'),
+            ],
+          },
+        ],
+      }),
+    });
+    renderAt('/settings/security');
+    const groups = await screen.findByRole('tablist', { name: 'Security groups' });
+    expect(
+      within(groups)
+        .getAllByRole('tab')
+        .map((t) => t.textContent),
+    ).toEqual(['AWS 5', 'Vault 5', 'Access 1', 'Network & files 4']);
+    // the first group, alone
+    expect(within(groups).getByRole('tab', { name: /^AWS/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(5);
+    expect(screen.queryByText('QUERYAPIGATE_VAULT_0')).toBeNull();
+    await userEvent.click(within(groups).getByRole('tab', { name: /^Network & files/ }));
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual([
+      'Network & files setting 1',
+      'Network & files setting 2',
+      'Network & files setting 3',
+      'Network & files setting 4',
+    ]);
+    // Changed and the filter show the tab whole: they are short
+    await userEvent.click(
+      within(screen.getByRole('group', { name: 'Show' })).getByRole('button', { name: /Changed/ }),
+    );
+    expect(screen.queryByRole('tablist', { name: 'Security groups' })).toBeNull();
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Admin API key']);
+  });
+
+  it('opens a group from its link, and comes back to the last one opened', async () => {
+    fakeBackend({
+      ...routes(),
+      'GET /api/v1/settings': () => ({
+        items: [
+          {
+            id: 'execution',
+            area: 'performance',
+            title: 'Query execution',
+            description: 'Limits.',
+            rows: Array.from({ length: 7 }, (_, i) =>
+              row(`QUERYAPIGATE_E${i}`, `Limit ${i}`, '1', 'default', null),
+            ),
+          },
+          {
+            id: 'pool',
+            area: 'performance',
+            title: 'Threads & connection pool',
+            description: 'Threads.',
+            rows: Array.from({ length: 7 }, (_, i) =>
+              row(`QUERYAPIGATE_P${i}`, `Pool ${i}`, '1', 'default', null),
+            ),
+          },
+        ],
+      }),
+    });
+    const first = renderAt('/settings/performance/threads-connection-pool');
+    const groups = await screen.findByRole('tablist', { name: 'Performance groups' });
+    expect(within(groups).getByRole('tab', { selected: true })).toHaveTextContent(
+      'Threads & connection pool',
+    );
+    expect(screen.getByText('Threads.')).toBeInTheDocument(); // a section as a group keeps its description
+    await userEvent.click(within(groups).getByRole('tab', { name: /^Query execution/ }));
+    first.unmount();
+    renderAt('/settings/performance');
+    const again = await screen.findByRole('tablist', { name: 'Performance groups' });
+    expect(within(again).getByRole('tab', { selected: true })).toHaveTextContent('Query execution');
+  });
+
   it('copies only what is set, never a secret, as .env', async () => {
     const user = userEvent.setup(); // with a clipboard stub
     fakeBackend(routes());

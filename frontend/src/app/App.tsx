@@ -112,7 +112,7 @@ export function App() {
             </Suspense>
           }
         />
-        {['settings', 'settings/:tab'].map((path) => (
+        {['settings', 'settings/:tab', 'settings/:tab/:group'].map((path) => (
           <Route
             key={path}
             path={path}

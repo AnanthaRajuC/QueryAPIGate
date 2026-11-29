@@ -1569,6 +1569,28 @@ body.side-collapsed .side-foot .popover.above {
   font: 12px var(--mono);
   color: var(--ink);
 }
+/* a long tab's groups: a quieter row of tabs, one group shown at a time */
+.settings-groups {
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin-top: -6px;
+  padding: 0;
+  border-bottom: 1px solid var(--line);
+}
+.settings-groups .minitab {
+  max-width: none;
+  margin-bottom: -1px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.settings-groups .minitab .n {
+  font: 11px var(--mono);
+  color: var(--ink-3);
+}
 .set-group h2 {
   margin: 0;
   padding: 0 0 10px;
