@@ -294,7 +294,7 @@ describe('API Repository - detail and publishing', () => {
     expect(within(keys).getByText('60/minute')).toBeInTheDocument();
   });
 
-  it('has seven tabs, in order', async () => {
+  it('has eight tabs, in order', async () => {
     fakeBackend(baseRoutes());
     renderAt('/queries/films');
     const tabs = within(await loadedDetail()).getAllByRole('tab');
@@ -304,6 +304,7 @@ describe('API Repository - detail and publishing', () => {
       'History',
       'Metrics',
       'Access',
+      'Flow',
       'Cache',
       'Connect',
     ]);

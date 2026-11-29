@@ -131,6 +131,11 @@ otherwise be kept until 2.0.
 
 ### Added
 
+- **A query's Flow tab: everything an API touches, left to right.** Who can call it (its keys and roles, the agents
+  that called it over MCP in the last 24 hours, administrators), the ways in (its REST endpoint, its MCP tool,
+  scheduled exports), what applies on the way (authentication, rate limits, IP allow-lists, masking, caching, row and
+  time limits, agent writes), the API itself, where it reads (its connection and the tables its SQL names) and the
+  destinations it feeds - each box a link to the screen that changes it. From what the Console already reads.
 - **API Catalog, a third tab of the Console's API area.** Every saved query as one row of a wide table: status
   (Published, Draft pending, Draft), description, tags, collection and who it is granted to, connection, type, its
   ages (last update, created, last used), whether agents can call it over MCP, and checks - has a description, has

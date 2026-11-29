@@ -2253,3 +2253,94 @@ table.cat-table .tags {
   font-size: 12px;
   color: var(--ink-3);
 }
+
+/* A query's Flow tab (flow.tsx): its lanes side by side - who calls, ways in, what applies, the API, reads, feeds -
+   each a column of compact boxes (a link where a screen changes it), and quiet lines between them drawn under the
+   boxes. It scrolls sideways in its own box when the panel is narrow. */
+.flow-scroll {
+  overflow-x: auto;
+  padding: 4px 0 8px;
+}
+.flow-canvas {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 34px;
+  width: max-content;
+  min-width: 100%;
+  padding: 4px 2px;
+}
+.flow-lines {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.flow-lines path {
+  fill: none;
+  stroke: var(--line-strong);
+  stroke-width: 1.5;
+}
+.flow-lines circle {
+  fill: var(--ink-3);
+}
+.flow-lane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 150px;
+}
+.flow-lane h3 {
+  margin: 0 0 2px;
+  font: 600 11.5px var(--sans);
+  color: var(--ink-3);
+}
+.flow-node {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  text-decoration: none;
+}
+a.flow-node:hover,
+a.flow-node:focus-visible {
+  border-color: var(--line-strong);
+  border-left-color: var(--accent);
+  background: var(--surface-2);
+}
+.flow-node.muted {
+  border-left-color: var(--line-strong);
+  color: var(--ink-3);
+}
+.flow-node.warn {
+  border-left-color: var(--warn);
+}
+.flow-kicker {
+  font-size: 11px;
+  color: var(--ink-3);
+}
+.flow-title {
+  font: 600 12px var(--mono);
+  overflow-wrap: anywhere;
+}
+/* the API itself: the centre of the flow */
+.flow-node.self {
+  border-color: var(--accent);
+  background: color-mix(in oklab, var(--accent) 12%, var(--surface));
+}
+.flow-node.muted .flow-title {
+  font-family: var(--sans);
+  font-weight: 500;
+}
+.flow-detail {
+  overflow: hidden;
+  font-size: 11.5px;
+  color: var(--ink-2);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
