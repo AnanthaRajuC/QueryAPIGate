@@ -3,7 +3,8 @@ import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Link } from 'react-router';
 
 import { api, unwrap, type Schemas } from '@/api/client';
-import { useConnections, type ApiKeyEntry, type RoleEntry } from '@/app/data';
+import { useConnections, useHealth, type ApiKeyEntry, type RoleEntry } from '@/app/data';
+import { parseOffset } from '@/lib/time';
 import { useExports } from '@/features/exports/shared';
 
 import type { Reach } from './reach';
@@ -12,6 +13,10 @@ import type { Reach } from './reach';
 // the way (authentication, rate limits, IP allow-lists, masking, caching, limits), the API itself, where it reads,
 // and what it feeds. Laid out in fixed columns, not drawn: it is the configuration as it is, each box a link to the
 // screen that changes it. From what the Console already reads.
+//
+// Its live numbers are the last 24 hours of run history (GET /api/v1/history, this query, up to 1000 runs): runs on
+// each key, way in and destination they came through, and the API's own calls, errors and p95 duration. A cached
+// response isn't a run, so neither is counted - nor guessed.
 
 type Query = Schemas['Query'];
 type Version = Query['versions'][number];
@@ -23,6 +28,10 @@ type Node = {
   detail?: ReactNode;
   /** The screen that changes it. */
   to?: string;
+  /** Its live number, last 24 hours: "12 calls". */
+  stat?: string;
+  /** Some of those calls failed. */
+  statWarn?: boolean;
   /** muted: something absent ("not cached"); warn: worth a look (a revoked key, an inactive connection); self: the API. */
   tone?: 'muted' | 'warn' | 'self';
 };
@@ -64,6 +73,10 @@ export function FlowTab({
     retry: false,
   });
 
+  const live = useRuns24h(query.name);
+  const counts = tally(live.data?.items ?? []);
+  const runs = (n: number | undefined) => (live.data ? plural(n ?? 0, 'run') : undefined);
+
   const published = query.published_version === v.version;
   const callers = [
     ...reach.keys.map((k) => ({
@@ -85,6 +98,7 @@ export function FlowTab({
     title: k.name,
     kicker: k.active === false ? 'API key · revoked' : 'API key',
     tone: k.active === false ? 'warn' : undefined,
+    stat: runs(counts.byKey[k.name]),
     to: `/api-keys/${encodeURIComponent(k.name)}`,
   }));
   who.push(...keyNodes.slice(0, MAX_CALLERS));
@@ -114,6 +128,10 @@ export function FlowTab({
       id: 'agents',
       title: plural(agents.length, 'agent'),
       kicker: 'Called it over MCP, last 24 h',
+      stat: plural(
+        agents.reduce((n, a) => n + (a.queries[query.name] ?? 0), 0),
+        'run',
+      ),
       detail: agents
         .slice(0, 3)
         .map((a) => a.agent)
@@ -143,10 +161,17 @@ export function FlowTab({
       title: query.endpoint,
       kicker: 'REST',
       detail: v.placeholders.length ? `?${v.placeholders.join('&')}` : 'no parameters',
+      stat: runs(counts.byTransport.rest),
     });
     ways.push(
       v.mcp
-        ? { id: 'mcp', title: query.name, kicker: 'MCP tool', to: '/mcp?tab=tools' }
+        ? {
+            id: 'mcp',
+            title: query.name,
+            kicker: 'MCP tool',
+            to: '/mcp?tab=tools',
+            stat: runs(counts.byTransport.mcp),
+          }
         : { id: 'mcp', title: 'Off MCP', kicker: 'MCP', detail: 'Hidden from agents', tone: 'muted' },
     );
   }
@@ -157,6 +182,7 @@ export function FlowTab({
       kicker: 'Scheduled export',
       detail: `${e.format} → ${e.destination}`,
       to: '/exports',
+      stat: live.data ? plural(counts.byDestination[e.destination] ?? 0, 'run') : undefined,
     });
 
   // what applies on the way
@@ -231,6 +257,16 @@ export function FlowTab({
       title: query.name,
       kicker: `Saved query · v${v.version} ${published ? 'published' : v.status}`,
       tone: 'self',
+      stat: live.data
+        ? [
+            plural(counts.total, 'run'),
+            counts.errors ? plural(counts.errors, 'error') : '',
+            counts.p95 !== null ? `p95 ${counts.p95} ms` : '',
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        : undefined,
+      statWarn: counts.errors > 0,
       detail: v.placeholders.length
         ? `${plural(v.placeholders.length, 'parameter')}: ${v.placeholders.join(', ')}`
         : '',
@@ -262,7 +298,13 @@ export function FlowTab({
   // what it feeds: the destinations its exports write to (every run is in run history too - always, so not drawn)
   const fed: Node[] = [];
   for (const d of [...new Set(feeds.map((e) => e.destination))])
-    fed.push({ id: 'dest:' + d, title: d, kicker: 'Destination', to: '/destinations' });
+    fed.push({
+      id: 'dest:' + d,
+      title: d,
+      kicker: 'Destination',
+      to: '/destinations',
+      stat: live.data ? plural(counts.byDestination[d] ?? 0, 'write') : undefined,
+    });
 
   const lanes: Lane[] = [
     { title: 'Who calls', nodes: who },
@@ -273,7 +315,86 @@ export function FlowTab({
     { title: 'Feeds', nodes: fed },
   ].filter((l) => l.nodes.length);
 
-  return <FlowCanvas lanes={lanes} label={`Everything ${query.name} touches`} />;
+  return (
+    <>
+      <p className="flow-summary">
+        {live.isPending ? (
+          'Counting the last 24 hours…'
+        ) : live.isError ? (
+          <span className="dim">Run history can't be read here, so no numbers: {live.error.message}</span>
+        ) : (
+          <>
+            Last 24 hours, all versions: <b>{plural(counts.total, 'run')}</b>
+            {counts.total ? (
+              <>
+                {' · '}
+                <span className={counts.errors ? 'flow-errors' : undefined}>
+                  {plural(counts.errors, 'error')} ({Math.round((100 * counts.errors) / counts.total)}%)
+                </span>
+                {counts.p95 !== null && ` · p95 ${counts.p95} ms`}
+              </>
+            ) : null}
+            {live.data?.next_cursor ? ' - the newest 1000 runs' : ''}
+            {v.cache_ttl ? (
+              <span className="dim flow-note">
+                Responses served from its cache aren't runs, so aren't counted.
+              </span>
+            ) : null}
+          </>
+        )}
+      </p>
+      <FlowCanvas lanes={lanes} label={`Everything ${query.name} touches`} />
+    </>
+  );
+}
+
+type Run = Schemas['HistoryEntry'];
+
+/** This query's runs over the last 24 hours, by the server's clock - every version, the newest 1000 at most. */
+function useRuns24h(name: string) {
+  const offset = useHealth().data?.utc_offset;
+  return useQuery({
+    queryKey: ['flow', 'runs', name, offset],
+    enabled: offset !== undefined,
+    retry: false,
+    queryFn: async () => {
+      // run history's times are the server's wall clock
+      const since = new Date(Date.now() - 86_400_000 + parseOffset(offset ?? '+00:00') * 60_000)
+        .toISOString()
+        .slice(0, 19)
+        .replace('T', ' ');
+      return unwrap(
+        await api.GET('/api/v1/history', { params: { query: { query: name, since, limit: 1000 } } }),
+      );
+    },
+  });
+}
+
+/** The runs, counted: in all, failed, p95 duration, and by key, way in and destination. */
+function tally(runs: Run[]) {
+  const byKey: Record<string, number> = {};
+  const byTransport: Record<string, number> = {};
+  const byDestination: Record<string, number> = {};
+  const durations: number[] = [];
+  let errors = 0;
+  for (const r of runs) {
+    if (r.key_name) byKey[r.key_name] = (byKey[r.key_name] ?? 0) + 1;
+    const way = r.transport ?? 'rest';
+    byTransport[way] = (byTransport[way] ?? 0) + 1;
+    if (r.destination) byDestination[r.destination] = (byDestination[r.destination] ?? 0) + 1;
+    if (r.status !== 'success') errors += 1;
+    if (typeof r.duration_ms === 'number') durations.push(r.duration_ms);
+  }
+  durations.sort((a, b) => a - b);
+  const p95 = durations.length ? durations[Math.max(0, Math.ceil(0.95 * durations.length) - 1)]! : null;
+  return {
+    total: runs.length,
+    errors,
+    p95: p95 === null ? null : Math.round(p95),
+    byKey,
+    byTransport,
+    byDestination,
+  };
 }
 
 /** The lanes side by side, and lines between them: every box of a lane meets at one point, which fans out to every
@@ -349,6 +470,7 @@ function FlowBox({ node }: { node: Node }) {
       <span className="flow-kicker">{node.kicker}</span>
       <span className="flow-title">{node.title}</span>
       {node.detail ? <span className="flow-detail">{node.detail}</span> : null}
+      {node.stat ? <span className={'flow-stat' + (node.statWarn ? ' warn' : '')}>{node.stat}</span> : null}
     </>
   );
   const cls = 'flow-node' + (node.tone ? ' ' + node.tone : '');

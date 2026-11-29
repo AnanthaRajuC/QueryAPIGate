@@ -41,8 +41,31 @@ const agent = {
   writes: 0,
 };
 
+const run = (key: string, transport: string, duration: number, extra: Record<string, unknown> = {}) => ({
+  query: 'films',
+  version: 1,
+  executed_at: '2026-10-04 10:00:00',
+  status: 'success',
+  key_name: key,
+  transport,
+  rows: 3,
+  duration_ms: duration,
+  ...extra,
+});
+
 const routes = () => ({
   ...baseRoutes(),
+  // the last 24 hours of films' runs: three over REST by partner (one failed), one over MCP, one export write
+  'GET /api/v1/history': () => ({
+    items: [
+      run('partner', 'rest', 10),
+      run('partner', 'rest', 20),
+      run('partner', 'rest', 400, { status: 'error' }),
+      run('claude-desktop', 'mcp', 30),
+      run('scheduler', 'export', 50, { destination: 'archive' }),
+    ],
+    next_cursor: null,
+  }),
   'GET /api/v1/queries/films': () => jsonResponse(PUBLISHED, 200, { ETag: '"e1"' }),
   'GET /api/v1/usage/agents': () => ({
     since: '',
@@ -107,6 +130,28 @@ describe('a query’s Flow tab', () => {
     );
     // and the lines between the lanes
     await waitFor(() => expect(document.querySelectorAll('.flow-lines path').length).toBeGreaterThan(0));
+  });
+
+  it('counts the last 24 hours of runs: on each key, way in and destination, and the API’s own', async () => {
+    const { calls } = fakeBackend(routes());
+    renderAt('/queries/films');
+    const flow = await openFlow();
+    const summary = await screen.findByText(/Last 24 hours, all versions/);
+    expect(summary).toHaveTextContent('5 runs · 1 error (20%) · p95 400 ms');
+    // cached for 60 s: what the cache served isn't a run
+    expect(summary).toHaveTextContent("Responses served from its cache aren't runs");
+    const history = calls.find((c) => c.path === '/api/v1/history')!;
+    expect(history.search.get('query')).toBe('films');
+    expect(history.search.get('limit')).toBe('1000');
+    expect(history.search.get('since')).toMatch(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/);
+    expect(lane(flow, 'Who calls').getByRole('link', { name: /partner/ })).toHaveTextContent('3 runs');
+    expect(lane(flow, 'Ways in').getByText('/q/films').closest('div')).toHaveTextContent('3 runs');
+    expect(lane(flow, 'Ways in').getByRole('link', { name: /MCP tool/ })).toHaveTextContent('1 run');
+    expect(lane(flow, 'Ways in').getByRole('link', { name: /nightly-films/ })).toHaveTextContent('1 run');
+    const self = lane(flow, 'The API').getByText('films').closest('div')!;
+    expect(self).toHaveTextContent('5 runs · 1 error · p95 400 ms');
+    expect(self.querySelector('.flow-stat.warn')).not.toBeNull();
+    expect(lane(flow, 'Feeds').getByRole('link', { name: /archive/ })).toHaveTextContent('1 write');
   });
 
   it('says a draft is not served, and draws no Feeds lane without an export', async () => {

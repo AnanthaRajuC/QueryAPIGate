@@ -2257,6 +2257,35 @@ table.cat-table .tags {
 /* A query's Flow tab (flow.tsx): its lanes side by side - who calls, ways in, what applies, the API, reads, feeds -
    each a column of compact boxes (a link where a screen changes it), and quiet lines between them drawn under the
    boxes. It scrolls sideways in its own box when the panel is narrow. */
+/* the live numbers: a line over the lanes, and each box's own at its foot */
+.flow-summary {
+  margin: 0 0 10px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+.flow-summary b {
+  font-family: var(--mono);
+  color: var(--ink);
+}
+.flow-note {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+}
+.flow-errors {
+  color: var(--danger);
+}
+.flow-stat {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+  font: 600 11.5px var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.flow-stat.warn {
+  color: var(--danger);
+}
 .flow-scroll {
   overflow-x: auto;
   padding: 4px 0 8px;
