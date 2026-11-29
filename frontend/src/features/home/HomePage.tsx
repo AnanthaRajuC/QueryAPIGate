@@ -202,38 +202,34 @@ export function HomePage() {
           </Link>
         </nav>
       </div>
-      <div className="home-grid">
-        <div className="panel" id="home-activity">
-          <h2>Recent activity</h2>
+      {/* the requests table, and a narrow column of recent activity beside it - under it when narrow */}
+      <div className="home-main">
+        <Requests />
+        <section id="home-activity" aria-label="Recent activity">
+          <div className="home-section-head">
+            <h2>Recent activity</h2>
+            <span className="spacer" />
+            <Link className="health-link" to="/audit-log">
+              Audit log
+            </Link>
+          </div>
           {(audit.data?.items ?? []).length ? (
             audit.data!.items.slice(0, 5).map((e, i) => (
-              <div key={i} className="home-activity-row">
-                <Time value={e.timestamp} fallback={<time />} />
-                <span className={'tag act ' + tone(e.action)}>{e.action || ''}</span>
-                <button type="button" className="target" onClick={() => navigate(activityTarget(e.action))}>
-                  {e.target || '(unknown)'}
-                </button>
+              <div key={i} className="home-activity-item">
+                <div>
+                  <span className={'tag act ' + tone(e.action)}>{e.action || ''}</span>
+                  <Link className="run-query" to={activityTarget(e.action)}>
+                    {e.target || '(unknown)'}
+                  </Link>
+                </div>
+                <Time value={e.timestamp} fallback={<time />} short />
               </div>
             ))
           ) : (
-            <div className="empty">
-              <span>No administrative changes recorded yet.</span>
-            </div>
+            <p className="home-activity-empty">No administrative changes recorded yet.</p>
           )}
-          <a
-            className="side-link"
-            style={{ marginTop: 8, display: 'inline-block' }}
-            href="#"
-            onClick={(ev) => {
-              ev.preventDefault();
-              navigate('/audit-log');
-            }}
-          >
-            View audit log →
-          </a>
-        </div>
+        </section>
       </div>
-      <Requests />
     </>
   );
 }
@@ -383,7 +379,8 @@ function Requests() {
                     {e.query === null ? (
                       // ad-hoc SQL (BACKLOG #62): no saved query to open - its SQL, as history keeps it
                       <span title={e.sql ?? undefined}>
-                        <span className="tag">ad-hoc</span> <span className="mono dim">{adhocLabel(e)}</span>
+                        <span className="tag">ad-hoc</span>{' '}
+                        <span className="mono dim adhoc-sql">{adhocLabel(e)}</span>
                       </span>
                     ) : (
                       <Link

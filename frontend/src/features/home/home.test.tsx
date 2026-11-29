@@ -236,6 +236,23 @@ describe('Home', () => {
     expect(within(requests).getAllByRole('row')).toHaveLength(1 + 8);
   });
 
+  it('lists recent activity beside the requests: action, target and time, and a link to the audit log', async () => {
+    fakeBackend(routes());
+    renderAt('/');
+    const activity = within(
+      await waitFor(() => {
+        const el = document.getElementById('home-activity');
+        if (!el?.textContent?.includes('create_key')) throw new Error('not yet');
+        return el;
+      }),
+    );
+    expect(activity.getByRole('heading', { name: 'Recent activity', level: 2 })).toBeInTheDocument();
+    expect(activity.getByRole('link', { name: 'Audit log' })).toHaveAttribute('href', '/audit-log');
+    // the target opens the screen it most likely belongs to
+    expect(activity.getByRole('link', { name: 'old' })).toHaveAttribute('href', '/api-keys');
+    expect(activity.getByText('Oct 4, ', { exact: false })).toBeInTheDocument();
+  });
+
   it('Slowest ranks the stored runs by duration', async () => {
     fakeBackend(routes());
     renderAt('/');

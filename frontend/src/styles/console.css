@@ -1753,7 +1753,8 @@ body.side-collapsed .side-foot .popover.above {
 }
 /* the live numbers: tinted tiles without borders, sentence-case labels, stretching to fill each row */
 .home-tiles {
-  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   margin-bottom: 12px;
   overflow: visible;
@@ -1761,6 +1762,7 @@ body.side-collapsed .side-foot .popover.above {
   background: none;
 }
 .home-tiles .stat-tile {
+  flex: 1 1 180px;
   gap: 4px;
   border-radius: 8px;
   background: var(--surface-2);
@@ -1858,6 +1860,14 @@ table.home-requests td.dim {
 table.home-requests td.when {
   color: var(--ink-2);
 }
+/* an ad-hoc run's SQL is a preview (all of it on hover): it may not push Rows and Duration out of view */
+table.home-requests .adhoc-sql {
+  display: inline-block;
+  max-width: 32ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
 .run-query {
   color: var(--ink);
   text-decoration: none;
@@ -1899,4 +1909,47 @@ table.home-requests td.when {
   margin-left: 8px;
   font: 600 11.5px var(--sans);
   color: var(--danger);
+}
+/* The requests table and, beside it, a narrow column of recent activity - under it when there's no room. */
+.home-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 28px 40px;
+}
+#home-requests-panel {
+  flex: 999 1 760px;
+  min-width: 0;
+}
+#home-activity {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+#home-activity .home-section-head {
+  margin-bottom: 0;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+.home-activity-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.home-activity-item > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font: 12.5px var(--mono);
+}
+.home-activity-item time {
+  font: 12px var(--mono);
+  color: var(--ink-3);
+}
+.home-activity-empty {
+  margin: 10px 0;
+  font-size: 12.5px;
+  color: var(--ink-3);
 }

@@ -274,7 +274,7 @@ await shot('guide-01-api-designer', 820);
 await seed();
 
 await go('/', '#home-health .tag');
-await shot('home', 1250);
+await shot('home', 900);
 
 await go('/alerts', '.alert-row');
 await shot('alerts', 1000);
