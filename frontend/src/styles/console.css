@@ -1814,3 +1814,89 @@ body.side-collapsed .side-foot .popover.above {
   font: 600 13px var(--mono);
   color: var(--ink);
 }
+/* Recent API requests: a heading with its Recent / Slowest switch, and a plain table - its header row static (eight
+   rows need no sticky header), times short, numbers right-aligned in tabular figures, what repeats muted. A failed run
+   is a red cross and the word Failed, not only a colour. It scrolls sideways in its own box when narrow. */
+.home-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  min-height: 30px;
+  margin-bottom: 6px;
+}
+.home-section-head h2 {
+  margin: 0;
+  font: 600 15px var(--sans);
+  color: var(--ink);
+}
+.home-section-head .btn-text {
+  font-size: 12.5px;
+}
+.home-requests-scroll {
+  overflow-x: auto;
+}
+table.home-requests {
+  min-width: 620px;
+  font-variant-numeric: tabular-nums;
+}
+table.home-requests th {
+  position: static;
+  background: none;
+  font: 500 12px var(--sans);
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink-3);
+}
+table.home-requests td {
+  font: 12.5px var(--mono);
+  white-space: nowrap;
+}
+table.home-requests td.dim {
+  color: var(--ink-3);
+}
+table.home-requests td.when {
+  color: var(--ink-2);
+}
+.run-query {
+  color: var(--ink);
+  text-decoration: none;
+}
+.run-query:hover,
+.run-query:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.run-mark {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 10px;
+  vertical-align: 1px;
+}
+.run-mark.ok {
+  border-radius: 50%;
+  background: var(--accent);
+}
+.run-mark.bad {
+  position: relative;
+}
+.run-mark.bad::before,
+.run-mark.bad::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: -1px;
+  width: 9px;
+  height: 1.8px;
+  background: var(--danger);
+  transform: rotate(45deg);
+}
+.run-mark.bad::after {
+  transform: rotate(-45deg);
+}
+.run-failed {
+  margin-left: 8px;
+  font: 600 11.5px var(--sans);
+  color: var(--danger);
+}

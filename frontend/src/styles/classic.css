@@ -712,8 +712,6 @@
   .home-activity-row time { color: var(--ink-3); font: 11px var(--mono); white-space: nowrap; }
   .home-activity-row .target { font-weight: 600; background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-align: left; }
   .home-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-  #home-requests-panel { padding: 14px 16px; }
-  #home-requests-panel h2 { margin: 0 0 10px; font-size: 13.5px; font-weight: 600; }
   #run-save-panel { padding: 14px 16px; }
   .panel-head { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
   .panel-head h2 { margin: 0; }

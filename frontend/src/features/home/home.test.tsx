@@ -91,7 +91,13 @@ describe('Home', () => {
     );
     const requests = document.getElementById('home-requests-panel')!;
     await waitFor(() => expect(within(requests).getByText('films')).toBeInTheDocument());
-    expect(requests.querySelector('.dot.bad')).not.toBeNull(); // the failed run
+    // the failed run says so in words, not only in colour; a successful one's mark is labelled
+    const failed = within(requests).getByText('rentals').closest('tr')!;
+    expect(failed).toHaveTextContent('Failed');
+    expect(failed.querySelector('.run-mark.bad')).not.toBeNull();
+    expect(
+      within(within(requests).getByText('films').closest('tr')!).getByRole('img', { name: 'Succeeded' }),
+    ).toBeInTheDocument();
   });
 
   it('says its health in one line under the title, and starts things from beside it', async () => {
@@ -204,11 +210,40 @@ describe('Home', () => {
     expect(await screen.findByRole('heading', { name: 'API', level: 1 })).toBeInTheDocument();
   });
 
+  it('shows eight runs with their column headings, the rest behind Show more, times short', async () => {
+    const many = Array.from({ length: 20 }, (_, i) =>
+      run(`q${i + 1}`, `2026-10-04 10:${String(59 - i).padStart(2, '0')}:00`, i + 1),
+    );
+    fakeBackend({ ...routes(), 'GET /api/v1/history': () => ({ items: many, next_cursor: null }) });
+    renderAt('/');
+    const requests = await panel();
+    await waitFor(() => expect(within(requests).getByText('q1')).toBeInTheDocument());
+    expect(
+      within(requests)
+        .getAllByRole('columnheader')
+        .map((h) => h.textContent),
+    ).toEqual(['Time', 'Query', 'Connection', 'Caller', 'Rows', 'Duration']);
+    expect(within(requests).getAllByRole('row')).toHaveLength(1 + 8);
+    // "Oct 4, 10:59:00" - no year - with the exact time and its zone on hover
+    const time = within(requests).getAllByRole('row')[1]!.querySelector('time')!;
+    expect(time).toHaveTextContent(/^Oct 4, \d\d:59:00$/);
+    expect(time.getAttribute('title')).toMatch(/^2026-10-04 \d\d:59:00 \(/);
+    const more = within(requests).getByRole('button', { name: 'Show 12 more' });
+    expect(more).toHaveAttribute('aria-expanded', 'false');
+    await userEvent.click(more);
+    expect(within(requests).getAllByRole('row')).toHaveLength(1 + 20);
+    await userEvent.click(within(requests).getByRole('button', { name: 'Show fewer' }));
+    expect(within(requests).getAllByRole('row')).toHaveLength(1 + 8);
+  });
+
   it('Slowest ranks the stored runs by duration', async () => {
     fakeBackend(routes());
     renderAt('/');
     const requests = await panel();
-    await userEvent.click(within(requests).getByRole('button', { name: 'Slowest' }));
+    const slowest = within(requests).getByRole('button', { name: 'Slowest' });
+    expect(slowest).toHaveAttribute('aria-pressed', 'false');
+    await userEvent.click(slowest);
+    expect(slowest).toHaveAttribute('aria-pressed', 'true');
     expect(within(requests).getByRole('heading', { name: 'Slowest queries' })).toBeInTheDocument();
     await waitFor(() => expect(within(requests).getAllByRole('row')).toHaveLength(3));
     expect(within(requests).getAllByRole('row')[1]).toHaveTextContent('rentals');
@@ -218,7 +253,7 @@ describe('Home', () => {
     fakeBackend(routes());
     renderAt('/');
     const requests = await panel();
-    await userEvent.click(await within(requests).findByRole('button', { name: 'films' }));
+    await userEvent.click(await within(requests).findByRole('link', { name: 'films' }));
     await waitFor(() =>
       expect(document.querySelector('#query-detail button[data-subtab="history"]')).toHaveClass('on'),
     );

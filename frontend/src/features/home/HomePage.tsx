@@ -300,11 +300,15 @@ const rememberView = (view: 'recent' | 'slowest') => {
   requestsView = view;
 };
 
-/** Recent API requests (the newest 20 runs) and Slowest queries (the 10 slowest of the newest 1000). */
+/** How many runs the table shows before "Show more" - enough to read at a glance, with the page on one screen. */
+const SHOWN = 8;
+
+/** Recent API requests (the newest 20 runs) and Slowest queries (the 10 slowest of the newest 1000): the first 8, and
+ * the rest behind Show more. A run that failed says so in words as well as colour. */
 function Requests() {
-  const navigate = useNavigate();
   const queries = useAllQueries();
   const [view, setViewState] = useState(requestsView);
+  const [all, setAll] = useState(false);
   const setView = (next: 'recent' | 'slowest') => {
     rememberView(next);
     setViewState(next);
@@ -318,13 +322,14 @@ function Requests() {
   });
   const connectionOf = (name: string) => queries.data?.find((q) => q.name === name)?.connection_name ?? '';
 
-  const rows =
+  const loaded =
     view === 'recent'
       ? (recent.data ?? [])
       : (wide.data ?? [])
           .filter((e) => e.duration_ms !== undefined && e.duration_ms !== null)
           .sort((a, b) => (b.duration_ms ?? 0) - (a.duration_ms ?? 0))
           .slice(0, 10);
+  const rows = all ? loaded : loaded.slice(0, SHOWN);
   const pending = view === 'recent' ? recent.isPending : wide.isPending;
 
   let table: React.ReactNode;
@@ -344,85 +349,94 @@ function Requests() {
       );
   else
     table = (
-      <div style={{ overflowX: 'auto' }}>
-        <table className="grid">
+      <div className="home-requests-scroll">
+        <table className="grid home-requests">
           <thead>
             <tr>
-              {['', 'Time', 'Query', 'Connection', 'Caller', 'Rows', 'Duration'].map((t, i) => (
-                <th key={i} className={i === 5 || i === 6 ? 'num' : ''}>
-                  {t}
-                </th>
-              ))}
+              <th>Time</th>
+              <th>Query</th>
+              <th>Connection</th>
+              <th>Caller</th>
+              <th className="num">Rows</th>
+              <th className="num">Duration</th>
             </tr>
           </thead>
           <tbody>
-            {rows.map((e, i) => (
-              <tr key={i}>
-                <td style={{ width: 20, paddingRight: 0 }}>
-                  <span
-                    className={'dot ' + (e.status === 'success' ? 'ok' : 'bad')}
-                    title={String(e.status ?? '')}
-                  />
-                </td>
-                <td className="mono dim" style={{ whiteSpace: 'nowrap' }}>
-                  <Time value={e.executed_at} fallback="" />
-                </td>
-                <td>
-                  {e.query === null ? (
-                    // ad-hoc SQL (BACKLOG #62): no saved query to open - its SQL, as history keeps it
-                    <span title={e.sql ?? undefined}>
-                      <span className="tag">ad-hoc</span> <span className="mono dim">{adhocLabel(e)}</span>
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      className="target"
-                      onClick={() =>
-                        navigate(`/queries/${encodeURIComponent(e.query!)}`, {
-                          state: { tab: 'history', version: e.version },
-                        })
-                      }
-                    >
-                      {e.query}
-                    </button>
-                  )}
-                </td>
-                <td className="mono dim">{e.connection_name ?? (e.query ? connectionOf(e.query) : '')}</td>
-                <td className="mono">{String(e.key_name ?? '')}</td>
-                <td className="mono num">{e.rows === undefined || e.rows === null ? '—' : String(e.rows)}</td>
-                <td className="mono num">
-                  {e.duration_ms === undefined || e.duration_ms === null ? '' : e.duration_ms + ' ms'}
-                </td>
-              </tr>
-            ))}
+            {rows.map((e, i) => {
+              const ok = e.status === 'success';
+              return (
+                <tr key={i} className={ok ? undefined : 'failed'}>
+                  <td className="when">
+                    {ok ? (
+                      <span className="run-mark ok" role="img" aria-label="Succeeded" />
+                    ) : (
+                      <span className="run-mark bad" aria-hidden="true" />
+                    )}
+                    <Time value={e.executed_at} fallback="" short />
+                    {!ok && (
+                      <span className="run-failed" title={String(e.status ?? '')}>
+                        Failed
+                      </span>
+                    )}
+                  </td>
+                  <td>
+                    {e.query === null ? (
+                      // ad-hoc SQL (BACKLOG #62): no saved query to open - its SQL, as history keeps it
+                      <span title={e.sql ?? undefined}>
+                        <span className="tag">ad-hoc</span> <span className="mono dim">{adhocLabel(e)}</span>
+                      </span>
+                    ) : (
+                      <Link
+                        className="run-query"
+                        to={`/queries/${encodeURIComponent(e.query!)}`}
+                        state={{ tab: 'history', version: e.version }}
+                      >
+                        {e.query}
+                      </Link>
+                    )}
+                  </td>
+                  <td className="dim">{e.connection_name ?? (e.query ? connectionOf(e.query) : '')}</td>
+                  <td className="dim">{String(e.key_name ?? '')}</td>
+                  <td className="num">{e.rows === undefined || e.rows === null ? '—' : String(e.rows)}</td>
+                  <td className="num">
+                    {e.duration_ms === undefined || e.duration_ms === null ? '' : e.duration_ms + ' ms'}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
     );
 
   return (
-    <div className="panel" id="home-requests-panel" style={{ marginTop: 16 }}>
-      <div className="panel-head">
+    <section
+      id="home-requests-panel"
+      aria-label={view === 'recent' ? 'Recent API requests' : 'Slowest queries'}
+    >
+      <div className="home-section-head">
         <h2>{view === 'recent' ? 'Recent API requests' : 'Slowest queries'}</h2>
-        <div className="minitabs">
-          <button
-            type="button"
-            className={'minitab' + (view === 'recent' ? ' active' : '')}
-            onClick={() => setView('recent')}
-          >
-            Recent
-          </button>
-          <button
-            type="button"
-            className={'minitab' + (view === 'slowest' ? ' active' : '')}
-            onClick={() => setView('slowest')}
-          >
-            Slowest
-          </button>
+        <div className="seg" role="group" aria-label="Show">
+          {(['recent', 'slowest'] as const).map((v) => (
+            <button
+              key={v}
+              type="button"
+              aria-pressed={view === v}
+              className={view === v ? 'on' : undefined}
+              onClick={() => setView(v)}
+            >
+              {v === 'recent' ? 'Recent' : 'Slowest'}
+            </button>
+          ))}
         </div>
         <span className="spacer" />
+        {loaded.length > SHOWN && (
+          <button type="button" className="btn-text" aria-expanded={all} onClick={() => setAll((a) => !a)}>
+            {all ? 'Show fewer' : `Show ${loaded.length - SHOWN} more`}
+          </button>
+        )}
       </div>
       {table}
-    </div>
+    </section>
   );
 }
