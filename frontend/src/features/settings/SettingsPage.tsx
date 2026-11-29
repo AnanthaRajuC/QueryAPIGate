@@ -152,7 +152,7 @@ export function SettingsPage() {
       ...a,
       n: settings.data ? count(a.id) : null,
     })),
-    ...PREF_TABS.map((t) => ({ id: t.id, label: t.label, n: null })),
+    ...PREF_TABS.map((t) => ({ id: t.id, label: t.label, n: t.rows.length })),
   ];
 
   const noConfigFile = sections.some((sec) =>

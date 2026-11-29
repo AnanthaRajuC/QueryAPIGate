@@ -136,7 +136,7 @@ describe('Settings', () => {
       within(tabs())
         .getAllByRole('tab')
         .map((t) => t.textContent),
-    ).toEqual(['General6', 'Security3', 'Sign-in1', 'MCP server1', 'Appearance', 'Editor & results']);
+    ).toEqual(['General6', 'Security3', 'Sign-in1', 'MCP server1', 'Appearance6', 'Editor & results6']);
     expect(within(tabs()).getByRole('tab', { name: /General/ })).toHaveAttribute('aria-selected', 'true');
     // its groups as a row of tabs, the first one open
     const groups = screen.getByRole('tablist', { name: 'General groups' });
@@ -426,7 +426,7 @@ describe('Settings', () => {
   it('Appearance preferences apply at once and are kept in this browser', async () => {
     fakeBackend(routes());
     renderAt('/settings');
-    await userEvent.click(within(tabs()).getByRole('tab', { name: 'Appearance' }));
+    await userEvent.click(within(tabs()).getByRole('tab', { name: /^Appearance/ }));
     expect(
       screen.getByText('Stored in this browser only. Nothing is sent to the server.'),
     ).toBeInTheDocument();
@@ -452,7 +452,7 @@ describe('Settings', () => {
       within(screen.getByRole('group', { name: 'Reduce motion' })).getByRole('button', { name: 'On' }),
     );
     expect(document.body).toHaveClass('reduce-motion');
-    await userEvent.click(within(tabs()).getByRole('tab', { name: 'Editor & results' }));
+    await userEvent.click(within(tabs()).getByRole('tab', { name: /^Editor & results/ }));
     expect(screen.getByRole('group', { name: 'Default result format' })).toBeInTheDocument();
     const pick = async (group: string, option: string) =>
       userEvent.click(
@@ -483,7 +483,7 @@ describe('Settings', () => {
   it('opens Appearance from the old This browser link', async () => {
     fakeBackend(routes());
     renderAt('/settings/browser');
-    expect(await within(tabs()).findByRole('tab', { name: 'Appearance' })).toHaveAttribute(
+    expect(await within(tabs()).findByRole('tab', { name: /^Appearance/ })).toHaveAttribute(
       'aria-selected',
       'true',
     );
