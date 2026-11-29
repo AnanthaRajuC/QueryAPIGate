@@ -273,7 +273,7 @@ await shot('guide-01-api-designer', 820);
 
 await seed();
 
-await go('/', '#home-health .home-activity-row');
+await go('/', '#home-health .tag');
 await shot('home', 1250);
 
 await go('/alerts', '.alert-row');
@@ -436,7 +436,7 @@ await context.addInitScript(() => {
     // storage unavailable
   }
 });
-await go('/', '#home-health .home-activity-row');
+await go('/', '#home-health .tag');
 await shot('home-dark', 900);
 
 // Workspaces (ADR 0023) - last, since a second workspace puts the switcher in every screen's sidebar: one for the

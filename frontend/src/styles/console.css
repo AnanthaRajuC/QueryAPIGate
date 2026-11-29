@@ -1716,3 +1716,38 @@ body.side-collapsed .side-foot .popover.above {
   background: transparent;
   color: var(--accent);
 }
+
+/* Home (HomePage.tsx): the health line under the title - the OK chip, or the most pressing alert's severity and title -
+   and the actions beside the title. */
+.page-head .home-actions {
+  align-self: flex-start;
+}
+.health-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.health-line .tag {
+  font-weight: 600;
+}
+.health-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.health-link:hover {
+  color: var(--ink);
+}
+.health-link.health-text-warn,
+.health-link.health-text-danger {
+  font-weight: 500;
+}

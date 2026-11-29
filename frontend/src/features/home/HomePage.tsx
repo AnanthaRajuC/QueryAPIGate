@@ -11,9 +11,10 @@ import { metricGauge, metricSum } from '@/lib/metrics';
 import { alertTab, useAlertFeed } from '@/app/alerts';
 import { Time } from '@/components/Time';
 
-// The classic Home screen (ui.py #tab-home, renderHome, renderHomeHealth, renderHomeRequestsPanel): the stat tiles,
-// System health, Recent activity, Quick actions, and Recent API requests / Slowest queries - kept live from
-// GET /events while the screen is open, with a 5s poll if the stream can't be reached.
+// Home: the gateway at a glance. Under the title, its health in one line (the Alerts screen's feed); beside it, the
+// actions that start something - New connection, API Designer, New API. Then the stat tiles, Recent activity, and
+// Recent API requests / Slowest queries - kept live from GET /events while the screen is open, with a 5s poll if the
+// stream can't be reached.
 
 // The forms open in the drawer, loaded on first use: the query form carries the SQL editor.
 const QueryForm = lazy(() => import('@/features/repository/forms').then((m) => ({ default: m.QueryForm })));
@@ -116,7 +117,49 @@ export function HomePage() {
       <div className="page-head">
         <div className="titles">
           <h1>Home</h1>
-          <span className="sub">An at-a-glance overview of this gateway.</span>
+          <HealthLine />
+        </div>
+        <span className="spacer" />
+        <div className="home-actions">
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              navigate('/connections');
+              openDrawer({
+                title: 'New connection',
+                kicker: 'POST /api/v1/connections',
+                content: (
+                  <Suspense fallback={<Loading />}>
+                    <ConnectionForm />
+                  </Suspense>
+                ),
+              });
+            }}
+          >
+            New connection
+          </button>
+          <button type="button" className="btn" onClick={() => navigate('/designer')}>
+            API Designer
+          </button>
+          <button
+            type="button"
+            className="btn primary"
+            onClick={() => {
+              navigate('/queries');
+              openDrawer({
+                title: 'New API',
+                kicker: 'POST /api/v1/queries',
+                content: (
+                  <Suspense fallback={<Loading />}>
+                    <QueryForm />
+                  </Suspense>
+                ),
+              });
+            }}
+          >
+            New API
+          </button>
         </div>
       </div>
       <div id="home-stats">
@@ -143,7 +186,6 @@ export function HomePage() {
           <StatTile label="Rate limit rejections" value={rejections} warn={rejections > 0} />
         </div>
       </div>
-      <Health />
       <div className="home-grid">
         <div className="panel" id="home-activity">
           <h2>Recent activity</h2>
@@ -174,105 +216,64 @@ export function HomePage() {
             View audit log →
           </a>
         </div>
-        <div className="panel" id="home-actions">
-          <h2>Quick actions</h2>
-          <div className="home-actions">
-            <button type="button" className="btn" onClick={() => navigate('/designer')}>
-              API Designer
-            </button>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => {
-                navigate('/queries');
-                openDrawer({
-                  title: 'New API',
-                  kicker: 'POST /api/v1/queries',
-                  content: (
-                    <Suspense fallback={<Loading />}>
-                      <QueryForm />
-                    </Suspense>
-                  ),
-                });
-              }}
-            >
-              New API
-            </button>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => {
-                navigate('/connections');
-                openDrawer({
-                  title: 'New connection',
-                  kicker: 'POST /api/v1/connections',
-                  content: (
-                    <Suspense fallback={<Loading />}>
-                      <ConnectionForm />
-                    </Suspense>
-                  ),
-                });
-              }}
-            >
-              New connection
-            </button>
-            <button type="button" className="btn" onClick={() => navigate('/help')}>
-              Help
-            </button>
-          </div>
-        </div>
       </div>
       <Requests />
     </>
   );
 }
 
-/** System health: the most pressing alerts (GET /api/v1/alerts, the Alerts screen's feed) - or an all-clear. */
-function Health() {
+const SEVERITY_RANK = { critical: 0, warning: 1, info: 2 } as const;
+
+/** The gateway's health, in one line under the title: the Alerts screen's feed - checking, unreadable without the
+ * admin key, all clear, or its most pressing alert (critical, then warning) with how many more there are. A link to
+ * Alerts says what it holds: "All N alerts" past one, "Open alerts" when any is urgent. */
+function HealthLine() {
   const navigate = useNavigate();
   const { query, active, urgent } = useAlertFeed();
-  const shown = active.slice(0, 5);
-  let body: React.ReactNode;
-  if (query.isError) {
-    body = <div className="hint">Alerts need the admin key.</div>;
-  } else if (!query.data) {
-    body = <div className="hint">Checking…</div>;
-  } else if (!shown.length) {
-    body = (
-      <div className="home-activity-row">
-        <span className="tag health-ok">OK</span>
-        <span>No issues detected.</span>
+  const alertsLink = (label: string) => (
+    <button type="button" className="health-link" onClick={() => navigate('/alerts')}>
+      {label}
+    </button>
+  );
+  if (query.isError)
+    return (
+      <div className="health-line" id="home-health">
+        <span className="dim">Alerts need the admin key.</span>
       </div>
     );
-  } else {
-    body = shown.map((a) => {
-      const tone = a.severity === 'critical' ? 'danger' : a.severity === 'warning' ? 'warn' : 'ok';
-      return (
-        <div key={a.id} className="home-activity-row">
-          <span className={'tag health-' + tone}>{a.severity === 'critical' ? '!' : '·'}</span>
-          <button
-            type="button"
-            className={'target health-text-' + tone}
-            onClick={() => navigate('/alerts/' + alertTab(a.kind))}
-          >
-            {a.title}
-          </button>
-        </div>
-      );
-    });
-  }
-  return (
-    <div className="panel" id="home-health" style={{ marginBottom: 16 }}>
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-        <h2>System health</h2>
-        <span className="spacer" style={{ flex: 1 }} />
-        {query.data && (
-          <button type="button" className="btn ghost sm" onClick={() => navigate('/alerts')}>
-            {active.length > shown.length ? `All ${active.length} alerts` : urgent ? 'Open alerts' : 'Alerts'}
-          </button>
-        )}
+  if (!query.data)
+    return (
+      <div className="health-line" id="home-health">
+        <span className="dim">Checking…</span>
       </div>
-      {body}
+    );
+  if (!active.length)
+    return (
+      <div className="health-line" id="home-health">
+        <span className="tag health-ok">OK</span>
+        <span>No issues detected.</span>
+        {alertsLink('Alerts')}
+      </div>
+    );
+  const first = [...active].sort(
+    (a, b) => (SEVERITY_RANK[a.severity] ?? 3) - (SEVERITY_RANK[b.severity] ?? 3),
+  )[0]!;
+  const tone = first.severity === 'critical' ? 'danger' : first.severity === 'warning' ? 'warn' : 'ok';
+  const more = active.length - 1;
+  return (
+    <div className={'health-line ' + tone} id="home-health">
+      <span className={'tag health-' + tone}>
+        {first.severity === 'critical' ? 'Critical' : first.severity === 'warning' ? 'Warning' : 'Info'}
+      </span>
+      <button
+        type="button"
+        className={'health-link health-text-' + tone}
+        onClick={() => navigate('/alerts/' + alertTab(first.kind))}
+      >
+        {first.title}
+      </button>
+      {more > 0 && <span className="dim">and {more === 1 ? '1 more' : `${more} more`}</span>}
+      {alertsLink(more > 0 ? `All ${active.length} alerts` : urgent ? 'Open alerts' : 'Alerts')}
     </div>
   );
 }

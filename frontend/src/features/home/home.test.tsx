@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { fakeBackend } from '@/test/fakeBackend';
+import { fakeBackend, jsonResponse } from '@/test/fakeBackend';
 import { apiKey, baseRoutes } from '@/test/fixtures';
 import { renderAt } from '@/test/renderApp';
 
@@ -92,6 +92,80 @@ describe('Home', () => {
     const requests = document.getElementById('home-requests-panel')!;
     await waitFor(() => expect(within(requests).getByText('films')).toBeInTheDocument());
     expect(requests.querySelector('.dot.bad')).not.toBeNull(); // the failed run
+  });
+
+  it('says its health in one line under the title, and starts things from beside it', async () => {
+    fakeBackend(routes());
+    renderAt('/');
+    const health = await waitFor(() => {
+      const el = document.getElementById('home-health');
+      if (!el?.textContent?.includes('expired')) throw new Error('not yet');
+      return el;
+    });
+    // the one alert, its severity in words, and a way to the Alerts screen
+    expect(health).toHaveClass('warn');
+    expect(health).toHaveTextContent("WarningAPI key 'old' has expired");
+    expect(within(health).getByRole('button', { name: 'Open alerts' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'System health' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Quick actions' })).toBeNull();
+    for (const action of ['New connection', 'API Designer', 'New API'])
+      expect(screen.getByRole('button', { name: action })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'New API' })).toHaveClass('primary');
+    await userEvent.click(within(health).getByRole('button', { name: "API key 'old' has expired" }));
+    expect(await screen.findByRole('heading', { name: 'Observability', level: 1 })).toBeInTheDocument();
+  });
+
+  it('names the most pressing alert first, and how many more there are', async () => {
+    const alert = (id: string, severity: string, title: string) => ({
+      id,
+      severity,
+      kind: 'key_expired',
+      title,
+      detail: '',
+      since: '2000-01-01',
+      target: null,
+    });
+    fakeBackend({
+      ...routes(),
+      'GET /api/v1/alerts': () => ({
+        items: [
+          alert('a', 'info', 'Something to know'),
+          alert('b', 'critical', 'Open access'),
+          alert('c', 'warning', 'Old key'),
+        ],
+        checked_at: '2026-10-04 12:00:00',
+      }),
+    });
+    renderAt('/');
+    const health = await waitFor(() => {
+      const el = document.getElementById('home-health');
+      if (!el?.textContent?.includes('Open access')) throw new Error('not yet');
+      return el;
+    });
+    expect(health).toHaveClass('danger');
+    expect(health).toHaveTextContent('CriticalOpen accessand 2 more');
+    expect(within(health).getByRole('button', { name: 'All 3 alerts' })).toBeInTheDocument();
+  });
+
+  it('says so when all is clear, and when alerts cannot be read', async () => {
+    fakeBackend({
+      ...routes(),
+      'GET /api/v1/alerts': () => ({ items: [], checked_at: '2026-10-04 12:00:00' }),
+    });
+    const first = renderAt('/');
+    await waitFor(() =>
+      expect(document.getElementById('home-health')).toHaveTextContent('OKNo issues detected.Alerts'),
+    );
+    first.unmount();
+    fakeBackend({
+      ...routes(),
+      'GET /api/v1/alerts': () =>
+        jsonResponse({ error: 'Forbidden', code: 'forbidden', request_id: 'r' }, 403),
+    });
+    renderAt('/');
+    await waitFor(() =>
+      expect(document.getElementById('home-health')).toHaveTextContent('Alerts need the admin key.'),
+    );
   });
 
   it('Slowest ranks the stored runs by duration', async () => {

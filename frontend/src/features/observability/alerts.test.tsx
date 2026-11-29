@@ -99,12 +99,13 @@ describe('Alerts', () => {
     fakeBackend(routes());
     renderAt('/');
     await waitFor(() => expect(document.getElementById('home-health')).not.toBeNull());
+    // Home names the most pressing alert - the critical one
     await userEvent.click(
-      await within(document.getElementById('home-health')!).findByText("API key 'partner' expires in 3 days"),
+      await within(document.getElementById('home-health')!).findByText("Connection 'pg' is failing"),
     );
     const checks = await screen.findByRole('tablist', { name: 'Checks' });
     const selected = within(checks).getByRole('tab', { selected: true });
-    expect(selected).toHaveTextContent('Key expiry');
+    expect(selected).toHaveTextContent('Failing connections');
     expect(screen.queryByText("Query 'films' is slow")).toBeNull();
   });
 
