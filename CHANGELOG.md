@@ -179,6 +179,11 @@ otherwise be kept until 2.0.
 - **`invalid_version`**, the error code for a run's `version` that isn't a whole number.
 ### Changed
 
+- **The Console's Home fits on one screen, live numbers first.** Its health is one line under the title (the most
+  pressing alert, or OK), with New connection, API Designer and New API beside it, in place of the System health and
+  Quick actions cards. Five live tiles - the pool's active and idle in one - then links with counts to connections,
+  APIs, API keys and roles. The requests table shows eight runs (the rest behind Show more) under a static header
+  row, says Failed in words, and has recent activity in a column beside it.
 - **The Console's Settings screen is easier to scan, and shows what was changed.** Tabs under the title - General,
   Security, Sign-in, Performance, Observability, MCP server and This browser - each with a link of its own
   (`/settings/<tab>`), replace the menu of 15 sections. General and Security are grouped (Storage, Startup, ...;

@@ -2126,7 +2126,7 @@ and on a `jdbc` or `h2` connection a change to any table re-runs every live quer
 > process.
 
 `GET /api/v1/alerts` (admin only) lists what needs attention now, most severe first. The Console shows the same
-list on its Alerts screen, as a count on the bell in its header, and in Home's System health. Every alert is a live
+list on its Alerts screen, as a count on the bell in its header, and in the health line under Home's title. Every alert is a live
 condition, worked out afresh on each request - nothing is stored, and an alert disappears by itself once its cause
 does (a key extended, a connection fixed, a query sped up).
 

@@ -167,7 +167,7 @@ test('Home updates live when a query runs elsewhere', async ({ page }) => {
   );
   await page
     .locator('#home-requests-panel')
-    .getByRole('button', { name: 'example_monthly_revenue' })
+    .getByRole('link', { name: 'example_monthly_revenue' })
     .first()
     .click();
   await expect(page.locator('#query-detail button[data-subtab="history"]')).toHaveClass(/on/);

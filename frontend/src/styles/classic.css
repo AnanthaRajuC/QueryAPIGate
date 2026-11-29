@@ -704,16 +704,7 @@
   .chart-card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; display: flex; flex-direction: column; gap: 14px; }
 
   /* ---- home ---- */
-  .home-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; align-items: start; }
-  .home-grid .panel { padding: 14px 16px; }
-  .home-grid h2 { margin: 0 0 10px; font-size: 13.5px; font-weight: 600; }
-  .home-activity-row { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 12.5px; }
-  .home-activity-row:last-child { border-bottom: 0; }
-  .home-activity-row time { color: var(--ink-3); font: 11px var(--mono); white-space: nowrap; }
-  .home-activity-row .target { font-weight: 600; background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-align: left; }
-  .home-actions { display: flex; flex-direction: column; gap: 8px; }
-  #home-health, #home-requests-panel { padding: 14px 16px; }
-  #home-health h2, #home-requests-panel h2 { margin: 0 0 10px; font-size: 13.5px; font-weight: 600; }
+  .home-actions { display: flex; flex-wrap: wrap; gap: 8px; }
   #run-save-panel { padding: 14px 16px; }
   .panel-head { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
   .panel-head h2 { margin: 0; }
@@ -722,9 +713,8 @@
   .health-ok { background: color-mix(in oklab, var(--accent) 16%, transparent); color: var(--accent); }
   .health-warn { background: color-mix(in oklab, var(--warn) 18%, transparent); color: var(--warn); }
   .health-danger { background: color-mix(in oklab, var(--danger) 16%, transparent); color: var(--danger); }
-  .home-activity-row .health-text-warn { color: var(--warn); }
-  .home-activity-row .health-text-danger { color: var(--danger); }
-  @media (max-width: 980px) { .home-grid { grid-template-columns: minmax(0, 1fr); } }
+  .health-text-warn { color: var(--warn); }
+  .health-text-danger { color: var(--danger); }
   .chart-card h3 { font-size: 13px; font-weight: 600; }
   .bar-row { display: grid; grid-template-columns: 80px minmax(0, 1fr) 48px; align-items: center; gap: 10px; }
   .bar-row .bl { font: 11.5px var(--mono); color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

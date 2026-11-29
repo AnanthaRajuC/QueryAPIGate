@@ -1716,3 +1716,240 @@ body.side-collapsed .side-foot .popover.above {
   background: transparent;
   color: var(--accent);
 }
+
+/* Home (HomePage.tsx): the health line under the title - the OK chip, or the most pressing alert's severity and title -
+   and the actions beside the title. */
+.page-head .home-actions {
+  align-self: flex-start;
+}
+.health-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.health-line .tag {
+  font-weight: 600;
+}
+.health-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.health-link:hover {
+  color: var(--ink);
+}
+.health-link.health-text-warn,
+.health-link.health-text-danger {
+  font-weight: 500;
+}
+/* the live numbers: tinted tiles without borders, sentence-case labels, stretching to fill each row */
+.home-tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 12px;
+  overflow: visible;
+  border: 0;
+  background: none;
+}
+.home-tiles .stat-tile {
+  flex: 1 1 180px;
+  gap: 4px;
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+.home-tiles .stat-tile .label {
+  display: flex;
+  align-items: center;
+  font-size: 12px;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--ink-3);
+}
+.home-tiles .stat-tile .value {
+  font-size: 24px;
+  line-height: 1.2;
+}
+.home-pool {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 16px;
+}
+.home-pool small {
+  font: 400 12px var(--sans);
+  color: var(--ink-3);
+}
+/* what is configured: compact links with their counts */
+.home-inventory {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 22px;
+}
+.home-inventory a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--ink-2);
+  text-decoration: none;
+}
+.home-inventory a:hover,
+.home-inventory a:focus-visible {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+.home-inventory b {
+  font: 600 13px var(--mono);
+  color: var(--ink);
+}
+/* Recent API requests: a heading with its Recent / Slowest switch, and a plain table - its header row static (eight
+   rows need no sticky header), times short, numbers right-aligned in tabular figures, what repeats muted. A failed run
+   is a red cross and the word Failed, not only a colour. It scrolls sideways in its own box when narrow. */
+.home-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  min-height: 30px;
+  margin-bottom: 6px;
+}
+.home-section-head h2 {
+  margin: 0;
+  font: 600 15px var(--sans);
+  color: var(--ink);
+}
+.home-section-head .btn-text {
+  font-size: 12.5px;
+}
+.home-requests-scroll {
+  overflow-x: auto;
+}
+table.home-requests {
+  min-width: 620px;
+  font-variant-numeric: tabular-nums;
+}
+table.home-requests th {
+  position: static;
+  background: none;
+  font: 500 12px var(--sans);
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink-3);
+}
+table.home-requests td {
+  font: 12.5px var(--mono);
+  white-space: nowrap;
+}
+table.home-requests td.dim {
+  color: var(--ink-3);
+}
+table.home-requests td.when {
+  color: var(--ink-2);
+}
+/* an ad-hoc run's SQL is a preview (all of it on hover): it may not push Rows and Duration out of view */
+table.home-requests .adhoc-sql {
+  display: inline-block;
+  max-width: 32ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
+.run-query {
+  color: var(--ink);
+  text-decoration: none;
+}
+.run-query:hover,
+.run-query:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.run-mark {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 10px;
+  vertical-align: 1px;
+}
+.run-mark.ok {
+  border-radius: 50%;
+  background: var(--accent);
+}
+.run-mark.bad {
+  position: relative;
+}
+.run-mark.bad::before,
+.run-mark.bad::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: -1px;
+  width: 9px;
+  height: 1.8px;
+  background: var(--danger);
+  transform: rotate(45deg);
+}
+.run-mark.bad::after {
+  transform: rotate(-45deg);
+}
+.run-failed {
+  margin-left: 8px;
+  font: 600 11.5px var(--sans);
+  color: var(--danger);
+}
+/* The requests table and, beside it, a narrow column of recent activity - under it when there's no room. */
+.home-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 28px 40px;
+}
+#home-requests-panel {
+  flex: 999 1 760px;
+  min-width: 0;
+}
+#home-activity {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+#home-activity .home-section-head {
+  margin-bottom: 0;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+.home-activity-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.home-activity-item > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font: 12.5px var(--mono);
+}
+.home-activity-item time {
+  font: 12px var(--mono);
+  color: var(--ink-3);
+}
+.home-activity-empty {
+  margin: 10px 0;
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
