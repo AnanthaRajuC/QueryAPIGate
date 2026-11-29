@@ -433,10 +433,13 @@ export const FOOT_ITEMS: NavItem[] = [
     path: '/settings',
     group: 'System',
     label: 'Settings',
+    // sliders - a sun would read as the light/dark switch in the top bar
     icon: svg(
       <>
-        <circle cx="12" cy="12" r="3.2" />
-        <path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1" />
+        <path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12" />
+        <circle cx="16" cy="6" r="2" />
+        <circle cx="10" cy="12" r="2" />
+        <circle cx="18" cy="18" r="2" />
       </>,
     ),
   },
