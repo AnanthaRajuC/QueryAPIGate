@@ -131,6 +131,10 @@ otherwise be kept until 2.0.
 
 ### Added
 
+- **The Console's MCP server screen opens on an Overview.** The tools by collection, with who each collection is
+  granted to; which collections agents called most in the last 24 hours, as ranked bars; the published saved queries
+  taken off MCP; and the agents calling each tool, with their calls and last call. From the tools list, the collections
+  and the agent usage report - nothing new on the server.
 - **`GET /api/v1/settings` says more about each setting:** a section's `area` (the Settings tab it's under), a
   row's `group` (a heading within its section) and `secret` (nothing of its value may be copied), and `source` is
   `file` for a secret read from its `NAME_FILE` - which said `env` before.

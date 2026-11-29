@@ -9,15 +9,18 @@ import { useTableControls, type Column } from '@/components/useTableControls';
 import { ActivitySpark } from '@/features/access/KeyActivity';
 import { useQueryActivityMap } from '@/features/access/activity';
 
-// The MCP server screen: your saved queries, exposed as tools an AI agent can call over MCP (ADR 0006). Three tabs:
+import { McpOverview } from './McpOverview';
+
+// The MCP server screen: your saved queries, exposed as tools an AI agent can call over MCP (ADR 0006). Four tabs: an
+// overview (McpOverview - the tools by collection, what agents used most, what's taken off MCP, who calls each tool),
 // how to connect a client, a reachability check (run only when asked), and the tools a client would see in this
-// workspace. The tab is in the URL (?tab=), so a link can open one.
+// workspace. The tab is in the URL (?tab=), so a link can open one; the overview opens first.
 // The MCP server's own settings (QUERYAPIGATE_MCP_*) stay under Settings; this screen is the operational view.
 // GET /api/v1/mcp/tools and /api/v1/mcp/status both need the `observe` capability, like Agents and the audit log.
 
 type Tool = Schemas['McpToolList']['items'][number];
-type TabId = 'connect' | 'reachability' | 'tools';
-const TABS: TabId[] = ['connect', 'reachability', 'tools'];
+type TabId = 'overview' | 'connect' | 'reachability' | 'tools';
+const TABS: TabId[] = ['overview', 'connect', 'reachability', 'tools'];
 
 const TOOL_COLUMNS: Column<Tool>[] = [
   { key: 'name', label: 'Name', sort: (t) => t.name },
@@ -41,7 +44,7 @@ const CONFIG = `{
 export function McpPage() {
   const [params, setParams] = useSearchParams();
   const asked = params.get('tab') as TabId | null;
-  const tab: TabId = asked && TABS.includes(asked) ? asked : 'connect';
+  const tab: TabId = asked && TABS.includes(asked) ? asked : 'overview';
   const tools = useQuery({
     queryKey: ['mcp', 'tools'],
     queryFn: async () => unwrap(await api.GET('/api/v1/mcp/tools')).items,
@@ -70,7 +73,7 @@ export function McpPage() {
       aria-selected={tab === id}
       aria-controls={'mcp-' + id}
       className={tab === id ? 'on' : ''}
-      onClick={() => setParams(id === 'connect' ? {} : { tab: id }, { replace: true })}
+      onClick={() => setParams(id === 'overview' ? {} : { tab: id }, { replace: true })}
     >
       {label}
       {extra}
@@ -95,6 +98,7 @@ export function McpPage() {
 
       <div className="panel mcp-panel">
         <div className="subtabs" role="tablist" aria-label="MCP server">
+          {tabButton('overview', 'Overview')}
           {tabButton('connect', 'Connect a client')}
           {tabButton(
             'reachability',
@@ -103,6 +107,8 @@ export function McpPage() {
           )}
           {tabButton('tools', 'Tools', tools.data ? <span className="count">{list.length}</span> : null)}
         </div>
+
+        {tab === 'overview' && <McpOverview tools={tools.data} toolsPending={tools.isPending} />}
 
         {tab === 'connect' && (
           <section className="mcp-tab" id="mcp-connect" role="tabpanel" aria-labelledby="mcp-tab-connect">

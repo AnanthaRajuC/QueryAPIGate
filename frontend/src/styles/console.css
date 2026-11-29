@@ -1975,3 +1975,137 @@ table.home-requests .adhoc-sql {
   font-size: 12.5px;
   color: var(--ink-3);
 }
+
+/* The MCP server's Overview (McpOverview.tsx): the tools by collection beside what agents used most, then what is
+   taken off MCP, then the agents calling each tool - plain blocks with a heading, tables that scroll sideways when
+   narrow, and the usage as ranked bars on one baseline (one hue, largest first, each count printed). */
+.mcp-overview {
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+  padding: 16px 18px 20px;
+}
+.mcp-ov-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 26px 36px;
+}
+.mcp-ov-wide {
+  flex: 999 1 560px;
+  min-width: 0;
+}
+.mcp-ov-narrow {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.mcp-ov-block h3 {
+  margin: 0 0 8px;
+  font: 600 14px var(--sans);
+  color: var(--ink);
+}
+.mcp-ov-scroll {
+  overflow-x: auto;
+}
+table.mcp-ov-table th {
+  position: static;
+  background: none;
+}
+table.mcp-ov-table td {
+  vertical-align: top;
+}
+.mcp-ov-name {
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.mcp-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.mcp-ov-desc {
+  max-width: 420px;
+}
+.tag.mcp-off {
+  border-color: var(--warn);
+  background: transparent;
+  color: var(--warn);
+}
+.mcp-ov-foot {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.mcp-ov-foot a {
+  color: var(--ink-2);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.mcp-ov-total {
+  margin: 0 0 12px;
+  color: var(--ink-3);
+}
+.mcp-ov-total b {
+  font: 600 26px var(--mono);
+  color: var(--ink);
+}
+.mcp-ov-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mcp-ov-bars li {
+  display: grid;
+  grid-template-columns: minmax(0, 9.5rem) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+}
+.mcp-ov-bar-name {
+  overflow: hidden;
+  color: var(--ink-2);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.mcp-ov-bar-track {
+  height: 8px;
+}
+.mcp-ov-bar {
+  display: block;
+  min-width: 4px;
+  height: 8px;
+  border-radius: 0 4px 4px 0;
+  background: var(--accent);
+}
+.mcp-ov-bar-n {
+  font: 600 12.5px var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.mcp-ov-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+.mcp-ov-chevron {
+  color: var(--ink-3);
+}
+tr.mcp-ov-sub td {
+  padding-top: 7px;
+  padding-bottom: 7px;
+  font-size: 12px;
+  background: var(--surface-2);
+}
+tr.mcp-ov-sub td:first-child {
+  padding-left: 28px;
+}

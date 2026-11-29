@@ -4,14 +4,20 @@
 without installing an MCP client.
 
 `queryapigate mcp` is a separate process from the server that serves the Console, so the Console can't know about it
-on its own. The **MCP** screen in the sidebar asks on request - and lists the tools a client would see. It has three
-tabs: **Connect a client**, **Reachability** and **Tools**. A link can open one: `/console/mcp?tab=tools`.
+on its own. The **MCP** screen in the sidebar asks on request - and lists the tools a client would see. It has four
+tabs: **Overview**, **Connect a client**, **Reachability** and **Tools**. A link can open one: `/console/mcp?tab=tools`.
 
 ## What the MCP screen shows
 
 [![The MCP server screen on its Tools tab, beside the Connect a client and Reachability tabs: the tools a client sees - each saved query with its kind, parameters, description and MCP activity](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/mcp.png)](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/mcp.png)
 
 *The MCP screen's Tools tab.*
+
+**Overview** - the screen opens on it: the tools by collection, with the roles and keys each collection is granted
+to; which collections agents called most in the last 24 hours, as ranked bars with the total; the published saved
+queries taken off MCP (served at `/q/`, hidden from agents); and each tool with how many agents called it - opened,
+which ones, how often and when they last called. It reads the tools list, the collections and the agent usage report
+(**Agents**, under Observability, has the rest).
 
 **Connect a client** - the config an MCP client needs: the server's URL and a scoped API key as the `X-API-Key`
 header - the same one-entry snippet you paste into Claude Desktop's config.
