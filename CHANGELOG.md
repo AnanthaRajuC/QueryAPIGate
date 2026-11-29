@@ -185,13 +185,13 @@ otherwise be kept until 2.0.
   APIs, API keys and roles. The requests table shows eight runs (the rest behind Show more) under a static header
   row, says Failed in words, and has recent activity in a column beside it.
 - **The Console's Settings screen is easier to scan, and shows what was changed.** Tabs under the title - General,
-  Security, Sign-in, Performance, Observability, MCP server and This browser - each with a link of its own
-  (`/settings/<tab>`), replace the menu of 15 sections. General and Security are grouped (Storage, Startup, ...;
+  Security, Sign-in, Performance, Observability, MCP server, Appearance and Editor & results - each with a link of its
+  own (`/settings/<tab>`), replace the menu of 15 sections. General and Security are grouped (Storage, Startup, ...;
   Access, Encryption, ...). Only an overridden value is tagged, *Set by env* or *Set by file*, and **Changed** shows
   only those; a filter finds a setting by its name, description or variable in every tab, never by its value. Values
-  read as On or Off, Not set; a long one wraps, with a copy button - never a secret's. A long tab (Security, Sign-in,
-  Performance, Observability) shows one group at a time, from a row of its groups, each with a link of its own
-  (`/settings/<tab>/<group>`). Copy as .env is unchanged.
+  read as On or Off, Not set; a long one wraps, with a copy button - never a secret's. A tab of several groups shows one
+  at a time, from a row of its groups, each with a link of its own (`/settings/<tab>/<group>`). Copy as .env is
+  unchanged.
 - **The Console's sign-in page is redesigned.** Wide screens get a brand panel beside the form, with the mark, what
   QueryAPIGate does, and this server's version and health from `/health`; narrow ones get a card. The token field
   has a show button, the Sign in button says "Signing in…" while the token is checked, an error has an icon, and
