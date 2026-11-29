@@ -8,13 +8,17 @@ import { setPref, usePrefValues, type Prefs } from '@/app/prefs';
 import { ExperimentalTag } from '@/components/Experimental';
 import { CopyIcon, LockIcon } from '@/components/icons';
 
-import { lastTab, rememberTab } from './state';
+import { lastGroup, lastTab, rememberGroup, rememberTab } from './state';
 
 // The Settings screen: the server's configuration from /api/v1/settings, read-only, plus this browser's preferences.
 // A tab per area - a section's `area`, several small sections sharing one - and in it a heading per group: a row's
 // `group` where its section has them (General, Security), else the section itself. A row is its name, variable and
 // description, beside its value - "Set by env" only when something set it. The MCP server's tools and reachability
 // live on their own screen (features/mcp/McpPage); the MCP *settings* stay here.
+//
+// A tab of more than one group is split: a row of its groups under the tabs, one group at a time, each with a link of
+// its own (/settings/<tab>/<group>). Filtering and Changed show it whole. This browser's preferences are two tabs of
+// their own after the server's, Appearance and Editor & results.
 //
 // The filter matches a setting's name, description and variable - never its value, so nothing masked can match - in
 // every tab at once, each match under its tab's name. "Changed" keeps what something set (a source other than the
@@ -31,8 +35,12 @@ const AREAS: { id: string; label: string }[] = [
   { id: 'observability', label: 'Observability' },
   { id: 'mcp', label: 'MCP server' },
 ];
-/** The tab of this browser's preferences - the Console's own, not the server's. */
-const BROWSER = 'browser';
+/** A group's part of a link: "Threads & connection pool" is threads-connection-pool. */
+const slug = (title: string) =>
+  title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
 
 type PrefRow = [keyof Prefs, string, string, string[]];
 
@@ -84,22 +92,26 @@ const EDITOR_ROWS: PrefRow[] = [
   ['lineNumbers', 'Line numbers', 'In the SQL editor.', ['Off', 'On']],
 ];
 
-const PREF_GROUPS: [string, PrefRow[]][] = [
-  ['Appearance', APPEARANCE_ROWS],
-  ['Editor & results', EDITOR_ROWS],
+/** This browser's preferences - the Console's own, not the server's: a tab each, after the server's. */
+const PREF_TABS: { id: string; label: string; rows: PrefRow[] }[] = [
+  { id: 'appearance', label: 'Appearance', rows: APPEARANCE_ROWS },
+  { id: 'editor', label: 'Editor & results', rows: EDITOR_ROWS },
 ];
+const isPrefTab = (id: string) => PREF_TABS.some((t) => t.id === id);
 
 export function SettingsPage() {
   const { toast } = useFeedback();
   const settings = useSettings();
   const navigate = useNavigate();
   const sections = settings.data ?? [];
-  const asked = useParams().tab;
-  // a section's own id (/settings/jwt) opens the tab it is under
-  const tab =
-    asked === BROWSER || AREAS.some((a) => a.id === asked)
-      ? asked!
-      : (sections.find((sec) => sec.id === asked)?.area ?? lastTab());
+  const { tab: asked, group: askedGroup } = useParams();
+  // a section's own id (/settings/jwt) opens the tab it is under; "browser" was Appearance and Editor & results
+  const known = (id: string | undefined) =>
+    id !== undefined && (isPrefTab(id) || AREAS.some((a) => a.id === id));
+  const wanted = asked === 'browser' ? 'appearance' : asked;
+  const tab = known(wanted)
+    ? wanted!
+    : (sections.find((sec) => sec.id === wanted)?.area ?? (known(lastTab()) ? lastTab() : 'general'));
   useEffect(() => rememberTab(tab), [tab]);
   const [query, setQuery] = useState('');
   const [changedOnly, setChangedOnly] = useState(false);
@@ -140,7 +152,7 @@ export function SettingsPage() {
       ...a,
       n: settings.data ? count(a.id) : null,
     })),
-    { id: BROWSER, label: 'This browser', n: null },
+    ...PREF_TABS.map((t) => ({ id: t.id, label: t.label, n: t.rows.length })),
   ];
 
   const noConfigFile = sections.some((sec) =>
@@ -160,35 +172,39 @@ export function SettingsPage() {
       <span>Stored in this browser only. Nothing is sent to the server.</span>
     </div>
   );
-  /** An area's groups, as kept - titled with the tab's name too while the filter spans every tab. */
-  const serverGroups = (area: { id: string; label: string }) =>
-    groupsOf(kept(sections.filter((sec) => sec.area === area.id)), area.id).map((group) => (
-      <SettingsGroup
-        key={group.key}
-        title={filtering && group.title !== area.label ? `${area.label} · ${group.title}` : group.title}
-        description={group.description}
-      >
-        {group.rows.map((row) => (
-          <SettingRow
-            key={row.env + row.label}
-            row={row}
-            // it applies only with a configuration file (the server refuses it without one)
-            dim={noConfigFile && row.env === 'QUERYAPIGATE_CONFIG_PRUNE'}
-          />
-        ))}
-      </SettingsGroup>
-    ));
-  const prefGroups = () =>
+  /** An area's groups, as kept - titled with the tab's name too while the filter spans every tab; `only` one of them. */
+  const serverGroups = (area: { id: string; label: string }, only?: string) =>
+    groupsOf(kept(sections.filter((sec) => sec.area === area.id)), area.id)
+      .filter((group) => only === undefined || slug(group.title) === only)
+      .map((group) => (
+        <SettingsGroup
+          key={group.key}
+          title={filtering && group.title !== area.label ? `${area.label} · ${group.title}` : group.title}
+          description={group.description}
+          // one group of a split tab: the tab above already names it
+          quiet={only !== undefined}
+        >
+          {group.rows.map((row) => (
+            <SettingRow
+              key={row.env + row.label}
+              row={row}
+              // it applies only with a configuration file (the server refuses it without one)
+              dim={noConfigFile && row.env === 'QUERYAPIGATE_CONFIG_PRUNE'}
+            />
+          ))}
+        </SettingsGroup>
+      ));
+  /** The preferences, as the filter leaves them - `only` one tab's, whose name its heading would repeat. */
+  const prefGroups = (only?: string) =>
     changedOnly && filtering
       ? []
-      : PREF_GROUPS.map(
-          ([title, rows]) =>
-            [title, rows.filter(([, label, description]) => matches({ label, description }))] as const,
-        )
-          .filter(([, rows]) => rows.length)
-          .map(([title, rows]) => (
-            <PrefsGroup key={title} title={filtering ? `This browser · ${title}` : title} rows={rows} />
-          ));
+      : PREF_TABS.filter((t) => only === undefined || t.id === only)
+          .map((t) => ({
+            ...t,
+            rows: t.rows.filter(([, label, description]) => matches({ label, description })),
+          }))
+          .filter((t) => t.rows.length)
+          .map((t) => <PrefsGroup key={t.id} title={t.label} rows={t.rows} quiet={only !== undefined} />);
   const nothing = (what: string, action: string, onClick: () => void) => (
     <div className="set-empty">
       <span>{what}</span>
@@ -216,11 +232,11 @@ export function SettingsPage() {
         () => setQuery(''),
       )
     );
-  } else if (tab === BROWSER) {
+  } else if (isPrefTab(tab)) {
     body = (
       <>
         {browserNote}
-        {prefGroups()}
+        {prefGroups(tab)}
       </>
     );
   } else if (settings.isPending) {
@@ -238,10 +254,37 @@ export function SettingsPage() {
       </div>
     );
   } else {
-    const groups = serverGroups(AREAS.find((a) => a.id === tab) ?? { id: tab, label: tab });
+    const area = AREAS.find((a) => a.id === tab) ?? { id: tab, label: tab };
+    // a long tab, browsed: its groups as a row of tabs, one group shown
+    const all = groupsOf(sections, tab);
+    const split = !changedOnly && all.length > 1;
+    const slugs = all.map((g) => slug(g.title));
+    const open = split
+      ? ([askedGroup, lastGroup(tab)].find((g) => g !== undefined && slugs.includes(g)) ?? slugs[0])
+      : undefined;
+    const groups = serverGroups(area, open);
     body = groups.length ? (
       <>
         {readOnly}
+        {split && (
+          <div className="minitabs settings-groups" role="tablist" aria-label={`${area.label} groups`}>
+            {all.map((g, i) => (
+              <button
+                key={g.key}
+                type="button"
+                role="tab"
+                aria-selected={slugs[i] === open}
+                className={'minitab' + (slugs[i] === open ? ' active' : '')}
+                onClick={() => {
+                  rememberGroup(tab, slugs[i]!);
+                  navigate(`/settings/${tab}/${slugs[i]}`);
+                }}
+              >
+                {g.title} <span className="n">{g.rows.length}</span>
+              </button>
+            ))}
+          </div>
+        )}
         {groups}
       </>
     ) : (
@@ -297,7 +340,7 @@ export function SettingsPage() {
               if (e.key === 'Escape') setQuery('');
             }}
           />
-          {(filtering || tab !== BROWSER) && (
+          {(filtering || !isPrefTab(tab)) && (
             <div className="seg" role="group" aria-label="Show">
               <button
                 type="button"
@@ -354,15 +397,18 @@ function groupsOf(sections: Section[], area: string): Group[] {
 function SettingsGroup({
   title,
   description,
+  quiet = false,
   children,
 }: {
   title: string;
   description?: string;
+  /** Its heading for a screen reader only - where a tab above already shows its name. */
+  quiet?: boolean;
   children: ReactNode;
 }) {
   return (
     <section className="set-group" aria-label={title}>
-      <h2>{title}</h2>
+      <h2 className={quiet ? 'visually-hidden' : undefined}>{title}</h2>
       {description && <p className="set-group-desc">{description}</p>}
       {children}
     </section>
@@ -445,10 +491,10 @@ function SettingRow({ row, dim }: { row: Row; dim: boolean }) {
 }
 
 /** Preferences kept in this browser: Appearance, and Editor & results - in the same rows, a choice for the value. */
-function PrefsGroup({ title, rows }: { title: string; rows: PrefRow[] }) {
+function PrefsGroup({ title, rows, quiet }: { title: string; rows: PrefRow[]; quiet?: boolean }) {
   const prefs = usePrefValues();
   return (
-    <SettingsGroup title={title}>
+    <SettingsGroup title={title} quiet={quiet}>
       {rows.map(([key, label, description, options]) => (
         <div key={key} className="set-item">
           <div className="set-item-what">

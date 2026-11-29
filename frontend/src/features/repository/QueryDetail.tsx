@@ -19,6 +19,7 @@ import {
   type AccessPart,
   type ConnectView,
 } from './tabs';
+import { FlowTab } from './flow';
 import { StatStrip } from './stats';
 import { Time } from '@/components/Time';
 import { ManagedTag } from '@/components/Managed';
@@ -29,7 +30,7 @@ import { MenuButton, type MenuEntry } from '@/components/Menu';
 // description, meta, stat tiles, requests-per-day chart and the subtabs. Publishing (drafts, ADR 0001) is shown
 // with the classic pill and buttons: Published / Draft / Previous, and Publish, Roll back or Unpublish.
 
-type TabId = 'run' | 'sql' | 'history' | 'metrics' | 'access' | 'cache' | 'connect';
+type TabId = 'run' | 'sql' | 'history' | 'metrics' | 'access' | 'flow' | 'cache' | 'connect';
 
 /** Where a tab name opens - the seven tabs, and the eleven there used to be (a link from Home, or one saved before):
  * API Keys and Roles are sections of Access now, Curl, CLI and MCP the views of Connect. */
@@ -203,6 +204,7 @@ function Detail({ query, etag }: { query: Query; etag: string | null }) {
           {tabButton('history', 'History', runs.length)}
           {tabButton('metrics', 'Metrics')}
           {tabButton('access', 'Access')}
+          {tabButton('flow', 'Flow')}
           {tabButton('cache', 'Cache')}
           {tabButton('connect', 'Connect')}
         </div>
@@ -221,6 +223,9 @@ function Detail({ query, etag }: { query: Query; etag: string | null }) {
             roles={roles.data ?? {}}
             focus={part as AccessPart | undefined}
           />
+        )}
+        {tab === 'flow' && (
+          <FlowTab query={query} v={v} reach={reach} keys={keys.data ?? {}} roles={roles.data ?? {}} />
         )}
         {tab === 'cache' && <CacheTab query={query} v={v} etag={etag} />}
         {tab === 'connect' && (

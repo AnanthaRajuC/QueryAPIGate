@@ -45,13 +45,14 @@ describe('MCP page', () => {
     fakeBackend(routes());
     renderAt('/mcp');
     expect(await screen.findByRole('heading', { name: 'MCP server' })).toBeInTheDocument();
-    // three tabs; Connect a client first, with the Claude Desktop config snippet
+    // four tabs, the Overview first and open; Connect a client has the Claude Desktop config snippet
     expect(
       within(screen.getByRole('tablist', { name: 'MCP server' }))
         .getAllByRole('tab')
         .map((t) => t.textContent?.replace(/\d+$/, '')),
-    ).toEqual(['Connect a client', 'Reachability', 'Tools']);
-    expect(screen.getByRole('tab', { name: 'Connect a client' })).toHaveAttribute('aria-selected', 'true');
+    ).toEqual(['Overview', 'Connect a client', 'Reachability', 'Tools']);
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+    await userEvent.click(screen.getByRole('tab', { name: 'Connect a client' }));
     expect(screen.getByText(/mcpServers/)).toBeInTheDocument();
     expect(screen.queryByText('execute_sql')).toBeNull();
     // the Tools tab counts them, and lists them
@@ -71,6 +72,66 @@ describe('MCP page', () => {
     expect(
       within(screen.getByText('execute_sql').closest('tr') as HTMLElement).getByTitle(/Built-in tool/),
     ).toHaveTextContent('—');
+  });
+
+  it('gives an overview: tools by collection, what agents used most, what is off MCP, and who calls each tool', async () => {
+    const agent = (name: string, queries: Record<string, number>, adhoc: number, last: string) => ({
+      agent: name,
+      calls: Object.values(queries).reduce((n, c) => n + c, 0) + adhoc,
+      rows: 0,
+      errors: 0,
+      masked_calls: 0,
+      first_seen: last,
+      last_seen: last,
+      connections: ['lite'],
+      queries,
+      adhoc_calls: adhoc,
+      refusals: {},
+      top_statements: [],
+      writes: 0,
+    });
+    const { calls } = fakeBackend({
+      ...routes(),
+      'GET /api/v1/usage/agents': () => ({
+        since: '2026-10-03 12:00:00',
+        until: '2026-10-04 12:00:00',
+        sample_rate: 1,
+        truncated: false,
+        items: [
+          agent('claude-desktop', { films: 3 }, 2, '2026-10-04 10:00:00'),
+          agent('cursor', { films: 1 }, 0, '2026-10-04 09:00:00'),
+        ],
+      }),
+    });
+    renderAt('/mcp');
+    const overview = within(await screen.findByRole('tabpanel', { name: 'Overview' }));
+    // the catalog collection, granted to the partner key, with its tool; and the built-in tools
+    const byCollection = within(overview.getByRole('region', { name: 'Tools by collection' }));
+    expect(byCollection.getByText('catalog').closest('tr')).toHaveTextContent('catalog1 keyfilms');
+    expect(byCollection.getByText('Built in').closest('tr')).toHaveTextContent('execute_sql');
+    // the last 24 hours, by collection, as ranked bars
+    const used = within(overview.getByRole('region', { name: 'Most used, last 24 hours' }));
+    expect(await used.findByText('6')).toBeInTheDocument();
+    expect(used.getByText(/by 2 agents/)).toBeInTheDocument();
+    expect(used.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['catalog4', 'Ad-hoc SQL2']);
+    expect(calls.find((c) => c.path === '/api/v1/usage/agents')!.search.get('hours')).toBe('24');
+    // rentals is published but no tool: taken off MCP
+    const off = within(overview.getByRole('region', { name: 'Taken off MCP' }));
+    expect(off.getByRole('link', { name: 'rentals' }).closest('tr')).toHaveTextContent('off MCP');
+    // each tool, how many agents called it - opened, which ones
+    const agents = within(overview.getByRole('region', { name: 'Agents using each tool, last 24 hours' }));
+    const films = agents.getByRole('button', { name: /films/ });
+    expect(films.closest('tr')).toHaveTextContent(/^films▸24/);
+    expect(agents.getByRole('button', { name: /execute_sql/ }).closest('tr')).toHaveTextContent(
+      /^execute_sql▸12/,
+    );
+    expect(films).toHaveAttribute('aria-expanded', 'false');
+    await userEvent.click(films);
+    expect(films).toHaveAttribute('aria-expanded', 'true');
+    expect(agents.getByRole('link', { name: 'claude-desktop' }).closest('tr')).toHaveTextContent(
+      'claude-desktop3',
+    );
+    expect(agents.getByRole('link', { name: 'cursor' })).toHaveAttribute('href', '/agents');
   });
 
   it('checks reachability only when asked', async () => {

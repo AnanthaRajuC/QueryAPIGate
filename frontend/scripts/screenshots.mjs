@@ -287,6 +287,10 @@ await shot('saved-queries');
 await page.locator('[data-subtab="history"]').click();
 await wait(700);
 await shot('saved-query-history');
+await page.locator('[data-subtab="flow"]').click(); // everything the API touches, with its last 24 hours
+await page.waitForSelector('.flow-lines path');
+await wait(700);
+await shot('saved-query-flow', 1000);
 
 await page.getByRole('button', { name: /^More actions/ }).click();
 await page.getByRole('menuitem', { name: 'Move…' }).click();
@@ -295,6 +299,9 @@ await page.selectOption('#mv-select', 'examples-partner');
 await wait(700);
 await shot('collections-move');
 await page.keyboard.press('Escape');
+
+await go('/catalog', '.cat-table tbody tr'); // API Catalog: every saved query as a row
+await shot('api-catalog', 860);
 
 await go('/designer', '.cm-content');
 await page.selectOption('#run-connection', 'examples');

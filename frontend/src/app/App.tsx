@@ -50,6 +50,9 @@ const SettingsPage = lazy(() =>
   import('@/features/settings/SettingsPage').then((m) => ({ default: m.SettingsPage })),
 );
 
+const CatalogPage = lazy(() =>
+  import('@/features/catalog/CatalogPage').then((m) => ({ default: m.CatalogPage })),
+);
 const HomePage = lazy(() => import('@/features/home/HomePage').then((m) => ({ default: m.HomePage })));
 
 const CachingPage = lazy(() =>
@@ -112,7 +115,7 @@ export function App() {
             </Suspense>
           }
         />
-        {['settings', 'settings/:tab'].map((path) => (
+        {['settings', 'settings/:tab', 'settings/:tab/:group'].map((path) => (
           <Route
             key={path}
             path={path}
@@ -174,6 +177,14 @@ export function App() {
             element={
               <Suspense fallback={<Loading />}>
                 <DesignerPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="catalog"
+            element={
+              <Suspense fallback={<Loading />}>
+                <CatalogPage />
               </Suspense>
             }
           />

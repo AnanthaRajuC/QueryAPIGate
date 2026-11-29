@@ -141,7 +141,8 @@ export const NAV_GROUPS: NavGroup[] = [
       id: 'api',
       label: 'API',
       path: '/api',
-      description: 'Saved queries published as REST endpoints, and the designer to write and try them first.',
+      description:
+        'Saved queries published as REST endpoints, the designer to write and try them first, and a catalog of them all.',
       icon: svg(
         <>
           <path d="M8 6l-5 6 5 6" />
@@ -176,6 +177,19 @@ export const NAV_GROUPS: NavGroup[] = [
           <>
             <path d="M9 7 4 12l5 5" />
             <path d="M15 7l5 5-5 5" />
+          </>,
+        ),
+      },
+      {
+        tab: 'catalog',
+        needs: 'queries.read',
+        group: 'API',
+        label: 'API Catalog',
+        path: '/catalog',
+        icon: svg(
+          <>
+            <rect x="3" y="4" width="18" height="16" rx="1" />
+            <path d="M3 9h18M3 14h18M9 4v16" />
           </>,
         ),
       },
@@ -433,10 +447,13 @@ export const FOOT_ITEMS: NavItem[] = [
     path: '/settings',
     group: 'System',
     label: 'Settings',
+    // sliders - a sun would read as the light/dark switch in the top bar
     icon: svg(
       <>
-        <circle cx="12" cy="12" r="3.2" />
-        <path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1" />
+        <path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12" />
+        <circle cx="16" cy="6" r="2" />
+        <circle cx="10" cy="12" r="2" />
+        <circle cx="18" cy="18" r="2" />
       </>,
     ),
   },

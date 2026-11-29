@@ -136,13 +136,18 @@ describe('Settings', () => {
       within(tabs())
         .getAllByRole('tab')
         .map((t) => t.textContent),
-    ).toEqual(['General6', 'Security3', 'Sign-in1', 'MCP server1', 'This browser']);
+    ).toEqual(['General6', 'Security3', 'Sign-in1', 'MCP server1', 'Appearance6', 'Editor & results6']);
     expect(within(tabs()).getByRole('tab', { name: /General/ })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
-      'Storage',
-      'Startup',
-      'Configuration file',
-      'Drivers',
+    // its groups as a row of tabs, the first one open
+    const groups = screen.getByRole('tablist', { name: 'General groups' });
+    expect(
+      within(groups)
+        .getAllByRole('tab')
+        .map((t) => t.textContent),
+    ).toEqual(['Storage 2', 'Startup 1', 'Configuration file 2', 'Drivers 1']);
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual([
+      'Home directory',
+      'Run store',
     ]);
     expect(document.querySelector('.set-note')).toHaveTextContent('Read-only. These values come from');
     await userEvent.click(within(tabs()).getByRole('tab', { name: /Security/ }));
@@ -159,9 +164,12 @@ describe('Settings', () => {
     renderAt('/settings/security');
     await screen.findByText('QUERYAPIGATE_ALLOW_WRITES');
     expect(within(item('Admin API key')).getByText('Set by file')).toBeInTheDocument();
-    expect(within(item('Metadata database')).getByText('Set by env')).toBeInTheDocument();
     expect(within(item('Allow writes')).queryByText(/Set by/)).toBeNull();
     expect(screen.queryByText('default')).toBeNull();
+    await userEvent.click(
+      within(screen.getByRole('tablist', { name: 'Security groups' })).getByRole('tab', { name: /^Storage/ }),
+    );
+    expect(within(item('Metadata database')).getByText('Set by env')).toBeInTheDocument();
   });
 
   it('shows values for reading: On and Off, Not set, and a long one boxed with a copy button', async () => {
@@ -169,6 +177,8 @@ describe('Settings', () => {
     fakeBackend(routes());
     renderAt('/settings/general');
     await screen.findByText(LONG_PATH);
+    // every row at once: each fixture's description says "description"
+    await user.type(screen.getByRole('searchbox', { name: /Filter settings/ }), 'description');
     expect(item('Load examples').querySelector('.set-bool')).toHaveTextContent('On');
     expect(item('Load examples').querySelector('.set-dot.on')).not.toBeNull();
     expect(item('Prune at startup').querySelector('.set-bool')).toHaveTextContent('Off');
@@ -192,7 +202,7 @@ describe('Settings', () => {
 
   it('never offers to copy a secret, however long its masked value', async () => {
     fakeBackend(routes());
-    renderAt('/settings/security');
+    renderAt('/settings/security/storage');
     await screen.findByRole('heading', { name: 'Metadata database', level: 3 });
     const database = item('Metadata database');
     expect(database.querySelector('.set-long')).not.toBeNull();
@@ -235,9 +245,7 @@ describe('Settings', () => {
     ]);
     await userEvent.clear(filter);
     await userEvent.type(filter, 'theme'); // this browser's preferences too
-    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
-      'This browser · Appearance',
-    ]);
+    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['Appearance']);
     await userEvent.keyboard('{Escape}'); // clears it: back to the open tab
     expect(filter).toHaveValue('');
     expect(within(tabs()).getByRole('tab', { name: /General/ })).toHaveAttribute('aria-selected', 'true');
@@ -300,6 +308,98 @@ describe('Settings', () => {
     expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(11); // every server setting: all have a variable
   });
 
+  it('splits a long tab into its groups, one at a time, each with a link of its own', async () => {
+    const many = (prefix: string, n: number, group: string) =>
+      Array.from({ length: n }, (_, i) =>
+        row(`QUERYAPIGATE_${prefix}_${i}`, `${group} setting ${i + 1}`, 'off', 'default', null, { group }),
+      );
+    fakeBackend({
+      ...routes(),
+      'GET /api/v1/settings': () => ({
+        items: [
+          {
+            id: 'security',
+            area: 'security',
+            title: 'Security',
+            description: 'Admin access.',
+            rows: [
+              ...many('AWS', 5, 'AWS'),
+              ...many('VAULT', 5, 'Vault'),
+              row('QUERYAPIGATE_API_KEY', 'Admin API key', 'configured', 'env', null, {
+                group: 'Access',
+                secret: true,
+              }),
+              ...many('NET', 4, 'Network & files'),
+            ],
+          },
+        ],
+      }),
+    });
+    renderAt('/settings/security');
+    const groups = await screen.findByRole('tablist', { name: 'Security groups' });
+    expect(
+      within(groups)
+        .getAllByRole('tab')
+        .map((t) => t.textContent),
+    ).toEqual(['AWS 5', 'Vault 5', 'Access 1', 'Network & files 4']);
+    // the first group, alone
+    expect(within(groups).getByRole('tab', { name: /^AWS/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(5);
+    expect(screen.queryByText('QUERYAPIGATE_VAULT_0')).toBeNull();
+    await userEvent.click(within(groups).getByRole('tab', { name: /^Network & files/ }));
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual([
+      'Network & files setting 1',
+      'Network & files setting 2',
+      'Network & files setting 3',
+      'Network & files setting 4',
+    ]);
+    // Changed and the filter show the tab whole: they are short
+    await userEvent.click(
+      within(screen.getByRole('group', { name: 'Show' })).getByRole('button', { name: /Changed/ }),
+    );
+    expect(screen.queryByRole('tablist', { name: 'Security groups' })).toBeNull();
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Admin API key']);
+  });
+
+  it('opens a group from its link, and comes back to the last one opened', async () => {
+    fakeBackend({
+      ...routes(),
+      'GET /api/v1/settings': () => ({
+        items: [
+          {
+            id: 'execution',
+            area: 'performance',
+            title: 'Query execution',
+            description: 'Limits.',
+            rows: Array.from({ length: 7 }, (_, i) =>
+              row(`QUERYAPIGATE_E${i}`, `Limit ${i}`, '1', 'default', null),
+            ),
+          },
+          {
+            id: 'pool',
+            area: 'performance',
+            title: 'Threads & connection pool',
+            description: 'Threads.',
+            rows: Array.from({ length: 7 }, (_, i) =>
+              row(`QUERYAPIGATE_P${i}`, `Pool ${i}`, '1', 'default', null),
+            ),
+          },
+        ],
+      }),
+    });
+    const first = renderAt('/settings/performance/threads-connection-pool');
+    const groups = await screen.findByRole('tablist', { name: 'Performance groups' });
+    expect(within(groups).getByRole('tab', { selected: true })).toHaveTextContent(
+      'Threads & connection pool',
+    );
+    expect(screen.getByText('Threads.')).toBeInTheDocument(); // a section as a group keeps its description
+    await userEvent.click(within(groups).getByRole('tab', { name: /^Query execution/ }));
+    first.unmount();
+    renderAt('/settings/performance');
+    const again = await screen.findByRole('tablist', { name: 'Performance groups' });
+    expect(within(again).getByRole('tab', { selected: true })).toHaveTextContent('Query execution');
+  });
+
   it('copies only what is set, never a secret, as .env', async () => {
     const user = userEvent.setup(); // with a clipboard stub
     fakeBackend(routes());
@@ -326,11 +426,12 @@ describe('Settings', () => {
   it('Appearance preferences apply at once and are kept in this browser', async () => {
     fakeBackend(routes());
     renderAt('/settings');
-    await userEvent.click(within(tabs()).getByRole('tab', { name: 'This browser' }));
+    await userEvent.click(within(tabs()).getByRole('tab', { name: /^Appearance/ }));
     expect(
       screen.getByText('Stored in this browser only. Nothing is sent to the server.'),
     ).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Appearance', level: 2 })).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Default result format' })).toBeNull(); // Editor & results' own tab
+    expect(screen.queryByRole('group', { name: 'Show' })).toBeNull(); // nothing to show changed of
     const density = screen.getByRole('group', { name: 'Table density' });
     expect(within(density).getByRole('button', { name: 'Comfortable' })).toHaveClass('on');
     await userEvent.click(within(density).getByRole('button', { name: 'Compact' }));
@@ -351,7 +452,8 @@ describe('Settings', () => {
       within(screen.getByRole('group', { name: 'Reduce motion' })).getByRole('button', { name: 'On' }),
     );
     expect(document.body).toHaveClass('reduce-motion');
-    expect(screen.getByRole('heading', { name: 'Editor & results', level: 2 })).toBeInTheDocument();
+    await userEvent.click(within(tabs()).getByRole('tab', { name: /^Editor & results/ }));
+    expect(screen.getByRole('group', { name: 'Default result format' })).toBeInTheDocument();
     const pick = async (group: string, option: string) =>
       userEvent.click(
         within(screen.getByRole('group', { name: group })).getByRole('button', { name: option }),
@@ -376,6 +478,16 @@ describe('Settings', () => {
       lineWrap: 'On',
       lineNumbers: 'Off',
     });
+  });
+
+  it('opens Appearance from the old This browser link', async () => {
+    fakeBackend(routes());
+    renderAt('/settings/browser');
+    expect(await within(tabs()).findByRole('tab', { name: /^Appearance/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(screen.getByRole('group', { name: 'Theme' })).toBeInTheDocument();
   });
 
   it('says settings are admin-only when they cannot be read', async () => {

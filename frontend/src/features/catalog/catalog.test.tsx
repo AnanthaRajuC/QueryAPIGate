@@ -1,0 +1,136 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { fakeBackend } from '@/test/fakeBackend';
+import { baseRoutes } from '@/test/fixtures';
+import { renderAt } from '@/test/renderApp';
+
+vi.mock('@/components/SqlEditor', () => ({ SqlEditor: () => <textarea aria-label="SQL" /> }));
+
+beforeEach(() => localStorage.clear());
+afterEach(() => vi.restoreAllMocks());
+
+// The fixture's APIs: films (published v1, a draft v2, in the catalog collection - granted to the partner key - and a
+// tool) and rentals (published, in no collection, taken off MCP); neither has tags.
+const routes = () => ({
+  ...baseRoutes(),
+  'GET /api/v1/mcp/tools': () => ({
+    items: [{ name: 'films', description: 'All films', kind: 'saved query', params: [], read_only: true }],
+  }),
+});
+
+const table = () =>
+  waitFor(() => {
+    const el = document.querySelector<HTMLElement>('.cat-table');
+    // the APIs, their collections' grants and the tools list: all three loaded
+    if (
+      !el?.textContent?.includes('rentals') ||
+      !el.textContent.includes('1 key') ||
+      !el.textContent.includes('Tool')
+    )
+      throw new Error('not yet');
+    return el;
+  });
+const row = (t: HTMLElement, name: string) => within(t).getByRole('link', { name }).closest('tr')!;
+const headers = (t: HTMLElement) =>
+  within(t)
+    .getAllByRole('columnheader')
+    .map((h) => h.textContent?.trim());
+
+describe('API Catalog', () => {
+  it('lists every API as a row: status, where it is filed and granted, MCP, and its checks', async () => {
+    fakeBackend(routes());
+    renderAt('/catalog');
+    const t = await table();
+    // a tab of the API area, beside API Repository and API Designer
+    expect(screen.getByRole('navigation', { name: 'API' })).toHaveTextContent('API Catalog');
+    expect(headers(t)).toEqual([
+      'Identifier',
+      'Status',
+      'Description',
+      'Tags',
+      'Collection',
+      'Granted to',
+      'Connection',
+      'Type',
+      'Last update',
+      'Created',
+      'Last used',
+      'MCP',
+      'Has description',
+      'Has tags',
+      'Checks passed',
+    ]);
+    const films = row(t, 'films');
+    expect(films).toHaveTextContent('Draft pending');
+    expect(films).toHaveTextContent('catalog');
+    expect(films).toHaveTextContent('1 key');
+    expect(films).toHaveTextContent('Tool');
+    expect(films).toHaveTextContent('75%'); // published, described, filed - no tags
+    const rentals = row(t, 'rentals');
+    expect(rentals).toHaveTextContent('Published');
+    expect(rentals).toHaveTextContent('Off MCP');
+    expect(rentals).toHaveTextContent('50%'); // published, described
+    expect(within(t).getByRole('link', { name: 'films' })).toHaveAttribute('href', '/queries/films');
+    // under the columns: how each splits, and how many pass each check
+    const foot = t.querySelector('tfoot')!;
+    expect(
+      within(foot).getByRole('img', { name: 'Status: Published 1 · Draft pending 1' }),
+    ).toBeInTheDocument();
+    expect(foot).toHaveTextContent('100%'); // has description
+    expect(foot).toHaveTextContent('0%'); // has tags
+    expect(screen.getByText('2 APIs')).toBeInTheDocument();
+  });
+
+  it('searches, sorts, and shows the columns chosen - remembered in this browser', async () => {
+    fakeBackend(routes());
+    const first = renderAt('/catalog');
+    const t = await table();
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Search APIs' }), 'off mcp');
+    expect(within(t).queryByRole('link', { name: 'films' })).toBeNull();
+    expect(screen.getByText('1 of 2 APIs')).toBeInTheDocument();
+    await userEvent.clear(screen.getByRole('searchbox', { name: 'Search APIs' }));
+    await userEvent.click(within(t).getByRole('button', { name: /Status/ }));
+    expect(
+      within(t)
+        .getAllByRole('link')
+        .map((a) => a.textContent),
+    ).toEqual(['films', 'rentals']);
+    await userEvent.click(screen.getByRole('button', { name: 'Columns' }));
+    const chooser = screen.getByRole('dialog', { name: 'Columns' });
+    expect(within(chooser).getByRole('checkbox', { name: 'Identifier' })).toBeDisabled();
+    await userEvent.click(within(chooser).getByRole('checkbox', { name: 'Description' }));
+    await userEvent.click(within(chooser).getByRole('checkbox', { name: 'Endpoint' }));
+    expect(headers(t)).not.toContain('Description');
+    expect(headers(t)).toContain('Endpoint');
+    first.unmount();
+    renderAt('/catalog');
+    expect(headers(await table())).toContain('Endpoint');
+  });
+
+  it('downloads what is shown as CSV', async () => {
+    fakeBackend(routes());
+    renderAt('/catalog');
+    await table();
+    let blob: Blob | undefined;
+    vi.stubGlobal('URL', {
+      ...URL,
+      createObjectURL: (b: Blob) => {
+        blob = b;
+        return 'blob:catalog';
+      },
+      revokeObjectURL: () => {},
+    });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    await userEvent.click(screen.getByRole('button', { name: 'Download CSV' }));
+    expect(click).toHaveBeenCalled();
+    const lines = (await blob!.text()).trim().split('\n');
+    expect(lines[0]).toBe(
+      'Identifier,Status,Description,Tags,Collection,Granted to,Connection,Type,Last update,Created,Last used,MCP,Has description,Has tags,Checks passed',
+    );
+    expect(lines).toHaveLength(3);
+    expect(lines[1]).toMatch(/^films,Draft pending,About films,,catalog,key:partner,lite,SQL,/);
+    vi.unstubAllGlobals();
+  });
+});

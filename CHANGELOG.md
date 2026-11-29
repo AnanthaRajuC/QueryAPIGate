@@ -131,6 +131,21 @@ otherwise be kept until 2.0.
 
 ### Added
 
+- **A query's Flow tab: everything an API touches, left to right.** Who can call it (its keys and roles, the agents
+  that called it over MCP in the last 24 hours, administrators), the ways in (its REST endpoint, its MCP tool,
+  scheduled exports), what applies on the way (authentication, rate limits, IP allow-lists, masking, caching, row and
+  time limits, agent writes), the API itself, where it reads (its connection and the tables its SQL names) and the
+  destinations it feeds - each box a link to the screen that changes it - with the last 24 hours of runs on each key,
+  way in and destination, and the API's own runs, errors and p95 duration. From what the Console already reads.
+- **API Catalog, a third tab of the Console's API area.** Every saved query as one row of a wide table: status
+  (Published, Draft pending, Draft), description, tags, collection and who it is granted to, connection, type, its
+  ages (last update, created, last used), whether agents can call it over MCP, and checks - has a description, has
+  tags, and the share of four passed. Search, sortable columns, a column chooser kept in this browser, a CSV of what
+  is shown, and a summary under each column.
+- **The Console's MCP server screen opens on an Overview.** The tools by collection, with who each collection is
+  granted to; which collections agents called most in the last 24 hours, as ranked bars; the published saved queries
+  taken off MCP; and the agents calling each tool, with their calls and last call. From the tools list, the collections
+  and the agent usage report - nothing new on the server.
 - **`GET /api/v1/settings` says more about each setting:** a section's `area` (the Settings tab it's under), a
   row's `group` (a heading within its section) and `secret` (nothing of its value may be copied), and `source` is
   `file` for a secret read from its `NAME_FILE` - which said `env` before.
@@ -185,11 +200,13 @@ otherwise be kept until 2.0.
   APIs, API keys and roles. The requests table shows eight runs (the rest behind Show more) under a static header
   row, says Failed in words, and has recent activity in a column beside it.
 - **The Console's Settings screen is easier to scan, and shows what was changed.** Tabs under the title - General,
-  Security, Sign-in, Performance, Observability, MCP server and This browser - each with a link of its own
-  (`/settings/<tab>`), replace the menu of 15 sections. General and Security are grouped (Storage, Startup, ...;
+  Security, Sign-in, Performance, Observability, MCP server, Appearance and Editor & results - each with a link of its
+  own (`/settings/<tab>`), replace the menu of 15 sections. General and Security are grouped (Storage, Startup, ...;
   Access, Encryption, ...). Only an overridden value is tagged, *Set by env* or *Set by file*, and **Changed** shows
   only those; a filter finds a setting by its name, description or variable in every tab, never by its value. Values
-  read as On or Off, Not set; a long one wraps, with a copy button - never a secret's. Copy as .env is unchanged.
+  read as On or Off, Not set; a long one wraps, with a copy button - never a secret's. A tab of several groups shows one
+  at a time, from a row of its groups, each with a link of its own (`/settings/<tab>/<group>`). Copy as .env is
+  unchanged.
 - **The Console's sign-in page is redesigned.** Wide screens get a brand panel beside the form, with the mark, what
   QueryAPIGate does, and this server's version and health from `/health`; narrow ones get a card. The token field
   has a show button, the Sign in button says "Signing in…" while the token is checked, an error has an icon, and
