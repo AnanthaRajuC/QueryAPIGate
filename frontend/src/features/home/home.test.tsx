@@ -168,6 +168,42 @@ describe('Home', () => {
     );
   });
 
+  it('has five live tiles - the pool as one, active and idle - and links to what is configured, with counts', async () => {
+    fakeBackend(routes());
+    renderAt('/');
+    const stats = await waitFor(() => {
+      const el = document.getElementById('home-stats');
+      if (!el?.textContent?.includes('Requests10')) throw new Error('not yet');
+      return el;
+    });
+    expect([...stats.querySelectorAll('.stat-tile .label')].map((l) => l.textContent)).toEqual([
+      'Requests',
+      'Error rate',
+      'Active queries',
+      'Pool connections',
+      'Rate limit rejections',
+    ]);
+    // the pool's two gauges in one tile, still polled live
+    const pool = stats.querySelectorAll('.stat-tile')[3]!;
+    expect(pool).toHaveTextContent('2 active0 idle');
+    expect(pool.querySelector('.live-dot')).toHaveAttribute('title', 'Updates every 2s');
+    expect(document.getElementById('home-pool-idle')).toHaveTextContent('0');
+    // 10% errors: the error rate warns, as before
+    expect(stats.querySelectorAll('.stat-tile .value')[1]).toHaveClass('warn');
+    const configured = within(screen.getByRole('navigation', { name: 'Configured' }));
+    await waitFor(() =>
+      expect(configured.getByRole('link', { name: /^API keys/ })).toHaveTextContent('API keys 1'),
+    );
+    expect(configured.getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+      ['Connections 1 / 1', '/connections'],
+      ['APIs 2', '/queries'],
+      ['API keys 1', '/api-keys'],
+      ['Roles 1', '/roles'],
+    ]);
+    await userEvent.click(configured.getByRole('link', { name: /^APIs/ }));
+    expect(await screen.findByRole('heading', { name: 'API', level: 1 })).toBeInTheDocument();
+  });
+
   it('Slowest ranks the stored runs by duration', async () => {
     fakeBackend(routes());
     renderAt('/');

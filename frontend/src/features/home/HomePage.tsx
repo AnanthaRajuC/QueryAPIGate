@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { lazy, Suspense, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 
 import { api, apiFetch, unwrap, type Schemas } from '@/api/client';
 import { useAllQueries, useApiKeys, useConnections, useRoles } from '@/app/data';
@@ -163,28 +163,44 @@ export function HomePage() {
         </div>
       </div>
       <div id="home-stats">
-        <div className="stat-tiles">
-          <StatTile label="Connections" value={`${conns.filter((c) => c.active).length} / ${conns.length}`} />
-          <StatTile label="API Repository" value={queries.data?.length ?? 0} />
-          <StatTile label="API keys" value={Object.keys(keys.data ?? {}).length} />
-          <StatTile label="Roles" value={Object.keys(roles.data ?? {}).length} />
+        {/* what the gateway is doing now: live numbers, as tinted tiles that wrap rather than leave gaps */}
+        <div className="stat-tiles home-tiles">
           <StatTile label="Requests" value={totalRequests} />
           <StatTile label="Error rate" value={errorRate.toFixed(1) + '%'} warn={errorRate >= 5} />
           <StatTile label="Active queries" value={metricGauge(series, 'queryapigate_active_queries')} />
-          <StatTile
-            label="Pool active connections"
-            value={metricGauge(live, 'queryapigate_pool_active_connections')}
-            id="home-pool-active"
-            live
-          />
-          <StatTile
-            label="Pool idle connections"
-            value={metricGauge(live, 'queryapigate_pool_idle_connections')}
-            id="home-pool-idle"
-            live
-          />
+          <div className="stat-tile">
+            <div className="label">
+              Pool connections
+              <span className="live-dot" title="Updates every 2s" />
+            </div>
+            <div className="value home-pool">
+              <span>
+                <span id="home-pool-active">{metricGauge(live, 'queryapigate_pool_active_connections')}</span>{' '}
+                <small>active</small>
+              </span>
+              <span>
+                <span id="home-pool-idle">{metricGauge(live, 'queryapigate_pool_idle_connections')}</span>{' '}
+                <small>idle</small>
+              </span>
+            </div>
+          </div>
           <StatTile label="Rate limit rejections" value={rejections} warn={rejections > 0} />
         </div>
+        {/* what is configured: counts, each a link to where it is managed */}
+        <nav className="home-inventory" aria-label="Configured">
+          <Link to="/connections" title="Active connections, of all of them">
+            Connections <b>{`${conns.filter((c) => c.active).length} / ${conns.length}`}</b>
+          </Link>
+          <Link to="/queries">
+            APIs <b>{queries.data?.length ?? 0}</b>
+          </Link>
+          <Link to="/api-keys">
+            API keys <b>{Object.keys(keys.data ?? {}).length}</b>
+          </Link>
+          <Link to="/roles">
+            Roles <b>{Object.keys(roles.data ?? {}).length}</b>
+          </Link>
+        </nav>
       </div>
       <div className="home-grid">
         <div className="panel" id="home-activity">

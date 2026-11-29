@@ -1751,3 +1751,66 @@ body.side-collapsed .side-foot .popover.above {
 .health-link.health-text-danger {
   font-weight: 500;
 }
+/* the live numbers: tinted tiles without borders, sentence-case labels, stretching to fill each row */
+.home-tiles {
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+  overflow: visible;
+  border: 0;
+  background: none;
+}
+.home-tiles .stat-tile {
+  gap: 4px;
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+.home-tiles .stat-tile .label {
+  display: flex;
+  align-items: center;
+  font-size: 12px;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--ink-3);
+}
+.home-tiles .stat-tile .value {
+  font-size: 24px;
+  line-height: 1.2;
+}
+.home-pool {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 16px;
+}
+.home-pool small {
+  font: 400 12px var(--sans);
+  color: var(--ink-3);
+}
+/* what is configured: compact links with their counts */
+.home-inventory {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 22px;
+}
+.home-inventory a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--ink-2);
+  text-decoration: none;
+}
+.home-inventory a:hover,
+.home-inventory a:focus-visible {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+.home-inventory b {
+  font: 600 13px var(--mono);
+  color: var(--ink);
+}
