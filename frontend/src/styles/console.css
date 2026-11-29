@@ -2109,3 +2109,147 @@ tr.mcp-ov-sub td {
 tr.mcp-ov-sub td:first-child {
   padding-left: 28px;
 }
+
+/* API Catalog (CatalogPage.tsx): a toolbar (search, Columns, Download CSV) over one wide table that scrolls sideways in
+   its own box, its first column held in place; status as quiet chips, checks as Passed / Failed, and a summary row -
+   a thin split bar for a column of states, a percentage for a check. */
+.cat-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.cat-toolbar .search {
+  width: 280px;
+}
+.cat-columns {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.cat-columns legend {
+  margin-bottom: 4px;
+  font: 600 12px var(--sans);
+  color: var(--ink-3);
+}
+.cat-columns label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+.cat-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+table.cat-table th,
+table.cat-table td {
+  white-space: nowrap;
+}
+table.cat-table th {
+  position: static;
+}
+/* the identifier stays in view as the table scrolls sideways */
+table.cat-table th:first-child,
+table.cat-table td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--surface);
+  box-shadow: 1px 0 0 var(--line);
+}
+table.cat-table tfoot td {
+  border-bottom: 0;
+  background: var(--surface-2);
+}
+table.cat-table tfoot td:first-child {
+  background: var(--surface-2);
+}
+table.cat-table .tags {
+  flex-wrap: nowrap;
+  align-items: center;
+}
+.cat-desc {
+  display: inline-block;
+  max-width: 360px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
+.cat-status {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 500;
+}
+.cat-status.ok {
+  background: color-mix(in oklab, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+.cat-status.pending {
+  background: color-mix(in oklab, var(--warn) 18%, transparent);
+  color: var(--warn);
+}
+.cat-status.draft {
+  background: var(--surface-2);
+  color: var(--ink-2);
+}
+.cat-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.cat-check::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.cat-check.ok::before {
+  background: var(--accent);
+}
+.cat-check.bad {
+  color: var(--danger);
+}
+.cat-check.bad::before {
+  border: 1.5px solid var(--danger);
+  border-radius: 1px;
+  transform: rotate(45deg);
+}
+.cat-split {
+  display: flex;
+  gap: 2px;
+  width: 100%;
+  min-width: 72px;
+  max-width: 140px;
+}
+.cat-seg {
+  height: 6px;
+  border-radius: 3px;
+}
+.cat-seg.ok {
+  background: var(--accent);
+}
+.cat-seg.pending {
+  background: var(--warn);
+}
+.cat-seg.draft {
+  background: var(--ink-3);
+}
+.cat-pct {
+  font: 600 12px var(--mono);
+  color: var(--ink-2);
+}
+.cat-count {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--ink-3);
+}

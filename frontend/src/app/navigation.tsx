@@ -141,7 +141,8 @@ export const NAV_GROUPS: NavGroup[] = [
       id: 'api',
       label: 'API',
       path: '/api',
-      description: 'Saved queries published as REST endpoints, and the designer to write and try them first.',
+      description:
+        'Saved queries published as REST endpoints, the designer to write and try them first, and a catalog of them all.',
       icon: svg(
         <>
           <path d="M8 6l-5 6 5 6" />
@@ -176,6 +177,19 @@ export const NAV_GROUPS: NavGroup[] = [
           <>
             <path d="M9 7 4 12l5 5" />
             <path d="M15 7l5 5-5 5" />
+          </>,
+        ),
+      },
+      {
+        tab: 'catalog',
+        needs: 'queries.read',
+        group: 'API',
+        label: 'API Catalog',
+        path: '/catalog',
+        icon: svg(
+          <>
+            <rect x="3" y="4" width="18" height="16" rx="1" />
+            <path d="M3 9h18M3 14h18M9 4v16" />
           </>,
         ),
       },

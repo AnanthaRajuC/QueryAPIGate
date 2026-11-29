@@ -15,13 +15,16 @@ export function Time({
   fallback = '—',
   seconds = true,
   short = false,
+  relative = false,
 }: {
   value: string | null | undefined;
   fallback?: ReactNode;
   seconds?: boolean;
   short?: boolean;
+  /** "12 days ago" whatever the Time format preference - a month or more back, the date. */
+  relative?: boolean;
 }) {
-  const format = useFormatTime();
+  const format = useFormatTime(true, relative);
   if (!value) return <>{fallback}</>;
   const t = format(value);
   if (!t) return <time>{value}</time>;

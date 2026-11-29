@@ -35,14 +35,18 @@ export interface FormattedTime {
   iso: string;
 }
 
-/** Formats server timestamps by the viewer's preferences; a value that isn't a date and time comes back null. */
-export function useFormatTime(ticking = true): (value: string | null | undefined) => FormattedTime | null {
+/** Formats server timestamps by the viewer's preferences; a value that isn't a date and time comes back null.
+ * `alwaysRelative`: "12 days ago" whatever the Time format preference (a catalog's ages), the exact time on hover. */
+export function useFormatTime(
+  ticking = true,
+  alwaysRelative = false,
+): (value: string | null | undefined) => FormattedTime | null {
   const { timeZone, timeFormat } = usePrefValues();
   const health = useHealth();
   const zone: ServerZone | null = health.data
     ? { name: health.data.time_zone ?? null, offset: health.data.utc_offset ?? '+00:00' }
     : null;
-  const rel = timeFormat === 'Relative';
+  const rel = alwaysRelative || timeFormat === 'Relative';
   useSyncExternalStore(rel && ticking ? subscribe : noSubscribe, () => tick);
   return (value) => {
     if (!value || !zone) return null;

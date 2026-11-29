@@ -131,6 +131,11 @@ otherwise be kept until 2.0.
 
 ### Added
 
+- **API Catalog, a third tab of the Console's API area.** Every saved query as one row of a wide table: status
+  (Published, Draft pending, Draft), description, tags, collection and who it is granted to, connection, type, its
+  ages (last update, created, last used), whether agents can call it over MCP, and checks - has a description, has
+  tags, and the share of four passed. Search, sortable columns, a column chooser kept in this browser, a CSV of what
+  is shown, and a summary under each column.
 - **The Console's MCP server screen opens on an Overview.** The tools by collection, with who each collection is
   granted to; which collections agents called most in the last 24 hours, as ranked bars; the published saved queries
   taken off MCP; and the agents calling each tool, with their calls and last call. From the tools list, the collections
