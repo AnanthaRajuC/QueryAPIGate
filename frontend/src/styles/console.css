@@ -2291,10 +2291,8 @@ table.cat-table .tags {
   color: var(--danger);
 }
 .flow-stat {
-  margin-top: 4px;
-  padding-top: 4px;
-  border-top: 1px solid var(--line);
-  font: 600 11.5px var(--mono);
+  margin-top: 6px;
+  font: 600 12.5px var(--mono);
   font-variant-numeric: tabular-nums;
   color: var(--ink);
 }
@@ -2305,18 +2303,20 @@ table.cat-table .tags {
   overflow-x: auto;
   padding: 4px 0 8px;
 }
+/* Lanes are cards side by side, all as tall as the tallest; one arrow between two lanes, and a line per link where a
+   lane draws its own (a role to its keys, a database to its tables). */
 .flow-canvas {
   position: relative;
   display: flex;
-  align-items: flex-start;
-  gap: 34px;
-  width: max-content;
-  min-width: 100%;
+  align-items: stretch;
+  gap: 20px;
+  min-width: min-content; /* the lanes share the width down to their least, then it scrolls */
   padding: 4px 2px;
 }
 .flow-lines {
   position: absolute;
   inset: 0;
+  z-index: 1;
   pointer-events: none;
 }
 .flow-lines path {
@@ -2324,44 +2324,95 @@ table.cat-table .tags {
   stroke: var(--line-strong);
   stroke-width: 1.5;
 }
+.flow-lines path.arrow {
+  stroke: var(--ink-3);
+}
+.flow-lines marker path {
+  fill: var(--ink-3);
+  stroke: none;
+}
 .flow-lines path.copy,
 .flow-legend path.copy {
   stroke-dasharray: 4 3;
 }
-/* under the canvas when roles are drawn: what the solid and dashed lines from a role mean */
 .flow-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 18px;
-  margin: 8px 0 0;
-  font-size: 12px;
+  align-items: center;
+  gap: 6px 20px;
+  margin: 12px 0 0;
+  font-size: 12.5px;
 }
 .flow-legend span {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
 }
 .flow-legend path {
   fill: none;
   stroke: var(--line-strong);
   stroke-width: 1.5;
 }
-.flow-lines circle {
-  fill: var(--ink-3);
+.flow-key {
+  width: 11px;
+  height: 11px;
+  border: 1.5px solid var(--line-strong);
+  border-radius: 3px;
+}
+.flow-key.on {
+  border-color: var(--accent);
+  background: var(--accent);
 }
 .flow-lane {
   position: relative;
   display: flex;
   flex-direction: column;
+  flex: 1 1 0;
   gap: 8px;
-  width: 150px;
+  min-width: 140px;
+  max-width: 250px;
+  /* sized by the row, never by a long name inside it - and its boxes lay out by its width (below) */
+  container: flow-lane / inline-size;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.flow-lane.self {
+  border-color: color-mix(in oklab, var(--accent) 45%, var(--line));
+  background: color-mix(in oklab, var(--accent) 5%, var(--surface));
 }
 .flow-lane h3 {
-  margin: 0 0 2px;
-  font: 600 11.5px var(--sans);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 7px;
+  margin: 2px 2px 4px;
+  font: 600 13px var(--sans);
+  color: var(--ink);
+}
+.flow-lane h3 svg,
+.flow-icon svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.flow-lane h3 svg {
   color: var(--ink-3);
 }
-/* Who calls' groups: API keys, then the others - a quiet heading over each, the boxes spaced as in the lane */
+.flow-lane.self h3 svg {
+  color: var(--accent);
+}
+.flow-count {
+  white-space: nowrap; /* "2 of 5 on" moves to a line of its own, whole */
+  font-weight: 400;
+  color: var(--ink-3);
+}
 .flow-group {
   display: flex;
   flex-direction: column;
@@ -2371,7 +2422,7 @@ table.cat-table .tags {
   margin-top: 6px;
 }
 .flow-group h4 {
-  margin: 0 0 -2px;
+  margin: 0 2px -2px;
   font: 500 10.5px var(--sans);
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -2379,41 +2430,87 @@ table.cat-table .tags {
 }
 .flow-node {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 8px 10px;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0; /* a long one-line detail ends in "…", never widens the box */
+  padding: 8px;
   border: 1px solid var(--line);
-  border-left: 3px solid var(--accent);
-  border-radius: 6px;
-  background: var(--surface);
+  border-radius: 10px;
+  background: var(--surface-2);
   color: var(--ink);
   text-decoration: none;
 }
 a.flow-node:hover,
 a.flow-node:focus-visible {
   border-color: var(--line-strong);
-  border-left-color: var(--accent);
-  background: var(--surface-2);
+  background: color-mix(in oklab, var(--ink) 4%, var(--surface-2));
+}
+.flow-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--ink-2);
+}
+/* What applies: on - a tinted tile; off - a dashed one */
+.flow-node.on .flow-icon {
+  border-color: color-mix(in oklab, var(--accent) 35%, transparent);
+  background: color-mix(in oklab, var(--accent) 16%, var(--surface));
+  color: var(--accent);
+}
+.flow-node.muted .flow-icon {
+  border-style: dashed;
+  border-color: var(--line-strong);
+  background: transparent;
+  color: var(--ink-3);
+}
+.flow-node.warn .flow-icon {
+  border-color: color-mix(in oklab, var(--warn) 45%, transparent);
+  color: var(--warn);
+}
+.flow-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  max-width: 100%;
 }
 .flow-node.muted {
-  border-left-color: var(--line-strong);
   color: var(--ink-3);
-}
-.flow-node.warn {
-  border-left-color: var(--warn);
 }
 .flow-kicker {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--ink-3);
 }
+/* a long name breaks after _ . / - (FlowBox marks them), mid-word only when one part can't fit */
 .flow-title {
   font: 600 12px var(--mono);
   overflow-wrap: anywhere;
 }
-/* the API itself: the centre of the flow */
+/* the API itself: a big tile over its text */
 .flow-node.self {
-  border-color: var(--accent);
-  background: color-mix(in oklab, var(--accent) 12%, var(--surface));
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-color: color-mix(in oklab, var(--accent) 55%, var(--line));
+  background: color-mix(in oklab, var(--accent) 8%, var(--surface));
+}
+.flow-node.self .flow-icon {
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--accent);
+  color: var(--surface);
+}
+.flow-node.self .flow-icon svg {
+  width: 20px;
+  height: 20px;
 }
 .flow-node.muted .flow-title {
   font-family: var(--sans);
@@ -2425,4 +2522,15 @@ a.flow-node:focus-visible {
   color: var(--ink-2);
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+/* a narrow lane: the tile over the text, so the name has the box's whole width */
+@container flow-lane (max-width: 189px) {
+  .flow-node:not(.self) {
+    flex-direction: column;
+    gap: 6px;
+  }
+  .flow-node:not(.self) .flow-icon {
+    width: 24px;
+    height: 24px;
+  }
 }

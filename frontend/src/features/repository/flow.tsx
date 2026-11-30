@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { Fragment, useId, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Link } from 'react-router';
 
 import { api, unwrap, type Schemas } from '@/api/client';
@@ -505,23 +505,33 @@ export function FlowTab({
         )}
       </p>
       <FlowCanvas lanes={lanes} label={`Everything ${query.name} touches`} />
-      {roleNodes.length ? (
-        <p className="flow-legend dim">
-          <span>
-            <svg aria-hidden="true" width="26" height="8">
-              <path d="M1,4 H25" />
-            </svg>
-            a role's grants apply to users signed in with it
-          </span>
-          <span>
-            <svg aria-hidden="true" width="26" height="8">
-              <path className="copy" d="M1,4 H25" />
-            </svg>
-            a key made from the role: a copy of its grants, made once - changing the role doesn't change the
-            key
-          </span>
-        </p>
-      ) : null}
+      <p className="flow-legend dim">
+        <span>
+          <i className="flow-key on" aria-hidden="true" />
+          Applied to this API
+        </span>
+        <span>
+          <i className="flow-key" aria-hidden="true" />
+          Available, currently off
+        </span>
+        {roleNodes.length ? (
+          <>
+            <span>
+              <svg aria-hidden="true" width="26" height="8">
+                <path d="M1,4 H25" />
+              </svg>
+              a role's grants apply to users signed in with it
+            </span>
+            <span>
+              <svg aria-hidden="true" width="26" height="8">
+                <path className="copy" d="M1,4 H25" />
+              </svg>
+              a key made from the role: a copy of its grants, made once - changing the role doesn't change the
+              key
+            </span>
+          </>
+        ) : null}
+      </p>
     </>
   );
 }
@@ -580,6 +590,7 @@ function tally(runs: Run[]) {
 function FlowCanvas({ lanes, label }: { lanes: Lane[]; label: string }) {
   const canvas = useRef<HTMLDivElement>(null);
   const svg = useRef<SVGSVGElement>(null);
+  const markerId = 'flow-arrow' + useId().replace(/:/g, '');
   useLayoutEffect(() => {
     const el = canvas.current;
     const lines = svg.current;
@@ -591,6 +602,23 @@ function FlowCanvas({ lanes, label }: { lanes: Lane[]; label: string }) {
       const cols = [...el.querySelectorAll<HTMLElement>('.flow-lane')];
       const ns = 'http://www.w3.org/2000/svg';
       lines.replaceChildren();
+      const defs = document.createElementNS(ns, 'defs');
+      const marker = document.createElementNS(ns, 'marker');
+      for (const [k, val] of Object.entries({
+        id: markerId,
+        viewBox: '0 0 10 10',
+        refX: '8',
+        refY: '5',
+        markerWidth: '7',
+        markerHeight: '7',
+        orient: 'auto-start-reverse',
+      }))
+        marker.setAttribute(k, val);
+      const head = document.createElementNS(ns, 'path');
+      head.setAttribute('d', 'M0,1 L9,5 L0,9 z');
+      marker.appendChild(head);
+      defs.appendChild(marker);
+      lines.appendChild(defs);
       lines.setAttribute('width', String(el.scrollWidth));
       lines.setAttribute('height', String(el.scrollHeight));
       const centre = (lane: HTMLElement) => (n: HTMLElement) => {
@@ -620,45 +648,51 @@ function FlowCanvas({ lanes, label }: { lanes: Lane[]; label: string }) {
             }
           continue;
         }
-        const left = [...cols[i]!.querySelectorAll<HTMLElement>('.flow-node')].map(centre(cols[i]!));
-        const right = [...cols[i + 1]!.querySelectorAll<HTMLElement>('.flow-node')].map(centre(cols[i + 1]!));
-        if (!left.length || !right.length) continue;
-        const x = (Math.max(...left.map((p) => p.right)) + Math.min(...right.map((p) => p.left))) / 2;
-        const ys = [...left, ...right].map((p) => p.y);
-        const y = (Math.min(...ys) + Math.max(...ys)) / 2;
-        for (const p of left) curve(p.right, p.y, x, y);
-        for (const p of right) curve(x, y, p.left, p.y);
-        const dot = document.createElementNS(ns, 'circle');
-        dot.setAttribute('cx', String(x));
-        dot.setAttribute('cy', String(y));
-        dot.setAttribute('r', '3');
-        lines.appendChild(dot);
+        // every box of one lane reaches every box of the next: one arrow, card to card, at their middle
+        const a = cols[i]!;
+        const b = cols[i + 1]!;
+        const y = Math.max(a.offsetTop, b.offsetTop) + Math.min(a.offsetHeight, b.offsetHeight) / 2;
+        const arrow = document.createElementNS(ns, 'path');
+        const x1 = a.offsetLeft + a.offsetWidth + 4;
+        const x2 = b.offsetLeft - 6;
+        arrow.setAttribute('d', `M${x1},${y} H${x2}`);
+        arrow.setAttribute('class', 'arrow');
+        arrow.setAttribute('marker-end', `url(#${markerId})`);
+        lines.appendChild(arrow);
       }
     };
     draw();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(draw);
     observer?.observe(el);
     return () => observer?.disconnect();
-  }, [lanes]);
+  }, [lanes, markerId]);
 
   return (
     <div className="flow-scroll">
       <div className="flow-canvas" ref={canvas} role="group" aria-label={label}>
         <svg className="flow-lines" ref={svg} aria-hidden="true" />
         {lanes.map((lane) => (
-          <section key={lane.title} className="flow-lane" aria-label={lane.title}>
-            <h3>{lane.title}</h3>
+          <section
+            key={lane.title}
+            className={lane.title === 'The API' ? 'flow-lane self' : 'flow-lane'}
+            aria-label={lane.title}
+          >
+            <h3>
+              <Icon name={LANE_ICON[lane.title]} />
+              <span>{lane.title}</span>
+              {laneCount(lane) ? <span className="flow-count">· {laneCount(lane)}</span> : null}
+            </h3>
             {grouped(lane.nodes).map(({ group, nodes }, i) =>
               group ? (
                 // not positioned: its boxes' offsets stay the lane's, which the lines are drawn from
                 <div key={group} className="flow-group" role="group" aria-label={group}>
                   <h4>{group}</h4>
                   {nodes.map((n) => (
-                    <FlowBox key={n.id} node={n} />
+                    <FlowBox key={n.id} node={n} applies={lane.title === 'What applies'} />
                   ))}
                 </div>
               ) : (
-                nodes.map((n) => <FlowBox key={n.id + i} node={n} />)
+                nodes.map((n) => <FlowBox key={n.id + i} node={n} applies={lane.title === 'What applies'} />)
               ),
             )}
           </section>
@@ -666,6 +700,87 @@ function FlowCanvas({ lanes, label }: { lanes: Lane[]; label: string }) {
       </div>
     </div>
   );
+}
+
+/** Line icons (24 x 24, stroked): each box's by what it is, each lane's by what it holds. */
+const ICONS: Record<string, string> = {
+  users:
+    'M16 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1M9.5 10a3 3 0 1 0 0-6 3 3 0 0 0 0 6M21 19v-1a4 4 0 0 0-3-3.9M15.5 4.1a3 3 0 0 1 0 5.8',
+  user: 'M19 20v-1.5a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4V20M12 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7',
+  key: 'M14.5 9.5a4 4 0 1 0-1.2 2.9L20 19M17 16l2-2M15 14l1.5-1.5',
+  bot: 'M12 4v3M6 8h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2M9 13h.01M15 13h.01',
+  terminal: 'M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1M7 10l3 2-3 2M12 15h4',
+  globe: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18',
+  plug: 'M9 3v5M15 3v5M7 8h10v3a5 5 0 0 1-10 0zM12 16v5',
+  clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M12 7v5l3 2',
+  pause: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M10 9v6M14 9v6',
+  lock: 'M6 11h12a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1M8 11V8a4 4 0 0 1 8 0v3',
+  gauge: 'M4.5 17a8.5 8.5 0 1 1 15 0M12 13l3.5-4',
+  pin: 'M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11M12 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5',
+  eyeOff:
+    'M3 3l18 18M10.6 6.1A9.5 9.5 0 0 1 21 12a12 12 0 0 1-2.4 3.2M6.6 6.6A12 12 0 0 0 3 12s3.5 6 9 6a8.8 8.8 0 0 0 4.4-1.2M9.9 9.9a3 3 0 0 0 4.2 4.2',
+  bolt: 'M13 3 5 13.5h6L10 21l8-10.5h-6z',
+  rows: 'M4 6h16M4 12h16M4 18h9M17 16v5M15 19l2 2 2-2',
+  pencil: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
+  code: 'M9 8l-4 4 4 4M15 8l4 4-4 4',
+  database:
+    'M12 8c4.4 0 8-1.3 8-3s-3.6-3-8-3-8 1.3-8 3 3.6 3 8 3M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
+  layers: 'M12 3 3 8l9 5 9-5zM3 13l9 5 9-5',
+  table: 'M4 4h16v16H4zM4 10h16M10 10v10',
+  send: 'M21 3 10 14M21 3l-7 18-4-7-7-4z',
+  login: 'M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 16l4-4-4-4M14 12H4',
+  shield: 'M12 3 5 6v6c0 4.4 3 7.6 7 9 4-1.4 7-4.6 7-9V6z',
+};
+const NODE_ICON: [string, string][] = [
+  ['role:', 'users'],
+  ['key:', 'key'],
+  ['signed-in', 'user'],
+  ['agents', 'bot'],
+  ['admins', 'terminal'],
+  ['unpublished', 'pause'],
+  ['rest', 'globe'],
+  ['mcp', 'plug'],
+  ['export:', 'clock'],
+  ['auth', 'lock'],
+  ['rate', 'gauge'],
+  ['ips', 'pin'],
+  ['mask', 'eyeOff'],
+  ['cache', 'bolt'],
+  ['limits', 'rows'],
+  ['writes', 'pencil'],
+  ['query', 'code'],
+  ['conn', 'database'],
+  ['db:', 'layers'],
+  ['table:', 'table'],
+  ['dest:', 'send'],
+];
+const LANE_ICON: Record<string, string> = {
+  Roles: 'users',
+  'Who calls': 'users',
+  'Ways in': 'login',
+  'What applies': 'shield',
+  'The API': 'code',
+  Reads: 'database',
+  'Reads · feeds': 'database',
+  Tables: 'table',
+  Collections: 'table',
+};
+
+function Icon({ name }: { name: string | undefined }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d={ICONS[name ?? ''] ?? ICONS.code} />
+    </svg>
+  );
+}
+
+/** A lane's count, after its title: how many boxes - for What applies, how many of them are on. */
+function laneCount(lane: Lane) {
+  const boxes = lane.nodes.filter((n) => !n.id.endsWith(':more'));
+  if (lane.title === 'What applies')
+    return `${boxes.filter((n) => n.tone !== 'muted').length} of ${boxes.length} on`;
+  if (lane.title === 'The API') return null;
+  return String(boxes.length);
 }
 
 /** A lane's boxes in runs of the same group, in order. */
@@ -679,16 +794,54 @@ function grouped(nodes: Node[]) {
   return runs;
 }
 
-function FlowBox({ node }: { node: Node }) {
+/** A name with a place to break after each _ . / and - so a long one wraps between its parts, not mid-word. */
+function breakable(text: string) {
+  const parts = text.split(/(?<=[_./-])/);
+  return parts.length < 2
+    ? text
+    : parts.map((part, i) => (
+        <Fragment key={i}>
+          {part}
+          {i < parts.length - 1 ? <wbr /> : null}
+        </Fragment>
+      ));
+}
+
+function FlowBox({ node, applies }: { node: Node; applies?: boolean }) {
+  const icon = NODE_ICON.find(([prefix]) => node.id.startsWith(prefix))?.[1];
+  const self = node.tone === 'self';
   const body = (
     <>
-      <span className="flow-kicker">{node.kicker}</span>
-      <span className="flow-title">{node.title}</span>
-      {node.detail ? <span className="flow-detail">{node.detail}</span> : null}
-      {node.stat ? <span className={'flow-stat' + (node.statWarn ? ' warn' : '')}>{node.stat}</span> : null}
+      <span className="flow-icon">
+        <Icon name={icon} />
+      </span>
+      <span className="flow-text">
+        <span className="flow-kicker">
+          {node.kicker}
+          {node.stat && !self ? (
+            <>
+              {' · '}
+              <span className={node.statWarn ? 'flow-errors' : undefined}>{node.stat}</span>
+            </>
+          ) : null}
+        </span>
+        <span className="flow-title">{breakable(node.title)}</span>
+        {node.detail ? <span className="flow-detail">{node.detail}</span> : null}
+        {node.stat && self ? (
+          <span className={'flow-stat' + (node.statWarn ? ' warn' : '')}>
+            {/* each figure stays whole ("p95 36 ms"); lines break only between them */}
+            {node.stat
+              .split(' · ')
+              .map((figure) => figure.replace(/ /g, '\u00a0'))
+              .join(' · ')}
+          </span>
+        ) : null}
+      </span>
     </>
   );
-  const cls = 'flow-node' + (node.tone ? ' ' + node.tone : '');
+  const cls = ['flow-node', node.tone, applies && node.tone !== 'muted' ? 'on' : '']
+    .filter(Boolean)
+    .join(' ');
   return node.to ? (
     <Link className={cls} to={node.to} title={node.hint} data-id={node.id}>
       {body}

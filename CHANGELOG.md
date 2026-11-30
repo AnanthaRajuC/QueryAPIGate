@@ -140,7 +140,8 @@ otherwise be kept until 2.0.
   and each other database or schema its SQL names (MySQL's databases, PostgreSQL's schemas, Trino's catalogs), then each
   table, a line from the one it's in - and the destinations it feeds - each box a link to the screen that changes it -
   with the last 24 hours of runs on each key, way in and destination, and the API's own runs, errors and p95 duration.
-  From what the Console already reads.
+  Each column is a card with a count, each box an icon tile - tinted when a setting applies, dashed when it's off - and
+  the columns share the width, the tile going above the text when a column is narrow.
 - **`GET /api/v1/queries/{name}/versions/{version}/flow` names each table's database:** `sources` lists the real tables
   the SQL reads - its CTEs left out - each with the `schema` (or database) and `catalog` it's named with, `null` where
   the SQL leaves that to the connection. `tables` is unchanged.
