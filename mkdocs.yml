@@ -74,6 +74,7 @@ nav:
       - 0031 The image's Python: documentation/adr/0031-the-image-s-python.md
       - 0032 Rate-limited keys on the data plane: documentation/adr/0032-dataplane-rate-limits.md
       - 0033 Live queries: documentation/adr/0033-live-queries.md
+      - 0034 Typed result columns: documentation/adr/0034-typed-result-columns.md
   - Contributing: CONTRIBUTING.md
   - Code of conduct: CODE_OF_CONDUCT.md
   - Changelog: CHANGELOG.md

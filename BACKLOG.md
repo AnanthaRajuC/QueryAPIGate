@@ -3298,3 +3298,23 @@ Three jobs broke on it, and are pinned to `ubuntu-24.04` until they're fixed:
   possibly the newer Docker's image store, which keeps only the pulled platform of a multi-platform image.
 
 The other jobs passed on 26.04 unchanged.
+
+## 106. Typed result columns
+
+**Status: proposed, in [ADR 0034](documentation/adr/0034-typed-result-columns.md) (2026-11-30).** A saved query's
+result columns and their types, known before it runs. Today `/openapi.json` declares every saved query's rows as
+`{type: object}`, MCP's tools carry column descriptions without types, and Parquet exports work out each column's
+type from the values in that run, so an empty result or a column of nulls changes the file's schema.
+
+**What the ADR proposes:**
+- a describe when a version is saved (a zero-row run, reading the driver's column types, never for a statement that
+  writes);
+- the types kept per version, outside the definition;
+- served per caller, masking applied, in `/openapi.json`, MCP's `outputSchema` and `/catalog`;
+- exports that keep their schema;
+- a save that reports what it changes for callers.
+
+**Who it helps:** application developers (typed clients generated from OpenAPI), data engineers (stable export
+schemas), agent builders (typed MCP output), and administrators (breaking changes reported before publishing).
+
+**Estimate:** about 5-6 days. Ships experimental.
