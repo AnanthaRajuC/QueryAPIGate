@@ -1,12 +1,4 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type FormEvent,
-  type ReactElement,
-} from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 
 import { timedFetch } from '@/api/client';
@@ -1076,52 +1068,10 @@ export function ConnectTab({
   );
 }
 
-// ---- Metrics and the stat tiles ----
+// ---- Metrics ----
 
-function StatTile({
-  label,
-  value,
-  warn,
-}: {
-  label: string;
-  value: string | number | ReactElement;
-  warn?: boolean;
-}) {
-  return (
-    <div className="stat-tile">
-      <div className="label">{label}</div>
-      <div className={warn ? 'value warn' : 'value'}>{typeof value === 'object' ? value : String(value)}</div>
-    </div>
-  );
-}
-
-/** Total runs, success rate, average/slowest duration, average rows, last run (ui.py queryStatTilesRow). */
-export function StatTiles({ runs }: { runs: HistoryEntry[] }) {
-  if (!runs.length) return null;
-  const successes = runs.filter((x) => x.status === 'success');
-  const errorRate = (100 * (runs.length - successes.length)) / runs.length;
-  const durations = runs.map((x) => x.duration_ms).filter((d): d is number => d !== undefined && d !== null);
-  const avgDuration = durations.length
-    ? Math.round(durations.reduce((a, d) => a + d, 0) / durations.length)
-    : null;
-  const maxDuration = durations.length ? Math.max(...durations) : null;
-  const rowCounts = successes.map((x) => x.rows).filter((r): r is number => r !== undefined && r !== null);
-  const avgRows = rowCounts.length
-    ? Math.round(rowCounts.reduce((a, r) => a + r, 0) / rowCounts.length)
-    : null;
-  const last = runs[runs.length - 1];
-  return (
-    <div className="stat-tiles">
-      <StatTile label="Total runs" value={runs.length} />
-      <StatTile label="Success rate" value={`${(100 - errorRate).toFixed(1)}%`} warn={errorRate >= 5} />
-      <StatTile label="Avg duration" value={avgDuration === null ? '—' : `${avgDuration} ms`} />
-      <StatTile label="Slowest run" value={maxDuration === null ? '—' : `${maxDuration} ms`} />
-      <StatTile label="Avg rows" value={avgRows === null ? '—' : avgRows} />
-      <StatTile label="Last run" value={<Time value={last?.executed_at} />} />
-    </div>
-  );
-}
-
+/** The full requests-per-day chart, and runs by caller once there's more than one - the figures are in the strip
+ * under the query's header (StatStrip). */
 export function MetricsTab({ v, runs }: { v: QueryVersion; runs: HistoryEntry[] }) {
   if (!runs.length)
     return <Empty title="No runs recorded">{`Runs of v${v.version} through /q/ appear here.`}</Empty>;
@@ -1134,7 +1084,6 @@ export function MetricsTab({ v, runs }: { v: QueryVersion; runs: HistoryEntry[] 
   const max = Math.max(...Object.values(byCaller));
   return (
     <>
-      <StatTiles runs={runs} />
       <RequestsPerDay runs={runs} />
       {callers.length > 1 && (
         <div className="metrics-charts">

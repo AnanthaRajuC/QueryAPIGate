@@ -7,9 +7,9 @@ import { parseOffset } from '@/lib/time';
 import type { HistoryEntry } from './api';
 import { dailyCounts, lastDays } from './runDays';
 
-// A query's runs at a glance. Under its header, one borderless strip: total runs, success, average duration and the
-// last run, with a seven-day sparkline of requests per day. The Metrics tab has the rest - the slowest run, average
-// rows (StatTiles) and the full requests-per-day chart (RequestsPerDay).
+// A query's runs at a glance. Under its header, one borderless strip: total runs, success, average and slowest
+// duration, average rows and the last run, with a seven-day sparkline of requests per day. The Metrics tab has the
+// full requests-per-day chart (RequestsPerDay), and runs by caller.
 
 /** Today in the server's time zone - as of when the query was opened, which is close enough for a sparkline. */
 function useServerToday() {
@@ -27,6 +27,15 @@ export function StatStrip({ runs }: { runs: HistoryEntry[] }): ReactNode {
   const success = (100 * successes) / runs.length;
   const durations = runs.map((x) => x.duration_ms).filter((d): d is number => d !== undefined && d !== null);
   const avg = durations.length ? Math.round(durations.reduce((a, d) => a + d, 0) / durations.length) : null;
+  const slowest = durations.length ? Math.max(...durations) : null;
+  // rows of the runs that returned some - a failed run has none to count
+  const rowCounts = runs
+    .filter((x) => x.status === 'success')
+    .map((x) => x.rows)
+    .filter((r): r is number => r !== undefined && r !== null);
+  const avgRows = rowCounts.length
+    ? Math.round(rowCounts.reduce((a, r) => a + r, 0) / rowCounts.length)
+    : null;
   const week = lastDays(runs, today);
   const max = Math.max(1, ...week.map((d) => d.count));
   const total = week.reduce((a, d) => a + d.count, 0);
@@ -47,6 +56,14 @@ export function StatStrip({ runs }: { runs: HistoryEntry[] }): ReactNode {
         <div>
           <dt>Avg duration</dt>
           <dd>{avg === null ? '—' : `${avg} ms`}</dd>
+        </div>
+        <div>
+          <dt>Slowest run</dt>
+          <dd>{slowest === null ? '—' : `${slowest} ms`}</dd>
+        </div>
+        <div>
+          <dt>Avg rows</dt>
+          <dd>{avgRows === null ? '—' : avgRows}</dd>
         </div>
         <div>
           <dt>Last run</dt>

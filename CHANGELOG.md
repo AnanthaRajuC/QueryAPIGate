@@ -204,6 +204,9 @@ otherwise be kept until 2.0.
 - **`invalid_version`**, the error code for a run's `version` that isn't a whole number.
 ### Changed
 
+- **A query's figures are all in the strip under its header:** the slowest run and average rows join total runs,
+  success, average duration and the last run. The Metrics tab keeps the requests-per-day chart (and runs by caller, once
+  more than one key calls it), without tiles repeating the strip.
 - **The Console's sidebar toggle heads the sidebar,** under the wordmark, as a row of its own - Collapse sidebar, with
   its Ctrl B - instead of an unlabelled icon at the far left of the top bar; in the icon rail it's the icon at the top.
   The workspace is in the top bar alone, always - its picker, or just its name with no other to move to - `default` a
