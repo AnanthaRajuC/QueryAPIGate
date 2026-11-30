@@ -34,9 +34,17 @@ type Node = {
   statWarn?: boolean;
   /** muted: something absent ("not cached"); warn: worth a look (a revoked key, an inactive connection); self: the API. */
   tone?: 'muted' | 'warn' | 'self';
+  /** The heading it's drawn under, within its lane - Who calls has API keys and the rest. */
+  group?: string;
+  /** In a lane of its own lines (`ownLines`): the boxes of the lane before it that a line comes from - dashed for a
+   * copy (a key made from a role). */
+  from?: { id: string; copy?: boolean }[];
+  /** Said on hover. */
+  hint?: string;
 };
 
-type Lane = { title: string; nodes: Node[] };
+/** `ownLines`: lines into this lane come only from its boxes' `from`, not from every box of the lane before. */
+type Lane = { title: string; nodes: Node[]; ownLines?: boolean };
 
 /** How many callers of one kind are drawn before the rest fold into "+N more". */
 const MAX_CALLERS = 5;
@@ -91,40 +99,77 @@ export function FlowTab({
   const feeds = (exports.data ?? []).filter((e) => e.query === query.name);
   const conn = (connections.data ?? []).find((c) => c.name === v.connection_name);
 
-  // who calls
-  const who: Node[] = [];
-  const keyNodes = reach.keys.map<Node>((k) => ({
-    id: 'key:' + k.name,
-    title: k.name,
-    kicker: k.active === false ? 'API key · revoked' : 'API key',
-    tone: k.active === false ? 'warn' : undefined,
-    stat: runs(counts.byKey[k.name]),
-    to: `/api-keys/${encodeURIComponent(k.name)}`,
-  }));
-  who.push(...keyNodes.slice(0, MAX_CALLERS));
-  if (keyNodes.length > MAX_CALLERS)
-    who.push({
-      id: 'key:more',
-      title: `+${plural(keyNodes.length - MAX_CALLERS, 'more key')}`,
-      kicker: 'API keys',
-      to: '/api-keys',
-    });
-  for (const r of reach.roles.slice(0, MAX_CALLERS))
-    who.push({
+  // Roles, then who calls. A role is a set of grants: it applies live to users signed in with it (a solid line to
+  // them), and a key made from it was given a copy of its grants once (a dashed line) - changing the role never
+  // changes the key. Who calls has the API keys, then signed-in users, agents and administrators.
+  const madeFrom = (k: string) => keys[k]?.created_from_role ?? null;
+  const rolesShown = reach.roles.slice(0, MAX_CALLERS);
+  const drawnRole = (r: string | null) => (r && rolesShown.some((x) => x.name === r) ? 'role:' + r : null);
+  const roleNodes: Node[] = rolesShown.map((r) => {
+    const made = reach.keys.filter((k) => madeFrom(k.name) === r.name).length;
+    return {
       id: 'role:' + r.name,
       title: r.name,
-      kicker: 'Role - keys and signed-in users',
+      kicker: 'Role',
+      detail: made ? `${plural(made, 'key')} made from it` : undefined,
+      hint: 'Applies to users signed in with this role. Keys made from it hold copies of its grants, not links to it.',
       to: '/roles',
-    });
+    };
+  });
   if (reach.roles.length > MAX_CALLERS)
-    who.push({
+    roleNodes.push({
       id: 'role:more',
       title: `+${plural(reach.roles.length - MAX_CALLERS, 'more role')}`,
       kicker: 'Roles',
       to: '/roles',
     });
+
+  const who: Node[] = [];
+  const KEYS = 'API keys';
+  const OTHERS = 'Others';
+  const keyNodes = reach.keys.map<Node>((k) => {
+    const from = madeFrom(k.name);
+    const line = drawnRole(from);
+    return {
+      id: 'key:' + k.name,
+      group: KEYS,
+      title: k.name,
+      // the role it came from is the dashed line - or said, when that role isn't drawn here
+      kicker:
+        [k.active === false ? 'Revoked' : null, from && !line ? 'From role ' + from : null]
+          .filter(Boolean)
+          .join(' · ') || 'API key',
+      hint: from
+        ? `Made from role ${from}: its grants were copied from the role then, and are its own now - changing the role doesn't change this key`
+        : undefined,
+      from: line ? [{ id: line, copy: true }] : undefined,
+      tone: k.active === false ? 'warn' : undefined,
+      stat: runs(counts.byKey[k.name]),
+      to: `/api-keys/${encodeURIComponent(k.name)}`,
+    };
+  });
+  who.push(...keyNodes.slice(0, MAX_CALLERS));
+  if (keyNodes.length > MAX_CALLERS)
+    who.push({
+      id: 'key:more',
+      group: KEYS,
+      title: `+${plural(keyNodes.length - MAX_CALLERS, 'more key')}`,
+      kicker: 'API keys',
+      to: '/api-keys',
+    });
+  if (reach.roles.length)
+    who.push({
+      id: 'signed-in',
+      group: OTHERS,
+      title: 'Signed-in users',
+      kicker: 'With a role, by token',
+      detail: "Their role's grants, live",
+      from: rolesShown.map((r) => ({ id: 'role:' + r.name })),
+      to: '/roles',
+    });
   if (agents.length)
     who.push({
+      group: OTHERS,
       id: 'agents',
       title: plural(agents.length, 'agent'),
       kicker: 'Called it over MCP, last 24 h',
@@ -140,6 +185,7 @@ export function FlowTab({
     });
   who.push({
     id: 'admins',
+    group: OTHERS,
     title: 'Administrators',
     kicker: 'Console and Management API',
     to: '/administrators',
@@ -307,7 +353,8 @@ export function FlowTab({
     });
 
   const lanes: Lane[] = [
-    { title: 'Who calls', nodes: who },
+    { title: 'Roles', nodes: roleNodes },
+    { title: 'Who calls', nodes: who, ownLines: true },
     { title: 'Ways in', nodes: ways },
     { title: 'What applies', nodes: applies },
     { title: 'The API', nodes: api_ },
@@ -344,6 +391,23 @@ export function FlowTab({
         )}
       </p>
       <FlowCanvas lanes={lanes} label={`Everything ${query.name} touches`} />
+      {roleNodes.length ? (
+        <p className="flow-legend dim">
+          <span>
+            <svg aria-hidden="true" width="26" height="8">
+              <path d="M1,4 H25" />
+            </svg>
+            a role's grants apply to users signed in with it
+          </span>
+          <span>
+            <svg aria-hidden="true" width="26" height="8">
+              <path className="copy" d="M1,4 H25" />
+            </svg>
+            a key made from the role: a copy of its grants, made once - changing the role doesn't change the
+            key
+          </span>
+        </p>
+      ) : null}
     </>
   );
 }
@@ -419,19 +483,35 @@ function FlowCanvas({ lanes, label }: { lanes: Lane[]; label: string }) {
         const left = lane.offsetLeft + n.offsetLeft;
         return { left, right: left + n.offsetWidth, y: lane.offsetTop + n.offsetTop + n.offsetHeight / 2 };
       };
+      const curve = (x1: number, y1: number, x2: number, y2: number, copy = false) => {
+        const path = document.createElementNS(ns, 'path');
+        const bend = (x2 - x1) / 2;
+        path.setAttribute('d', `M${x1},${y1} C${x1 + bend},${y1} ${x2 - bend},${y2} ${x2},${y2}`);
+        if (copy) path.setAttribute('class', 'copy');
+        lines.appendChild(path);
+      };
       for (let i = 0; i < cols.length - 1; i++) {
+        if (lanes[i + 1]?.ownLines) {
+          // one line per `from`, box to box
+          const box = (lane: HTMLElement, id: string) =>
+            [...lane.querySelectorAll<HTMLElement>('.flow-node')].find((n) => n.dataset.id === id);
+          for (const n of lanes[i + 1]!.nodes)
+            for (const f of n.from ?? []) {
+              const a = box(cols[i]!, f.id);
+              const b = box(cols[i + 1]!, n.id);
+              if (!a || !b) continue;
+              const p = centre(cols[i]!)(a);
+              const q = centre(cols[i + 1]!)(b);
+              curve(p.right, p.y, q.left, q.y, f.copy);
+            }
+          continue;
+        }
         const left = [...cols[i]!.querySelectorAll<HTMLElement>('.flow-node')].map(centre(cols[i]!));
         const right = [...cols[i + 1]!.querySelectorAll<HTMLElement>('.flow-node')].map(centre(cols[i + 1]!));
         if (!left.length || !right.length) continue;
         const x = (Math.max(...left.map((p) => p.right)) + Math.min(...right.map((p) => p.left))) / 2;
         const ys = [...left, ...right].map((p) => p.y);
         const y = (Math.min(...ys) + Math.max(...ys)) / 2;
-        const curve = (x1: number, y1: number, x2: number, y2: number) => {
-          const path = document.createElementNS(ns, 'path');
-          const bend = (x2 - x1) / 2;
-          path.setAttribute('d', `M${x1},${y1} C${x1 + bend},${y1} ${x2 - bend},${y2} ${x2},${y2}`);
-          lines.appendChild(path);
-        };
         for (const p of left) curve(p.right, p.y, x, y);
         for (const p of right) curve(x, y, p.left, p.y);
         const dot = document.createElementNS(ns, 'circle');
@@ -454,14 +534,35 @@ function FlowCanvas({ lanes, label }: { lanes: Lane[]; label: string }) {
         {lanes.map((lane) => (
           <section key={lane.title} className="flow-lane" aria-label={lane.title}>
             <h3>{lane.title}</h3>
-            {lane.nodes.map((n) => (
-              <FlowBox key={n.id} node={n} />
-            ))}
+            {grouped(lane.nodes).map(({ group, nodes }, i) =>
+              group ? (
+                // not positioned: its boxes' offsets stay the lane's, which the lines are drawn from
+                <div key={group} className="flow-group" role="group" aria-label={group}>
+                  <h4>{group}</h4>
+                  {nodes.map((n) => (
+                    <FlowBox key={n.id} node={n} />
+                  ))}
+                </div>
+              ) : (
+                nodes.map((n) => <FlowBox key={n.id + i} node={n} />)
+              ),
+            )}
           </section>
         ))}
       </div>
     </div>
   );
+}
+
+/** A lane's boxes in runs of the same group, in order. */
+function grouped(nodes: Node[]) {
+  const runs: { group?: string; nodes: Node[] }[] = [];
+  for (const n of nodes) {
+    const last = runs[runs.length - 1];
+    if (last && last.group === n.group) last.nodes.push(n);
+    else runs.push({ group: n.group, nodes: [n] });
+  }
+  return runs;
 }
 
 function FlowBox({ node }: { node: Node }) {
@@ -475,10 +576,12 @@ function FlowBox({ node }: { node: Node }) {
   );
   const cls = 'flow-node' + (node.tone ? ' ' + node.tone : '');
   return node.to ? (
-    <Link className={cls} to={node.to}>
+    <Link className={cls} to={node.to} title={node.hint} data-id={node.id}>
       {body}
     </Link>
   ) : (
-    <div className={cls}>{body}</div>
+    <div className={cls} title={node.hint} data-id={node.id}>
+      {body}
+    </div>
   );
 }

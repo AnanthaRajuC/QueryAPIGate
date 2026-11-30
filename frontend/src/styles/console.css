@@ -2324,6 +2324,28 @@ table.cat-table .tags {
   stroke: var(--line-strong);
   stroke-width: 1.5;
 }
+.flow-lines path.copy,
+.flow-legend path.copy {
+  stroke-dasharray: 4 3;
+}
+/* under the canvas when roles are drawn: what the solid and dashed lines from a role mean */
+.flow-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin: 8px 0 0;
+  font-size: 12px;
+}
+.flow-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.flow-legend path {
+  fill: none;
+  stroke: var(--line-strong);
+  stroke-width: 1.5;
+}
 .flow-lines circle {
   fill: var(--ink-3);
 }
@@ -2337,6 +2359,22 @@ table.cat-table .tags {
 .flow-lane h3 {
   margin: 0 0 2px;
   font: 600 11.5px var(--sans);
+  color: var(--ink-3);
+}
+/* Who calls' groups: API keys, then the others - a quiet heading over each, the boxes spaced as in the lane */
+.flow-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.flow-group + .flow-group {
+  margin-top: 6px;
+}
+.flow-group h4 {
+  margin: 0 0 -2px;
+  font: 500 10.5px var(--sans);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
   color: var(--ink-3);
 }
 .flow-node {
