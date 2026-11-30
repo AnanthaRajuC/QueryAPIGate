@@ -180,6 +180,12 @@ aside.side {
   max-height: calc(100vh / var(--zoom, 1) - 110px);
 }
 
+/* The API Repository takes the page's whole width, as Run SQL and Help do: on a wide screen its list and a query's
+   detail (the Flow's columns above all) have the room, the margins equal left and right. */
+main:has(.split) {
+  max-width: none;
+}
+
 /* The API Repository's list, put away: the detail takes the width, and the button that brings the list back leads its
    head, before the query's name - where the list was. */
 .split.list-hidden {

@@ -204,7 +204,8 @@ otherwise be kept until 2.0.
 
 - **The Console's API Repository list can be hidden,** to give a query's detail the page's width: a button beside the
   filters puts it away, and one before the query's name brings it back on the same collection. The list stays as it was
-  left in this browser.
+  left in this browser. The screen takes the page's whole width, as Run SQL and Help do, rather than stopping at 1480 px
+  with the space left over on the right.
 - **The Console's Home fits on one screen, live numbers first.** Its health is one line under the title (the most
   pressing alert, or OK), with New connection, API Designer and New API beside it, in place of the System health and
   Quick actions cards. Five live tiles - the pool's active and idle in one - then links with counts to connections,
