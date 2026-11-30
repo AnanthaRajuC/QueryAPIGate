@@ -87,6 +87,34 @@ describe('API Repository - list', () => {
     expect(document.querySelector('.qitem[data-name="films"]')).toBeNull();
   });
 
+  it('hides the list to give the detail the width, and opens it again where it was', async () => {
+    localStorage.removeItem('queryapigate-ui-repo-list-hidden');
+    fakeBackend(baseRoutes());
+    const view = renderAt('/queries/films');
+    await waitFor(() => expect(document.querySelector('.qitem[data-name="films"]')).not.toBeNull());
+    const panel = document.getElementById('queries-panel')!;
+    await userEvent.click(screen.getByRole('button', { name: 'Hide the list' }));
+    expect(panel).not.toBeVisible();
+    expect(document.querySelector('.split')).toHaveClass('list-hidden');
+    expect(localStorage.getItem('queryapigate-ui-repo-list-hidden')).toBe('1');
+    await loadedDetail(); // the detail stays
+    await userEvent.click(screen.getByRole('button', { name: 'Show the list' }));
+    expect(panel).toBeVisible();
+    // the same collection, still open
+    expect(document.querySelector('.qg-head')).toHaveTextContent('catalog1 query');
+    expect(localStorage.getItem('queryapigate-ui-repo-list-hidden')).toBe('0');
+    view.unmount();
+
+    // hidden again on the next visit, as it was left
+    localStorage.setItem('queryapigate-ui-repo-list-hidden', '1');
+    renderAt('/queries/films');
+    expect(await screen.findByRole('button', { name: 'Show the list' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+    localStorage.removeItem('queryapigate-ui-repo-list-hidden');
+  });
+
   it('puts its actions on the section’s tab row, with no header band of its own', async () => {
     fakeBackend(baseRoutes());
     renderAt('/queries/films');

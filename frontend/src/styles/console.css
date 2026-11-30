@@ -180,6 +180,23 @@ aside.side {
   max-height: calc(100vh / var(--zoom, 1) - 110px);
 }
 
+/* The API Repository's list, put away: a narrow rail with the button that brings it back, and the detail the rest. */
+.split.list-hidden {
+  grid-template-columns: 34px minmax(0, 1fr);
+}
+#queries-panel[hidden] {
+  display: none;
+}
+#queries-rail {
+  position: sticky;
+  top: 76px;
+}
+@media (max-width: 980px) {
+  .split.list-hidden {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* Settings > Appearance > Reduce motion: On, or System when the operating system asks for less motion. Loading
    spinners keep turning - they say something is happening, and stopping them would say the opposite. */
 body.reduce-motion *:not(.spin),
