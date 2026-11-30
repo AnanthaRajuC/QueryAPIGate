@@ -98,6 +98,7 @@ export function baseRoutes(): Record<string, (call: { search: URLSearchParams })
     }),
     'GET /api/v1/queries/*/versions/*/flow': () => ({
       tables: ['film'],
+      sources: [{ catalog: null, schema: null, table: 'film' }],
       joins: [],
       formatted: null,
       error: null,

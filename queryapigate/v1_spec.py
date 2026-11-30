@@ -787,9 +787,20 @@ SCHEMAS = {
             }}}},
     },
     'QueryFlow': {
-        'type': 'object', 'required': ['tables', 'joins', 'formatted', 'error'],
+        'type': 'object', 'required': ['tables', 'sources', 'joins', 'formatted', 'error'],
         'properties': {
-            'tables': {'type': 'array', 'items': {'type': 'string'}},
+            'tables': {'type': 'array', 'items': {'type': 'string'},
+                       'description': 'Every table name in the SQL, bare - CTE names included.'},
+            'sources': {'type': 'array', 'description': 'The real tables it reads (no CTEs), in the order the SQL '
+                                                        'names them, each with the parts it was named with.',
+                        'items': {'type': 'object', 'required': ['catalog', 'schema', 'table'],
+                                  'properties': {
+                                      'catalog': _NULLABLE_STRING,
+                                      'schema': {'type': 'string', 'nullable': True,
+                                                 'description': "Its schema, or database (MySQL, ClickHouse, an "
+                                                                "attached SQLite file); null when the SQL leaves it "
+                                                                "to the connection."},
+                                      'table': {'type': 'string'}}}},
             'joins': {'type': 'array', 'items': {
                 'type': 'object', 'required': ['left', 'right', 'type', 'on'],
                 'properties': {'left': {'type': 'string'}, 'right': {'type': 'string'},

@@ -3054,7 +3054,34 @@
             },
             "type": "array"
           },
+          "sources": {
+            "description": "The real tables it reads (no CTEs), in the order the SQL names them, each with the parts it was named with.",
+            "items": {
+              "properties": {
+                "catalog": {
+                  "nullable": true,
+                  "type": "string"
+                },
+                "schema": {
+                  "description": "Its schema, or database (MySQL, ClickHouse, an attached SQLite file); null when the SQL leaves it to the connection.",
+                  "nullable": true,
+                  "type": "string"
+                },
+                "table": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "catalog",
+                "schema",
+                "table"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "tables": {
+            "description": "Every table name in the SQL, bare - CTE names included.",
             "items": {
               "type": "string"
             },
@@ -3063,6 +3090,7 @@
         },
         "required": [
           "tables",
+          "sources",
           "joins",
           "formatted",
           "error"

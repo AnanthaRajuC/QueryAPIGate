@@ -118,6 +118,13 @@ def qualify_grant(name, default_catalog, default_schema, dialect='trino'):
     return '.'.join(parts[-3:])
 
 
+def real_tables(parsed, qualify):
+    """The tables a parsed statement names that aren't references to one of its CTEs, each as ``qualify(table node)``
+    returns it - the scoping walk extract_tables() checks with, for a caller that wants the names its own way
+    (sqlflow.py keeps them as written, for the Console's Flow tab). May raise RecursionError if nested too deep."""
+    return _real_tables(parsed, frozenset(), qualify)
+
+
 def _cte_key(identifier):
     """What a name must match to be a CTE's: an unquoted name case-insensitively, a quoted one exactly - and never one
     quoted the other way. In PostgreSQL `"Customer"` is not the CTE `customer` but a real table, which matching

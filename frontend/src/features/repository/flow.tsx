@@ -7,6 +7,7 @@ import { useConnections, useHealth, type ApiKeyEntry, type RoleEntry } from '@/a
 import { parseOffset } from '@/lib/time';
 import { useExports } from '@/features/exports/shared';
 
+import { useQueryFlow } from './api';
 import type { Reach } from './reach';
 
 // A query's Flow tab: everything this API touches, read left to right - who can call it, the ways in, what applies on
@@ -51,13 +52,67 @@ const MAX_CALLERS = 5;
 
 const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
-/** The tables its SQL names after FROM and JOIN - read from the text, so a guide, not a parse. */
-function tablesNamed(sql: string | null | undefined): string[] {
+type Source = { catalog: string | null; schema: string | null; table: string };
+
+const IDENT = String.raw`(?:"[^"]+"|\`[^\`]+\`|\[[^\]]+\]|[A-Za-z_][\w$]*)`;
+const unquote = (part: string) => part.replace(/^["`[]|["`\]]$/g, '');
+
+/** Functions that take a FROM of their own - `EXTRACT(year FROM day)` - which names no table. */
+const FROM_FUNCTIONS = /\b(?:extract|trim|ltrim|rtrim|substring|substr|overlay|position)\s*$/i;
+
+/** Where the innermost bracket still open at `end` opens - 0 when none is. */
+function openBracket(sql: string, end: number) {
+  let depth = 0;
+  for (let i = end - 1; i >= 0; i--) {
+    if (sql[i] === ')') depth++;
+    else if (sql[i] === '(' && depth-- === 0) return i;
+  }
+  return 0;
+}
+
+/** Where the server can't parse the SQL (H2, JDBC): the names after FROM and JOIN - up to catalog.schema.table - read
+ * from the text, so a guide, not a parse. Leaves out a WITH's own names, a function (`read_parquet(`), and the FROM
+ * inside `EXTRACT(...)` and the like. */
+function sourcesNamed(sql: string | null | undefined): Source[] {
   if (!sql) return [];
-  const found = new Set<string>();
-  for (const m of sql.matchAll(/\b(?:from|join)\s+([A-Za-z_][\w$]*(?:\.[A-Za-z_][\w$]*)?)/gi))
-    found.add(m[1]!);
-  return [...found];
+  const ctes = new Set(
+    [...sql.matchAll(new RegExp(String.raw`(${IDENT})\s+as\s*\(`, 'gi'))].map((m) =>
+      unquote(m[1]!).toLowerCase(),
+    ),
+  );
+  const named = new RegExp(
+    String.raw`\b(?:from|join)\s+(${IDENT}(?:\s*\.\s*${IDENT}){0,2})(?![\w$])(?!\s*[.(])`,
+    'gi',
+  );
+  const found = new Map<string, Source>();
+  for (const m of sql.matchAll(named)) {
+    if (FROM_FUNCTIONS.test(sql.slice(0, openBracket(sql, m.index)))) continue;
+    const parts = m[1]!.split(/\s*\.\s*/).map(unquote);
+    const table = parts.pop()!;
+    if (parts.length === 0 && ctes.has(table.toLowerCase())) continue;
+    const source = { catalog: parts.length === 2 ? parts[0]! : null, schema: parts.at(-1) ?? null, table };
+    found.set([source.catalog, source.schema, table].join('.'), source);
+  }
+  return [...found.values()];
+}
+
+/** What a database-or-schema part of a table's name is, on this kind of connection. */
+function partKind(db: string | undefined, catalog: boolean) {
+  if (catalog) return db === 'trino' ? 'Catalog · schema' : 'Database · schema';
+  switch (db) {
+    case 'trino':
+    case 'postgres':
+      return 'Schema';
+    case 'mysql':
+    case 'clickhouse':
+      return 'Database';
+    case 'sqlite':
+      return 'Attached database';
+    case 'duckdb':
+      return 'Schema or attached database';
+    default:
+      return 'Database or schema';
+  }
 }
 
 export function FlowTab({
@@ -82,6 +137,7 @@ export function FlowTab({
   });
 
   const live = useRuns24h(query.name);
+  const flow = useQueryFlow(query.name, v.version, v.query_type === 'sql');
   const counts = tally(live.data?.items ?? []);
   const runs = (n: number | undefined) => (live.data ? plural(n ?? 0, 'run') : undefined);
 
@@ -319,11 +375,26 @@ export function FlowTab({
     },
   ];
 
-  // where it reads
+  // Where it reads, in two columns: the databases - its connection, and each other database or schema its SQL names
+  // (one connection can reach several: MySQL's databases, PostgreSQL's schemas, Trino's catalogs) - then each table,
+  // a line from the database it's in. The tables are the server's parse of the SQL (sqlglot, CTEs left out); where it
+  // can't parse it, read from the text.
+  const isMongo = v.query_type === 'mongo';
+  const collection = typeof v.mongo?.mongo_collection === 'string' ? v.mongo.mongo_collection : null;
+  const parsed = flow.data && !flow.data.error ? flow.data.sources : null;
+  const sources: Source[] = isMongo
+    ? collection
+      ? [{ catalog: null, schema: null, table: collection }]
+      : []
+    : (parsed ?? (flow.isPending && v.query_type === 'sql' ? [] : sourcesNamed(v.sql)));
+  const FEEDS = 'Feeds';
+  const DATABASES = 'Databases';
+  const dbGroup = feeds.length ? DATABASES : undefined;
   const reads: Node[] = [];
   if (conn)
     reads.push({
       id: 'conn',
+      group: dbGroup,
       title: conn.name,
       kicker: `${conn.db} connection${conn.active ? '' : ' · inactive'}`,
       detail: [conn.host, conn.database].filter(Boolean).join(' / '),
@@ -331,21 +402,64 @@ export function FlowTab({
       to: '/connections',
     });
   else if (v.connection_name)
-    reads.push({ id: 'conn', title: v.connection_name, kicker: 'Connection', to: '/connections' });
-  const collection = typeof v.mongo?.mongo_collection === 'string' ? v.mongo.mongo_collection : null;
-  const tables = v.query_type === 'mongo' ? (collection ? [collection] : []) : tablesNamed(v.sql);
-  for (const t of tables.slice(0, 6))
     reads.push({
-      id: 'table:' + t,
-      title: t,
-      kicker: v.query_type === 'mongo' ? 'Collection' : 'Table, named in its SQL',
+      id: 'conn',
+      group: dbGroup,
+      title: v.connection_name,
+      kicker: 'Connection',
+      to: '/connections',
+    });
+  // a part naming the connection's own database is the connection - as `main` is on SQLite and DuckDB
+  const own = new Set([(conn?.database ?? '').toLowerCase()]);
+  if (conn?.db === 'sqlite' || conn?.db === 'duckdb') own.add('main');
+  const partOf = (s: Source) => {
+    const part = [s.catalog, s.schema].filter(Boolean).join('.');
+    return part && !own.has(part.toLowerCase()) ? part : null;
+  };
+  for (const s of sources) {
+    const part = partOf(s);
+    if (!part || reads.some((n) => n.id === 'db:' + part)) continue;
+    reads.push({
+      id: 'db:' + part,
+      group: dbGroup,
+      title: part,
+      kicker: partKind(conn?.db, Boolean(s.catalog)),
+      detail: `Through ${v.connection_name ?? 'its connection'}`,
+    });
+  }
+  const MAX_TABLES = 8;
+  // each database's tables together, in the databases' order, so the lines don't cross
+  const rank = (s: Source) => {
+    const part = partOf(s);
+    return reads.findIndex((n) => n.id === (part ? 'db:' + part : 'conn'));
+  };
+  const ordered = sources
+    .map((s, i) => ({ s, i }))
+    .sort((a, b) => rank(a.s) - rank(b.s) || a.i - b.i)
+    .map(({ s }) => s);
+  const tableNodes: Node[] = ordered.slice(0, MAX_TABLES).map((s) => {
+    const part = partOf(s);
+    return {
+      id: 'table:' + [part, s.table].filter(Boolean).join('.'),
+      title: s.table,
+      kicker: isMongo ? 'Collection' : 'Table',
+      hint: isMongo ? undefined : 'Named in its SQL',
+      from: [{ id: part ? 'db:' + part : 'conn' }],
+    };
+  });
+  if (sources.length > MAX_TABLES)
+    tableNodes.push({
+      id: 'table:more',
+      title: `+${plural(sources.length - MAX_TABLES, 'more table')}`,
+      kicker: 'Named in its SQL - see the SQL tab',
     });
 
-  // what it feeds: the destinations its exports write to (every run is in run history too - always, so not drawn)
-  const fed: Node[] = [];
+  // what it feeds: the destinations its exports write to, beside the databases (every run is in run history too -
+  // always, so not drawn)
   for (const d of [...new Set(feeds.map((e) => e.destination))])
-    fed.push({
+    reads.push({
       id: 'dest:' + d,
+      group: FEEDS,
       title: d,
       kicker: 'Destination',
       to: '/destinations',
@@ -358,8 +472,8 @@ export function FlowTab({
     { title: 'Ways in', nodes: ways },
     { title: 'What applies', nodes: applies },
     { title: 'The API', nodes: api_ },
-    { title: 'Reads', nodes: reads },
-    { title: 'Feeds', nodes: fed },
+    { title: feeds.length ? 'Reads · feeds' : 'Reads', nodes: reads },
+    { title: isMongo ? 'Collections' : 'Tables', nodes: tableNodes, ownLines: true },
   ].filter((l) => l.nodes.length);
 
   return (

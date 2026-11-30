@@ -590,6 +590,7 @@ class SummaryFlowAndCacheTests(V1TestCase):
         flow = self.call('get', '/api/v1/queries/films/versions/1/flow',
                          '/api/v1/queries/{name}/versions/{version}/flow', 200).get_json()
         self.assertEqual(flow['tables'], ['film'])
+        self.assertEqual(flow['sources'], [{'catalog': None, 'schema': None, 'table': 'film'}])
         self.assertIsNone(flow['error'])
         res = self.call('get', '/api/v1/queries/films/versions/9/flow',
                         '/api/v1/queries/{name}/versions/{version}/flow', 404)

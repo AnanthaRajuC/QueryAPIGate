@@ -121,13 +121,14 @@ describe('a query’s Flow tab', () => {
     expect(applies.getByRole('link', { name: /Writes need approval/ })).toHaveAttribute('href', '/approvals');
     expect(applies.getByText('Any address')).toBeInTheDocument(); // no IP allow-list: said, quietly
     expect(lane(flow, 'The API').getByText('films')).toBeInTheDocument();
-    const reads = lane(flow, 'Reads');
-    expect(reads.getByRole('link', { name: /lite/ })).toHaveTextContent('sqlite connection');
-    expect(reads.getByText('film')).toBeInTheDocument(); // FROM film
-    expect(lane(flow, 'Feeds').getByRole('link', { name: /archive/ })).toHaveAttribute(
-      'href',
-      '/destinations',
-    );
+    // with an export, the databases and the destinations it feeds share a column, each under its own heading
+    const reads = lane(flow, 'Reads · feeds');
+    const databases = within(reads.getByRole('group', { name: 'Databases' }));
+    expect(databases.getByRole('link', { name: /lite/ })).toHaveTextContent('sqlite connection');
+    expect(await lane(flow, 'Tables').findByText('film')).toBeInTheDocument(); // FROM film
+    expect(
+      within(reads.getByRole('group', { name: 'Feeds' })).getByRole('link', { name: /archive/ }),
+    ).toHaveAttribute('href', '/destinations');
     // and the lines between the lanes
     await waitFor(() => expect(document.querySelectorAll('.flow-lines path').length).toBeGreaterThan(0));
   });
@@ -151,7 +152,7 @@ describe('a query’s Flow tab', () => {
     const self = lane(flow, 'The API').getByText('films').closest('div')!;
     expect(self).toHaveTextContent('5 runs · 1 error · p95 400 ms');
     expect(self.querySelector('.flow-stat.warn')).not.toBeNull();
-    expect(lane(flow, 'Feeds').getByRole('link', { name: /archive/ })).toHaveTextContent('1 write');
+    expect(lane(flow, 'Reads · feeds').getByRole('link', { name: /archive/ })).toHaveTextContent('1 write');
   });
 
   it('draws roles first, a line to the users signed in with them, and a dashed one to keys made from them', async () => {
@@ -205,12 +206,94 @@ describe('a query’s Flow tab', () => {
     );
   });
 
-  it('says a draft is not served, and draws no Feeds lane without an export', async () => {
+  it('reads in two columns: each database its SQL names, then its tables, a line from the one it is in', async () => {
+    const { calls } = fakeBackend({
+      ...routes(),
+      // the server's parse: a CTE left out, each table with the database it's named in
+      'GET /api/v1/queries/*/versions/*/flow': () => ({
+        tables: ['recent', 'orders', 'customers', 'film'],
+        sources: [
+          { catalog: null, schema: 'sales', table: 'orders' },
+          { catalog: null, schema: 'crm', table: 'customers' },
+          { catalog: null, schema: null, table: 'film' },
+        ],
+        joins: [],
+        formatted: null,
+        error: null,
+      }),
+    });
+    renderAt('/queries/films');
+    const flow = await openFlow();
+    const tables = lane(flow, 'Tables');
+    expect(await tables.findByText('orders')).toBeInTheDocument();
+    expect(tables.getByText('customers')).toBeInTheDocument();
+    expect(tables.getByText('film')).toBeInTheDocument();
+    expect(tables.queryByText('recent')).toBeNull();
+    const reads = lane(flow, 'Reads · feeds');
+    expect(reads.getByText('sales').closest('.flow-node')).toHaveTextContent('Attached database'); // sqlite
+    expect(reads.getByText('crm').closest('.flow-node')).toHaveTextContent('Through lite');
+    expect(calls.some((c) => c.path === '/api/v1/queries/films/versions/1/flow')).toBe(true);
+    // one line into each table, from its own database: sales -> orders, crm -> customers, lite -> film
+    const into = (title: string) => {
+      const box = tables.getByText(title).closest<HTMLElement>('.flow-node')!;
+      return box.dataset.id;
+    };
+    expect([into('orders'), into('customers'), into('film')]).toEqual([
+      'table:sales.orders',
+      'table:crm.customers',
+      'table:film',
+    ]);
+    // grouped under their databases, in the databases' order, so no two lines cross
+    const order = [...tables.getAllByText(/^(orders|customers|film)$/)].map((n) => n.textContent);
+    expect(order).toEqual(['film', 'orders', 'customers']);
+  });
+
+  it('reads the tables from the SQL text where the server can’t parse it', async () => {
+    fakeBackend({
+      ...routes(),
+      'GET /api/v1/queries/*/versions/*/flow': () => ({
+        tables: [],
+        sources: [],
+        joins: [],
+        formatted: null,
+        error: "SQL analysis isn't available for 'h2' connections",
+      }),
+      'GET /api/v1/queries/films': () =>
+        jsonResponse(
+          {
+            ...PUBLISHED,
+            versions: [
+              {
+                ...PUBLISHED.versions[0]!,
+                sql:
+                  'WITH r AS (SELECT * FROM "hr"."staff") SELECT EXTRACT(year FROM r.hired) ' +
+                  'FROM r JOIN pay.salaries s ON s.id = r.id',
+              },
+            ],
+          },
+          200,
+          { ETag: '"e1"' },
+        ),
+    });
+    renderAt('/queries/films');
+    const flow = await openFlow();
+    const tables = lane(flow, 'Tables');
+    expect(await tables.findByText('staff')).toBeInTheDocument();
+    expect(tables.getByText('salaries')).toBeInTheDocument();
+    expect(tables.queryByText('r')).toBeNull(); // the WITH's own name
+    expect(tables.queryByText('hired')).toBeNull(); // EXTRACT(... FROM a column)
+    const reads = lane(flow, 'Reads · feeds');
+    expect(reads.getByText('hr')).toBeInTheDocument();
+    expect(reads.getByText('pay')).toBeInTheDocument();
+  });
+
+  it('says a draft is not served, and draws no feeds without an export', async () => {
     fakeBackend(baseRoutes()); // films: v1 published, v2 a draft - the draft opens
     renderAt('/queries/films');
     const flow = await openFlow();
     expect(lane(flow, 'Ways in').getByText('Not served')).toBeInTheDocument();
     expect(lane(flow, 'Ways in').queryByText(/MCP tool/)).toBeNull();
-    expect(flow.queryByRole('region', { name: 'Feeds' })).toBeNull();
+    expect(flow.getByRole('region', { name: 'Reads' })).toBeInTheDocument();
+    expect(flow.queryByRole('group', { name: 'Feeds' })).toBeNull();
   });
 });

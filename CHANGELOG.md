@@ -136,10 +136,14 @@ otherwise be kept until 2.0.
   role's line to signed-in users is solid - its grants apply to them live - and to a key made from it dashed: the key
   was given a copy of the role's grants once, and changing the role doesn't change it. Then the ways in (its REST
   endpoint, its MCP tool, scheduled exports), what applies on the way (authentication, rate limits, IP allow-lists,
-  masking, caching, row and time limits, agent writes), the API itself, where it reads (its connection and the tables
-  its SQL names) and the destinations it feeds - each box a link to the screen that changes it - with the last 24 hours
-  of runs on each key, way in and destination, and the API's own runs, errors and p95 duration. From what the Console
-  already reads.
+  masking, caching, row and time limits, agent writes), the API itself, where it reads in two columns - its connection
+  and each other database or schema its SQL names (MySQL's databases, PostgreSQL's schemas, Trino's catalogs), then each
+  table, a line from the one it's in - and the destinations it feeds - each box a link to the screen that changes it -
+  with the last 24 hours of runs on each key, way in and destination, and the API's own runs, errors and p95 duration.
+  From what the Console already reads.
+- **`GET /api/v1/queries/{name}/versions/{version}/flow` names each table's database:** `sources` lists the real tables
+  the SQL reads - its CTEs left out - each with the `schema` (or database) and `catalog` it's named with, `null` where
+  the SQL leaves that to the connection. `tables` is unchanged.
 - **API Catalog, a third tab of the Console's API area.** Every saved query as one row of a wide table: status
   (Published, Draft pending, Draft), description, tags, collection and who it is granted to, connection, type, its
   ages (last update, created, last used), whether agents can call it over MCP, and checks - has a description, has
