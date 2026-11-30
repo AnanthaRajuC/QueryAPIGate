@@ -59,9 +59,20 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-11-30
+
+The defaults and shapes 1.0.0-rc1 will freeze, a Console redesigned screen by screen, and MariaDB, Valkey and Dragonfly
+supported - with YugabyteDB, PgBouncer, FerretDB, Garnet and OpenBao tested in CI. **Read *Breaking* before upgrading:**
+set `QUERYAPIGATE_SECRET_ENV_VARS` to the variables your connections and destinations reference, or they fail at start;
+a new API key or role names its `connections`; results keep their types (a `TIMESTAMPTZ` with its offset, a `DECIMAL`
+exact, binary as base64); and a setting the server can't read stops it. Five security fixes: a saved query copied by
+config-as-code, a bundle or a new version lost its column masking, `dry_run=1` on history erased it, Settings showed a
+URL's password, `${QAG_API_KEY}` could be read as a secret, and the data plane's SQLite is 3.54.1 for RUSTSEC-2026-0459
+(see *Security*).
+
 ### Breaking
 
-What 1.0.0-rc1 freezes, decided in the review of the frozen surfaces: each changes a default or a shape that would
+What 1.0.0-rc1 will freeze, decided in the review of the frozen surfaces: each changes a default or a shape that would
 otherwise be kept until 2.0.
 
 - **Three extras' minimum versions are raised,** the last time before 1.0 one can be (ADR 0017), and each is now
@@ -3924,7 +3935,8 @@ First public release, restructured from the original single-file application.
 - JSON column order is preserved; Decimal, date and driver-specific number types serialise correctly.
 - Concurrent saves can no longer lose a version.
 
-[Unreleased]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.52.0...HEAD
+[Unreleased]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.53.0...HEAD
+[0.53.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.52.0...v0.53.0
 [0.52.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.51.0...v0.52.0
 [0.51.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.50.1...v0.51.0
 [0.50.1]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.50.0...v0.50.1
