@@ -2180,6 +2180,8 @@ tr.mcp-ov-sub td:first-child {
 }
 .adm-name {
   padding: 0;
+  text-align: left; /* a button's centring, and wrapping at its hyphens, read badly in a name column */
+  white-space: nowrap;
   border: 0;
   background: none;
   color: var(--ink);
