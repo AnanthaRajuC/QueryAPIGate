@@ -165,7 +165,7 @@ describe('Settings', () => {
     await screen.findByText('QUERYAPIGATE_ALLOW_WRITES');
     expect(within(item('Admin API key')).getByText('Set by file')).toBeInTheDocument();
     expect(within(item('Allow writes')).queryByText(/Set by/)).toBeNull();
-    expect(screen.queryByText('default')).toBeNull();
+    expect(within(document.querySelector('main')!).queryByText('default')).toBeNull(); // no tag says so
     await userEvent.click(
       within(screen.getByRole('tablist', { name: 'Security groups' })).getByRole('tab', { name: /^Storage/ }),
     );

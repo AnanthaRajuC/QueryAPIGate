@@ -877,8 +877,8 @@ body.side-collapsed #tabs .count.attention {
   mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), transparent);
 }
 
-/* The workspace chip in the top bar (WorkspaceChip), while the tab is outside `default`: the workspace's name as an
-   accent pill, a select over the whole of it. */
+/* The workspace chip in the top bar (WorkspaceChip), always: the workspace's name as a pill, a select over the whole of
+   it when there's another to move to - quiet in `default`, an accent pill in any other. */
 .ws-chip {
   position: relative;
   display: inline-flex;
@@ -914,6 +914,15 @@ body.side-collapsed #tabs .count.attention {
 }
 .ws-chip select:focus {
   box-shadow: none;
+}
+.ws-chip.is-default {
+  border-color: var(--line-strong);
+  background: var(--surface);
+  color: var(--ink-2);
+}
+.ws-chip-name {
+  padding-right: 8px;
+  font: 600 12.5px var(--mono);
 }
 .ws-chip:focus-within {
   box-shadow: 0 0 0 3px var(--accent-soft);
@@ -1156,7 +1165,7 @@ table.grid tbody tr.no-matches:hover td {
 }
 
 /* Workspaces (ADR 0023): the switcher under the wordmark, and the Workspaces screen's selected row and member form. */
-/* The sidebar's collapse, heading it above the workspace: a row like a section's, its shortcut at the right; in the
+/* The sidebar's collapse, heading it under the wordmark: a row like a section's, its shortcut at the right; in the
    icon rail, the icon alone, centred. */
 #side-toggle {
   display: flex;
@@ -1212,37 +1221,6 @@ body.side-collapsed .side-toggle-icon i {
   width: 2px;
 }
 
-.ws-switch {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 14px 10px;
-  font-size: 12px;
-}
-.ws-switch select {
-  flex: 1;
-  min-width: 0;
-  height: 26px;
-  font: 12px var(--mono);
-}
-body.side-collapsed .ws-switch {
-  display: none;
-}
-/* In the icon rail the top-bar chip does the switcher's job, in `default` too (WorkspaceChip's rail-only). */
-.ws-chip.rail-only {
-  display: none;
-}
-body.side-collapsed .ws-chip.rail-only {
-  display: inline-flex;
-}
-@media (max-width: 980px) {
-  .ws-switch {
-    display: none;
-  }
-  .ws-chip.rail-only {
-    display: inline-flex;
-  }
-}
 /* A phone has room for the chip or the breadcrumb, not both; the page's own heading is just below. */
 @media (max-width: 560px) {
   header.top .ws-chip ~ .crumbs {

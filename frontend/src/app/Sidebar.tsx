@@ -20,7 +20,6 @@ import {
   type NavSection,
 } from './navigation';
 import type { SidebarCollapse } from './sidebarCollapse';
-import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 
 // ui.py <aside class="side">, element for element - but one entry per group: a group of several screens is a section
 // (navigation.tsx), whose page has them as tabs (SectionLayout); a group of one is that screen. A section holding what
@@ -33,7 +32,7 @@ export function activeItem(pathname: string): NavItem | undefined {
   );
 }
 
-/** `side`: collapsed to its icon rail or not - its toggle heads the sidebar, above the workspace. */
+/** `side`: collapsed to its icon rail or not - its toggle heads the sidebar, under the wordmark. */
 export function Sidebar({ side }: { side: SidebarCollapse }) {
   const navigate = useNavigate();
   const { pathname } = useLocation();
@@ -140,7 +139,6 @@ export function Sidebar({ side }: { side: SidebarCollapse }) {
         <span className="nav-text">Collapse sidebar</span>
         <kbd className="nav-text">Ctrl B</kbd>
       </button>
-      <WorkspaceSwitcher />
       <nav
         id="tabs"
         role="tablist"

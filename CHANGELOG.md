@@ -204,8 +204,10 @@ otherwise be kept until 2.0.
 - **`invalid_version`**, the error code for a run's `version` that isn't a whole number.
 ### Changed
 
-- **The Console's sidebar toggle heads the sidebar,** above the workspace, as a row of its own - Collapse sidebar, with
+- **The Console's sidebar toggle heads the sidebar,** under the wordmark, as a row of its own - Collapse sidebar, with
   its Ctrl B - instead of an unlabelled icon at the far left of the top bar; in the icon rail it's the icon at the top.
+  The workspace is in the top bar alone, always - its picker, or just its name with no other to move to - `default` a
+  quiet pill and any other an accent one; the sidebar's own picker is gone, and so is hiding `default`.
 - **Every Console screen takes the page's whole width,** with equal margins left and right, as Run SQL and Help already
   did - rather than stopping at 1480 px with the space left over on the right. Settings' descriptions keep a readable
   line length.

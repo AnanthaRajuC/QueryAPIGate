@@ -49,7 +49,7 @@ const under = (name: string) =>
 const paths = (calls: Call[]) => calls.map((c) => c.path);
 
 describe('workspaces in the Console', () => {
-  it('shows no switcher while there is only default', async () => {
+  it('names default in the top bar, with nothing to switch to while it is the only one', async () => {
     fakeBackend({
       ...baseRoutes(),
       'GET /api/v1/me': () => me(),
@@ -58,8 +58,15 @@ describe('workspaces in the Console', () => {
     renderAt('/');
     await waitFor(() => expect(document.getElementById('side')).not.toBeNull());
     await waitFor(() => expect(screen.getByText('v9.9.9')).toBeInTheDocument());
-    expect(document.getElementById('workspace')).toBeNull();
-    expect(document.getElementById('workspace-chip')).toBeNull(); // nor a chip in the top bar
+    const chip = await waitFor(() => {
+      const found = document.getElementById('workspace-chip');
+      if (!found) throw new Error('no chip yet');
+      return found;
+    });
+    expect(chip).toHaveTextContent('default');
+    expect(chip).toHaveClass('is-default');
+    expect(document.getElementById('workspace')).toBeNull(); // no picker with one choice
+    expect(document.querySelector('#side .ws-switch, #side select')).toBeNull(); // and none in the sidebar
   });
 
   it('switching sends every request to that workspace', async () => {
@@ -78,8 +85,9 @@ describe('workspaces in the Console', () => {
       return found;
     })) as HTMLSelectElement;
     expect(picker.value).toBe('default');
-    // in default the chip is only for the icon rail, which has no room for the switcher
-    expect(document.getElementById('workspace-chip')).toHaveClass('rail-only');
+    // the picker is the top bar's chip - quiet in default
+    expect(document.getElementById('workspace-chip')).toContainElement(picker);
+    expect(document.getElementById('workspace-chip')).toHaveClass('is-default');
     calls.length = 0;
     await userEvent.selectOptions(picker, 'team-b');
     expect(getWorkspace()).toBe('team-b');
@@ -90,7 +98,7 @@ describe('workspaces in the Console', () => {
       if (!found) throw new Error('no chip yet');
       return found;
     });
-    await waitFor(() => expect(chip).not.toHaveClass('rail-only'));
+    await waitFor(() => expect(chip).not.toHaveClass('is-default'));
     const chipSelect = within(chip).getByLabelText('Workspace') as HTMLSelectElement;
     expect(chipSelect.value).toBe('team-b');
     const api = paths(calls).filter((p) => p.includes('/api/v1/'));

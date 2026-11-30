@@ -10,7 +10,7 @@ import { activeItem } from './Sidebar';
 import type { SidebarCollapse } from './sidebarCollapse';
 import { WorkspaceChip } from './WorkspaceSwitcher';
 
-// ui.py <header class="top">: the workspace (outside `default`), breadcrumbs, global search (Ctrl K), the
+// ui.py <header class="top">: the workspace (always), breadcrumbs, global search (Ctrl K), the
 // rate-limit chip, and the font size and light/dark switches.
 
 /** `side` is the sidebar's collapse - its button is in the sidebar, its Ctrl B here, with the palette's Ctrl K. */
