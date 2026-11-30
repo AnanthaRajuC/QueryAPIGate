@@ -12,7 +12,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 const OWNER_CAPS = ['admins.read', 'admins.write', 'access.read', 'observe', 'queries.read', 'self'];
 
-const admin = (name: string, role: string, extra = {}) => ({
+const admin = (name: string, role: string | null, extra = {}) => ({
   name,
   role,
   email: null,
@@ -21,6 +21,7 @@ const admin = (name: string, role: string, extra = {}) => ({
   created_by: 'admin',
   last_seen_at: null,
   tokens: 1,
+  workspaces: {},
   ...extra,
 });
 
@@ -71,6 +72,66 @@ describe('Administrators', () => {
     };
     expect(issued.label).toBe('first token');
     expect(issued.expires_at).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+
+  it('lists each one with role, workspaces, status and dates, and opens their activity from the audit log', async () => {
+    const { calls } = fakeBackend({
+      ...baseRoutes(),
+      'GET /api/v1/me': () => ({
+        name: 'boss',
+        role: 'owner',
+        via: 'token',
+        capabilities: OWNER_CAPS,
+        data_access: true,
+      }),
+      'GET /api/v1/administrators': () => ({
+        items: [
+          admin('boss', 'owner', { email: 'boss@corp.com', last_seen_at: '2026-11-29 10:00:00' }),
+          admin('bea', null, { workspaces: { payments: 'developer' }, active: false }),
+          admin('cy', 'auditor', { workspaces: { a: 'admin', b: 'auditor', c: 'owner' } }),
+        ],
+      }),
+      'GET /api/v1/audit': () => ({
+        items: [
+          {
+            action: 'create_connection',
+            actor: 'bea',
+            target: 'orders',
+            timestamp: '2026-11-28 09:00:00',
+            changes: null,
+            workspace: 'payments',
+            seq: 7,
+          },
+        ],
+        actions: ['create_connection'],
+        next_cursor: null,
+        retention: 500,
+        total: 1,
+      }),
+    });
+    renderAt('/administrators');
+    const boss = (await screen.findByText('boss@corp.com')).closest('tr')!;
+    expect(within(boss).getByText('Owner')).toHaveClass('adm-role');
+    expect(within(boss).getByText('Active')).toHaveClass('adm-status', 'ok');
+    const bea = document.querySelector<HTMLElement>('tr[data-name="bea"]')!;
+    expect(within(bea).getByText('Workspaces only')).toHaveClass('none');
+    expect(within(bea).getByText('payments')).toBeInTheDocument(); // one workspace: its name
+    expect(within(bea).getByText('Inactive')).toHaveClass('off');
+    // three workspaces: rings alone, each named on hover
+    const cy = document.querySelector<HTMLElement>('tr[data-name="cy"]')!;
+    expect(cy.querySelectorAll('.adm-ws .adm-initial')).toHaveLength(3);
+    expect(within(cy).getByTitle('b · Auditor')).toBeInTheDocument();
+    // the name opens their details and their activity: the audit log by actor
+    await userEvent.click(within(bea).getByRole('button', { name: 'bea' }));
+    const drawer = await screen.findByRole('dialog');
+    expect(await within(drawer).findByText('create_connection')).toBeInTheDocument();
+    expect(within(drawer).getByText('payments (Developer)')).toBeInTheDocument();
+    const audit = calls.find((c) => c.path === '/api/v1/audit')!;
+    expect(audit.search.get('actor')).toBe('bea');
+    expect(within(drawer).getByRole('link', { name: 'All in the audit log' })).toHaveAttribute(
+      'href',
+      '/audit-log?q=bea',
+    );
   });
 
   it('anyone else sees their own account and manages their own tokens', async () => {

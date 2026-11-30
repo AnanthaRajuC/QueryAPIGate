@@ -255,7 +255,9 @@ export function AccessMapPage() {
             </span>
           </span>
         </div>
-        <span className="spacer" />
+      </div>
+      {/* the filters in one row: connection, then its tables, database type, reach - the text filter takes the rest */}
+      <div className="toolbar amap-filters" role="group" aria-label="Filters">
         <select
           id="accessmap-conn-filter"
           aria-label="Connection"

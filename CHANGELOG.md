@@ -204,6 +204,13 @@ otherwise be kept until 2.0.
 - **`invalid_version`**, the error code for a run's `version` that isn't a whole number.
 ### Changed
 
+- **The Console's Administrators table shows who each one is, at a glance:** a ring with their initial, their email,
+  their role as a pill, their workspaces (a ring and a name each, rings alone past two), Active or Inactive, when they
+  were added and last seen, their tokens, and a ⋯ menu (Activity, Edit, Remove). A name opens their details and their
+  activity - the audit log's entries with them as the actor - with a link to the rest in the audit log, which now opens
+  filtered by `?q=`.
+- **The Console's Access map has its filters in one row** under its description - connection, table, database, reach,
+  then the text filter - each as wide as it needs, instead of one full-width box per line.
 - **A query's figures are all in the strip under its header:** the slowest run and average rows join total runs,
   success, average duration and the last run. The Metrics tab keeps the requests-per-day chart (and runs by caller, once
   more than one key calls it), without tiles repeating the strip.

@@ -288,9 +288,13 @@ await page.locator('[data-subtab="history"]').click();
 await wait(700);
 await shot('saved-query-history');
 await page.locator('[data-subtab="flow"]').click(); // everything the API touches, with its last 24 hours
-await page.waitForSelector('.flow-lines path');
-await wait(700);
+await page.waitForSelector('section[aria-label="Tables"] .flow-node');
+// in full view: the sidebar, the list and the query's head out of the way, so every lane has room
+await page.getByRole('button', { name: 'Full view' }).click();
+await wait(900);
 await shot('saved-query-flow', 1000);
+await page.keyboard.press('Escape');
+await wait(400);
 
 await page.getByRole('button', { name: /^More actions/ }).click();
 await page.getByRole('menuitem', { name: 'Move…' }).click();

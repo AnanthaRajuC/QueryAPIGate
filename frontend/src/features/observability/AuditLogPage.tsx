@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
+import { useLocation } from 'react-router';
 
 import { api, unwrap, type Schemas } from '@/api/client';
 import { Loading, useFeedback } from '@/app/feedback';
@@ -69,7 +70,9 @@ export function AuditLogPage() {
     retry: false,
   });
   const [action, setAction] = useState('');
-  const [q, setQ] = useState('');
+  // ?q= opens it filtered - an administrator's "All in the audit log"
+  const { search } = useLocation();
+  const [q, setQ] = useState(() => new URLSearchParams(search).get('q') ?? '');
   const all = log.data?.items ?? [];
   const needle = q.trim().toLowerCase();
   const filtered = all.filter(

@@ -1,10 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
+import { Link } from 'react-router';
 
 import { ApiError, api, unwrap, unwrapEmpty, unwrapWithEtag, type Schemas } from '@/api/client';
 import { useAdministrators, useCan, useMe } from '@/app/data';
 import { Field, FormActions, Loading, useFeedback } from '@/app/feedback';
-import { PencilIcon, TrashIcon } from '@/components/icons';
+import { MoreIcon } from '@/components/icons';
+import { MenuButton } from '@/components/Menu';
 import { NoMatches, SortHeader, TableFilter } from '@/components/TableControls';
 import { useTableControls, type Column } from '@/components/useTableControls';
 import { Time } from '@/components/Time';
@@ -12,8 +14,9 @@ import { useSession } from '@/auth/session';
 import { SecretReveal } from '@/features/access/forms';
 import { PageTitle } from '@/components/PageTitle';
 
-// Named administrators and their admin tokens (ADR 0003), on /api/v1/administrators. Owners see everyone; every other
-// administrator sees their own account and manages their own tokens.
+// Named administrators and their admin tokens (ADR 0003), on /api/v1/administrators. Owners see everyone - each with a
+// ring and their name, email, role, workspaces, status, when added and last seen, and a ⋯ menu; a name opens their
+// details and activity (the audit log, by actor). Every other administrator sees their own account and tokens.
 
 type Administrator = Schemas['Administrator'];
 type AdminToken = Schemas['AdminToken'];
@@ -30,19 +33,69 @@ const roleLabel = (role: string | null) =>
   role === null ? 'Workspaces only' : (ROLES.find((r) => r.value === role)?.label ?? role);
 
 const ADMIN_COLUMNS: Column<Administrator>[] = [
-  { key: 'name', label: 'Name', sort: (a) => a.name },
+  { key: 'name', label: 'Administrator', sort: (a) => a.name },
+  { key: 'email', label: 'Email', sort: (a) => a.email },
   {
     key: 'role',
     label: 'Role',
     // by reach: owner, admin, developer, auditor; workspaces-only last
     sort: (a) => (a.role === null ? null : ROLES.findIndex((r) => r.value === a.role)),
-    title: 'Sorts by reach: owner first',
+    title: 'Server-wide role; sorts by reach, owner first',
   },
-  { key: 'email', label: 'Email', sort: (a) => a.email },
+  {
+    key: 'workspaces',
+    label: 'Workspaces',
+    sort: (a) => Object.keys(a.workspaces).length,
+    title: 'Their roles in workspaces (ADR 0023)',
+  },
+  { key: 'status', label: 'Status', sort: (a) => (a.active ? 0 : 1) },
+  { key: 'created', label: 'Created', sort: (a) => a.created_at },
   { key: 'last_seen', label: 'Last seen', sort: (a) => a.last_seen_at },
   { key: 'tokens', label: 'Tokens', sort: (a) => a.tokens },
   { key: 'actions', label: '' },
 ];
+
+/** A name's letter in a ring, its colour picked from the name - the same name, the same colour, everywhere. */
+function Initial({ name, title }: { name: string; title?: string }) {
+  let h = 0;
+  for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360;
+  return (
+    <span
+      className="adm-initial"
+      style={{ '--hue': h } as React.CSSProperties}
+      title={title}
+      aria-hidden={!title}
+    >
+      {name.charAt(0).toUpperCase()}
+    </span>
+  );
+}
+
+/** Their workspaces: a ring and a name each while there are two or fewer; past that, rings alone (named on hover). */
+function WorkspaceChips({ workspaces }: { workspaces: Administrator['workspaces'] }) {
+  const entries = Object.entries(workspaces).sort(([a], [b]) => (a < b ? -1 : 1));
+  if (!entries.length) return <span className="dim">—</span>;
+  const label = (ws: string, role: string) => `${ws} · ${roleLabel(role)}`;
+  if (entries.length <= 2)
+    return (
+      <span className="adm-ws">
+        {entries.map(([ws, role]) => (
+          <span key={ws} className="adm-ws-one" title={label(ws, role)}>
+            <Initial name={ws} />
+            {ws}
+          </span>
+        ))}
+      </span>
+    );
+  return (
+    <span className="adm-ws" aria-label={entries.map(([ws, role]) => label(ws, role)).join(', ')}>
+      {entries.slice(0, 4).map(([ws, role]) => (
+        <Initial key={ws} name={ws} title={label(ws, role)} />
+      ))}
+      {entries.length > 4 ? <span className="dim">+{entries.length - 4}</span> : null}
+    </span>
+  );
+}
 
 /** What the filter box finds an administrator by: name, role, email and SSO state. */
 const adminText = (a: Administrator) => [
@@ -168,6 +221,8 @@ function AdministratorTable({ items, self }: { items: Administrator[]; self: str
       report(error);
     }
   };
+  const activity = (a: Administrator) =>
+    openDrawer({ title: a.name, kicker: 'Administrator', wide: true, content: <Activity admin={a} /> });
 
   return (
     <>
@@ -181,7 +236,7 @@ function AdministratorTable({ items, self }: { items: Administrator[]; self: str
         />
       </div>
       <div style={{ overflowX: 'auto' }}>
-        <table className="grid">
+        <table className="grid adm-table">
           <thead>
             <tr>
               {table.columns.map((c) => (
@@ -193,12 +248,16 @@ function AdministratorTable({ items, self }: { items: Administrator[]; self: str
             {table.rows.map((a) => (
               <tr key={a.name} data-name={a.name}>
                 <td>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span
-                      className={`dot ${a.active ? 'ok' : 'off'}`}
-                      title={a.active ? 'Active' : 'Inactive'}
-                    />
-                    <span className="name">{a.name}</span>
+                  <div className="adm-who">
+                    <Initial name={a.name} />
+                    <button
+                      type="button"
+                      className="adm-name"
+                      title={`${a.name}: their details and activity`}
+                      onClick={() => activity(a)}
+                    >
+                      {a.name}
+                    </button>
                     {a.name === self && <span className="tag">you</span>}
                     {a.sso?.status === 'linked' && (
                       <span
@@ -215,10 +274,25 @@ function AdministratorTable({ items, self }: { items: Administrator[]; self: str
                     )}
                   </div>
                 </td>
-                <td>{roleLabel(a.role)}</td>
                 <td className={a.email ? undefined : 'dim'}>{a.email ?? '—'}</td>
+                <td>
+                  <span className={'adm-role' + (a.role === null ? ' none' : ' ' + a.role)}>
+                    {roleLabel(a.role)}
+                  </span>
+                </td>
+                <td>
+                  <WorkspaceChips workspaces={a.workspaces} />
+                </td>
+                <td>
+                  <span className={'adm-status' + (a.active ? ' ok' : ' off')}>
+                    {a.active ? 'Active' : 'Inactive'}
+                  </span>
+                </td>
                 <td className="mono dim" style={{ whiteSpace: 'nowrap' }}>
-                  <Time value={a.last_seen_at} fallback="never" />
+                  <Time value={a.created_at} short />
+                </td>
+                <td className="mono dim" style={{ whiteSpace: 'nowrap' }}>
+                  <Time value={a.last_seen_at} fallback="never" short />
                 </td>
                 <td className="mono">{a.tokens}</td>
                 <td>
@@ -237,30 +311,36 @@ function AdministratorTable({ items, self }: { items: Administrator[]; self: str
                     >
                       Tokens
                     </button>
-                    <button
-                      type="button"
+                    <MenuButton
+                      label={`More for ${a.name}`}
                       className="btn ghost sm icon"
-                      title={`Edit ${a.name}`}
-                      aria-label="Edit"
-                      onClick={() =>
-                        openDrawer({
-                          title: 'Edit administrator',
-                          kicker: a.name,
-                          content: <AdministratorForm name={a.name} />,
-                        })
-                      }
+                      entries={[
+                        {
+                          label: 'Activity',
+                          title: 'Their details and what they did, from the audit log',
+                          onSelect: () => activity(a),
+                        },
+                        {
+                          label: 'Edit…',
+                          title: 'Role, email, active, SSO',
+                          onSelect: () =>
+                            openDrawer({
+                              title: 'Edit administrator',
+                              kicker: a.name,
+                              content: <AdministratorForm name={a.name} />,
+                            }),
+                        },
+                        'separator',
+                        {
+                          label: 'Remove…',
+                          danger: true,
+                          title: 'Every token of theirs stops working at once',
+                          onSelect: () => void remove(a.name),
+                        },
+                      ]}
                     >
-                      <PencilIcon />
-                    </button>
-                    <button
-                      type="button"
-                      className="btn ghost sm icon danger"
-                      title={`Remove ${a.name}`}
-                      aria-label="Remove"
-                      onClick={() => void remove(a.name)}
-                    >
-                      <TrashIcon />
-                    </button>
+                      <MoreIcon />
+                    </MenuButton>
                   </div>
                 </td>
               </tr>
@@ -270,6 +350,107 @@ function AdministratorTable({ items, self }: { items: Administrator[]; self: str
         </table>
       </div>
     </>
+  );
+}
+
+/** One administrator: who they are - role, workspaces, sign-in, when they were added and last seen - then what they did,
+ * newest first, from the audit log (actor = their name). */
+function Activity({ admin }: { admin: Administrator }) {
+  const log = useQuery({
+    queryKey: ['audit', 'actor', admin.name],
+    queryFn: async () =>
+      unwrap(await api.GET('/api/v1/audit', { params: { query: { actor: admin.name, limit: 50 } } })),
+    retry: false,
+  });
+  const workspaces = Object.entries(admin.workspaces).sort(([a], [b]) => (a < b ? -1 : 1));
+  return (
+    <div className="adm-activity">
+      <div className="adm-profile">
+        <Initial name={admin.name} />
+        <div>
+          <div className="adm-profile-name">{admin.name}</div>
+          <div className="dim">{admin.email ?? 'No email'}</div>
+        </div>
+        <span className={'adm-status' + (admin.active ? ' ok' : ' off')}>
+          {admin.active ? 'Active' : 'Inactive'}
+        </span>
+      </div>
+      <dl className="adm-facts">
+        <div>
+          <dt>Server-wide role</dt>
+          <dd>{roleLabel(admin.role)}</dd>
+        </div>
+        <div>
+          <dt>Workspaces</dt>
+          <dd>
+            {workspaces.length
+              ? workspaces.map(([ws, role]) => `${ws} (${roleLabel(role)})`).join(', ')
+              : 'None'}
+          </dd>
+        </div>
+        <div>
+          <dt>Sign-in</dt>
+          <dd>
+            {admin.sso?.status === 'linked'
+              ? `SSO, ${admin.sso.issuer ?? 'identity provider'}`
+              : admin.sso?.status === 'pending'
+                ? 'Admin tokens; SSO at their next sign-in'
+                : `Admin tokens (${admin.tokens})`}
+          </dd>
+        </div>
+        <div>
+          <dt>Created</dt>
+          <dd>
+            <Time value={admin.created_at} short />
+            {admin.created_by ? <span className="dim"> by {admin.created_by}</span> : null}
+          </dd>
+        </div>
+        <div>
+          <dt>Last seen</dt>
+          <dd>
+            <Time value={admin.last_seen_at} fallback="never" short />
+          </dd>
+        </div>
+      </dl>
+      <div className="adm-activity-head">
+        <h3>Activity</h3>
+        <span className="spacer" />
+        <Link className="health-link" to={`/audit-log?q=${encodeURIComponent(admin.name)}`}>
+          All in the audit log
+        </Link>
+      </div>
+      {log.isPending ? (
+        <Loading text="Loading their activity…" />
+      ) : log.isError ? (
+        <div className="hint">{log.error.message}</div>
+      ) : !log.data.items.length ? (
+        <div className="hint">Nothing recorded for {admin.name} in the audit log.</div>
+      ) : (
+        <table className="grid">
+          <thead>
+            <tr>
+              {['When', 'Action', 'Target', 'Workspace'].map((t) => (
+                <th key={t}>{t}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {log.data.items.map((e, i) => (
+              <tr key={e.seq ?? i}>
+                <td className="mono dim" style={{ whiteSpace: 'nowrap' }}>
+                  <Time value={e.timestamp} short />
+                </td>
+                <td>
+                  <span className="tag act">{e.action}</span>
+                </td>
+                <td className="mono">{e.target ?? '—'}</td>
+                <td className="dim">{e.workspace ?? 'server'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
   );
 }
 
