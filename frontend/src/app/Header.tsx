@@ -8,6 +8,7 @@ import { useAllQueries, useApiKeys, useConnections, useRoles } from './data';
 import { setPref, useIsDark, usePrefValues } from './prefs';
 import { activeItem } from './Sidebar';
 import { WorkspaceChip } from './WorkspaceSwitcher';
+import { setFlowFull, useFlowFull } from '@/lib/flowFull';
 
 // ui.py <header class="top">: sidebar toggle, the workspace (outside `default`), breadcrumbs, global search (Ctrl K), the
 // rate-limit chip, and the font size and light/dark switches.
@@ -35,8 +36,14 @@ export function Header() {
     setWasOnHelp(onHelp);
     if (onHelp) setHelpCollapsed(true);
   }
-  const collapsed = onHelp ? helpCollapsed : saved;
-  const toggle = useCallback(() => (onHelp ? setHelpCollapsed((c) => !c) : setSaved((c) => !c)), [onHelp]);
+  // a query's Flow in full view collapses it too, for as long as that lasts; the toggle then ends the full view
+  const full = useFlowFull();
+  const collapsed = full || (onHelp ? helpCollapsed : saved);
+  const toggle = useCallback(() => {
+    if (full) setFlowFull(false);
+    else if (onHelp) setHelpCollapsed((c) => !c);
+    else setSaved((c) => !c);
+  }, [onHelp, full]);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [rate, setRate] = useState<RateLimit | null>(null);
 

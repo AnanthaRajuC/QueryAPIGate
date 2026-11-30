@@ -141,7 +141,9 @@ otherwise be kept until 2.0.
   table, a line from the one it's in - and the destinations it feeds - each box a link to the screen that changes it -
   with the last 24 hours of runs on each key, way in and destination, and the API's own runs, errors and p95 duration.
   Each column is a card with a count, each box an icon tile - tinted when a setting applies, dashed when it's off - and
-  the columns share the width, the tile going above the text when a column is narrow.
+  the columns share the width, the tile going above the text when a column is narrow. A button beside its summary opens
+  it in full view - the sidebar collapsed for the moment, the section's tabs, the API list and the query's head hidden -
+  until it's pressed again, Esc, or the tab is left.
 - **`GET /api/v1/queries/{name}/versions/{version}/flow` names each table's database:** `sources` lists the real tables
   the SQL reads - its CTEs left out - each with the `schema` (or database) and `catalog` it's named with, `null` where
   the SQL leaves that to the connection. `tables` is unchanged.

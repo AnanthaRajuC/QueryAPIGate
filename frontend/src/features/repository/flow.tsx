@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
-import { Fragment, useId, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Link } from 'react-router';
 
 import { api, unwrap, type Schemas } from '@/api/client';
 import { useConnections, useHealth, type ApiKeyEntry, type RoleEntry } from '@/app/data';
+import { setFlowFull, useFlowFull } from '@/lib/flowFull';
 import { parseOffset } from '@/lib/time';
 import { useExports } from '@/features/exports/shared';
 
@@ -137,6 +138,17 @@ export function FlowTab({
   });
 
   const live = useRuns24h(query.name);
+  // full view: ends with Esc, and whenever the tab goes (another tab, another query, another screen)
+  const full = useFlowFull();
+  useEffect(() => () => setFlowFull(false), []);
+  useEffect(() => {
+    if (!full) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFlowFull(false);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [full]);
   const flow = useQueryFlow(query.name, v.version, v.query_type === 'sql');
   const counts = tally(live.data?.items ?? []);
   const runs = (n: number | undefined) => (live.data ? plural(n ?? 0, 'run') : undefined);
@@ -478,32 +490,52 @@ export function FlowTab({
 
   return (
     <>
-      <p className="flow-summary">
-        {live.isPending ? (
-          'Counting the last 24 hours…'
-        ) : live.isError ? (
-          <span className="dim">Run history can't be read here, so no numbers: {live.error.message}</span>
-        ) : (
-          <>
-            Last 24 hours, all versions: <b>{plural(counts.total, 'run')}</b>
-            {counts.total ? (
-              <>
-                {' · '}
-                <span className={counts.errors ? 'flow-errors' : undefined}>
-                  {plural(counts.errors, 'error')} ({Math.round((100 * counts.errors) / counts.total)}%)
+      <div className="flow-bar">
+        <p className="flow-summary">
+          {live.isPending ? (
+            'Counting the last 24 hours…'
+          ) : live.isError ? (
+            <span className="dim">Run history can't be read here, so no numbers: {live.error.message}</span>
+          ) : (
+            <>
+              Last 24 hours, all versions: <b>{plural(counts.total, 'run')}</b>
+              {counts.total ? (
+                <>
+                  {' · '}
+                  <span className={counts.errors ? 'flow-errors' : undefined}>
+                    {plural(counts.errors, 'error')} ({Math.round((100 * counts.errors) / counts.total)}%)
+                  </span>
+                  {counts.p95 !== null && ` · p95 ${counts.p95} ms`}
+                </>
+              ) : null}
+              {live.data?.next_cursor ? ' - the newest 1000 runs' : ''}
+              {v.cache_ttl ? (
+                <span className="dim flow-note">
+                  Responses served from its cache aren't runs, so aren't counted.
                 </span>
-                {counts.p95 !== null && ` · p95 ${counts.p95} ms`}
-              </>
-            ) : null}
-            {live.data?.next_cursor ? ' - the newest 1000 runs' : ''}
-            {v.cache_ttl ? (
-              <span className="dim flow-note">
-                Responses served from its cache aren't runs, so aren't counted.
-              </span>
-            ) : null}
-          </>
-        )}
-      </p>
+              ) : null}
+            </>
+          )}
+        </p>
+        <button
+          type="button"
+          className="btn icon ghost flow-full-toggle"
+          aria-pressed={full}
+          aria-label={full ? 'Exit full view' : 'Full view'}
+          title={
+            full
+              ? 'Exit full view (Esc)'
+              : 'Full view: hide the sidebar and the details above, to see the whole flow'
+          }
+          onClick={() => setFlowFull(!full)}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              d={full ? 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5' : 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'}
+            />
+          </svg>
+        </button>
+      </div>
       <FlowCanvas lanes={lanes} label={`Everything ${query.name} touches`} />
       <p className="flow-legend dim">
         <span>

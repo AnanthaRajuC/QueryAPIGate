@@ -2300,6 +2300,42 @@ table.cat-table .tags {
 .flow-stat.warn {
   color: var(--danger);
 }
+/* the summary, and the full view button at its right */
+.flow-bar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.flow-full-toggle svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.flow-full-toggle[aria-pressed='true'] {
+  color: var(--accent);
+}
+/* Full view: only the query's tabs and the flow - no section tabs, examples line, API list or query head */
+body.flow-full .section-tabbar,
+body.flow-full #examples-strip,
+body.flow-full #queries-panel,
+body.flow-full #query-detail .d-head > :not(.subtabs) {
+  display: none;
+}
+body.flow-full .split {
+  grid-template-columns: minmax(0, 1fr);
+}
+body.flow-full main {
+  padding-top: 14px;
+}
+body.flow-full .flow-lane {
+  max-width: 300px;
+}
+
 .flow-scroll {
   overflow-x: auto;
   padding: 4px 0 8px;
