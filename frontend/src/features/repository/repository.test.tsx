@@ -97,7 +97,9 @@ describe('API Repository - list', () => {
     expect(panel).not.toBeVisible();
     expect(document.querySelector('.split')).toHaveClass('list-hidden');
     expect(localStorage.getItem('queryapigate-ui-repo-list-hidden')).toBe('1');
-    await loadedDetail(); // the detail stays
+    // the detail stays, and the way back leads its head, before the query's name
+    const head = (await loadedDetail()).querySelector('.d-title')!;
+    expect(head.firstElementChild).toBe(screen.getByRole('button', { name: 'Show the list' }));
     await userEvent.click(screen.getByRole('button', { name: 'Show the list' }));
     expect(panel).toBeVisible();
     // the same collection, still open

@@ -90,24 +90,26 @@ export function RepositoryPage() {
       </SectionActions>
       <ExamplesStrip />
       <div className={listHidden ? 'split list-hidden' : 'split'}>
-        {listHidden ? (
-          <div id="queries-rail">
-            <button
-              type="button"
-              className="btn icon ghost"
-              aria-label="Show the list"
-              title="Show the list of collections and APIs"
-              aria-expanded="false"
-              aria-controls="queries-panel"
-              onClick={() => showList(true)}
-            >
-              <PanelLeftIcon />
-            </button>
-          </div>
-        ) : null}
         {/* kept mounted while hidden, so it opens again on the same collection, filter and scroll */}
         <QueryList selected={name} hidden={listHidden} onHide={() => showList(false)} />
-        <QueryDetail name={name} />
+        <QueryDetail
+          name={name}
+          lead={
+            listHidden ? (
+              <button
+                type="button"
+                className="btn icon ghost list-show"
+                aria-label="Show the list"
+                title="Show the list of collections and APIs"
+                aria-expanded="false"
+                aria-controls="queries-panel"
+                onClick={() => showList(true)}
+              >
+                <PanelLeftIcon />
+              </button>
+            ) : null
+          }
+        />
       </div>
     </>
   );

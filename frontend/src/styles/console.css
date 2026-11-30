@@ -180,21 +180,19 @@ aside.side {
   max-height: calc(100vh / var(--zoom, 1) - 110px);
 }
 
-/* The API Repository's list, put away: a narrow rail with the button that brings it back, and the detail the rest. */
+/* The API Repository's list, put away: the detail takes the width, and the button that brings the list back leads its
+   head, before the query's name - where the list was. */
 .split.list-hidden {
-  grid-template-columns: 34px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
 }
 #queries-panel[hidden] {
   display: none;
 }
-#queries-rail {
-  position: sticky;
-  top: 76px;
+.d-title .list-show {
+  margin: 0 -2px 0 -8px;
 }
-@media (max-width: 980px) {
-  .split.list-hidden {
-    grid-template-columns: minmax(0, 1fr);
-  }
+.d-lead {
+  padding: 12px 14px 0;
 }
 
 /* Settings > Appearance > Reduce motion: On, or System when the operating system asks for less motion. Loading
