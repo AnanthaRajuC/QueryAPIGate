@@ -173,9 +173,14 @@ documentation. #99 workspaces only if asked for.
     their token's workspace; a secret the server reaches for is a server-wide role's to point anywhere; deleted
     workspace names retired; and `queryapigate mcp` and `events` write their last runs when stopped with SIGTERM.
     (0.52.0, 2026-11-21.)
-41. **1.0.0-rc1:** freeze; invite external users to upgrade real stores and report back. AWS against AWS graduates
+41. **0.53: What rc1 will freeze, shipped first** - the eighteen defaults and shapes the freeze review decided, rc1's
+    names (`QUERYAPIGATE_ENCRYPTION_KEY`, `rekey --dry-run`) and documented surface, the raised dependency floors, the
+    bugs the review found; MariaDB, Valkey and Dragonfly supported, five more stand-ins tested in CI; and the Console
+    redesigned screen by screen - Home, Settings, the API Repository with a query's Flow and the API Catalog, the MCP
+    server's Overview, Administrators. Workspaces' graduation, the one decision left, holds rc1. (0.53.0, 2026-11-30.)
+42. **1.0.0-rc1:** freeze; invite external users to upgrade real stores and report back. AWS against AWS graduates
     `aws_secrets` whenever an account to test it in exists - it doesn't hold up the freeze.
-42. **1.0.0.**
+43. **1.0.0.**
 
 ## 1. Per-key API permissions
 
