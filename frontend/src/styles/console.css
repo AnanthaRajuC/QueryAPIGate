@@ -2160,6 +2160,18 @@ tr.mcp-ov-sub td:first-child {
   padding-left: 28px;
 }
 
+/* Access map: its filters in one row under the description, each as wide as it needs; the text filter takes the rest,
+   down to a usable width, then the row wraps. */
+.amap-filters select {
+  width: auto;
+  max-width: 240px;
+}
+.amap-filters .search {
+  flex: 1 1 220px;
+  min-width: 180px;
+  max-width: 420px;
+}
+
 /* API Catalog (CatalogPage.tsx): a toolbar (search, Columns, Download CSV) over one wide table that scrolls sideways in
    its own box, its first column held in place; status as quiet chips, checks as Passed / Failed, and a summary row -
    a thin split bar for a column of states, a percentage for a check. */
