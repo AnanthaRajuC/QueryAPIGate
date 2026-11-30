@@ -40,6 +40,7 @@ const admin = (name: string, extra = {}) => ({
   last_seen_at: null,
   tokens: 0,
   sso: null,
+  workspaces: {},
   ...extra,
 });
 
@@ -152,12 +153,14 @@ describe('Console sign-in through SSO', () => {
     const row = await element('tr[data-name="alice"]');
     expect(within(row).getByText('SSO')).toBeInTheDocument();
     expect(within(row).getByText('you')).toBeInTheDocument();
-    await userEvent.click(within(row).getByRole('button', { name: 'Edit' }));
+    await userEvent.click(within(row).getByRole('button', { name: /^More for / }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Edit…' }));
     let drawer = await element('#drawer');
     expect(await within(drawer).findByLabelText('Role')).toBeDisabled();
     await userEvent.click(within(drawer).getByRole('button', { name: 'Cancel' }));
     const bob = document.querySelector<HTMLElement>('tr[data-name="bob"]')!;
-    await userEvent.click(within(bob).getByRole('button', { name: 'Edit' }));
+    await userEvent.click(within(bob).getByRole('button', { name: /^More for / }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Edit…' }));
     drawer = await element('#drawer');
     await userEvent.selectOptions(await within(drawer).findByLabelText('Sign-in through SSO'), 'pending');
     await userEvent.click(within(drawer).getByRole('button', { name: 'Save' }));
