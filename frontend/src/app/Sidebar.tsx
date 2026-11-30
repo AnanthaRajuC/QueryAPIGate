@@ -19,6 +19,7 @@ import {
   type NavItem,
   type NavSection,
 } from './navigation';
+import type { SidebarCollapse } from './sidebarCollapse';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 
 // ui.py <aside class="side">, element for element - but one entry per group: a group of several screens is a section
@@ -32,7 +33,8 @@ export function activeItem(pathname: string): NavItem | undefined {
   );
 }
 
-export function Sidebar() {
+/** `side`: collapsed to its icon rail or not - its toggle heads the sidebar, above the workspace. */
+export function Sidebar({ side }: { side: SidebarCollapse }) {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const active = activeItem(pathname);
@@ -124,6 +126,20 @@ export function Sidebar() {
           <span id="version">{health.data ? `v${health.data.version}` : '…'}</span>
         </span>
       </div>
+      <button
+        type="button"
+        id="side-toggle"
+        title={side.collapsed ? 'Expand sidebar (Ctrl B)' : 'Collapse sidebar (Ctrl B)'}
+        aria-label={side.collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+        aria-expanded={!side.collapsed}
+        onClick={side.toggle}
+      >
+        <span className="side-toggle-icon" aria-hidden="true">
+          <i />
+        </span>
+        <span className="nav-text">Collapse sidebar</span>
+        <kbd className="nav-text">Ctrl B</kbd>
+      </button>
       <WorkspaceSwitcher />
       <nav
         id="tabs"

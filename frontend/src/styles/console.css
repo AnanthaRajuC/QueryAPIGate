@@ -1156,6 +1156,62 @@ table.grid tbody tr.no-matches:hover td {
 }
 
 /* Workspaces (ADR 0023): the switcher under the wordmark, and the Workspaces screen's selected row and member form. */
+/* The sidebar's collapse, heading it above the workspace: a row like a section's, its shortcut at the right; in the
+   icon rail, the icon alone, centred. */
+#side-toggle {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 10px 2px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-2);
+  font: 500 12.5px var(--sans);
+  text-align: left;
+  cursor: pointer;
+}
+#side-toggle:hover,
+#side-toggle:focus-visible {
+  border-color: var(--line);
+  background: var(--surface);
+  color: var(--ink);
+}
+#side-toggle kbd {
+  flex: none;
+  padding: 1px 5px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font: 10.5px var(--mono);
+  color: var(--ink-3);
+}
+.side-toggle-icon {
+  position: relative;
+  flex: none;
+  width: 16px;
+  height: 12px;
+  border: 1.5px solid currentColor;
+  border-radius: 3px;
+}
+.side-toggle-icon i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 5px;
+  background: currentColor;
+}
+body.side-collapsed #side-toggle {
+  justify-content: center;
+  margin: 8px auto 2px;
+  padding: 7px;
+}
+body.side-collapsed .side-toggle-icon i {
+  width: 2px;
+}
+
 .ws-switch {
   display: flex;
   align-items: center;

@@ -3,6 +3,7 @@ import { Outlet, useLocation, useNavigate } from 'react-router';
 
 import { DrawerHost, ErrorBanner, FeedbackProvider, Toasts, useFeedback } from './feedback';
 import { Header } from './Header';
+import { useSidebarCollapse } from './sidebarCollapse';
 import { usePrefs } from './prefs';
 import { mustSignIn, useMe } from './data';
 import { activeItem, Sidebar } from './Sidebar';
@@ -14,6 +15,7 @@ import { ssoRefusal } from '@/auth/ssoRefusal';
  * palette and toasts. #root is display:contents, so these lay out exactly as the classic body grid. */
 export function AppShell() {
   usePrefs();
+  const side = useSidebarCollapse();
   // The classic section id (tab-queries, tab-run, ...): some classic.css rules key on it, e.g. the API Designer's
   // full-width page (main:has(> #tab-run.active)).
   const section = activeItem(useLocation().pathname);
@@ -38,9 +40,9 @@ export function AppShell() {
     <FeedbackProvider>
       {/* Not before /me has answered: signed out, the sign-in page says why SSO refused, not the banner. */}
       {!me.isPending && <SignInRefused />}
-      <Sidebar />
+      <Sidebar side={side} />
       <div className="content">
-        <Header />
+        <Header side={side} />
         <ErrorBanner />
         <main>
           <section className="active" id={section ? `tab-${section.tab}` : undefined}>

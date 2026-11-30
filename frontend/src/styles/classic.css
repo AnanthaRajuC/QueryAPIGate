@@ -91,12 +91,6 @@
   /* ---- top bar ---- */
   header.top { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 16px; height: 52px;
     padding: 0 28px 0 16px; background: var(--bg); border-bottom: 1px solid var(--line); }
-  #side-toggle { flex: none; width: 30px; height: 30px; display: flex; align-items: center; justify-content: center; border: 1px solid transparent;
-    border-radius: 6px; background: transparent; cursor: pointer; }
-  #side-toggle:hover { background: var(--surface); border-color: var(--line); }
-  #side-toggle span { position: relative; width: 16px; height: 12px; border: 1.5px solid var(--ink-2); border-radius: 3px; }
-  #side-toggle span i { position: absolute; left: 0; top: 0; bottom: 0; width: 5px; background: var(--ink-2); }
-  body.side-collapsed #side-toggle span i { width: 2px; }
   .crumbs { display: flex; align-items: center; gap: 8px; font-size: 12.5px; white-space: nowrap; }
   .crumbs .g { color: var(--ink-3); }
   .crumbs .sl { color: var(--line-strong); }
