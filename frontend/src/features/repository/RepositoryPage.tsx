@@ -10,11 +10,30 @@ import { DEFAULT_WORKSPACE, getWorkspace } from '@/auth/workspace';
 import { NewCollectionForm, QueryForm } from './forms';
 import { QueryDetail } from './QueryDetail';
 import { QueryList } from './QueryList';
+import { PanelLeftIcon } from '@/components/icons';
 import { PageTitle } from '@/components/PageTitle';
 import { SectionActions } from '@/components/SectionActions';
 
 // The "API Repository" screen: its actions on the section's tab row, a one-line note when the example APIs are loaded,
-// and the split list | detail.
+// and the split list | detail. The list can be put away to give the detail the width, and stays as the viewer left it.
+
+const LIST_HIDDEN_KEY = 'queryapigate-ui-repo-list-hidden';
+
+function readListHidden() {
+  try {
+    return localStorage.getItem(LIST_HIDDEN_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function saveListHidden(hidden: boolean) {
+  try {
+    localStorage.setItem(LIST_HIDDEN_KEY, hidden ? '1' : '0');
+  } catch {
+    // private window or blocked storage: it lasts until the page reloads
+  }
+}
 
 export function RepositoryPage() {
   const can = useCan();
@@ -23,6 +42,11 @@ export function RepositoryPage() {
   const queries = useAllQueries();
   const { openDrawer } = useFeedback();
   const list = useMemo(() => queries.data ?? [], [queries.data]);
+  const [listHidden, setListHidden] = useState(readListHidden);
+  const showList = (show: boolean) => {
+    setListHidden(!show);
+    saveListHidden(!show);
+  };
 
   // First visit: land on the first query of the first collection, as the classic screen does.
   useEffect(() => {
@@ -65,9 +89,27 @@ export function RepositoryPage() {
         </button>
       </SectionActions>
       <ExamplesStrip />
-      <div className="split">
-        <QueryList selected={name} />
-        <QueryDetail name={name} />
+      <div className={listHidden ? 'split list-hidden' : 'split'}>
+        {/* kept mounted while hidden, so it opens again on the same collection, filter and scroll */}
+        <QueryList selected={name} hidden={listHidden} onHide={() => showList(false)} />
+        <QueryDetail
+          name={name}
+          lead={
+            listHidden ? (
+              <button
+                type="button"
+                className="btn icon ghost list-show"
+                aria-label="Show the list"
+                title="Show the list of collections and APIs"
+                aria-expanded="false"
+                aria-controls="queries-panel"
+                onClick={() => showList(true)}
+              >
+                <PanelLeftIcon />
+              </button>
+            ) : null
+          }
+        />
       </div>
     </>
   );

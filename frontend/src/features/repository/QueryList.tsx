@@ -11,7 +11,7 @@ import {
 import { Empty, Loading, useFeedback } from '@/app/feedback';
 import { apiFetch } from '@/api/client';
 
-import { ChevronLeftIcon, FilterIcon, MoreIcon } from '@/components/icons';
+import { ChevronLeftIcon, FilterIcon, MoreIcon, PanelLeftIcon } from '@/components/icons';
 import { MenuButton } from '@/components/Menu';
 import { PopoverButton } from '@/components/Popover';
 
@@ -19,13 +19,22 @@ import { QueryForm, RenameCollectionForm } from './forms';
 
 // The API Repository list: a text filter with a filters button (type, host, database, in a popover), then either the
 // collections or one collection's queries - headed by a row to go back, the collection's name and count, and a ⋯ menu
-// of what can be done with the collection (its keys, Postman export, Rename).
+// of what can be done with the collection (its keys, Postman export, Rename). A button beside the filters hides the
+// list, to give a query's detail the width.
 
 function hostLabel(c: Connection) {
   return c.host ? c.host + (c.port ? ':' + c.port : '') : '(local file)';
 }
 
-export function QueryList({ selected }: { selected: string | undefined }) {
+export function QueryList({
+  selected,
+  hidden = false,
+  onHide,
+}: {
+  selected: string | undefined;
+  hidden?: boolean;
+  onHide?: () => void;
+}) {
   const navigate = useNavigate();
   const { openDrawer } = useFeedback();
   const queries = useAllQueries();
@@ -184,7 +193,7 @@ export function QueryList({ selected }: { selected: string | undefined }) {
   }
 
   return (
-    <div id="queries-panel">
+    <div id="queries-panel" hidden={hidden}>
       <div className="qsearch">
         <input
           id="query-filter"
@@ -254,6 +263,19 @@ export function QueryList({ selected }: { selected: string | undefined }) {
             ) : null}
           </div>
         </PopoverButton>
+        {onHide ? (
+          <button
+            type="button"
+            className="btn icon ghost qlist-hide"
+            aria-label="Hide the list"
+            title="Hide the list, to give the API the width"
+            aria-expanded="true"
+            aria-controls="queries-panel"
+            onClick={onHide}
+          >
+            <PanelLeftIcon />
+          </button>
+        ) : null}
       </div>
       {head}
       <div id="queries-table">{body}</div>

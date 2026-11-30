@@ -131,12 +131,15 @@ otherwise be kept until 2.0.
 
 ### Added
 
-- **A query's Flow tab: everything an API touches, left to right.** Who can call it (its keys and roles, the agents
-  that called it over MCP in the last 24 hours, administrators), the ways in (its REST endpoint, its MCP tool,
-  scheduled exports), what applies on the way (authentication, rate limits, IP allow-lists, masking, caching, row and
-  time limits, agent writes), the API itself, where it reads (its connection and the tables its SQL names) and the
-  destinations it feeds - each box a link to the screen that changes it - with the last 24 hours of runs on each key,
-  way in and destination, and the API's own runs, errors and p95 duration. From what the Console already reads.
+- **A query's Flow tab: everything an API touches, left to right.** The roles that reach it, then who can call it: its
+  API keys, users signed in with a role, the agents that called it over MCP in the last 24 hours, and administrators. A
+  role's line to signed-in users is solid - its grants apply to them live - and to a key made from it dashed: the key
+  was given a copy of the role's grants once, and changing the role doesn't change it. Then the ways in (its REST
+  endpoint, its MCP tool, scheduled exports), what applies on the way (authentication, rate limits, IP allow-lists,
+  masking, caching, row and time limits, agent writes), the API itself, where it reads (its connection and the tables
+  its SQL names) and the destinations it feeds - each box a link to the screen that changes it - with the last 24 hours
+  of runs on each key, way in and destination, and the API's own runs, errors and p95 duration. From what the Console
+  already reads.
 - **API Catalog, a third tab of the Console's API area.** Every saved query as one row of a wide table: status
   (Published, Draft pending, Draft), description, tags, collection and who it is granted to, connection, type, its
   ages (last update, created, last used), whether agents can call it over MCP, and checks - has a description, has
@@ -194,6 +197,9 @@ otherwise be kept until 2.0.
 - **`invalid_version`**, the error code for a run's `version` that isn't a whole number.
 ### Changed
 
+- **The Console's API Repository list can be hidden,** to give a query's detail the page's width: a button beside the
+  filters puts it away, and one before the query's name brings it back on the same collection. The list stays as it was
+  left in this browser.
 - **The Console's Home fits on one screen, live numbers first.** Its health is one line under the title (the most
   pressing alert, or OK), with New connection, API Designer and New API beside it, in place of the System health and
   Quick actions cards. Five live tiles - the pool's active and idle in one - then links with counts to connections,

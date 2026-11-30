@@ -44,6 +44,16 @@ export function ChevronRightIcon() {
   );
 }
 
+/** A panel beside the page: the API Repository's list, hidden or shown. */
+export function PanelLeftIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+      <path d="M9.5 4.5v15" />
+    </svg>
+  );
+}
+
 /** The account button's: it opens a menu, up or down. */
 export function ChevronsUpDownIcon() {
   return (

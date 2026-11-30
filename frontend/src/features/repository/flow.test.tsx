@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
 import { fakeBackend, jsonResponse } from '@/test/fakeBackend';
-import { baseRoutes, FILMS, version } from '@/test/fixtures';
+import { apiKey, baseRoutes, FILMS, version } from '@/test/fixtures';
 import { renderAt } from '@/test/renderApp';
 
 vi.mock('@/components/SqlEditor', () => ({ SqlEditor: () => <textarea aria-label="SQL" /> }));
@@ -106,7 +106,7 @@ describe('a query’s Flow tab', () => {
     const flow = await openFlow();
     const who = lane(flow, 'Who calls');
     expect(who.getByRole('link', { name: /partner/ })).toHaveAttribute('href', '/api-keys/partner');
-    expect(who.getByRole('link', { name: /analyst/ })).toHaveAttribute('href', '/roles');
+    expect(lane(flow, 'Roles').getByRole('link', { name: /analyst/ })).toHaveAttribute('href', '/roles');
     expect(who.getByRole('link', { name: /Administrators/ })).toBeInTheDocument();
     expect(await who.findByRole('link', { name: /1 agent/ })).toHaveTextContent('claude-desktop');
     const ways = lane(flow, 'Ways in');
@@ -152,6 +152,57 @@ describe('a query’s Flow tab', () => {
     expect(self).toHaveTextContent('5 runs · 1 error · p95 400 ms');
     expect(self.querySelector('.flow-stat.warn')).not.toBeNull();
     expect(lane(flow, 'Feeds').getByRole('link', { name: /archive/ })).toHaveTextContent('1 write');
+  });
+
+  it('draws roles first, a line to the users signed in with them, and a dashed one to keys made from them', async () => {
+    fakeBackend({
+      ...routes(),
+      'GET /api/v1/api-keys': () => ({
+        items: [
+          apiKey('partner', {
+            connections: [],
+            collections: ['catalog'],
+            rate_limit: '60/minute',
+            created_from_role: 'analyst',
+          }),
+        ],
+      }),
+    });
+    renderAt('/queries/films');
+    const flow = await openFlow();
+    const lanes = flow.getAllByRole('region').map((r) => r.getAttribute('aria-label'));
+    expect(lanes.slice(0, 2)).toEqual(['Roles', 'Who calls']);
+    expect(lane(flow, 'Roles').getByRole('link', { name: /analyst/ })).toHaveTextContent(
+      '1 key made from it',
+    );
+    const who = lane(flow, 'Who calls');
+    const partner = within(who.getByRole('group', { name: 'API keys' })).getByRole('link', {
+      name: /partner/,
+    });
+    // the line says where it came from, so the box doesn't; on hover, why it isn't a live link
+    expect(partner).not.toHaveTextContent('From role');
+    expect(partner.getAttribute('title')).toMatch(/changing the role doesn't change this key/);
+    const others = within(who.getByRole('group', { name: 'Others' }));
+    expect(others.getByRole('link', { name: /Signed-in users/ })).toBeInTheDocument();
+    expect(others.getByRole('link', { name: /Administrators/ })).toBeInTheDocument();
+    expect(await others.findByRole('link', { name: /1 agent/ })).toBeInTheDocument();
+    // analyst -> signed-in users, solid; analyst -> partner, dashed - and nothing else into Who calls from Roles
+    await waitFor(() => expect(document.querySelectorAll('.flow-lines path.copy')).toHaveLength(1));
+    expect(screen.getByText(/a copy of its grants, made once/)).toBeInTheDocument();
+  });
+
+  it('says which role a key came from when that role is not drawn', async () => {
+    fakeBackend({
+      ...routes(),
+      'GET /api/v1/api-keys': () => ({
+        items: [apiKey('partner', { connections: [], collections: ['catalog'], created_from_role: 'gone' })],
+      }),
+    });
+    renderAt('/queries/films');
+    const flow = await openFlow();
+    expect(lane(flow, 'Who calls').getByRole('link', { name: /partner/ })).toHaveTextContent(
+      'From role gone',
+    );
   });
 
   it('says a draft is not served, and draws no Feeds lane without an export', async () => {
