@@ -286,7 +286,7 @@ class SavedQueryTests(ApiTestCase):
         res = self.client.get('/api/v1/queries/m/versions/1/flow')
         self.assertEqual(res.status_code, 200)
         data = res.get_json()
-        self.assertEqual(data, {'tables': [], 'joins': [], 'formatted': None,
+        self.assertEqual(data, {'tables': [], 'sources': [], 'joins': [], 'formatted': None,
                                 'error': "SQL analysis isn't available for this query"})
 
     def test_query_flow_requires_admin(self):

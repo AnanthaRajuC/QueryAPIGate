@@ -26,6 +26,25 @@ class ExtractFlowTests(unittest.TestCase):
         ])
         self.assertIsNone(result['error'])
 
+    def test_sources_keep_each_tables_schema_and_catalog_and_leave_out_ctes(self):
+        sql = ('WITH recent AS (SELECT * FROM sales.orders WHERE day > :since) '
+               'SELECT * FROM recent JOIN crm.customers c ON c.id = recent.customer_id '
+               'JOIN regions r ON r.id = c.region_id')
+        result = sqlflow.extract_flow(sql, 'mysql')
+        self.assertEqual(result['sources'], [
+            {'catalog': None, 'schema': 'sales', 'table': 'orders'},
+            {'catalog': None, 'schema': 'crm', 'table': 'customers'},
+            {'catalog': None, 'schema': None, 'table': 'regions'},
+        ])
+        self.assertIn('recent', result['tables'])  # `tables` stays as it was: every name, bare
+
+    def test_sources_name_trinos_catalogs(self):
+        sql = 'SELECT * FROM hive.web.events e JOIN iceberg.crm.customers c ON c.id = e.customer_id'
+        self.assertEqual(sqlflow.extract_flow(sql, 'trino')['sources'], [
+            {'catalog': 'hive', 'schema': 'web', 'table': 'events'},
+            {'catalog': 'iceberg', 'schema': 'crm', 'table': 'customers'},
+        ])
+
     def test_bound_and_legacy_placeholders_do_not_break_parsing(self):
         result = sqlflow.extract_flow('SELECT * FROM t WHERE a = :x AND b = {y}', 'sqlite')
         self.assertEqual(result['tables'], ['t'])
@@ -34,7 +53,7 @@ class ExtractFlowTests(unittest.TestCase):
 
     def test_unsupported_dialect_returns_a_graceful_error(self):
         result = sqlflow.extract_flow('SELECT * FROM t', 'h2')
-        self.assertEqual(result, {'tables': [], 'joins': [], 'formatted': None,
+        self.assertEqual(result, {'tables': [], 'sources': [], 'joins': [], 'formatted': None,
                                   'error': "SQL analysis isn't available for 'h2' connections"})
 
     def test_jdbc_and_mongo_are_also_unsupported(self):
@@ -43,13 +62,13 @@ class ExtractFlowTests(unittest.TestCase):
 
     def test_malformed_sql_returns_a_graceful_error_not_a_raise(self):
         result = sqlflow.extract_flow('SELEC BAD SQL(((', 'postgres')
-        self.assertEqual(result, {'tables': [], 'joins': [], 'formatted': None,
+        self.assertEqual(result, {'tables': [], 'sources': [], 'joins': [], 'formatted': None,
                                   'error': 'Could not analyze this query'})
 
     def test_missing_sqlglot_degrades_gracefully(self):
         with mock.patch.dict('sys.modules', {'sqlglot': None}):
             result = sqlflow.extract_flow('SELECT * FROM t', 'postgres')
-        self.assertEqual(result, {'tables': [], 'joins': [], 'formatted': None,
+        self.assertEqual(result, {'tables': [], 'sources': [], 'joins': [], 'formatted': None,
                                   'error': 'sqlglot is not installed'})
 
 

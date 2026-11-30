@@ -286,7 +286,7 @@ describe('API Repository - detail and publishing', () => {
     expect(detail().querySelector('.d-body table')).toBeNull();
   });
 
-  it('builds its stat strip and history from the version runs, and Metrics has the rest', async () => {
+  it('builds its stat strip and history from the version runs, and Metrics has the chart', async () => {
     fakeBackend(baseRoutes());
     renderAt('/queries/films');
     const strip = await waitFor(() => {
@@ -297,15 +297,16 @@ describe('API Repository - detail and publishing', () => {
     expect(strip).toHaveTextContent('Total runs1');
     expect(strip).toHaveTextContent('Success100%');
     expect(strip).toHaveTextContent('Avg duration4 ms');
-    expect(strip).not.toHaveTextContent('Slowest run');
+    expect(strip).toHaveTextContent('Slowest run4 ms');
+    expect(strip).toHaveTextContent('Avg rows1');
     expect(
       within(detail()).getByRole('img', { name: /^Requests per day over the last 7 days: / }),
     ).toBeInTheDocument();
     expect(detail().querySelector('.stat-tiles')).toBeNull();
     expect(detail().querySelector('.req-day-chart')).toBeNull();
     await userEvent.click(within(detail()).getByRole('tab', { name: 'Metrics' }));
-    expect(detail().querySelector('.stat-tiles')).toHaveTextContent('Slowest run4 ms');
-    expect(detail().querySelector('.stat-tiles')).toHaveTextContent('Avg rows1');
+    // the chart alone: no tiles repeating the strip's figures
+    expect(detail().querySelector('.stat-tiles')).toBeNull();
     expect(detail().querySelector('.req-day-chart')).toHaveTextContent('Requests per day');
     await userEvent.click(within(detail()).getByRole('tab', { name: /History/ }));
     expect(within(detail()).getByText('partner')).toBeInTheDocument();

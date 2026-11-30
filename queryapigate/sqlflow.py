@@ -4,6 +4,8 @@ This is purely for the Access tab's "Query flow" visualization - it is never con
 sqltools.validate_sql or anything on the execution path, and it must never raise: a parse
 failure just means the visualization shows nothing for that query, not a broken screen.
 """
+import re
+
 from . import sqltools
 
 # sqlglot's dialect names for the dialects this project can meaningfully parse. H2 and JDBC
@@ -41,8 +43,12 @@ def pretty_print(sql, dialect):
 
 
 def extract_flow(sql, dialect):
-    """Return {'tables': [name, ...], 'joins': [{'left', 'right', 'type', 'on'}, ...],
-    'formatted', 'error'}.
+    """Return {'tables': [name, ...], 'sources': [{'catalog', 'schema', 'table'}, ...],
+    'joins': [{'left', 'right', 'type', 'on'}, ...], 'formatted', 'error'}.
+
+    `tables` is every table name in the statement, CTE names included, bare. `sources` is the real tables it reads,
+    each with the schema (or database) and catalog it was named with - None where the SQL leaves them to the
+    connection - and no CTEs, in the order the SQL names them: what the Console's Flow tab draws.
 
     `error` is set (and tables/joins/formatted are empty/None) whenever real analysis isn't
     possible - an unsupported dialect, sqlglot missing, or a query sqlglot can't parse - and is
@@ -50,19 +56,19 @@ def extract_flow(sql, dialect):
     independently be None even when tables/joins succeeded - see pretty_print().
     """
     if dialect not in _DIALECT_MAP:
-        return {'tables': [], 'joins': [], 'formatted': None,
+        return {'tables': [], 'sources': [], 'joins': [], 'formatted': None,
                 'error': f"SQL analysis isn't available for '{dialect}' connections"}
     try:
         import sqlglot
         from sqlglot import exp
     except ImportError:
-        return {'tables': [], 'joins': [], 'formatted': None, 'error': 'sqlglot is not installed'}
+        return {'tables': [], 'sources': [], 'joins': [], 'formatted': None, 'error': 'sqlglot is not installed'}
 
     sqlglot_dialect = _DIALECT_MAP[dialect]
     try:
         parsed = sqlglot.parse_one(sqltools.substitute_placeholders(sql, dialect), read=sqlglot_dialect)
     except Exception:
-        return {'tables': [], 'joins': [], 'formatted': None, 'error': 'Could not analyze this query'}
+        return {'tables': [], 'sources': [], 'joins': [], 'formatted': None, 'error': 'Could not analyze this query'}
 
     tables = []
     seen = set()
@@ -87,4 +93,26 @@ def extract_flow(sql, dialect):
                           'on': on.sql(dialect=sqlglot_dialect)[:200] if on else ''})
             prev = right
 
-    return {'tables': tables, 'joins': joins, 'formatted': pretty_print(sql, dialect), 'error': None}
+    return {'tables': tables, 'sources': _sources(parsed, sql), 'joins': joins,
+            'formatted': pretty_print(sql, dialect), 'error': None}
+
+
+def _sources(parsed, sql):
+    """The real tables `parsed` reads, as {'catalog', 'schema', 'table'} with the parts named in the SQL (None where it
+    leaves one to the connection), CTEs left out (tableguard's scoping walk), in the order the SQL names them. Empty if
+    the statement is nested too deep to walk."""
+    from . import tableguard
+    text = sql.lower()
+
+    def key(node):
+        return (node.catalog or None, node.db or None, node.name)
+    try:
+        found = tableguard.real_tables(parsed, key)
+    except RecursionError:
+        return []
+
+    def where(k):  # the SQL's own order: where the table's name first appears (sqlglot 25 keeps no positions)
+        found_at = re.search(r'(?<![\w$])' + re.escape(k[2].lower()) + r'(?![\w$])', text)
+        return (found_at.start() if found_at else len(text), k[2])
+    return [{'catalog': catalog, 'schema': schema, 'table': table}
+            for catalog, schema, table in sorted(found, key=where)]

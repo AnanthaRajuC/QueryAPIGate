@@ -136,10 +136,17 @@ otherwise be kept until 2.0.
   role's line to signed-in users is solid - its grants apply to them live - and to a key made from it dashed: the key
   was given a copy of the role's grants once, and changing the role doesn't change it. Then the ways in (its REST
   endpoint, its MCP tool, scheduled exports), what applies on the way (authentication, rate limits, IP allow-lists,
-  masking, caching, row and time limits, agent writes), the API itself, where it reads (its connection and the tables
-  its SQL names) and the destinations it feeds - each box a link to the screen that changes it - with the last 24 hours
-  of runs on each key, way in and destination, and the API's own runs, errors and p95 duration. From what the Console
-  already reads.
+  masking, caching, row and time limits, agent writes), the API itself, where it reads in two columns - its connection
+  and each other database or schema its SQL names (MySQL's databases, PostgreSQL's schemas, Trino's catalogs), then each
+  table, a line from the one it's in - and the destinations it feeds - each box a link to the screen that changes it -
+  with the last 24 hours of runs on each key, way in and destination, and the API's own runs, errors and p95 duration.
+  Each column is a card with a count, each box an icon tile - tinted when a setting applies, dashed when it's off - and
+  the columns share the width, the tile going above the text when a column is narrow. A button beside its summary opens
+  it in full view - the sidebar collapsed for the moment, the section's tabs, the API list and the query's head hidden -
+  until it's pressed again, Esc, or the tab is left.
+- **`GET /api/v1/queries/{name}/versions/{version}/flow` names each table's database:** `sources` lists the real tables
+  the SQL reads - its CTEs left out - each with the `schema` (or database) and `catalog` it's named with, `null` where
+  the SQL leaves that to the connection. `tables` is unchanged.
 - **API Catalog, a third tab of the Console's API area.** Every saved query as one row of a wide table: status
   (Published, Draft pending, Draft), description, tags, collection and who it is granted to, connection, type, its
   ages (last update, created, last used), whether agents can call it over MCP, and checks - has a description, has
@@ -197,6 +204,16 @@ otherwise be kept until 2.0.
 - **`invalid_version`**, the error code for a run's `version` that isn't a whole number.
 ### Changed
 
+- **A query's figures are all in the strip under its header:** the slowest run and average rows join total runs,
+  success, average duration and the last run. The Metrics tab keeps the requests-per-day chart (and runs by caller, once
+  more than one key calls it), without tiles repeating the strip.
+- **The Console's sidebar toggle heads the sidebar,** under the wordmark, as a row of its own - Collapse sidebar, with
+  its Ctrl B - instead of an unlabelled icon at the far left of the top bar; in the icon rail it's the icon at the top.
+  The workspace is in the top bar alone, always - its picker, or just its name with no other to move to - `default` a
+  quiet pill and any other an accent one; the sidebar's own picker is gone, and so is hiding `default`.
+- **Every Console screen takes the page's whole width,** with equal margins left and right, as Run SQL and Help already
+  did - rather than stopping at 1480 px with the space left over on the right. Settings' descriptions keep a readable
+  line length.
 - **The Console's API Repository list can be hidden,** to give a query's detail the page's width: a button beside the
   filters puts it away, and one before the query's name brings it back on the same collection. The list stays as it was
   left in this browser.

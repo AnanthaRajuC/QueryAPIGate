@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
 import { onRateLimit, type RateLimit } from '@/api/client';
@@ -7,50 +7,21 @@ import { useAlertFeed } from './alerts';
 import { useAllQueries, useApiKeys, useConnections, useRoles } from './data';
 import { setPref, useIsDark, usePrefValues } from './prefs';
 import { activeItem } from './Sidebar';
+import type { SidebarCollapse } from './sidebarCollapse';
 import { WorkspaceChip } from './WorkspaceSwitcher';
 
-// ui.py <header class="top">: sidebar toggle, the workspace (outside `default`), breadcrumbs, global search (Ctrl K), the
+// ui.py <header class="top">: the workspace (always), breadcrumbs, global search (Ctrl K), the
 // rate-limit chip, and the font size and light/dark switches.
 
-const COLLAPSE_KEY = 'queryapigate-ui-side-collapsed';
-
-function readCollapsed() {
-  try {
-    return localStorage.getItem(COLLAPSE_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-export function Header() {
+/** `side` is the sidebar's collapse - its button is in the sidebar, its Ctrl B here, with the palette's Ctrl K. */
+export function Header({ side }: { side: SidebarCollapse }) {
   const { pathname } = useLocation();
   const active = activeItem(pathname);
-  const [saved, setSaved] = useState(readCollapsed); // the sidebar as the viewer left it, remembered per browser
-  // Help collapses the sidebar to give the docs room, each time it's opened, without changing the saved choice:
-  // toggling there lasts until you leave, and other screens keep the sidebar as it was.
-  const onHelp = pathname.startsWith('/help');
-  const [helpCollapsed, setHelpCollapsed] = useState(true);
-  const [wasOnHelp, setWasOnHelp] = useState(onHelp);
-  if (onHelp !== wasOnHelp) {
-    setWasOnHelp(onHelp);
-    if (onHelp) setHelpCollapsed(true);
-  }
-  const collapsed = onHelp ? helpCollapsed : saved;
-  const toggle = useCallback(() => (onHelp ? setHelpCollapsed((c) => !c) : setSaved((c) => !c)), [onHelp]);
+  const { toggle } = side;
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [rate, setRate] = useState<RateLimit | null>(null);
 
   useEffect(() => onRateLimit(setRate), []);
-  useEffect(() => {
-    document.body.classList.toggle('side-collapsed', collapsed);
-  }, [collapsed]);
-  useEffect(() => {
-    try {
-      localStorage.setItem(COLLAPSE_KEY, saved ? '1' : '0');
-    } catch {
-      // remembered for this page only
-    }
-  }, [saved]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
@@ -71,18 +42,6 @@ export function Header() {
   return (
     <>
       <header className="top">
-        <button
-          type="button"
-          id="side-toggle"
-          title={collapsed ? 'Expand sidebar (Ctrl B)' : 'Collapse sidebar (Ctrl B)'}
-          aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          aria-expanded={!collapsed}
-          onClick={toggle}
-        >
-          <span>
-            <i />
-          </span>
-        </button>
         <WorkspaceChip />
         <div className="crumbs" id="crumbs">
           <span className="g" id="crumb-group">
