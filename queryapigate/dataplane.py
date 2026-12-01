@@ -178,13 +178,20 @@ def build(record, permission, query_name, number, saved, connection_name, result
         return None
     if saved.get('deprecated'):  # its Deprecation and Sunset headers, and its 410, are Python's (lifecycle.py)
         return None
-    if saved.get('keyset'):  # its cursors, and the statement they wrap it in, are Python's (keyset.py)
-        return None
+    keyset_plan = None
+    if saved.get('keyset'):  # cursor pagination (keyset.py): served when its cursor values are ints or text
+        keyset_plan = _keyset_plan(query_name, number, saved, prepared, dialect)
+        if keyset_plan is None:
+            return None
     if sqltools._BRACE_RE.search(saved['sql_query']) or not sqltools.is_read_only(prepared['sql'], dialect):
         return None
     if any(isinstance(rule, dict) and rule.get('embed') for rule in (saved.get('query_parameters') or {}).values()):
         return None
-    sent = statement(prepared['sql'], dialect)
+    if keyset_plan is not None:
+        from . import keyset
+        sent = statement(keyset.wrap(prepared['sql'], keyset.parse(saved['keyset']), None, dialect)[0], dialect)
+    else:
+        sent = statement(prepared['sql'], dialect)
     if sent is None:
         return None
     mask, expires_in = None, None
@@ -207,7 +214,36 @@ def build(record, permission, query_name, number, saved, connection_name, result
             'expires_in': expires_in,
             # the declared parameters params.resolve() enforces: those the SQL uses, found as app.run_saved() finds them
             'used': sorted(sqltools.placeholder_names(saved['sql_query'])),
-            'sql': prepared['sql']}  # as validated: what engine.execute_sql() logs and hashes
+            'sql': prepared['sql'],  # as validated: what engine.execute_sql() logs and hashes
+            **({'keyset': keyset_plan} if keyset_plan is not None else {})}
+
+
+# A cursor's values the data plane binds and writes as Python does: ints and text - the kinds whose values arrive as
+# an int or a str (resultcolumns.py). A timestamp or a decimal one keeps its query with Python.
+KEYSET_KINDS = ('integer', 'string', 'uuid')
+
+
+def _keyset_plan(query_name, number, saved, prepared, dialect):
+    """A keyset query's part of the plan: the statement after a cursor (its values as `qag_after_<i>` parameters),
+    the check a cursor is held to, and its columns - or None, to keep the query with Python: a caller with masking
+    (a cursor on a masked column is refused, and which is masked is Python's to say), or a column whose values
+    aren't ints or text, or one the query's described result doesn't have."""
+    from . import keyset, resultcolumns
+    if prepared['mask_plan'] is not None:
+        return None
+    keys = keyset.parse(saved['keyset'])
+    record = resultcolumns.load(query_name, number)
+    described = (record or {}).get('columns') or []
+    columns = []
+    for name, quoted, _desc in keys:
+        found = [c for c in described if (c['name'] == name if quoted else c['name'].lower() == name.lower())]
+        if not found or found[0]['kind'] not in KEYSET_KINDS:
+            return None
+        columns.append({'name': name, 'quoted': quoted})
+    after = statement(keyset.wrap(prepared['sql'], keys, [None] * len(keys), dialect)[0], dialect)
+    if after is None:
+        return None
+    return {'check': keyset.fingerprint(query_name, keys), 'columns': columns, 'after': after}
 
 
 def encode(plan):

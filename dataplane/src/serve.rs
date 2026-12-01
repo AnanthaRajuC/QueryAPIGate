@@ -36,6 +36,7 @@ use serde_json::{Map, Value as Json, json};
 use tokio::sync::{Semaphore, mpsc, oneshot};
 
 use crate::auth::{self, Clock};
+use crate::cursor;
 use crate::db::{self, Dialect, Failure};
 use crate::forward::{self, Body, Forwarder, PLAN_HEADER};
 use crate::log::{self, Logger};
@@ -280,6 +281,20 @@ struct MaskPlan {
     fired: Json,
 }
 
+#[derive(Debug, Deserialize)]
+struct KeyColumn {
+    name: String,
+    quoted: bool,
+}
+
+/// A keyset query's part of the plan (dataplane._keyset_plan()): the statement after a cursor, its check, its columns
+#[derive(Debug, Deserialize)]
+struct KeysetPlan {
+    check: String,
+    columns: Vec<KeyColumn>,
+    after: db::Statement,
+}
+
 /// dataplane.build()'s plan.
 #[derive(Debug, Deserialize)]
 struct Plan {
@@ -306,6 +321,9 @@ struct Plan {
     /// The key's own row limit (ADR 0011): pages of that size, if smaller
     #[serde(default)]
     max_rows: Option<i64>,
+    /// Cursor pagination (keyset.py): `statement` is the query wrapped in its keyset's order; this, after a cursor
+    #[serde(default)]
+    keyset: Option<KeysetPlan>,
 }
 
 struct Ready {
@@ -800,9 +818,36 @@ impl App {
         {
             return Forward(None);
         }
-        let Ok(values) = params::resolve(declared, &request.params, &ready.used) else {
+        // A keyset plan: the query string's `cursor` is the page's start, not a parameter (app._run_saved())
+        let mut supplied = std::borrow::Cow::Borrowed(&request.params);
+        if plan.keyset.is_some() {
+            // the next page's Link names the path as Python decodes it: served when the two can't differ
+            if request.body_cursor || parts.uri.path().contains('%') {
+                return Forward(None);
+            }
+            if request.cursor.is_some() {
+                supplied.to_mut().remove("cursor");
+            }
+        }
+        let Ok(mut values) = params::resolve(declared, &supplied, &ready.used) else {
             return Forward(None);
         };
+        // After a cursor: the statement that starts there, its values bound as `qag_after_<i>` (keyset.wrap())
+        let mut statement = &plan.statement;
+        let mut after_cursor = false;
+        if let (Some(keyset), Some(token)) = (&plan.keyset, &request.cursor) {
+            if request.page_given {
+                return Forward(None); // invalid_paging: Python's to say
+            }
+            let Some(after) = cursor::decode(token, &keyset.check, keyset.columns.len()) else {
+                return Forward(None);
+            };
+            for (i, value) in after.into_iter().enumerate() {
+                values.insert(format!("qag_after_{i}"), Supplied::Value(value));
+            }
+            statement = &keyset.after;
+            after_cursor = true;
+        }
 
         // The connection
         let details = connection_rows
@@ -853,6 +898,7 @@ impl App {
         let Some(offset) = (request.page - 1).checked_mul(page_size) else {
             return Forward(None);
         };
+        let offset = if after_cursor { 0 } else { offset }; // a cursor says where the page starts
         let limit = page_size;
         let request_id = respond::request_id(request.request_id.as_deref());
 
@@ -929,7 +975,7 @@ impl App {
         let query_started = Instant::now();
         let output = db::run(
             &pool,
-            &plan.statement,
+            statement,
             &values,
             limit,
             offset,
@@ -1005,6 +1051,21 @@ impl App {
             self.python_only(&digests);
             return counted.forward();
         };
+        // The next page's cursor (keyset.next_cursor()), while more rows follow
+        let next_cursor = match &plan.keyset {
+            Some(keyset) if has_more => {
+                let columns: Vec<(String, bool)> = keyset
+                    .columns
+                    .iter()
+                    .map(|c| (c.name.clone(), c.quoted))
+                    .collect();
+                match render::cursor_json(ready.dialect, &output, rows, &columns, &keyset.check) {
+                    Ok(json) => json.map(|json| cursor::encode(&json)),
+                    Err(_) => return counted.forward(), // a value only Python writes as a cursor
+                }
+            }
+            _ => None,
+        };
         let serialization_seconds = serialize_started.elapsed().as_secs_f64();
         let gzip = self.settings.compress && respond::accepts_gzip(&parts.headers);
         let response = respond::page(
@@ -1017,6 +1078,15 @@ impl App {
             gzip,
         );
         let response = respond::rate_limits(respond::hsts(response, hsts), counted.headers());
+        let response = match &next_cursor {
+            Some(token) => respond::next_page(
+                response,
+                token,
+                parts.uri.path(),
+                &cursor::next_query(parts.uri.query(), token),
+            ),
+            None => response,
+        };
         let mut fields = json!({
             "status": "success", "rows": rows, "duration_ms": (query_seconds * 1000.0).round() as i64,
             "serialization_ms": (serialization_seconds * 10000.0).round() / 10.0,
@@ -1521,6 +1591,12 @@ struct Call {
     page: i64,
     page_size: i64,
     timeout: Option<f64>,
+    /// The query string's `cursor`, which a keyset plan reads (and every other plan takes as a parameter)
+    cursor: Option<String>,
+    /// `page` was given, as Python's `request.args.get('page')` sees one: not empty
+    page_given: bool,
+    /// The body's params or placeholders name `cursor`: a keyset plan leaves that to Python
+    body_cursor: bool,
 }
 
 impl Call {
@@ -1641,6 +1717,8 @@ impl Call {
                 Some(text) => Some(Some(params::plain_integer(text)?)),
             }
         };
+        let page_given = arg("page").is_some_and(|p| !p.is_empty());
+        let cursor = arg("cursor").map(str::to_string);
         let page = int_arg("page")?.unwrap_or(1);
         let page_size = int_arg("page_size")?.unwrap_or(10);
         if page < 1 || page_size < 1 || page_size > settings.max_page_size {
@@ -1653,10 +1731,12 @@ impl Call {
                 params.insert(name.clone(), params::from_url(value));
             }
         }
+        let mut body_cursor = false;
         for field in ["params", "placeholders"] {
             match object.get(field) {
                 None | Some(Json::Null) => {}
                 Some(Json::Object(given)) => {
+                    body_cursor |= given.contains_key("cursor");
                     for (name, value) in given {
                         params.insert(name.clone(), params::from_json(value));
                     }
@@ -1671,6 +1751,9 @@ impl Call {
             page,
             page_size,
             timeout,
+            cursor,
+            page_given,
+            body_cursor,
         })
     }
 }

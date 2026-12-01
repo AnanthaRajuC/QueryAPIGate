@@ -3345,8 +3345,11 @@ it already. Five gaps were left, each something a team would otherwise put in fr
 (`Accept: application/problem+json`), `queryapigate config promote` between environments (with `config export
 --server`), and cursors over MCP.
 
-**Left for later:** cursor pagination in the data plane (its own PR, measured); outbound webhooks and async jobs (202,
-then poll) - an ADR first: ADR 0035, #108.
+**Then (2026-12-01, `feat/dataplane-keyset`):** cursor pagination in the data plane, for integer and text keysets and
+a caller without masking - about 5,000 pages a second against about 600 through Python alone.
+
+**Left for later:** the data plane for date, timestamp and decimal keysets (bound as psycopg2 and mysql-connector bind
+them); outbound webhooks and async jobs (202, then poll) - an ADR first: ADR 0035, #108.
 
 ## 108. Async jobs and outbound webhooks
 

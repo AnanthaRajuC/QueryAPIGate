@@ -12,6 +12,7 @@
 
 mod auth;
 mod config;
+mod cursor;
 mod db;
 mod forward;
 mod log;
