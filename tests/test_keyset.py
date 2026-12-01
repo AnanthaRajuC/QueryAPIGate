@@ -177,15 +177,31 @@ class KeysetTests(unittest.TestCase):
         self.assertEqual((second.headers['X-Cache'], [r['id'] for r in second.get_json()]),
                          ('MISS', self.expected()[10:20]))
 
-    def test_documented_and_kept_off_the_data_plane(self):
+    def test_documented(self):
         spec = self.client.get('/openapi.json', headers=ADMIN).get_json()
         operation = spec['paths']['/q/feed']['get']
         self.assertIn('cursor', [p['name'] for p in operation['parameters']])
         self.assertIn('X-Next-Cursor', operation['responses']['200']['headers'])
         detail = self.client.get('/api/v1/queries/feed', headers=ADMIN).get_json()
         self.assertEqual(detail['versions'][-1]['keyset'], ['day desc', 'id'])
-        self.assertIsNone(dataplane.build({}, None, 'feed', 1, {'keyset': ['id'], 'connection_name': 'a',
-                                                                  'sql_query': 'SELECT 1'}, 'a', None, False))
+
+    def test_the_data_plane_s_part_of_a_plan(self):
+        # dataplane._keyset_plan(): ints and text only (its cursor values bound and written as Python does them),
+        # never for a caller with masking - the data plane's own tests check it serves them as Python does
+        from queryapigate import resultcolumns
+        prepared = {'sql': 'SELECT id, day, email FROM events', 'mask_plan': None}
+        described = {'columns': [{'name': 'id', 'kind': 'integer'}, {'name': 'day', 'kind': 'date'},
+                                 {'name': 'email', 'kind': 'string'}]}
+        with mock.patch.object(resultcolumns, 'load', return_value=described):
+            plan = dataplane._keyset_plan('feed', 1, {'keyset': ['email', 'id desc']}, prepared, 'postgres')
+            self.assertEqual(plan['check'], keyset.fingerprint('feed', keyset.parse(['email', 'id desc'])))
+            self.assertEqual(plan['columns'], [{'name': 'email', 'quoted': False}, {'name': 'id', 'quoted': False}])
+            self.assertIn({'param': 'qag_after_1'}, plan['after']['segments'])
+            self.assertIsNone(dataplane._keyset_plan('feed', 1, {'keyset': ['day desc', 'id']}, prepared, 'postgres'))
+            self.assertIsNone(dataplane._keyset_plan('feed', 1, {'keyset': ['id']}, {**prepared, 'mask_plan': object()},
+                                                     'postgres'))
+        with mock.patch.object(resultcolumns, 'load', return_value=None):
+            self.assertIsNone(dataplane._keyset_plan('feed', 1, {'keyset': ['id']}, prepared, 'postgres'))
 
 
 if __name__ == '__main__':

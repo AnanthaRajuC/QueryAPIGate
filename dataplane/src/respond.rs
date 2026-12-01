@@ -165,6 +165,24 @@ pub fn page(
     response
 }
 
+/// A keyset page's next one (app._run_saved()): `X-Next-Cursor`, and `Link: <path?query>; rel="next"`.
+pub fn next_page(
+    mut response: Response<Body>,
+    cursor: &str,
+    path: &str,
+    query: &str,
+) -> Response<Body> {
+    let headers = response.headers_mut();
+    if let (Ok(cursor), Ok(link)) = (
+        HeaderValue::from_str(cursor),
+        HeaderValue::from_str(&format!("<{path}?{query}>; rel=\"next\"")),
+    ) {
+        headers.insert(HeaderName::from_static("x-next-cursor"), cursor);
+        headers.append(header::LINK, link);
+    }
+    response
+}
+
 /// secheaders.apply()'s Strict-Transport-Security, given QUERYAPIGATE_HSTS_MAX_AGE for a call that arrived over HTTPS.
 pub fn hsts(mut response: Response<Body>, max_age: Option<u64>) -> Response<Body> {
     if let Some(seconds) = max_age {

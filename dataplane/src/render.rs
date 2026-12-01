@@ -620,6 +620,52 @@ fn unique(names: &[&str]) -> Vec<String> {
 
 /// The body for a page of rows: `rows` (already cut to the page) masked by `actions`, one per column, when the caller
 /// has rules - the column count checked against the trace's, as masking.check_columns() does.
+/// keyset.next_cursor()'s JSON - `{"k":<check>,"v":[...]}` - from the last of `rows` rows: Ok(None) when a key's value
+/// is null (Python gives no cursor), Err for a value that isn't an int or text (the plan's columns are only those: a
+/// value that isn't is Python's to write) or a column the result doesn't have.
+pub fn cursor_json(
+    dialect: Dialect,
+    output: &Output,
+    rows: usize,
+    columns: &[(String, bool)],
+    check: &str,
+) -> Out<Option<String>> {
+    let last = output
+        .rows
+        .get(rows.checked_sub(1).ok_or(Decline)?)
+        .ok_or(Decline)?;
+    let mut json = String::from("{\"k\":");
+    json_string(check, &mut json);
+    json.push_str(",\"v\":[");
+    for (n, (name, quoted)) in columns.iter().enumerate() {
+        let i = output
+            .columns
+            .iter()
+            .position(|(column, _)| {
+                if *quoted {
+                    column == name
+                } else {
+                    column.to_lowercase() == name.to_lowercase()
+                }
+            })
+            .ok_or(Decline)?;
+        let value = match &last[i] {
+            None => return Ok(None),
+            Some(bytes) => value(dialect, &output.columns[i].1, bytes)?,
+        };
+        if n > 0 {
+            json.push(',');
+        }
+        match value {
+            Py::Int(_) | Py::Str(_) => write(&value, &mut json),
+            Py::None => return Ok(None),
+            _ => return Err(Decline),
+        }
+    }
+    json.push_str("]}");
+    Ok(Some(json))
+}
+
 pub fn body(
     dialect: Dialect,
     output: &Output,

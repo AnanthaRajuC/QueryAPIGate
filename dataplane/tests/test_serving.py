@@ -136,6 +136,54 @@ class ServingTests(unittest.TestCase):
             self.assertNotIn('content-encoding', found)
             self.assertEqual(found['vary'], ['Accept-Encoding'])
 
+    def keyset_query(self, name, sql, keyset):
+        status, _h, body = request(*self.python, 'POST', '/api/v1/queries', self.admin, {
+            'name': name, 'connection_name': 'shop', 'description': name, 'sql': sql, 'keyset': keyset,
+            'publish': True})
+        self.assertIn(status, (201, 409), body)
+
+    def test_keyset_pages_are_served_as_python_serves_them(self):
+        # keyset.py, served here when its cursor values are ints or text: each page - its rows, X-Next-Cursor and
+        # Link - as Python answers it, and a cursor either one gave is read by the other
+        self.keyset_query('feed_by_id', 'SELECT id, email, name FROM dp_customers', ['id desc'])
+        self.keyset_query('feed_by_name', 'SELECT id, name FROM dp_customers', ['name', 'id'])
+        for name, size, expected in (('feed_by_id', 7, list(range(25, 0, -1))),
+                                     ('feed_by_name', 4, None)):
+            path, seen = f'/q/{name}?page_size={size}', []
+            while path:
+                status, payload = self.assertServedAsPython(path, self.keys['plain'])
+                self.assertEqual(status, 200)
+                seen += [row['id'] for row in json.loads(payload)]
+                _s, headers, _p = self.call(path, self.keys['plain'], 'r')
+                cursor = (headers.get('x-next-cursor') or [None])[0]
+                if cursor:
+                    link = headers['link'][0]
+                    self.assertTrue(link.startswith(f'</q/{name}?page_size={size}&cursor='), link)
+                    path = link[1:link.index('>')]
+                else:
+                    path = None
+            self.assertEqual(len(seen), 25, name)
+            self.assertEqual(len(set(seen)), 25, name)
+            if expected:
+                self.assertEqual(seen, expected)
+
+    def test_a_keyset_call_python_must_answer_is_forwarded(self):
+        self.keyset_query('feed_by_born', 'SELECT id, born FROM dp_customers', ['born', 'id'])
+        self.keyset_query('feed_by_id', 'SELECT id, email, name FROM dp_customers', ['id desc'])
+        _s, headers, _p = self.call('/q/feed_by_id?page_size=5', self.keys['plain'], 'r')
+        cursor = headers['x-next-cursor'][0]
+        for path, key in (('/q/feed_by_born?page_size=5', 'plain'),            # a date: Python's to bind
+                          (f'/q/feed_by_id?page_size=5&cursor={cursor}&page=2', 'plain'),  # invalid_paging
+                          ('/q/feed_by_id?page_size=5&cursor=garbage', 'plain'),           # invalid_cursor
+                          ('/q/feed_by_id?page_size=5', 'masked')):            # masking: Python's to apply
+            for _ in range(2):
+                self.call(path, self.keys[key], 'warm')
+            before = self.served()
+            status, _h, payload = self.call(path, self.keys[key], 'r')
+            self.assertEqual(self.served(), before, path)
+            python = self.call(path, self.keys[key], 'r', host=self.python)
+            self.assertEqual((status, payload), (python[0], python[2]), path)
+
     def test_a_call_is_served_as_python_serves_it(self):
         for path in ('/q/by_id?id=3', '/q/by_id?id=999', '/q/everyone', '/q/everyone?page=2&page_size=7',
                      '/q/everyone?page=4&page_size=7', '/q/by_name?name=O%27Brien'):
