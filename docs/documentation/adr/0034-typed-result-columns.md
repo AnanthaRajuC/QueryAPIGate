@@ -1,0 +1,1 @@
+--8<-- "documentation/adr/0034-typed-result-columns.md"
