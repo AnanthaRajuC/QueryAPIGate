@@ -40,7 +40,7 @@ spec:
           env:
             - {name: QUERYAPIGATE_TRUST_PROXY, value: "1"}   # one proxy in front: the ingress controller
           readinessProbe:
-            httpGet: {path: /health, port: http}
+            httpGet: {path: /ready, port: http}
             periodSeconds: 10
           livenessProbe:
             httpGet: {path: /health, port: http}
@@ -114,7 +114,7 @@ spec:
           env:
             - {name: QUERYAPIGATE_TRUST_PROXY, value: "1"}
           readinessProbe:
-            httpGet: {path: /health, port: http}
+            httpGet: {path: /ready, port: http}
             periodSeconds: 10
           livenessProbe:
             httpGet: {path: /health, port: http}

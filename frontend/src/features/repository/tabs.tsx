@@ -1035,7 +1035,107 @@ export function CacheTab({ query, v, etag }: { query: Query; v: QueryVersion; et
         Save
       </button>
       <LimitsForm query={query} v={v} etag={etag} />
+      <LifecycleForm query={query} v={v} etag={etag} />
     </div>
+  );
+}
+
+/** Retiring the query: deprecated (every answer says so), a sunset (from then, 410) and its successor - changed in
+ * place, kept by a new version. Who called it in the last 7 days is who to tell. */
+function LifecycleForm({ query, v, etag }: { query: Query; v: QueryVersion; etag: string | null }) {
+  const { showError, toast } = useFeedback();
+  const actions = useQueryActions(query.name);
+  const today = new Date().toISOString().slice(0, 10);
+  const [deprecated, setDeprecated] = useState(Boolean(v.deprecated));
+  const [since, setSince] = useState(v.deprecated ?? today);
+  const [sunset, setSunset] = useState(v.sunset ?? '');
+  const [successor, setSuccessor] = useState(v.successor ?? '');
+  const callers = v.status === 'published' ? (query.lifecycle?.callers ?? []) : [];
+  const save = () =>
+    actions.setLifecycle.mutate(
+      {
+        version: v.version,
+        lifecycle: deprecated
+          ? { deprecated: since || today, sunset: sunset || null, successor: successor.trim() || null }
+          : { deprecated: null, sunset: null, successor: null },
+        etag,
+      },
+      {
+        onSuccess: () => {
+          showError('');
+          toast(deprecated ? `v${v.version} is deprecated` : `v${v.version} is no longer deprecated`);
+        },
+        onError: (e) => showError((e as Error).message),
+      },
+    );
+  return (
+    <section className="limits-form" aria-labelledby="lifecycle-title">
+      <h3 id="lifecycle-title">Retire this query</h3>
+      <p className="hint">
+        Deprecated, every answer says so (a Deprecation header), generated clients warn where it’s called and
+        its MCP tool says so first. From its sunset it answers 410 Gone, naming its successor.
+      </p>
+      <label className="switch">
+        <input
+          id="lifecycle-deprecated"
+          type="checkbox"
+          checked={deprecated}
+          onChange={(e) => setDeprecated(e.target.checked)}
+        />
+        Deprecated
+      </label>
+      {deprecated && (
+        <div className="grant-limits">
+          <Field id="lifecycle-since" label="Since">
+            <input
+              id="lifecycle-since"
+              type="date"
+              value={since}
+              onChange={(e) => setSince(e.target.value)}
+            />
+          </Field>
+          <Field
+            id="lifecycle-sunset"
+            label="Sunset"
+            hint="Stops answering from this day. Blank: no date yet."
+          >
+            <input
+              id="lifecycle-sunset"
+              type="date"
+              min={since}
+              value={sunset}
+              onChange={(e) => setSunset(e.target.value)}
+            />
+          </Field>
+          <Field id="lifecycle-successor" label="Use instead" hint="A saved query’s name, a path or a URL.">
+            <input
+              id="lifecycle-successor"
+              value={successor}
+              placeholder="e.g. films_v2"
+              autoComplete="off"
+              spellCheck={false}
+              onChange={(e) => setSuccessor(e.target.value)}
+            />
+          </Field>
+        </div>
+      )}
+      {v.deprecated && v.status === 'published' && (
+        <p className="hint" id="lifecycle-callers">
+          {callers.length
+            ? `Called in the last 7 days by: ${callers.join(', ')} — tell them before the sunset.`
+            : 'Nobody called it in the last 7 days.'}
+        </p>
+      )}
+      <button
+        type="button"
+        id="lifecycle-save"
+        className="btn primary"
+        disabled={actions.setLifecycle.isPending}
+        onClick={save}
+      >
+        Save
+      </button>
+    </section>
   );
 }
 

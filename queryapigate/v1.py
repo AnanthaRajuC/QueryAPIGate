@@ -24,6 +24,7 @@ from . import (
     adminroles,
     alerts,
     collection_admin,
+    compression,
     config,
     descriptions,
     exports,
@@ -106,7 +107,7 @@ def timestamps_with_offsets(response):
 
 def _check_if_match(content):
     expected = request.headers.get('If-Match')
-    if expected and expected != '*' and expected != queries.etag(content):
+    if expected and not compression.etag_matches(expected, queries.etag(content)):
         raise ApiError('This query changed since you loaded it - reload it and try again', 412,
                        code='precondition_failed')
 
@@ -243,13 +244,14 @@ def describe_version(name, version):
 
 @bp.route('/queries/<name>/versions/<int:version>', methods=['PATCH'])
 def update_version(name, version):
-    """A version's `cache_ttl` (null or 0 turns caching off), `mcp` (whether it's exposed as an MCP tool) and the
-    query's own limits (`max_concurrent`, `rate_limit`, `rate_limit_burst`; null clears one) - what changes in place.
-    Everything else changes by adding a version."""
+    """A version's `cache_ttl` (null or 0 turns caching off), `mcp` (whether it's exposed as an MCP tool), the
+    query's own limits (`max_concurrent`, `rate_limit`, `rate_limit_burst`; null clears one) and its lifecycle
+    (`deprecated`, `sunset`, `successor`; lifecycle.py) - what changes in place. Everything else changes by adding a
+    version."""
     name, content = queries.load(name)
     _check_if_match(content)
     data = get_json_body()
-    in_place = ('cache_ttl', 'mcp', *queries.QUERY_LIMIT_FIELDS)
+    in_place = ('cache_ttl', 'mcp', *queries.QUERY_LIMIT_FIELDS, *queries.LIFECYCLE_FIELDS)
     unknown = sorted(set(data) - set(in_place))
     if unknown:
         raise ApiError(f"Only {', '.join(in_place)} can be changed on a version (unknown: {', '.join(unknown)})",
@@ -284,6 +286,23 @@ def update_version(name, version):
                    if before.get(field) != after.get(field)}
         if changes:
             store.record_audit(caller_key_name(), 'set_query_limits', name, {'version': version, **changes})
+    given = {field: data[field] for field in queries.LIFECYCLE_FIELDS if field in data}
+    if given:
+        from . import lifecycle
+
+        def change_lifecycle(fields):
+            merged = {field: fields.get(field) for field in queries.LIFECYCLE_FIELDS} | given
+            if 'deprecated' in given and not given['deprecated'] and 'sunset' not in given:
+                merged['sunset'] = merged['successor'] = None  # undeprecating clears the rest
+            checked = lifecycle.validate(merged)
+            return {field: checked.get(field) for field in queries.LIFECYCLE_FIELDS}
+
+        before = store.set_version_fields(name, version, change_lifecycle)
+        after = queries.load(name)[1].get(str(version)) or {}
+        changes = {field: {'from': before.get(field), 'to': after.get(field)} for field in queries.LIFECYCLE_FIELDS
+                   if before.get(field) != after.get(field)}
+        if changes:
+            store.record_audit(caller_key_name(), 'set_query_lifecycle', name, {'version': version, **changes})
     return _detail_response(name)
 
 
@@ -374,7 +393,7 @@ def _connection_response(name, status=200):
 
 def _check_connection_if_match(details):
     expected = request.headers.get('If-Match')
-    if expected and expected != '*' and expected != connections.etag(details):
+    if expected and not compression.etag_matches(expected, connections.etag(details)):
         raise ApiError('This connection changed since you loaded it - reload it and try again', 412,
                        code='precondition_failed')
 
@@ -435,7 +454,7 @@ def import_descriptions(name):
 
 def _check_entry_if_match(entry, what):
     expected = request.headers.get('If-Match')
-    if expected and expected != '*' and expected != access.etag(entry):
+    if expected and not compression.etag_matches(expected, access.etag(entry)):
         raise ApiError(f'This {what} changed since you loaded it - reload it and try again', 412,
                        code='precondition_failed')
 
@@ -449,6 +468,7 @@ def _key_response(name, status=200, secret=None):
     response.headers['ETag'] = access.etag(entry)
     if secret is not None:
         response.headers['Cache-Control'] = 'no-store'  # the one response that carries a secret
+        compression.never(response)
     return response, status
 
 
@@ -556,7 +576,7 @@ def _destination_response(name, status=200):
 
 def _check_destination_if_match(name):
     expected = request.headers.get('If-Match')
-    if expected and expected != '*' and expected != _destination_etag(destination_service.load(name)):
+    if expected and not compression.etag_matches(expected, _destination_etag(destination_service.load(name))):
         raise ApiError('This destination changed since you loaded it - reload it and try again', 412,
                        code='precondition_failed')
 
@@ -617,12 +637,13 @@ def _cdc_source_response(source, status=200):
     response.headers['ETag'] = _cdc_source_etag({k: v for k, v in source.items() if k != 'secret'})
     if 'secret' in source:
         response.headers['Cache-Control'] = 'no-store'  # the responses that carry a secret
+        compression.never(response)
     return response, status
 
 
 def _check_cdc_source_if_match(name):
     expected = request.headers.get('If-Match')
-    if expected and expected != '*' and expected != _cdc_source_etag(cdc_source_service.load(name)):
+    if expected and not compression.etag_matches(expected, _cdc_source_etag(cdc_source_service.load(name))):
         raise ApiError('This CDC source changed since you loaded it - reload it and try again', 412,
                        code='precondition_failed')
 
@@ -697,7 +718,7 @@ def _export_response(name, status=200):
 
 def _check_export_if_match(name):
     expected = request.headers.get('If-Match')
-    if expected and expected != '*' and expected != _export_etag(export_service.load(name)):
+    if expected and not compression.etag_matches(expected, _export_etag(export_service.load(name))):
         raise ApiError('This export changed since you loaded it - reload it and try again', 412,
                        code='precondition_failed')
 
@@ -763,7 +784,7 @@ def _admin_response(name, status=200):
 
 def _check_admin_if_match(name):
     expected = request.headers.get('If-Match')
-    if expected and expected != '*' and expected != _admin_etag(administrators.load(name)):
+    if expected and not compression.etag_matches(expected, _admin_etag(administrators.load(name))):
         raise ApiError('This administrator changed since you loaded it - reload it and try again', 412,
                        code='precondition_failed')
 
@@ -868,6 +889,7 @@ def issue_admin_token(name):
     administrators.require_self_or(g.permission, name, 'admins.write')
     response = jsonify(administrators.issue_token(name, get_json_body(required=False), caller_key_name()))
     response.headers['Cache-Control'] = 'no-store'
+    compression.never(response)
     return response, 201
 
 
@@ -1202,6 +1224,7 @@ def load_examples():
     example holds one of their names. The example keys' secrets are in the response, shown this once."""
     response = jsonify(collections.load_examples(caller_key_name()))
     response.headers['Cache-Control'] = 'no-store'
+    compression.never(response)
     return response, 200
 
 

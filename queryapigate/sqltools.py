@@ -1,4 +1,6 @@
 """Pure SQL text handling: validation, pagination, and parameter substitution/binding."""
+import datetime
+import decimal
 import math
 import re
 
@@ -279,6 +281,8 @@ def _check_value(name, value, dialect=None):
         return
     if isinstance(value, (int, float)) and math.isfinite(value):
         return
+    if isinstance(value, (decimal.Decimal, datetime.date, datetime.time, bytes)):
+        return  # never a caller's (JSON has none): a cursor's, bound back as its driver handed it over (keyset.py)
     raise ApiError(f"Parameter '{name}' must be a string, finite number, boolean or null", code='param_invalid')
 
 

@@ -3324,3 +3324,22 @@ per caller; Parquet exports keep their schema; Validate reports breaking changes
 asks before publishing one. A conformance test checks every engine's kinds against the rows it returns, and the data
 plane's rows against the schema. Guide 68. Found while building: an array is written as its JSON text, so its schema is
 a string.
+
+## 107. What a production API needs, without building it
+
+**Status: built (2026-12-01, `feat/api-production-gaps`), unreleased.** Checked against common API practice - the
+OWASP API Security Top 10, REST design guides, what running an API in production takes - QueryAPIGate covered most of
+it already. Five gaps were left, each something a team would otherwise put in front of it:
+
+- **Response compression** (gzip, `QUERYAPIGATE_COMPRESSION`) - in Python and the data plane; never on a response
+  carrying a secret shown once (BREACH).
+- **A readiness check** (`GET /ready`) beside `/health`'s liveness - the metadata store must answer; Redis only
+  degrades it. The Helm chart, the manifest and the Caddyfile probe it.
+- **Cursor pagination** (`keyset` on a saved query, `X-Next-Cursor`, `?cursor=`) - refused on a column masked for the
+  caller, where a cursor would be an oracle.
+- **`Idempotency-Key` on REST writes** (schema 21) - MCP's agent inserts had one already.
+- **Retiring a query** (`deprecated`, `sunset`, `successor`): `Deprecation`, `Sunset` and a successor `Link`,
+  `deprecated: true` in `/openapi.json`, then `410 query_sunset`.
+
+**Left for later:** RFC 9457 Problem Details as an option (the error format is already one shape everywhere); outbound
+webhooks and async jobs (202, then poll); cursor pagination in the data plane and over MCP.

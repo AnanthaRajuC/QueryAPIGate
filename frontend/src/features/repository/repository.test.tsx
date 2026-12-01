@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -484,6 +484,63 @@ describe('API Repository - detail and publishing', () => {
     renderAt('/queries/films');
     await waitFor(() => expect(detail().querySelectorAll('.d-cache').length).toBe(1));
     expect(detail().querySelector('.d-cache')).toHaveTextContent('Limited 100/minute · burst 10, 3 at once');
+  });
+
+  it('deprecates a version in place, with its sunset and successor', async () => {
+    const { calls } = fakeBackend({
+      ...baseRoutes(),
+      'PATCH /api/v1/queries/films/versions/2': () => ({ ...FILMS }),
+    });
+    renderAt('/queries/films');
+    await userEvent.click(await screen.findByRole('tab', { name: 'Cache & limits' }));
+    expect(within(detail()).queryByLabelText('Sunset')).not.toBeInTheDocument();
+    await userEvent.click(within(detail()).getByRole('checkbox', { name: 'Deprecated' }));
+    fireEvent.change(within(detail()).getByLabelText('Since'), { target: { value: '2026-12-01' } });
+    fireEvent.change(within(detail()).getByLabelText('Sunset'), { target: { value: '2027-03-31' } });
+    await userEvent.type(within(detail()).getByLabelText('Use instead'), 'films_v2');
+    await userEvent.click(
+      within(within(detail()).getByRole('region', { name: 'Retire this query' })).getByRole('button', {
+        name: 'Save',
+      }),
+    );
+    await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true));
+    const patch = calls.find((c) => c.method === 'PATCH')!;
+    expect(patch.body).toEqual({ deprecated: '2026-12-01', sunset: '2027-03-31', successor: 'films_v2' });
+    expect(patch.headers.get('If-Match')).toBe(ETAG);
+    expect(await screen.findByText('v2 is deprecated')).toBeInTheDocument();
+  });
+
+  it('shows a deprecated query, and who still calls it', async () => {
+    fakeBackend({
+      ...baseRoutes(),
+      'GET /api/v1/queries/films': () =>
+        jsonResponse(
+          {
+            ...FILMS,
+            versions: [
+              version(1, 'published', {
+                deprecated: '2026-11-01',
+                sunset: '2099-01-01',
+                successor: 'films_v2',
+              }),
+            ],
+            lifecycle: {
+              deprecated: '2026-11-01',
+              sunset: '2099-01-01',
+              successor: 'films_v2',
+              callers: ['partner'],
+            },
+          },
+          200,
+          { ETag: ETAG },
+        ),
+    });
+    renderAt('/queries/films');
+    await waitFor(() => expect(detail().querySelector('.d-deprecated')).not.toBeNull());
+    expect(detail().querySelector('.d-deprecated')).toHaveTextContent('Deprecated · sunset 2099-01-01');
+    await userEvent.click(await screen.findByRole('tab', { name: 'Cache & limits' }));
+    expect(within(detail()).getByRole('checkbox', { name: 'Deprecated' })).toBeChecked();
+    expect(within(detail()).getByText(/Called in the last 7 days by: partner/)).toBeInTheDocument();
   });
 
   it('filters History to MCP-only runs', async () => {

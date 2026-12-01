@@ -496,6 +496,9 @@ def check_settings():
     raw = os.environ.get('QUERYAPIGATE_AUDIT_LOG_LIMIT', '').strip()
     if raw and (not raw.isdigit() or int(raw) < 1):
         raise ValueError('QUERYAPIGATE_AUDIT_LOG_LIMIT must be a positive integer')
+    raw = os.environ.get('QUERYAPIGATE_COMPRESSION', '').strip().lower()
+    if raw and raw not in COMPRESSION_MODES:
+        raise ValueError(f"QUERYAPIGATE_COMPRESSION must be one of: {', '.join(COMPRESSION_MODES)}, not '{raw}'")
     raw = os.environ.get('QUERYAPIGATE_HISTORY_ADHOC_SQL', '').strip().lower()
     if raw and raw not in HISTORY_ADHOC_SQL_MODES:
         raise ValueError(f"QUERYAPIGATE_HISTORY_ADHOC_SQL must be one of: {', '.join(HISTORY_ADHOC_SQL_MODES)}")
@@ -1016,6 +1019,16 @@ def max_query_request_bytes():
     and their bodies are parameters and SQL. Never more than max_request_bytes()."""
     raw = os.environ.get('QUERYAPIGATE_MAX_QUERY_REQUEST_BYTES', '').strip()
     return min(int(raw) if raw else MAX_QUERY_REQUEST_BYTES, max_request_bytes())
+
+
+COMPRESSION_MODES = ('gzip', 'off')
+
+
+def compression():
+    """QUERYAPIGATE_COMPRESSION: `gzip` (the default) compresses a response for a client that accepts it
+    (compression.py); `off` leaves it to a proxy in front. Checked at startup (check_settings())."""
+    raw = os.environ.get('QUERYAPIGATE_COMPRESSION', '').strip().lower()
+    return raw if raw in COMPRESSION_MODES else 'gzip'
 
 
 def log_requests():
@@ -1677,6 +1690,8 @@ def describe_settings():
                 'QUERYAPIGATE_MAX_REQUEST_BYTES', _bytes(max_request_bytes())),
             row('Max query request size', 'Largest body of a query call: /q/, /execute_sql and MCP.',
                 'QUERYAPIGATE_MAX_QUERY_REQUEST_BYTES', _bytes(max_query_request_bytes())),
+            row('Compression', 'Responses of 1 KiB or more gzipped for clients that accept it. off: left to a proxy.',
+                'QUERYAPIGATE_COMPRESSION', compression()),
             row('Slow query threshold', 'Queries slower than this are logged as warnings. 0 disables it.',
                 'QUERYAPIGATE_SLOW_QUERY_THRESHOLD', _seconds(slow) or 'off')]},
         {'id': 'pool', 'area': 'performance', 'title': 'Threads & connection pool',

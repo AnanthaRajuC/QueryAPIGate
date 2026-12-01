@@ -112,6 +112,30 @@ class ServingTests(unittest.TestCase):
         self.assertEqual(strip(headers), strip(python[1]))
         return status, payload
 
+    def test_a_large_page_is_gzipped_as_python_gzips_it(self):
+        # compression.py's rules, in respond.rs: the same headers, a body that decompresses to Python's
+        import gzip
+        path = '/q/everyone?page_size=25'
+        headers = {'X-API-Key': self.keys['plain'], 'X-Request-Id': 'gz', 'Accept-Encoding': 'deflate, gzip'}
+        for _ in range(2):
+            request('127.0.0.1', self.pair.port, 'GET', path, headers)
+        before = self.served()
+        status, found, payload = request('127.0.0.1', self.pair.port, 'GET', path, headers)
+        self.assertEqual(self.served(), before + 1, 'the data plane did not serve it itself')
+        python = request(*self.python, 'GET', path, headers)
+        self.assertEqual((status, found['content-encoding'], python[1]['content-encoding']), (200, ['gzip'], ['gzip']))
+        self.assertEqual(gzip.decompress(payload), gzip.decompress(python[2]))
+        self.assertGreater(len(gzip.decompress(payload)), 1024)
+        ignored = IGNORED | {'server', 'content-length'}  # the two gzip encoders' bytes differ
+        self.assertEqual({k: v for k, v in found.items() if k not in ignored},
+                         {k: v for k, v in python[1].items() if k not in ignored})
+        # a small page, or a client that doesn't ask, isn't
+        for small, accept in (('/q/by_id?id=3', 'gzip'), (path, 'identity')):
+            _s, found, _p = request('127.0.0.1', self.pair.port, 'GET', small,
+                                    {**headers, 'Accept-Encoding': accept})
+            self.assertNotIn('content-encoding', found)
+            self.assertEqual(found['vary'], ['Accept-Encoding'])
+
     def test_a_call_is_served_as_python_serves_it(self):
         for path in ('/q/by_id?id=3', '/q/by_id?id=999', '/q/everyone', '/q/everyone?page=2&page_size=7',
                      '/q/everyone?page=4&page_size=7', '/q/by_name?name=O%27Brien'):

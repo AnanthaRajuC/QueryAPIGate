@@ -11,7 +11,7 @@ v1 names fields for what they are, not for the file-based store they came from: 
 import hashlib
 import json
 
-from .. import definitions, history, mongotools, sqlflow, sqltools, store
+from .. import definitions, history, lifecycle, mongotools, sqlflow, sqltools, store
 from .. import params as param_rules
 from ..errors import ApiError
 
@@ -19,6 +19,8 @@ ENDPOINT_PREFIX = '/q/'
 _MONGO_FIELDS = ('mongo_collection', 'mongo_filter', 'mongo_projection', 'mongo_sort')
 # A saved query's own limits (limits.QueryLimits): a version's fields, kept by a new version that leaves them out
 QUERY_LIMIT_FIELDS = ('max_concurrent', 'rate_limit', 'rate_limit_burst')
+# A query on its way out (lifecycle.py): kept the same way, so a new version doesn't undeprecate it
+LIFECYCLE_FIELDS = lifecycle.FIELDS
 _OPTIONAL_RULES = ('enum', 'min', 'max', 'min_length', 'max_length', 'pattern', 'description', 'from_claim')
 
 
@@ -84,10 +86,15 @@ def to_version(content, number, data):
         'max_affected_rows': data.get('max_affected_rows'),
         'mask': data.get('mask') or [],
         'mcp': data.get('mcp', True),
+        'keyset': data.get('keyset'),  # cursor pagination's columns (keyset.py), or null
         # the query's own limits, for every caller (limits.QueryLimits) - null for none
         'max_concurrent': data.get('max_concurrent'),
         'rate_limit': data.get('rate_limit'),
         'rate_limit_burst': data.get('rate_limit_burst'),
+        # on its way out (lifecycle.py) - null for none
+        'deprecated': data.get('deprecated'),
+        'sunset': data.get('sunset'),
+        'successor': data.get('successor'),
         'created_at': data.get('created_at'),
         'last_modified_at': data.get('last_modified_at'),
     }
@@ -133,18 +140,24 @@ def to_detail(name, content):
     from .. import resultcolumns
     counts = history.run_counts(name)
     described = {version: record for (query, version), record in resultcolumns.load_all().items() if query == name}
+    published = store.read_published(content)
+    on_its_way_out = lifecycle.of(content.get(str(published))) if published is not None else None
     return {**to_summary(name, content),
             'versions': [{**to_version(content, number, data), 'run_count': counts.get(number, 0),
                           'result_columns': described.get(number)}
-                         for number, data in _versions(content)]}
+                         for number, data in _versions(content)],
+            # who to tell before it stops answering (lifecycle.py)
+            'lifecycle': {**on_its_way_out, 'callers': resultcolumns.recent_callers(name)} if on_its_way_out else None}
 
 
 def etag(content):
     """A validator for a query's whole state - which version is published, its collection, and every version's
     identity and last change. Any edit through any route changes it, so If-Match catches edits made elsewhere."""
     state = {'published': store.read_published(content), 'collection': store.read_collection(content),
-             'versions': [(n, v.get('uuid'), v.get('last_modified_at'), v.get('cache_ttl')) for n, v in
-                          _versions(content)]}
+             'versions': [(n, v.get('uuid'), v.get('last_modified_at'), v.get('cache_ttl'),
+                           # changed in place too: a query's own limits and its lifecycle
+                           *(v.get(field) for field in (*QUERY_LIMIT_FIELDS, *LIFECYCLE_FIELDS)))
+                          for n, v in _versions(content)]}
     return '"' + hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest()[:32] + '"'
 
 
@@ -201,7 +214,9 @@ def _legacy_body(data, name, caller):
     unknown = sorted(set(data) - {'name', 'description', 'author', 'tags', 'query_type', 'sql', 'connection_name',
                                   'parameters', 'cache_ttl', 'columns', 'column_types', 'agent_writes',
                                   'max_affected_rows',
-                                  'mask', 'mcp', 'collection', 'publish', *QUERY_LIMIT_FIELDS, *_MONGO_FIELDS})
+                                  'mask', 'mcp', 'collection', 'publish', 'keyset', *QUERY_LIMIT_FIELDS,
+                                  *LIFECYCLE_FIELDS,
+                                  *_MONGO_FIELDS})
     if unknown:
         raise ApiError(f"Unknown field(s): {', '.join(unknown)}", code='unknown_field')
     # caller_key_name() is '-' on a server with no keys at all - which is the admin acting, so name them that way
@@ -211,8 +226,9 @@ def _legacy_body(data, name, caller):
             'connection_name': data.get('connection_name'), 'cache_ttl': data.get('cache_ttl'),
             'column_descriptions': data.get('columns'), 'column_types': data.get('column_types'),
             'agent_writes': data.get('agent_writes'),
-            'max_affected_rows': data.get('max_affected_rows'), 'mask': data.get('mask'),
-            'mcp': data.get('mcp', True), **{field: data.get(field) for field in QUERY_LIMIT_FIELDS}}
+            'max_affected_rows': data.get('max_affected_rows'), 'mask': data.get('mask'), 'keyset': data.get('keyset'),
+            'mcp': data.get('mcp', True),
+            **{field: data.get(field) for field in (*QUERY_LIMIT_FIELDS, *LIFECYCLE_FIELDS)}}
     if body['query_type'] == 'sql':
         body['sql_query'] = data.get('sql')
     for key in _MONGO_FIELDS:
@@ -233,9 +249,13 @@ def _publish_flag(data):
 def _record(fields, describe):
     """A new version's result columns (ADR 0034), described before it's saved - so a declared type the database
     contradicts refuses the save - or None when this save doesn't describe (configuration as code: a server applying
-    many queries at start must not wait on their databases)."""
-    from .. import resultcolumns
-    return resultcolumns.record_for(fields) if describe else None
+    many queries at start must not wait on their databases). A keyset naming a column its result doesn't have is
+    refused here too."""
+    from .. import keyset, resultcolumns
+    record = resultcolumns.record_for(fields) if describe else None
+    if fields.get('keyset') and record and record.get('columns'):
+        keyset.check_columns(keyset.parse(fields['keyset']), [column['name'] for column in record['columns']])
+    return record
 
 
 def create(data, caller, describe=True):
@@ -268,7 +288,7 @@ def _base_version(content):
     return content.get(str(number)) or {} if number is not None else {}
 
 
-def add_version(name, data, caller, keep=('mcp', *QUERY_LIMIT_FIELDS), describe=True):
+def add_version(name, data, caller, keep=('mcp', *QUERY_LIMIT_FIELDS, *LIFECYCLE_FIELDS), describe=True):
     """The next version of an existing query - a draft unless ``publish`` is true. Its collection is the query's,
     changed through update() rather than here.
 
@@ -276,7 +296,8 @@ def add_version(name, data, caller, keep=('mcp', *QUERY_LIMIT_FIELDS), describe=
     one's - not the default. `mcp` is by default: it's switched in place (PATCH .../versions/{n}), not with the
     definition, so a new version that doesn't name it - the Console's editor never does - mustn't put a query an
     administrator took off MCP back on. Configuration as code keeps `mask` the same way. A query's own limits are kept
-    too: a client saving new SQL mustn't lift the limits protecting the database behind it - null clears one."""
+    too: a client saving new SQL mustn't lift the limits protecting the database behind it - null clears one. And its
+    lifecycle (lifecycle.py): a new version of a deprecated query is deprecated, unless it says otherwise."""
     name, content = load(name)
     if isinstance(data, dict) and ('name' in data or 'collection' in data):
         raise ApiError("A new version can't change the query's name or collection - PATCH the query for its "

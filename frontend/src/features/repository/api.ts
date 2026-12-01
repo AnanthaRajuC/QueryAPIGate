@@ -163,6 +163,25 @@ export function useQueryActions(name: string) {
         ),
       onSettled: settle,
     }),
+    /** On its way out: deprecated, its sunset and successor - changed in place; deprecated null undoes all three */
+    setLifecycle: useMutation({
+      mutationFn: async ({
+        version,
+        lifecycle,
+        etag,
+      }: {
+        version: number;
+        lifecycle: { deprecated: string | null; sunset: string | null; successor: string | null };
+        etag: string | null;
+      }) =>
+        unwrap(
+          await api.PATCH('/api/v1/queries/{name}/versions/{version}', {
+            params: { path: { name, version }, header: ifMatch(etag) },
+            body: lifecycle.deprecated === null ? { deprecated: null } : lifecycle,
+          }),
+        ),
+      onSettled: settle,
+    }),
     setMcp: useMutation({
       mutationFn: async ({ version, mcp, etag }: { version: number; mcp: boolean; etag: string | null }) =>
         unwrap(

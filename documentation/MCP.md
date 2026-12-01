@@ -36,6 +36,10 @@ query named exactly as the tool is listed, else the first by name; one named for
 (kept for controls to come): a query that uses one is refused when it's saved (`400 invalid_body`). One saved before
 1.0 still runs; saving a new version of it needs the parameter renamed.
 
+**A deprecated query** ([Deprecating and retiring a query](API.md#deprecating-and-retiring-a-query)) is listed with
+its description starting "Deprecated since ..." - naming its sunset and successor - so an agent choosing a tool reads
+it first. From its sunset it isn't listed, and a call answers `query_sunset`.
+
 Calling a tool (`tools/call`) runs the query through the exact same code path `GET /q/<name>` does: the same
 connection-grant check, parameter validation, `cache_ttl` caching, `execution_history` recording and audit
 trail. A run triggered over MCP shows up in the admin UI's History tab and the Home tab's live feed exactly
@@ -93,8 +97,8 @@ queryapigate mcp
 
 It listens on its own port (`QUERYAPIGATE_MCP_PORT`, default `5001`) - separate from `queryapigate serve`'s
 port, so both can run side by side against the same `QUERYAPIGATE_HOME`. The MCP endpoint is
-`http://<host>:<port>/mcp`, speaking Streamable HTTP; `/metrics` and `/health` on the same port report on this
-process.
+`http://<host>:<port>/mcp`, speaking Streamable HTTP; `/metrics`, `/health` and `/ready` (its metadata store answers -
+[Health and readiness](API.md#health-and-readiness)) on the same port report on this process.
 
 It's a **separate process** from the REST server, not a mode of it: MCP's HTTP transport is
 [ASGI](https://asgi.readthedocs.io/)-native, while QueryAPIGate's REST API is WSGI (Flask on gunicorn). What

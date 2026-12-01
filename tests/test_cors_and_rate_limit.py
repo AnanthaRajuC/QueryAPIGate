@@ -61,7 +61,7 @@ class CorsTests(AppTestCase):
         os.environ['QUERYAPIGATE_CORS_ORIGINS'] = '*'
         res = self.client().get('/api/v1/connections', headers={'Origin': 'https://anything.example'})
         self.assertEqual(res.headers['Access-Control-Allow-Origin'], '*')
-        self.assertNotIn('Vary', res.headers)
+        self.assertNotIn('Origin', res.headers.get('Vary', ''))  # one answer for every origin
 
     def test_preflight_is_answered_without_an_api_key(self):
         os.environ['QUERYAPIGATE_CORS_ORIGINS'] = ORIGIN

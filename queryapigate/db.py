@@ -29,14 +29,14 @@ import time
 
 from . import config
 
-SCHEMA_VERSION = 20  # 3: execution_history.status/key_name; 4: saved_queries.published_version;
+SCHEMA_VERSION = 21  # 3: execution_history.status/key_name; 4: saved_queries.published_version;
 #                    5: ad-hoc runs in execution_history (query_name/version nullable); 6: instances;
 #                    7: administrators and admin_tokens; 8: destinations, exports, server_secrets;
 #                    9: descriptions; 10: admin_sessions, sso_logins; 11: write_requests;
 #                    12: api_keys.previous_hash/previous_expires_at; 13: usage_counters;
 #                    14: audit_log.seq/prev_hash/hash, audit_chain, audit_delivery; 15: config_managed, config_applied;
 #                    16: events; 17: workspaces; 18: run_store, run_writer_leases; 19: cdc_sources;
-#                    20: query_result_columns - see _upgrade()
+#                    20: query_result_columns; 21: idempotency_keys - see _upgrade()
 
 _local = threading.local()
 _savepoints = itertools.count(1)  # names for nested transactions' savepoints - see transaction()
@@ -306,6 +306,20 @@ CREATE TABLE IF NOT EXISTS write_requests (
 );
 CREATE INDEX IF NOT EXISTS idx_write_requests_status ON write_requests(status);
 CREATE INDEX IF NOT EXISTS idx_write_requests_idempotency ON write_requests(idempotency_hash);
+-- REST writes sent with an Idempotency-Key (idempotency.py, schema 21): the first answer, replayed to a retry. Kept a
+-- day; a row still `running` past its lease was abandoned by a process that stopped.
+CREATE TABLE IF NOT EXISTS idempotency_keys (
+  workspace TEXT NOT NULL DEFAULT 'default',
+  caller TEXT NOT NULL,            -- who sent it: a key is the caller's own, never shared with another
+  key_hash TEXT NOT NULL,          -- sha256 of the Idempotency-Key
+  fingerprint TEXT NOT NULL,       -- sha256 of the request: the same key with another request is refused
+  status TEXT NOT NULL,            -- running, done
+  created_at REAL NOT NULL,        -- epoch seconds
+  lease_until REAL NOT NULL,       -- running: taken over after this; done: when it's forgotten
+  response_json TEXT,              -- done: status, headers and body (base64)
+  PRIMARY KEY (workspace, caller, key_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_idempotency_keys_lease ON idempotency_keys(lease_until);
 -- Usage quotas (quotas.py, ADR 0011): calls and rows per caller per day or month, added to in batches.
 CREATE TABLE IF NOT EXISTS usage_counters (
   workspace TEXT NOT NULL DEFAULT 'default',  -- the caller's: a key's name is unique only within it
@@ -622,6 +636,18 @@ CREATE TABLE IF NOT EXISTS write_requests (
 );
 CREATE INDEX IF NOT EXISTS idx_write_requests_status ON write_requests(status);
 CREATE INDEX IF NOT EXISTS idx_write_requests_idempotency ON write_requests(idempotency_hash);
+CREATE TABLE IF NOT EXISTS idempotency_keys (
+  workspace TEXT COLLATE "C" NOT NULL DEFAULT 'default',
+  caller TEXT COLLATE "C" NOT NULL,
+  key_hash TEXT COLLATE "C" NOT NULL,
+  fingerprint TEXT NOT NULL,
+  status TEXT NOT NULL,
+  created_at DOUBLE PRECISION NOT NULL,
+  lease_until DOUBLE PRECISION NOT NULL,
+  response_json TEXT,
+  PRIMARY KEY (workspace, caller, key_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_idempotency_keys_lease ON idempotency_keys(lease_until);
 CREATE TABLE IF NOT EXISTS usage_counters (
   workspace TEXT COLLATE "C" NOT NULL DEFAULT 'default',
   caller TEXT COLLATE "C" NOT NULL,
@@ -973,7 +999,9 @@ def _upgrade(conn, postgres):
     19: cdc_sources (ADR 0033 §11) - a new table, made by CREATE TABLE IF NOT EXISTS; additive: a 0.50 process ignores
         it (and serves only QUERYAPIGATE_CDC_SOURCES's sources at ingest).
     20: query_result_columns (ADR 0034) - a new table, made by CREATE TABLE IF NOT EXISTS; additive: a 0.53 process
-        ignores it, and a version it saves is described at its first run on an upgraded one."""
+        ignores it, and a version it saves is described at its first run on an upgraded one.
+    21: idempotency_keys (idempotency.py) - a new table, made by CREATE TABLE IF NOT EXISTS; additive: a 0.53 process
+        ignores it, and runs a retried write again, as it always has."""
     if 'entry_json' not in _columns(conn, 'execution_history', postgres):
         _replace_placeholder_history(conn, postgres)
     if 'status' not in _columns(conn, 'execution_history', postgres):
