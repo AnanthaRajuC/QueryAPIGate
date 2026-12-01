@@ -36,6 +36,10 @@ query named exactly as the tool is listed, else the first by name; one named for
 (kept for controls to come): a query that uses one is refused when it's saved (`400 invalid_body`). One saved before
 1.0 still runs; saving a new version of it needs the parameter renamed.
 
+**A query paged by its keyset** ([Cursor pagination](API.md#cursor-pagination)) takes a `cursor` argument: when more
+rows follow, its result has `next_cursor`, and calling it again with that as `cursor` - and the same arguments - gives
+the rows after. Its note says so, instead of asking for a filter.
+
 **A deprecated query** ([Deprecating and retiring a query](API.md#deprecating-and-retiring-a-query)) is listed with
 its description starting "Deprecated since ..." - naming its sunset and successor - so an agent choosing a tool reads
 it first. From its sunset it isn't listed, and a call answers `query_sunset`.

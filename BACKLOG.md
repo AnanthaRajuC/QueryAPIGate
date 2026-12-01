@@ -3341,8 +3341,12 @@ it already. Five gaps were left, each something a team would otherwise put in fr
 - **Retiring a query** (`deprecated`, `sunset`, `successor`): `Deprecation`, `Sunset` and a successor `Link`,
   `deprecated: true` in `/openapi.json`, then `410 query_sunset`.
 
-**Left for later:** RFC 9457 Problem Details as an option (the error format is already one shape everywhere); outbound
-webhooks and async jobs (202, then poll); cursor pagination in the data plane and over MCP.
+**Then (2026-12-01, `fix/idempotency-keep-success`):** RFC 9457 problem details on request
+(`Accept: application/problem+json`), `queryapigate config promote` between environments (with `config export
+--server`), and cursors over MCP.
+
+**Left for later:** cursor pagination in the data plane (its own PR, measured); outbound webhooks and async jobs (202,
+then poll) - an ADR first: ADR 0035, #108.
 
 ## 108. Async jobs and outbound webhooks
 

@@ -110,6 +110,7 @@ OPERATIONS = {
     'v1.create_export': 'exports.write', 'v1.update_export': 'exports.write', 'v1.delete_export': 'exports.write',
     'v1.run_export': 'exports.run',
     'v1.config_diff': 'config.apply', 'v1.config_apply': 'config.apply', 'v1.config_managed': 'observe',
+    'v1.config_export': 'config.apply',  # every connection, role, key hash and query: an owner's, as applying is
     'v1.forget_history': 'history.forget',
     # every administrator sees the workspaces they belong to (all of them with workspaces.read) - the route narrows
     'v1.list_workspaces': 'self', 'v1.get_workspace': 'self', 'v1.list_workspace_members': 'self',

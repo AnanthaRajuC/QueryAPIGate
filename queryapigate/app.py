@@ -50,6 +50,7 @@ from . import (
     mongodocs,
     mongotools,
     openapi,
+    problem,
     quotas,
     ratelimit,
     runstore,
@@ -450,6 +451,7 @@ def create_app():
             response.headers['Link'] = f'<{deprecations.ROUTES[rule]["successor"]}>; rel="successor-version"'
             deprecations.warn(rule)
         idempotency.finish(response)  # a write's answer, kept for a retry with its Idempotency-Key - uncompressed
+        problem.apply(response, request)  # an error as RFC 9457 problem details, for a client that asks
         # Last, so every header above is on the response it compresses (compression.py)
         compression.apply(response, request, asset=request.endpoint in ('api.console_page', 'api.admin_ui'))
         elapsed = time.monotonic() - g.get('request_started', time.monotonic())

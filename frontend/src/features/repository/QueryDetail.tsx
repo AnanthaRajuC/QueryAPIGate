@@ -11,6 +11,8 @@ import { queryReach } from './reach';
 import {
   AccessTab,
   CacheTab,
+  LifecycleTab,
+  LimitsTab,
   ConnectTab,
   HistoryTab,
   MetricsTab,
@@ -30,10 +32,12 @@ import { MenuButton, type MenuEntry } from '@/components/Menu';
 // description, meta, stat tiles, requests-per-day chart and the subtabs. Publishing (drafts, ADR 0001) is shown
 // with the classic pill and buttons: Published / Draft / Previous, and Publish, Roll back or Unpublish.
 
-type TabId = 'run' | 'sql' | 'history' | 'metrics' | 'access' | 'flow' | 'cache' | 'connect';
+type TabId =
+  'run' | 'sql' | 'history' | 'metrics' | 'access' | 'flow' | 'cache' | 'limits' | 'lifecycle' | 'connect';
 
-/** Where a tab name opens - the seven tabs, and the eleven there used to be (a link from Home, or one saved before):
- * API Keys and Roles are sections of Access now, Curl, CLI and MCP the views of Connect. */
+/** Where a tab name opens - the ten tabs, and the eleven there used to be (a link from Home, or one saved before):
+ * API Keys and Roles are sections of Access now, Curl, CLI and MCP the views of Connect. Cache, Limits and Lifecycle
+ * were one tab, Cache & limits, whose name - `cache` - opens Cache. */
 const OPENS: Record<string, { tab: TabId; part?: AccessPart | ConnectView }> = {
   run: { tab: 'run' },
   sql: { tab: 'sql' },
@@ -41,6 +45,8 @@ const OPENS: Record<string, { tab: TabId; part?: AccessPart | ConnectView }> = {
   metrics: { tab: 'metrics' },
   access: { tab: 'access' },
   cache: { tab: 'cache' },
+  limits: { tab: 'limits' },
+  lifecycle: { tab: 'lifecycle' },
   connect: { tab: 'connect' },
   keys: { tab: 'access', part: 'keys' },
   roles: { tab: 'access', part: 'roles' },
@@ -183,10 +189,7 @@ function Detail({ query, etag, lead }: { query: Query; etag: string | null; lead
             </span>
           ) : null}
           {v.rate_limit || v.max_concurrent ? (
-            <span
-              className="d-cache"
-              title="This query's own limits, for every caller - see the Cache & limits tab"
-            >
+            <span className="d-cache" title="This query's own limits, for every caller - see the Limits tab">
               Limited{' '}
               {[
                 v.rate_limit &&
@@ -200,7 +203,7 @@ function Detail({ query, etag, lead }: { query: Query; etag: string | null; lead
           {v.deprecated ? (
             <span
               className="d-deprecated"
-              title={`Deprecated since ${v.deprecated}${v.successor ? ` - use ${v.successor} instead` : ''} - see the Cache & limits tab`}
+              title={`Deprecated since ${v.deprecated}${v.successor ? ` - use ${v.successor} instead` : ''} - see the Lifecycle tab`}
             >
               {v.sunset && v.sunset <= new Date().toISOString().slice(0, 10)
                 ? `Retired ${v.sunset}`
@@ -243,7 +246,9 @@ function Detail({ query, etag, lead }: { query: Query; etag: string | null; lead
           {tabButton('metrics', 'Metrics')}
           {tabButton('access', 'Access')}
           {tabButton('flow', 'Flow')}
-          {tabButton('cache', 'Cache & limits')}
+          {tabButton('cache', 'Cache')}
+          {tabButton('limits', 'Limits')}
+          {tabButton('lifecycle', 'Lifecycle')}
           {tabButton('connect', 'Connect')}
         </div>
       </div>
@@ -266,6 +271,8 @@ function Detail({ query, etag, lead }: { query: Query; etag: string | null; lead
           <FlowTab query={query} v={v} reach={reach} keys={keys.data ?? {}} roles={roles.data ?? {}} />
         )}
         {tab === 'cache' && <CacheTab query={query} v={v} etag={etag} />}
+        {tab === 'limits' && <LimitsTab query={query} v={v} etag={etag} />}
+        {tab === 'lifecycle' && <LifecycleTab query={query} v={v} etag={etag} />}
         {tab === 'connect' && (
           <ConnectTab query={query} v={v} etag={etag} view={part as ConnectView | undefined} />
         )}

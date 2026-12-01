@@ -106,7 +106,7 @@ class IdempotencyTests(unittest.TestCase):
         self.assertEqual(self.add(key='k').headers[idempotency.REPLAYED], 'true')
         self.assertEqual(self.count(), 1)
 
-    def test_a_failure_worth_retrying_releases_the_key(self):
+    def test_a_server_error_releases_the_key(self):
         with mock.patch('queryapigate.engine.execute_sql', side_effect=RuntimeError('boom')), \
                 self.assertLogs('queryapigate', 'ERROR'):
             self.assertEqual(self.add().status_code, 500)
@@ -115,19 +115,42 @@ class IdempotencyTests(unittest.TestCase):
         self.assertNotIn(idempotency.REPLAYED, res.headers)
         self.assertEqual(self.count(), 1)
 
-    def test_a_refusal_after_the_claim_is_replayed(self):
-        # a 4xx is how it would fail again; a database's own refusal is a 500 and releases the key - nothing was written
+    def test_a_failed_write_releases_the_key_so_the_retry_runs(self):
+        # Found running the merged build: the database file didn't exist yet, the 404 was kept, and the retry made once
+        # it did got that stale 404 for a day. A write that failed changed nothing - there's no second write to stop
+        later = os.path.join(self.tmp.name, 'later.db')
+        res = self.client.post('/api/v1/connections', headers=ADMIN,
+                               json={'name': 'later', 'db': 'sqlite', 'database': later, 'active': True})
+        self.assertEqual(res.status_code, 201, res.get_data(as_text=True))
+        self.assertEqual(save_query(self.client, {'filename': 'add_later', 'connection_name': 'later',
+                                                  'sql_query': 'INSERT INTO orders (item) VALUES (:item)',
+                                                  'description': 'add'}, headers=ADMIN).status_code, 201)
+
+        def call():
+            return self.client.post('/q/add_later', json={'params': {'item': 'pen'}},
+                                    headers={**ADMIN, 'Idempotency-Key': 'k'})
+        self.assertEqual(call().get_json()['code'], 'database_file_not_found')
+        conn = sqlite3.connect(later)
+        conn.execute('CREATE TABLE orders (id INTEGER PRIMARY KEY, item TEXT UNIQUE)')
+        conn.commit()
+        conn.close()
+        res = call()
+        self.assertEqual(res.status_code, 200, res.get_data(as_text=True))
+        self.assertNotIn(idempotency.REPLAYED, res.headers)
+        self.assertEqual(call().headers[idempotency.REPLAYED], 'true')  # kept once it succeeded
+
+    def test_a_refusal_or_a_database_error_is_not_kept(self):
         narrow = {'X-API-Key': secret_of(create_key(self.client, headers=ADMIN, name='updates', connections=['shop'],
                                                     allow_writes=True, allowed_write_ops=['update']))}
-        refused = self.add(headers=narrow, key='nope')
-        self.assertEqual(refused.status_code, 403, refused.get_data(as_text=True))
-        again = self.add(headers=narrow, key='nope')
-        self.assertEqual((again.status_code, again.headers[idempotency.REPLAYED]), (403, 'true'))
-        self.assertEqual(again.get_json()['code'], refused.get_json()['code'])
+        for _ in range(2):
+            refused = self.add(headers=narrow, key='nope')
+            self.assertEqual(refused.status_code, 403, refused.get_data(as_text=True))
+            self.assertNotIn(idempotency.REPLAYED, refused.headers)
         with self.assertLogs('queryapigate', 'ERROR'):
             self.add(item='pen', key=None)
             self.assertEqual(self.add(item='pen', key='dup').status_code, 500)  # UNIQUE
             self.assertNotIn(idempotency.REPLAYED, self.add(item='pen', key='dup').headers)
+        self.assertEqual(db.connection().execute('SELECT COUNT(*) FROM idempotency_keys').fetchone()[0], 0)
 
     def test_a_read_ignores_it(self):
         self.add(key=None)

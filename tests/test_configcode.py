@@ -1120,3 +1120,137 @@ class MaskAndMcpTests(ConfigTestCase):
         _, again, _, _ = self.exported()
         self.assertEqual(self.entry(again)['parameters']['since']['example'], '2026-01')
         self.assertEqual(configcode.diff(again), {'changes': [], 'not_in_file': []})
+
+
+class PromoteTests(unittest.TestCase):
+    """`config promote --from DEV --to PROD` (2026-12-01): saved queries copied from one running server to another, over
+    real HTTP - each with its own home and key - and `config export --server`. Before, promotion was an export on one
+    machine and an apply on the other, by hand."""
+
+    @classmethod
+    def start(cls, name, key):
+        import socket
+        import subprocess
+        import sys
+        import time
+        import urllib.request
+        home = os.path.join(cls.tmp.name, name)
+        os.makedirs(home)
+        with socket.socket() as s:
+            s.bind(('127.0.0.1', 0))
+            port = s.getsockname()[1]
+        env = {k: v for k, v in os.environ.items() if not k.startswith('QUERYAPIGATE_')}
+        process = subprocess.Popen([sys.executable, '-m', 'queryapigate', 'serve', '--port', str(port)],
+                                   env={**env, 'QUERYAPIGATE_HOME': home, 'QUERYAPIGATE_API_KEY': key},
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        cls.processes.append(process)
+        base = f'http://127.0.0.1:{port}'
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                with urllib.request.urlopen(base + '/health', timeout=2):
+                    return base
+            except OSError:
+                if time.monotonic() > deadline or process.poll() is not None:
+                    raise
+                time.sleep(0.2)
+
+    @classmethod
+    def setUpClass(cls):
+        import sqlite3
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.processes = []
+        try:
+            cls.dev, cls.prod = cls.start('dev', 'dev-key'), cls.start('prod', 'prod-key')
+        except Exception:
+            cls.tearDownClass()
+            raise
+        cls.data = os.path.join(cls.tmp.name, 'shop.db')
+        conn = sqlite3.connect(cls.data)
+        conn.execute('CREATE TABLE orders (id INTEGER PRIMARY KEY, total REAL)')
+        conn.commit()
+        conn.close()
+
+    @classmethod
+    def tearDownClass(cls):
+        for process in cls.processes:
+            process.terminate()
+            try:
+                process.wait(timeout=10)
+            except Exception:
+                process.kill()
+        cls.tmp.cleanup()
+
+    def call(self, base, key, method, path, body=None):
+        import urllib.error
+        import urllib.request
+        request = urllib.request.Request(base + path, method=method, headers={
+            'X-API-Key': key, 'Content-Type': 'application/json'},
+            data=json.dumps(body).encode() if body is not None else None)
+        try:
+            with urllib.request.urlopen(request, timeout=10) as res:
+                return res.status, json.load(res)
+        except urllib.error.HTTPError as error:
+            return error.code, json.load(error)
+
+    def cli(self, *argv, env=None):
+        import subprocess
+        import sys
+        clean = {k: v for k, v in os.environ.items() if not k.startswith(('QUERYAPIGATE_', 'QAG_'))}
+        home = os.path.join(self.tmp.name, 'cli')
+        os.makedirs(home, exist_ok=True)
+        return subprocess.run([sys.executable, '-m', 'queryapigate', 'config', *argv],
+                              env={**clean, 'QUERYAPIGATE_HOME': home, **(env or {})},
+                              capture_output=True, text=True, timeout=60)
+
+    def test_queries_go_from_dev_to_prod_and_nothing_else_does(self):
+        keys = {'QAG_FROM_API_KEY': 'dev-key', 'QAG_TO_API_KEY': 'prod-key'}
+        for base, key, path in ((self.dev, 'dev-key', self.data), (self.prod, 'prod-key', self.data)):
+            status, body = self.call(base, key, 'POST', '/api/v1/connections',
+                                     {'name': 'shop', 'db': 'sqlite', 'database': path, 'active': True})
+            self.assertEqual(status, 201, body)
+        status, body = self.call(self.dev, 'dev-key', 'POST', '/api/v1/queries', {
+            'name': 'big_orders', 'connection_name': 'shop', 'description': 'Orders over a total',
+            'sql': 'SELECT id, total FROM orders WHERE total > :min', 'parameters': {'min': 'number'},
+            'publish': True})
+        self.assertEqual(status, 201, body)
+        self.assertEqual(self.call(self.dev, 'dev-key', 'POST', '/api/v1/roles', {'name': 'dev-only',
+                                                                                 'connections': ['shop']})[0], 201)
+        # export from a running server
+        exported = self.cli('export', '--server', self.dev, '--kinds', 'queries', env={'QAG_API_KEY': 'dev-key'})
+        self.assertEqual(exported.returncode, 0, exported.stderr)
+        self.assertIn('big_orders', exported.stdout)
+        # a dry run changes nothing on prod
+        dry = self.cli('promote', '--from', self.dev, '--to', self.prod, '--dry-run', env=keys)
+        self.assertEqual(dry.returncode, 0, dry.stderr)
+        self.assertIn('queries[big_orders]', dry.stdout)
+        self.assertIn('Dry run: nothing was changed.', dry.stdout)
+        self.assertEqual(self.call(self.prod, 'prod-key', 'GET', '/api/v1/queries/big_orders')[0], 404)
+        promoted = self.cli('promote', '--from', self.dev, '--to', self.prod, env=keys)
+        self.assertEqual(promoted.returncode, 0, promoted.stderr)
+        self.assertIn('Promoted:', promoted.stdout)
+        status, query = self.call(self.prod, 'prod-key', 'GET', '/api/v1/queries/big_orders')
+        self.assertEqual((status, query['published_version']), (200, 1))
+        self.assertEqual(query['versions'][0]['sql'], 'SELECT id, total FROM orders WHERE total > :min')
+        self.assertEqual(self.call(self.prod, 'prod-key', 'GET', '/q/big_orders?min=1')[0], 200)
+        # roles weren't asked for: prod keeps its own
+        self.assertEqual(self.call(self.prod, 'prod-key', 'GET', '/api/v1/roles/dev-only')[0], 404)
+        # promoting again changes nothing
+        again = self.cli('promote', '--from', self.dev, '--to', self.prod, '--dry-run', '--json', env=keys)
+        self.assertEqual(json.loads(again.stdout)['changes'], [])
+
+    def test_each_server_needs_its_own_key(self):
+        refused = self.cli('promote', '--from', self.dev, '--to', self.prod,
+                           env={'QAG_FROM_API_KEY': 'dev-key', 'QAG_TO_API_KEY': 'wrong'})
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn('answered 401', refused.stderr)
+        missing = self.cli('promote', '--from', self.dev, '--to', self.prod)
+        self.assertEqual(missing.returncode, 1)
+        self.assertIn('QAG_FROM_API_KEY or QAG_API_KEY', missing.stderr)
+
+    def test_export_is_an_owners(self):
+        status, body = self.call(self.dev, 'dev-key', 'GET', '/api/v1/config/export?kinds=roles')
+        self.assertEqual(status, 200, body)
+        self.assertEqual(set(body), {'document', 'variables', 'skipped'})
+        status, body = self.call(self.dev, 'dev-key', 'GET', '/api/v1/config/export?kinds=nope')
+        self.assertEqual((status, body['code']), (400, 'invalid_config'))

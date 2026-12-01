@@ -132,6 +132,7 @@ write connections, destinations, roles, saved queries, API keys, descriptions an
 | `--kinds` `KINDS` | only these, comma-separated (of: connections, destinations, queries, roles, api_keys, descriptions, exports) |
 | `--examples` | include the bundled examples too |
 | `--out` `OUT` | write to this file instead of stdout |
+| `--server` `URL` | a running server's base URL, instead of this home's store - the key in QAG_API_KEY (an owner's) |
 | `--workspace` `NAME` | experimental, with workspaces: the workspace whose queries, connections, keys and exports this acts on (default: default) |
 
 #### `queryapigate config diff`
@@ -156,6 +157,20 @@ make the server match FILE, all or nothing - every change through the same rules
 | `--dry-run` | say what would change; change nothing |
 | `--json` | the result as JSON, for a script |
 | `--server` `URL` | a running server's base URL, instead of this home's store - the key in QAG_API_KEY (an owner's) |
+
+#### `queryapigate config promote`
+
+copy saved queries from one running server to another - development to staging to production: export from --from, apply to --to, every change audited there
+
+| Argument | Meaning |
+|---|---|
+| `--from` `URL` | the server to copy from - its key in QAG_FROM_API_KEY (or QAG_API_KEY) (required) |
+| `--to` `URL` | the server to copy to - an owner's key in QAG_TO_API_KEY (or QAG_API_KEY) (required) |
+| `--kinds` `KINDS` | what to copy, comma-separated (of: connections, destinations, queries, roles, api_keys, descriptions, exports; default: queries,descriptions - connections, keys and roles differ by environment) (default `queries,descriptions`) |
+| `--prune` | also delete, on --to, what a file put there and --from no longer has |
+| `--dry-run` | say what would change on --to; change nothing |
+| `--json` | the result as JSON, for a script |
+| `--workspace` `NAME` | experimental, with workspaces: the workspace to copy (default: default) |
 
 #### `queryapigate config new-key`
 
