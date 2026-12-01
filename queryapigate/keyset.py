@@ -15,7 +15,8 @@ a row added or removed between two calls doesn't shift the next page, as offset 
   secret: all it can do is say where in the caller's own result to start.
 
 No cursor is given when a keyset column is masked for the caller - the cursor would carry its real value - or the last
-row's key is null; `?page=` still pages such a query. A keyset query is served by Python, not the data plane.
+row's key is null; `?page=` still pages such a query. The data plane serves a keyset query whose columns are ints or
+text, for a caller without masking (dataplane._keyset_plan()); any other is served by Python.
 """
 import base64
 import binascii

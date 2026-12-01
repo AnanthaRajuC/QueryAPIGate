@@ -126,7 +126,9 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   `["created_at desc", "id"]` - pages it with a cursor: each page answers `X-Next-Cursor` and `Link: rel="next"`, and
   `?cursor=` gets the next. A deep page costs what the first does, and rows added between calls don't shift the next
   page, as they do with `?page=`. Its values are bound as parameters; a cursor is refused on a column masked for the
-  caller, since it would show what masking hides. Tested on every SQL engine in CI.
+  caller, since it would show what masking hides. Tested on every SQL engine in CI. The data plane serves its pages
+  when the keyset's columns are integers or text and the caller has no masking: about 5,000 pages a second on a
+  million-row PostgreSQL table, against about 600 through Python alone.
 
 - **`Idempotency-Key` on REST writes.** A write to `/q/` or `/execute_sql` sent with the header runs once: a retry
   with the same key and request gets the first answer back (`Idempotent-Replayed: true`) for a day, another request

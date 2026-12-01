@@ -268,8 +268,13 @@ query that declares a **`keyset`** pages with a cursor instead:
 - **Masking:** no cursor is given when a keyset column is masked for the caller - it would carry the column's real
   value - and one sent is `400 cursor_unavailable`: a cursor is a `WHERE` on its values, which could find out what
   masking hides. `?page=` still pages it for them.
-- Cached pages keep their cursor; each cursor is a cache entry of its own. A keyset query is served by Python, not the
-  data plane. Over MCP, its tool takes `cursor` and answers `next_cursor` ([MCP.md](MCP.md)).
+- Cached pages keep their cursor; each cursor is a cache entry of its own. Over MCP, its tool takes `cursor` and
+  answers `next_cursor` ([MCP.md](MCP.md)).
+- **The data plane** serves a keyset query's pages itself - the same rows and headers, and cursors either one reads -
+  when its keyset's columns are integers or text and the caller has no masking. Measured on a million-row PostgreSQL
+  table: about 5,000 pages a second at 0.7 ms each, against about 600 through Python alone, and a cursor 900,000 rows
+  in costs what the first page does (offset page 9,000: 41 ms). A date, timestamp or decimal keyset is served by
+  Python.
 
 ### Retrying a write: `Idempotency-Key`
 
