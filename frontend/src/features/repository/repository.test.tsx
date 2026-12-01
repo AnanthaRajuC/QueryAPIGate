@@ -336,7 +336,7 @@ describe('API Repository - detail and publishing', () => {
       'Metrics',
       'Access',
       'Flow',
-      'Cache',
+      'Cache & limits',
       'Connect',
     ]);
     expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
@@ -394,6 +394,47 @@ describe('API Repository - detail and publishing', () => {
     expect(patch.body).toEqual({ mcp: false });
     expect(patch.headers.get('If-Match')).toBe(ETAG);
     expect(await screen.findByText("'films' is no longer an MCP tool")).toBeInTheDocument();
+  });
+
+  it("saves the query's own limits in place, a burst only with a rate limit", async () => {
+    const { calls } = fakeBackend({
+      ...baseRoutes(),
+      'PATCH /api/v1/queries/films/versions/2': () => ({ ...FILMS }),
+    });
+    renderAt('/queries/films');
+    await userEvent.click(await screen.findByRole('tab', { name: 'Cache & limits' }));
+    const burst = within(detail()).getByLabelText('Burst');
+    expect(burst).toBeDisabled();
+    await userEvent.type(within(detail()).getByLabelText('Runs at once'), '3');
+    await userEvent.type(within(detail()).getByLabelText('Rate limit'), '100/minute');
+    await userEvent.type(burst, '10');
+    await userEvent.click(within(detail()).getByRole('button', { name: 'Save limits' }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true));
+    const patch = calls.find((c) => c.method === 'PATCH')!;
+    expect(patch.path).toBe('/api/v1/queries/films/versions/2');
+    expect(patch.body).toEqual({ max_concurrent: 3, rate_limit: '100/minute', rate_limit_burst: 10 });
+    expect(patch.headers.get('If-Match')).toBe(ETAG);
+    expect(await screen.findByText('Limits saved for v2')).toBeInTheDocument();
+  });
+
+  it("shows a query's own limits beside its cache", async () => {
+    fakeBackend({
+      ...baseRoutes(),
+      'GET /api/v1/queries/films': () =>
+        jsonResponse(
+          {
+            ...FILMS,
+            versions: [
+              version(1, 'published', { rate_limit: '100/minute', rate_limit_burst: 10, max_concurrent: 3 }),
+            ],
+          },
+          200,
+          { ETag: ETAG },
+        ),
+    });
+    renderAt('/queries/films');
+    await waitFor(() => expect(detail().querySelectorAll('.d-cache').length).toBe(1));
+    expect(detail().querySelector('.d-cache')).toHaveTextContent('Limited 100/minute · burst 10, 3 at once');
   });
 
   it('filters History to MCP-only runs', async () => {

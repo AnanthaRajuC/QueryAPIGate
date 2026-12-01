@@ -1380,6 +1380,34 @@ give one caller less than the server allows - each **narrows** the server's own 
 - **Signed-in users** get their role's, counted per user. Administrators and the break-glass key have none.
 - `null` clears one (`PATCH /api/v1/api-keys/{name}` with `{"max_rows": null}`), as for `rate_limit`.
 
+### A saved query's own limits
+
+A key's limits protect the server from one caller. A heavy query - a report that scans a big table - is exposed to
+every key that can reach it, so protecting the database behind it that way means limiting each of them. A saved query
+can carry limits of its own, counted **across every caller**, administrators too:
+
+| Field | Limits | Over it |
+|---|---|---|
+| `max_concurrent` (1-1000) | runs of this query at once, across every caller and instance - a stream holds its place until its last row | `429 query_busy`, `Retry-After: 1` |
+| `rate_limit` | runs of this query, in the keys' grammar (`100/minute`) | `429 query_rate_limited`, with `Retry-After` |
+| `rate_limit_burst` | how many of `rate_limit`'s runs may come at once (see [bursts](#per-key-rate-limiting)) | |
+
+Set them when saving a version (`POST /api/v1/queries`, `.../versions`), or change them in place, as `cache_ttl` is:
+
+~~~bash
+curl -X PATCH -H "X-API-Key: $ADMIN" -H "If-Match: $ETAG" -H 'Content-Type: application/json' \
+  -d '{"rate_limit": "600/minute", "rate_limit_burst": 20, "max_concurrent": 4}' \
+  http://localhost:5000/api/v1/queries/monthly_revenue/versions/3
+~~~
+
+`null` clears one; clearing `rate_limit` clears its burst. A new version that leaves them out keeps the query's own,
+and so does a configuration file - neither lifts a limit by leaving it out. What counts is a run that reaches the
+database: REST, a stream, an MCP tool, a live query's re-run. A **cached answer doesn't**, so `cache_ttl` and a rate
+limit work together - the limit caps how often the database is asked. Neither do ad-hoc SQL on the same tables, nor a
+scheduled export, which isn't a call. With `QUERYAPIGATE_REDIS_URL` they're counted in Redis, one budget across
+instances. A query with limits of its own is always served by Python, never the data plane, so every run is counted.
+Refusals feed the `query_limited` alert. In the Console: the query's **Cache & limits** tab.
+
 ### Usage quotas
 
 > **Stable** since 0.30, under the compatibility promise ([what that means](../CHANGELOG.md#versioning-and-compatibility)). What counts as a
@@ -2167,6 +2195,7 @@ already reported or dismissed. `target` names what to fix: a `key`, `query`, `co
 | `query_slow` | warning | A saved query's median successful run (of its last 50 in 7 days, 5 or more) is over `QUERYAPIGATE_SLOW_QUERY_THRESHOLD` - typically slow, not slow once |
 | `key_rate_limited` | warning | A key's own `rate_limit` refused it 10 times or more in the last hour |
 | `client_rate_limited` | warning | `QUERYAPIGATE_RATE_LIMIT` refused one client address 10 times or more in the last hour |
+| `query_limited` | warning | A saved query's own `rate_limit` or `max_concurrent` refused 10 calls or more in the last hour |
 | `history_failed`, `history_dropped` | warning | Runs could not be recorded, or were dropped because the store could not keep up |
 | `instances_not_shared` | warning | Several processes share this store, and some of them without Redis - their rate limits and cache are per process |
 | `instances_versions_differ` | warning | Processes sharing this store run different versions - expected only during a rolling upgrade |
@@ -2677,6 +2706,8 @@ An error with no more specific code gets the one for its status: `invalid_reques
 | `rate_limited` | 429 | Over `QUERYAPIGATE_RATE_LIMIT` or the key's own `rate_limit`; retry after `retry_after` seconds |
 | `quota_exceeded` | 429 | The caller's usage quota for this period is used up; `quota` says which (`calls`, `rows`), `resets_at` when it resets |
 | `too_many_concurrent` | 429 | The caller already has `max_concurrent` queries running; retry when one finishes (`Retry-After: 1`) |
+| `query_rate_limited` | 429 | The saved query's own `rate_limit` is spent, across every caller; retry after `retry_after` seconds |
+| `query_busy` | 429 | The saved query already has its own `max_concurrent` runs in progress, across every caller; retry when one finishes (`Retry-After: 1`) |
 | `query_failed` | 500 | The database rejected the query (`detail` has why, where shown) |
 | `driver_missing` | 500 | The database driver isn't installed on the server, or is too old (DuckDB before 1.2) |
 | `connection_misconfigured` | 400, 500 | The connection's settings are incomplete (no database file, a missing environment variable, JDBC fields) |

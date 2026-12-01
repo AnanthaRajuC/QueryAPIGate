@@ -174,6 +174,8 @@ def build(record, permission, query_name, number, saved, connection_name, result
     dialect = details['db']
     if dialect not in DIALECTS or connection_name != saved.get('connection_name') or saved.get('cache_ttl'):
         return None
+    if saved.get('max_concurrent') or saved.get('rate_limit'):  # the query's own limits: Python counts every call
+        return None
     if sqltools._BRACE_RE.search(saved['sql_query']) or not sqltools.is_read_only(prepared['sql'], dialect):
         return None
     if any(isinstance(rule, dict) and rule.get('embed') for rule in (saved.get('query_parameters') or {}).values()):

@@ -823,6 +823,13 @@ cap a caller's calls and rows per day or month. They're a contract's meter, not 
 boundary: a caller overshoots by its calls in flight, and with several instances but no Redis by up to a quota per
 instance in a short burst. `max_concurrent` and the rate limit are what bound a burst.
 
+A saved query can also carry limits of its own - `max_concurrent`, `rate_limit` and its burst - counted across every
+caller, administrators too, so a heavy query can be protected whoever calls it rather than through every key that can
+reach it. They're counted only for the run that reaches the database, never for a cached answer or a schema lookup on
+the way, and a query with them is never planned for the data plane, so Python counts every call. They're kept by a new
+version or a configuration file that leaves them out: lifting one takes an explicit `null`, which is audited
+(`set_query_limits`).
+
 *Reviewed for 0.30 (ADR 0017).* Looked at: who sets a quota (`access.write`, never the caller; a configuration
 file's role through the same validation); that it's checked before the response cache, so a cached answer counts and
 is refused when used up; that MCP tool calls and REST calls share one counter per caller, and per user for a role's

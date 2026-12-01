@@ -35,6 +35,17 @@ _NAME = {'name': 'name', 'in': 'path', 'required': True, 'schema': {'type': 'str
 _VERSION = {'name': 'version', 'in': 'path', 'required': True, 'schema': {'type': 'integer'}}
 
 _NULLABLE_STRING = {'type': 'string', 'nullable': True}
+# A saved query's own limits, for every caller (limits.QueryLimits): on a version, and in a version's request
+_QUERY_LIMITS = {
+    'max_concurrent': {'type': 'integer', 'nullable': True, 'minimum': 1, 'maximum': 1000,
+                       'description': 'Runs of this query at once, across every caller and instance; more get 429 '
+                                      'query_busy. Null for none.'},
+    'rate_limit': {'type': 'string', 'nullable': True,
+                   'description': 'Runs of this query across every caller, e.g. 100/minute; more get 429 '
+                                  'query_rate_limited. A cached answer is not a run. Null for none.'},
+    'rate_limit_burst': {'type': 'integer', 'nullable': True, 'minimum': 1,
+                         'description': "How many of rate_limit's runs may come at once. Null for the whole count."},
+}
 ROLE_SCHEMA = {'type': 'string', 'enum': ['owner', 'admin', 'developer', 'auditor']}
 _INCREMENTAL = {
     'type': 'object', 'required': ['column', 'parameter'],
@@ -112,6 +123,7 @@ SCHEMAS = {
                      'description': 'Column-masking rules applied to this query\'s result for every caller (ADR 0005), '
                                     'unioned with any the caller\'s key has.'},
             'mcp': {'type': 'boolean', 'description': 'Whether this version is exposed as an MCP tool (default true).'},
+            **_QUERY_LIMITS,
             'created_at': _NULLABLE_STRING,
             'last_modified_at': _NULLABLE_STRING,
             'run_count': {'type': 'integer', 'description': "Runs of this version stored in history - in a "
@@ -180,6 +192,7 @@ SCHEMAS = {
             'mcp': {'type': 'boolean', 'default': True,
                     'description': 'Expose this query as an MCP tool (default true). Toggle later with PATCH on the '
                                    'version.'},
+            **_QUERY_LIMITS,
             'mongo_collection': {'type': 'string'}, 'mongo_filter': {'type': 'object'},
             'mongo_projection': {'type': 'object'}, 'mongo_sort': {'type': 'object'},
             'publish': {'type': 'boolean', 'default': False,
@@ -1269,10 +1282,11 @@ PATHS = {
     },
     '/api/v1/queries/{name}/versions/{version}': {
         'get': _op('Get one version', {'200': _ok(_ref('QueryVersion'))}, parameters=[_NAME, _VERSION]),
-        'patch': _op("Change a version's cache_ttl, or its MCP exposure (mcp)", {'200': _QUERY, **_PRECONDITION},
+        'patch': _op("Change a version's cache_ttl, its MCP exposure (mcp), or the query's own limits",
+                     {'200': _QUERY, **_PRECONDITION},
                      parameters=[_NAME, _VERSION, _IF_MATCH],
                      body={'type': 'object', 'properties': {'cache_ttl': {'type': 'integer', 'nullable': True},
-                                                            'mcp': {'type': 'boolean'}}}),
+                                                            'mcp': {'type': 'boolean'}, **_QUERY_LIMITS}}),
         'delete': _op('Delete one version (publishing an older one if it was the published version)',
                       {'200': _QUERY, '204': {'description': 'Deleted the last version, and so the query'},
                        **_PRECONDITION}, parameters=[_NAME, _VERSION, _IF_MATCH]),

@@ -17,6 +17,8 @@ from ..errors import ApiError
 
 ENDPOINT_PREFIX = '/q/'
 _MONGO_FIELDS = ('mongo_collection', 'mongo_filter', 'mongo_projection', 'mongo_sort')
+# A saved query's own limits (limits.QueryLimits): a version's fields, kept by a new version that leaves them out
+QUERY_LIMIT_FIELDS = ('max_concurrent', 'rate_limit', 'rate_limit_burst')
 _OPTIONAL_RULES = ('enum', 'min', 'max', 'min_length', 'max_length', 'pattern', 'description', 'from_claim')
 
 
@@ -81,6 +83,10 @@ def to_version(content, number, data):
         'max_affected_rows': data.get('max_affected_rows'),
         'mask': data.get('mask') or [],
         'mcp': data.get('mcp', True),
+        # the query's own limits, for every caller (limits.QueryLimits) - null for none
+        'max_concurrent': data.get('max_concurrent'),
+        'rate_limit': data.get('rate_limit'),
+        'rate_limit_burst': data.get('rate_limit_burst'),
         'created_at': data.get('created_at'),
         'last_modified_at': data.get('last_modified_at'),
     }
@@ -190,7 +196,7 @@ def _legacy_body(data, name, caller):
         raise ApiError('The request body must be a JSON object', code='invalid_body')
     unknown = sorted(set(data) - {'name', 'description', 'author', 'tags', 'query_type', 'sql', 'connection_name',
                                   'parameters', 'cache_ttl', 'columns', 'agent_writes', 'max_affected_rows',
-                                  'mask', 'mcp', 'collection', 'publish', *_MONGO_FIELDS})
+                                  'mask', 'mcp', 'collection', 'publish', *QUERY_LIMIT_FIELDS, *_MONGO_FIELDS})
     if unknown:
         raise ApiError(f"Unknown field(s): {', '.join(unknown)}", code='unknown_field')
     # caller_key_name() is '-' on a server with no keys at all - which is the admin acting, so name them that way
@@ -200,7 +206,7 @@ def _legacy_body(data, name, caller):
             'connection_name': data.get('connection_name'), 'cache_ttl': data.get('cache_ttl'),
             'column_descriptions': data.get('columns'), 'agent_writes': data.get('agent_writes'),
             'max_affected_rows': data.get('max_affected_rows'), 'mask': data.get('mask'),
-            'mcp': data.get('mcp', True)}
+            'mcp': data.get('mcp', True), **{field: data.get(field) for field in QUERY_LIMIT_FIELDS}}
     if body['query_type'] == 'sql':
         body['sql_query'] = data.get('sql')
     for key in _MONGO_FIELDS:
@@ -244,14 +250,15 @@ def _base_version(content):
     return content.get(str(number)) or {} if number is not None else {}
 
 
-def add_version(name, data, caller, keep=('mcp',)):
+def add_version(name, data, caller, keep=('mcp', *QUERY_LIMIT_FIELDS)):
     """The next version of an existing query - a draft unless ``publish`` is true. Its collection is the query's,
     changed through update() rather than here.
 
     A field in ``keep`` that the body leaves out is the query's own - its published version's, or else its newest
     one's - not the default. `mcp` is by default: it's switched in place (PATCH .../versions/{n}), not with the
     definition, so a new version that doesn't name it - the Console's editor never does - mustn't put a query an
-    administrator took off MCP back on. Configuration as code keeps `mask` the same way."""
+    administrator took off MCP back on. Configuration as code keeps `mask` the same way. A query's own limits are kept
+    too: a client saving new SQL mustn't lift the limits protecting the database behind it - null clears one."""
     name, content = load(name)
     if isinstance(data, dict) and ('name' in data or 'collection' in data):
         raise ApiError("A new version can't change the query's name or collection - PATCH the query for its "

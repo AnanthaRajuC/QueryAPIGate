@@ -68,6 +68,14 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   whose shared script gains the bucket's size as an optional third argument. Shown and set in the Console beside the
   rate limit.
 
+- **A saved query's own limits.** `max_concurrent`, `rate_limit` and `rate_limit_burst` on a saved query, counted
+  across every caller - administrators too - so a heavy query protects the database behind it whoever calls, not only
+  through every key that can reach it. Over them, `429 query_busy` or `429 query_rate_limited`. Only a run that reaches
+  the database counts: a cached answer, or a schema lookup on the way, doesn't. Set them with a version or in place
+  (`PATCH .../versions/{n}`, audited as `set_query_limits`); a new version or a configuration file that leaves them out
+  keeps them. With Redis, one budget across instances. A query with them is served by Python, not the data plane.
+  Refusals feed a new `query_limited` alert. In the Console, the query's tab is now **Cache & limits**.
+
 ### Changed
 
 - **CI:** the upgrade fixtures from 0.53.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the

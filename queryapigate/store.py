@@ -778,6 +778,30 @@ def set_cache_ttl(ref, version, ttl):
         return row['version']
 
 
+def set_version_fields(ref, version, change):
+    """Change ``version``'s stored fields in place with ``change`` ({field: value}; None removes the field) and return
+    them as they were - for a query's own limits, changed in place as cache_ttl and mcp are, not with a new version.
+    ``change`` is a function: it gets the stored fields and returns the updates, so it reads and writes in one
+    transaction."""
+    name = resolve_saved_file(ref)
+    ws = scope.current()
+    with db.transaction() as conn:
+        row = conn.execute('SELECT fields_json FROM saved_query_versions WHERE workspace = ? AND query_name = ? '
+                           'AND version = ?', (ws, name, version)).fetchone()
+        if row is None:
+            raise ApiError(f'Version {version} not found', 404, code='version_not_found')
+        fields = json.loads(row['fields_json'])
+        before = dict(fields)
+        for field, value in change(dict(fields)).items():
+            if value is None:
+                fields.pop(field, None)
+            else:
+                fields[field] = value
+        conn.execute('UPDATE saved_query_versions SET fields_json = ? WHERE workspace = ? AND query_name = ? '
+                     'AND version = ?', (json.dumps(fields), ws, name, version))
+        return before
+
+
 def set_mcp(ref, version, enabled):
     """Turn one version's MCP exposure on or off in place (BACKLOG #54) - not a new version, same treatment as
     set_cache_ttl() above. Stored only when off (`mcp: false`), so a query exposed over MCP - the default - keeps its

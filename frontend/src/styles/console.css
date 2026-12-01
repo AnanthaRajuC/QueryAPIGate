@@ -2742,3 +2742,17 @@ a.flow-node:focus-visible {
     height: 24px;
   }
 }
+
+/* A query's own limits, under its cache on the Cache & limits tab */
+.limits-form {
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.limits-form h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+.limits-form > .hint {
+  margin: 0 0 12px;
+}

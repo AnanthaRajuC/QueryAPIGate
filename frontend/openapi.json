@@ -400,6 +400,7 @@
               "query_slow",
               "key_rate_limited",
               "client_rate_limited",
+              "query_limited",
               "history_failed",
               "history_dropped",
               "instances_not_shared",
@@ -3266,6 +3267,13 @@
             "nullable": true,
             "type": "integer"
           },
+          "max_concurrent": {
+            "description": "Runs of this query at once, across every caller and instance; more get 429 query_busy. Null for none.",
+            "maximum": 1000,
+            "minimum": 1,
+            "nullable": true,
+            "type": "integer"
+          },
           "mcp": {
             "description": "Whether this version is exposed as an MCP tool (default true).",
             "type": "boolean"
@@ -3294,6 +3302,17 @@
               "mongo"
             ],
             "type": "string"
+          },
+          "rate_limit": {
+            "description": "Runs of this query across every caller, e.g. 100/minute; more get 429 query_rate_limited. A cached answer is not a run. Null for none.",
+            "nullable": true,
+            "type": "string"
+          },
+          "rate_limit_burst": {
+            "description": "How many of rate_limit's runs may come at once. Null for the whole count.",
+            "minimum": 1,
+            "nullable": true,
+            "type": "integer"
           },
           "run_count": {
             "description": "Runs of this version stored in history - in a query's detail only.",
@@ -3392,6 +3411,13 @@
             "minimum": 1,
             "type": "integer"
           },
+          "max_concurrent": {
+            "description": "Runs of this query at once, across every caller and instance; more get 429 query_busy. Null for none.",
+            "maximum": 1000,
+            "minimum": 1,
+            "nullable": true,
+            "type": "integer"
+          },
           "mcp": {
             "default": true,
             "description": "Expose this query as an MCP tool (default true). Toggle later with PATCH on the version.",
@@ -3427,6 +3453,17 @@
               "mongo"
             ],
             "type": "string"
+          },
+          "rate_limit": {
+            "description": "Runs of this query across every caller, e.g. 100/minute; more get 429 query_rate_limited. A cached answer is not a run. Null for none.",
+            "nullable": true,
+            "type": "string"
+          },
+          "rate_limit_burst": {
+            "description": "How many of rate_limit's runs may come at once. Null for the whole count.",
+            "minimum": 1,
+            "nullable": true,
+            "type": "integer"
           },
           "sql": {
             "description": "Required for query_type 'sql'.",
@@ -11192,8 +11229,26 @@
                     "nullable": true,
                     "type": "integer"
                   },
+                  "max_concurrent": {
+                    "description": "Runs of this query at once, across every caller and instance; more get 429 query_busy. Null for none.",
+                    "maximum": 1000,
+                    "minimum": 1,
+                    "nullable": true,
+                    "type": "integer"
+                  },
                   "mcp": {
                     "type": "boolean"
+                  },
+                  "rate_limit": {
+                    "description": "Runs of this query across every caller, e.g. 100/minute; more get 429 query_rate_limited. A cached answer is not a run. Null for none.",
+                    "nullable": true,
+                    "type": "string"
+                  },
+                  "rate_limit_burst": {
+                    "description": "How many of rate_limit's runs may come at once. Null for the whole count.",
+                    "minimum": 1,
+                    "nullable": true,
+                    "type": "integer"
                   }
                 },
                 "type": "object"
@@ -11272,7 +11327,7 @@
             "description": "Changed since read (If-Match)"
           }
         },
-        "summary": "Change a version's cache_ttl, or its MCP exposure (mcp)",
+        "summary": "Change a version's cache_ttl, its MCP exposure (mcp), or the query's own limits",
         "tags": [
           "Management API v1"
         ]

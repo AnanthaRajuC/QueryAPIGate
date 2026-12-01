@@ -209,3 +209,10 @@ def key_limiters(redis_url=None):
     """Per-key (and per signed-in user) limiters: shared through Redis when QUERYAPIGATE_REDIS_URL is set."""
     local = KeyRateLimiters()
     return SharedRateLimiter(redis_url, 'key', local) if redis_url else local
+
+
+def query_limiters(redis_url=None):
+    """Per saved query limiters (limits.QueryLimits), across every caller: shared through Redis when
+    QUERYAPIGATE_REDIS_URL is set, under `qag:ratelimit:query:`."""
+    local = KeyRateLimiters()
+    return SharedRateLimiter(redis_url, 'query', local) if redis_url else local

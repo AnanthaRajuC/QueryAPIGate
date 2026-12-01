@@ -1,6 +1,6 @@
 """Validation of a saved-query definition - shared by everything that creates one (``POST /api/v1/queries``
 and ``queryapigate collection import``), so a query is held to the same rules however it arrives."""
-from . import masking, mongotools, sqltools, store, toolnames
+from . import config, masking, mongotools, sqltools, store, toolnames
 from . import params as param_rules
 from .errors import ApiError
 
@@ -23,6 +23,7 @@ def validate_cache_ttl(cache_ttl):
 
 
 MAX_COLUMN_DESCRIPTIONS = 500
+MAX_QUERY_CONCURRENT = 1000  # as a key's max_concurrent (apikeys.LIMIT_RANGES)
 
 # Write tools over MCP (ADR 0008): which saved queries an agent may write through, and on what.
 AGENT_WRITE_MODES = ('approval', 'insert')    # every call approved by a person / inserts only, without one
@@ -82,6 +83,36 @@ def validate_column_descriptions(value):
     return out
 
 
+def validate_query_limits(data):
+    """A saved query's own limits (limits.QueryLimits), for every caller: `max_concurrent` runs at once, a
+    `rate_limit` in the keys' grammar and its `rate_limit_burst`. Returns only those set - a query without them is
+    stored as it always was."""
+    out = {}
+    maximum = data.get('max_concurrent')
+    if maximum is not None:
+        if isinstance(maximum, bool) or not isinstance(maximum, int) or not 1 <= maximum <= MAX_QUERY_CONCURRENT:
+            raise ApiError(f'max_concurrent must be a whole number from 1 to {MAX_QUERY_CONCURRENT}, or null for none',
+                           code='invalid_body')
+        out['max_concurrent'] = maximum
+    rate, burst = data.get('rate_limit'), data.get('rate_limit_burst')
+    parsed = None
+    if rate is not None:
+        if not isinstance(rate, str):
+            raise ApiError("rate_limit must be a string like '100/minute', or null for none", code='invalid_body')
+        try:
+            parsed = config.parse_rate_limit(rate, label='rate_limit')
+        except ValueError as error:
+            raise ApiError(str(error), code='invalid_body') from None
+        out['rate_limit'] = rate
+    try:
+        config.check_burst(burst, parsed, 'rate_limit_burst')
+    except ValueError as error:
+        raise ApiError(str(error), code='invalid_body') from None
+    if burst is not None:
+        out['rate_limit_burst'] = burst
+    return out
+
+
 def validate_definition(data):
     """Check ``data`` (a decoded request body or bundle entry) and return ``(fields, collection)``: the fields
     to store on the new version, and the collection to file the query under - ``NO_COLLECTION_GIVEN`` when
@@ -128,6 +159,7 @@ def validate_definition(data):
     validate_cache_ttl(cache_ttl)
     column_descriptions = validate_column_descriptions(data.get('column_descriptions'))
     agent_writes = validate_agent_writes(data, query_type)
+    query_limits = validate_query_limits(data)
     # Query-level masking (ADR 0005): rules applied to this query's result for every caller, unioned with any the
     # caller's key has. SQL only - masking traces result columns to their source through the SQL (masking.py).
     mask = masking.validate_rules(data.get('mask'))
@@ -153,6 +185,7 @@ def validate_definition(data):
         **({'cache_ttl': cache_ttl} if cache_ttl else {}),
         **({'column_descriptions': column_descriptions} if column_descriptions else {}),
         **agent_writes,
+        **query_limits,
         **({'mask': mask} if mask else {}),
         **({} if mcp else {'mcp': False}),
     }

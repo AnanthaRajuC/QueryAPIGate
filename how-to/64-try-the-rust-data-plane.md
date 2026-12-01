@@ -22,7 +22,7 @@ when all of these hold, and forwards it to Python, unchanged, when any doesn't:
   only with Redis (below). Its own `query_timeout` and `max_rows` are applied as Python applies them. Administrators,
   signed-in users, MCP and other workspaces always go to Python;
 - on a **PostgreSQL or MySQL** connection, for a read-only saved query with bound parameters (no `{name}` text
-  placeholders, no `embed` parameters, no response cache of its own);
+  placeholders, no `embed` parameters, no response cache and no limits of its own);
 - behind trusted proxies (`QUERYAPIGATE_TRUST_PROXY`), with `X-Forwarded-For` and `X-Forwarded-Proto` it reads exactly
   as Python does: one line each, no quotes or empty items, `http` or `https`. A proxy's ordinary headers are;
 - and Python has answered the **same call with the same key once already**. That first call gives the data plane its
