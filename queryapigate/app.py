@@ -11,7 +11,7 @@ import uuid
 
 from flask import Blueprint, Flask, Response, current_app, g, jsonify, redirect, request, url_for
 from flask.json.provider import DefaultJSONProvider
-from werkzeug.exceptions import HTTPException
+from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.wsgi import ClosingIterator
 
@@ -310,6 +310,10 @@ def create_app():
         load_examples_at_startup()
     app.json = JSONProvider(app)
     app.config['QUERYAPIGATE_VERSION'] = __version__
+    # Request bodies are read whole and parsed - about three times their size in memory - so each is capped: a larger
+    # one is refused with 413 before it's read (Werkzeug checks Content-Length, and counts a chunked body as it reads).
+    app.config['MAX_CONTENT_LENGTH'] = config.max_request_bytes()
+    app.config['QUERYAPIGATE_MAX_QUERY_REQUEST_BYTES'] = config.max_query_request_bytes()
 
     @app.errorhandler(ApiError)
     def handle_api_error(error):
@@ -330,6 +334,10 @@ def create_app():
         if 'retry_after' in extra:
             response.headers['Retry-After'] = str(extra['retry_after'])
         return response, error.status
+
+    @app.errorhandler(RequestEntityTooLarge)
+    def handle_too_large(_error):
+        return jsonify(error_body(too_large_message(request.max_content_length), 413)), 413
 
     @app.errorhandler(HTTPException)
     def handle_http_error(error):
@@ -392,8 +400,9 @@ def create_app():
         limited = check_key_rate_limit()
         if limited is not None:
             return limited
-        if request.endpoint in QUOTA_ENDPOINTS:  # before the cache too: a cached response is data delivered
-            quotas.check(g.permission)
+        if request.endpoint in QUOTA_ENDPOINTS:
+            limit_query_body()  # a query call's body is its parameters: held to the smaller cap
+            quotas.check(g.permission)  # before the cache too: a cached response is data delivered
 
     @app.after_request
     def decorate(response):
@@ -589,6 +598,34 @@ def caller_key_name():
 def metrics_key_name():
     """The caller as /metrics counts it (metrics.label_for()): an API key's name, `admin` for any administrator."""
     return metrics.label_for(g.get('permission'))
+
+
+def too_large_message(limit):
+    return f'The request body is larger than this server accepts ({limit} bytes)'
+
+
+def limit_query_body():
+    """Hold a query call's body to QUERYAPIGATE_MAX_QUERY_REQUEST_BYTES, once the caller is known. A Content-Length
+    over it is refused before anything is read.
+
+    A chunked POST has no Content-Length, and Werkzeug's limit cuts such a body short without a word - it would reach
+    the view as broken JSON, a 400. So it's read here, one byte past the cap (Flask 3.0, whose request has no
+    per-request limit: up to the server-wide one), and refused with 413 when it's over; the view gets it from the cache.
+    A GET, the common call, has no body and reads nothing."""
+    limit = current_app.config['QUERYAPIGATE_MAX_QUERY_REQUEST_BYTES']
+    length = request.content_length
+    if length is not None:
+        if length > limit:
+            raise ApiError(too_large_message(limit), 413, code='payload_too_large')
+        return
+    if request.method != 'POST':
+        return
+    try:
+        request.max_content_length = limit + 1
+    except AttributeError:  # Flask 3.0: the property has no setter
+        pass
+    if len(request.get_data(cache=True)) > limit:
+        raise ApiError(too_large_message(limit), 413, code='payload_too_large')
 
 
 def get_json_body(required=True):
