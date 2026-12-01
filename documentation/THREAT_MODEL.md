@@ -816,6 +816,16 @@ cap a caller's calls and rows per day or month. They're a contract's meter, not 
 boundary: a caller overshoots by its calls in flight, and with several instances but no Redis by up to a quota per
 instance in a short burst. `max_concurrent` and the rate limit are what bound a burst.
 
+**Request bodies are capped.** A body is read whole and parsed, which takes about three times its size in memory, so
+one large request could take a process down. Every endpoint refuses a body over `QUERYAPIGATE_MAX_REQUEST_BYTES`
+(32 MiB) with 413, before reading it when it states its length. A query call - `/q/`, `/execute_sql`,
+`/execute_mongo` and the MCP server, which every key can make - is held to `QUERYAPIGATE_MAX_QUERY_REQUEST_BYTES`
+(1 MiB). A chunked query call, which states no length, is read up to that cap and refused past it. A body is read only
+once the caller is authenticated, except the signed CDC ingest, which reads at most its own 8 MiB. The data plane reads
+at most 64 KiB of a `/q/` call itself, the floor of both settings, and streams anything larger to Python. Before
+2026-12-01 nothing capped a body but the ingest's: on 0.53.0, a 1 GB body to `/execute_sql` from any key took the
+process to 2.9 GB.
+
 *Reviewed for 0.30 (ADR 0017).* Looked at: who sets a quota (`access.write`, never the caller; a configuration
 file's role through the same validation); that it's checked before the response cache, so a cached answer counts and
 is refused when used up; that MCP tool calls and REST calls share one counter per caller, and per user for a role's
