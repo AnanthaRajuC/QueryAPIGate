@@ -431,6 +431,10 @@ CHECKED_NUMBERS = {
     'QUERYAPIGATE_TRUST_PROXY': (lambda raw: _whole(raw, 0),
                                  'a count of the proxies in front of the server (0 for none)'),
     'QUERYAPIGATE_MAX_PAGE_SIZE': (lambda raw: _whole(raw, 1), 'a whole number of rows, at least 1'),
+    # At least what the data plane reads of a /q/ call itself (MAX_READ_BODY, serve.rs), so both paths hold one cap
+    'QUERYAPIGATE_MAX_REQUEST_BYTES': (lambda raw: _whole(raw, 65536), 'a whole number of bytes, at least 65536'),
+    'QUERYAPIGATE_MAX_QUERY_REQUEST_BYTES': (lambda raw: _whole(raw, 65536),
+                                             'a whole number of bytes, at least 65536'),
 }
 
 
@@ -994,6 +998,26 @@ def stream_max_rows():
     return int(raw) if raw else None
 
 
+MAX_REQUEST_BYTES = 32 * 1024 * 1024        # a configuration file, a collection import, 2000 descriptions
+MAX_QUERY_REQUEST_BYTES = 1024 * 1024       # a query's parameters, or ad-hoc SQL
+
+
+def max_request_bytes():
+    """The largest request body the server reads (QUERYAPIGATE_MAX_REQUEST_BYTES); a larger one is refused with 413
+    before it is read. A body is read whole and parsed, which takes about three times its size in memory, so without a
+    cap one request could take a process down."""
+    raw = os.environ.get('QUERYAPIGATE_MAX_REQUEST_BYTES', '').strip()
+    return int(raw) if raw else MAX_REQUEST_BYTES
+
+
+def max_query_request_bytes():
+    """The largest body of a query call - /q/, /execute_sql, /execute_mongo and MCP
+    (QUERYAPIGATE_MAX_QUERY_REQUEST_BYTES). Smaller than the server-wide cap: these are the calls every key can make,
+    and their bodies are parameters and SQL. Never more than max_request_bytes()."""
+    raw = os.environ.get('QUERYAPIGATE_MAX_QUERY_REQUEST_BYTES', '').strip()
+    return min(int(raw) if raw else MAX_QUERY_REQUEST_BYTES, max_request_bytes())
+
+
 def log_requests():
     """QUERYAPIGATE_LOG_REQUESTS: log a line for every request, and one for each query it runs (on by default). Off
     leaves those INFO lines out - errors, warnings, slow queries and agent writes are still logged - for a server whose
@@ -1484,6 +1508,14 @@ def _seconds(value):
     return None if value is None else f'{value:g} s'
 
 
+def _bytes(value):
+    """A size as Settings shows it: whole MiB or KiB when it is one, else bytes."""
+    for unit, size in (('MiB', 1024 * 1024), ('KiB', 1024)):
+        if value % size == 0:
+            return f'{value // size} {unit}'
+    return f'{value} bytes'
+
+
 def _provider_status():
     from datetime import datetime
 
@@ -1641,6 +1673,10 @@ def describe_settings():
                 f'{max_page_size()} rows'),
             row('Stream row cap', 'Row cap for ?stream=true exports.', 'QUERYAPIGATE_STREAM_MAX_ROWS',
                 'unbounded' if stream is None else f'{stream} rows'),
+            row('Max request size', 'Largest request body the server reads; larger is refused with 413.',
+                'QUERYAPIGATE_MAX_REQUEST_BYTES', _bytes(max_request_bytes())),
+            row('Max query request size', 'Largest body of a query call: /q/, /execute_sql and MCP.',
+                'QUERYAPIGATE_MAX_QUERY_REQUEST_BYTES', _bytes(max_query_request_bytes())),
             row('Slow query threshold', 'Queries slower than this are logged as warnings. 0 disables it.',
                 'QUERYAPIGATE_SLOW_QUERY_THRESHOLD', _seconds(slow) or 'off')]},
         {'id': 'pool', 'area': 'performance', 'title': 'Threads & connection pool',

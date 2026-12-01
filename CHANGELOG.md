@@ -59,6 +59,17 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ## [Unreleased]
 
+### Security
+
+- **A request of any size was read whole, so one caller with a key could take the process down.** Nothing capped a
+  request body except the CDC ingest endpoint's. A body is read and parsed in memory, about three times its size: on
+  0.53.0, a 1 GB body to `/execute_sql` took the process to 2.9 GB before it was refused for an unknown field. A few at
+  once would end a worker or a pod for running out of memory. Every endpoint now refuses a body over
+  `QUERYAPIGATE_MAX_REQUEST_BYTES` (32 MiB) with `413 payload_too_large`, before reading it when it states its
+  length. A query call - `/q/`, `/execute_sql`, `/execute_mongo` and the MCP server - is held to
+  `QUERYAPIGATE_MAX_QUERY_REQUEST_BYTES` (1 MiB). Without a key, a body was never read, and still isn't. Found
+  comparing QueryAPIGate with Apigee's threat protection.
+
 ### Added
 
 - **Bursts on rate limits.** A bucket starts full, so a `1000/hour` key could spend all 1000 calls in its first
@@ -82,6 +93,9 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   key beside named owners, writes switched on that nothing uses, agent inserts without approval, no server-wide rate
   limit - each with what it found and what to change, and a score and grade. It reads what the server holds, never a
   database. What it can't see, such as what a database account may do, is listed to check yourself.
+
+- **`QUERYAPIGATE_MAX_REQUEST_BYTES` and `QUERYAPIGATE_MAX_QUERY_REQUEST_BYTES`:** the two caps above, shown in
+  Settings. Each is at least 64 KiB, what the data plane reads of a `/q/` call itself.
 
 ### Changed
 

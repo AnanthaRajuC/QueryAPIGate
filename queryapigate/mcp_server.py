@@ -680,6 +680,34 @@ def www_authenticate(refusal, presented=True):
     return 'Bearer ' + ', '.join(parts)
 
 
+async def _read_body(headers, receive, limit):
+    """A request's ASGI body messages, read whole - or None when it is over ``limit`` bytes: a Content-Length over it
+    before anything is read, a chunked body as soon as it passes it."""
+    length = headers.get('content-length', '')
+    if length.isdigit() and int(length) > limit:
+        return None
+    messages, size = [], 0
+    while True:
+        message = await receive()
+        messages.append(message)
+        if message['type'] != 'http.request':  # the client went away: the app hears it as it would have
+            return messages
+        size += len(message.get('body', b''))
+        if size > limit:
+            return None
+        if not message.get('more_body', False):
+            return messages
+
+
+def _replay(messages, receive):
+    """An ASGI receive() that gives back ``messages`` first, then whatever the client sends next (its disconnect)."""
+    pending = list(messages)
+
+    async def replayed():
+        return pending.pop(0) if pending else await receive()
+    return replayed
+
+
 def gate(flask_app, inner):
     """The ASGI app in front of /mcp: the client's rate limit and authentication once per HTTP request, answering
     429, 401 or 403 at the HTTP level - which is where an MCP client looks for them, and an OAuth client's cue to
@@ -709,7 +737,19 @@ def gate(flask_app, inner):
                                                               peer=scope.get(SOCKET_PEER))
             if permission is not None:
                 scope.setdefault('state', {})[PERMISSION_STATE] = permission
-                return await inner(scope, receive, send)
+                if scope.get('method') != 'POST':  # a GET's event stream, a DELETE: no body to read
+                    return await inner(scope, receive, send)
+                # The SDK reads a message's body whole before parsing it, with no limit of its own: it is read here
+                # first, up to the cap REST's query calls have, and handed on.
+                limit = config.max_query_request_bytes()
+                messages = await _read_body(headers, receive, limit)
+                if messages is not None:
+                    return await inner(scope, _replay(messages, receive), send)
+                response = JSONResponse({'error': f'The request body is larger than this server accepts ({limit} '
+                                                  'bytes)', 'code': 'payload_too_large', 'request_id': request_id},
+                                        status_code=413, headers={'X-Request-Id': request_id})
+                governance.observe('MCP', 'mcp.http', 413, time.monotonic() - started, '-')
+                return await response(scope, receive, send)
             challenge = www_authenticate(refusal, presented=bool(api_key or authorization))
             response = JSONResponse({'error': refusal.message, 'code': refusal.code, 'request_id': request_id},
                                     status_code=refusal.status, headers={'WWW-Authenticate': challenge,
