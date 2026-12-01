@@ -190,7 +190,8 @@ class ResultSetDTO:
             # has none to give it.
             raise ApiError('This result has no columns, so there is no Parquet file to write - ask for json, ndjson '
                            'or csv', code='invalid_format')
-        return Response(parquet.to_bytes(self.columns, self.raw_rows), mimetype=parquet.MIMETYPE,
+        return Response(parquet.to_bytes(self.columns, self.raw_rows, getattr(self, 'parquet_types', None)),
+                        mimetype=parquet.MIMETYPE,
                         headers={'Content-Disposition': 'attachment;filename=result.parquet'})
 
 
@@ -260,25 +261,25 @@ def _stream_ndjson(columns, rows):
         yield dumps_rows(dict(zip(columns, (_cell(v) for v in row), strict=False))) + '\n'
 
 
-def iter_stream_chunks(output_format, columns, rows):
+def iter_stream_chunks(output_format, columns, rows, parquet_types=None):
     """The text chunks for ``output_format`` in ``STREAM_FORMATTERS``, generated from ``rows`` as they
     arrive rather than built up front - shared by stream_response() (an HTTP response body) and the
     ``queryapigate export`` CLI command (written straight to a file), so there is exactly one place that knows
     how to turn a row stream into CSV/TSV/NDJSON text."""
     columns = _unique(columns)
     if output_format == 'parquet':  # bytes, not text: the file is written by DuckDB first (its footer comes last)
-        return parquet.stream(columns, rows)
+        return parquet.stream(columns, rows, declared=parquet_types)
     if output_format == 'ndjson':
         return _stream_ndjson(columns, rows)
     return _stream_delimited(columns, rows, STREAM_DELIMITERS[output_format])
 
 
-def stream_response(output_format, columns, rows, filename):
+def stream_response(output_format, columns, rows, filename, parquet_types=None):
     """A chunked ``Response`` for ``output_format`` in ``STREAM_FORMATTERS``, generated from ``rows`` as
     they arrive rather than built up front - the point being that a result far larger than fits in memory
     can still be exported, at the cost of the usual conveniences a fully-buffered response gets for free
     (a reliable Content-Length, the ability to retry a failed write, an ETag for caching)."""
-    return chunked_response(output_format, iter_stream_chunks(output_format, columns, rows), filename)
+    return chunked_response(output_format, iter_stream_chunks(output_format, columns, rows, parquet_types), filename)
 
 
 def chunked_response(output_format, body, filename):

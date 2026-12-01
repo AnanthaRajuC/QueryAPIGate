@@ -13,6 +13,7 @@ import os
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from . import config, duckfiles, store
@@ -62,10 +63,47 @@ def _resolve_db_file(details, label):
     return path
 
 
+# A describe (resultcolumns.py, ADR 0034): the statement runs for no rows - LIMIT 0 where the window is the statement's
+# own - and the driver's column description is kept, which a run otherwise reads only the names of.
+_describe = threading.local()
+
+
+@contextmanager
+def describing():
+    """Run the queries inside for their columns, not their rows: yields an object whose `found` is the last one's -
+    {'description': cursor.description, 'jdbc': [(type name, nullable)] or None,
+    'clickhouse': [(name, type)] or None}."""
+    _describe.on, _describe.found = True, None
+    try:
+        yield _describe
+    finally:
+        _describe.on = False
+
+
+def _describing():
+    return getattr(_describe, 'on', False)
+
+
+def _keep_description(cursor=None, clickhouse=None):
+    """While describing, keep what this statement's driver says of its columns."""
+    if not _describing():
+        return
+    jdbc = None
+    meta = getattr(cursor, '_meta', None)  # JayDeBeApi's ResultSetMetaData: H2's and any JDBC driver's type names
+    if meta is not None:
+        try:
+            jdbc = [(str(meta.getColumnTypeName(i)), int(meta.isNullable(i)) != 0)
+                    for i in range(1, int(meta.getColumnCount()) + 1)]
+        except Exception:  # noqa: BLE001 - a driver's metadata we can't read leaves the types unknown
+            jdbc = None
+    _describe.found = {'description': list(getattr(cursor, 'description', None) or []), 'jdbc': jdbc,
+                       'clickhouse': clickhouse}
+
+
 def _prepare(sql, params, style, limit, offset, dialect):
     """Return (sql, args, sliced) - the statement to send, its bound arguments and whether the
     database already applied the requested window (LIMIT/OFFSET) for us."""
-    window = limit + 1
+    window = 0 if _describing() else limit + 1
     if is_paginated(sql, dialect):
         sql, sliced = paginate(sql, window, offset, params, dialect), True
     else:
@@ -84,8 +122,11 @@ def _fetch_page(cursor, sql, params, style, limit, offset, dialect, wrap=None):
         cursor.execute(sql)
     else:
         cursor.execute(sql, args)
+    _keep_description(cursor)
     if not cursor.description:
         return [], []
+    if _describing() and not sliced:  # a statement that can't be windowed: its columns are known, its rows unread
+        return [d[0] for d in cursor.description], []
     rows = cursor.fetchall() if sliced else cursor.fetchmany(offset + limit + 1)[offset:]
     return [d[0] for d in cursor.description], rows
 
@@ -462,6 +503,7 @@ class _ClickHouse(_Driver):
             raise
         # Statements without a result set (DDL, INSERT) may not return a (rows, types) pair.
         rows, column_types = result if isinstance(result, tuple) else ([], [])
+        _keep_description(clickhouse=list(column_types or []))
         if not sliced:
             rows = rows[offset:offset + limit + 1]
         return [c[0] for c in column_types or []], rows

@@ -29,13 +29,14 @@ import time
 
 from . import config
 
-SCHEMA_VERSION = 19  # 3: execution_history.status/key_name; 4: saved_queries.published_version;
+SCHEMA_VERSION = 20  # 3: execution_history.status/key_name; 4: saved_queries.published_version;
 #                    5: ad-hoc runs in execution_history (query_name/version nullable); 6: instances;
 #                    7: administrators and admin_tokens; 8: destinations, exports, server_secrets;
 #                    9: descriptions; 10: admin_sessions, sso_logins; 11: write_requests;
 #                    12: api_keys.previous_hash/previous_expires_at; 13: usage_counters;
 #                    14: audit_log.seq/prev_hash/hash, audit_chain, audit_delivery; 15: config_managed, config_applied;
-#                    16: events; 17: workspaces; 18: run_store, run_writer_leases; 19: cdc_sources - see _upgrade()
+#                    16: events; 17: workspaces; 18: run_store, run_writer_leases; 19: cdc_sources;
+#                    20: query_result_columns - see _upgrade()
 
 _local = threading.local()
 _savepoints = itertools.count(1)  # names for nested transactions' savepoints - see transaction()
@@ -92,6 +93,21 @@ CREATE TABLE IF NOT EXISTS saved_query_versions (
   fields_json TEXT NOT NULL,
   PRIMARY KEY (workspace, query_name, version),
   FOREIGN KEY (workspace, query_name) REFERENCES saved_queries(workspace, name) ON DELETE CASCADE
+);
+
+-- A saved query version's result columns and their types (ADR 0034, schema 20): derived from its SQL and the database
+-- when it was described, so kept beside the version, not in its definition - a refresh rewrites it.
+CREATE TABLE IF NOT EXISTS query_result_columns (
+  workspace TEXT NOT NULL DEFAULT 'default',
+  query_name TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  columns_json TEXT NOT NULL,
+  source TEXT NOT NULL,
+  described_at TEXT NOT NULL,
+  error TEXT,
+  PRIMARY KEY (workspace, query_name, version),
+  FOREIGN KEY (workspace, query_name, version) REFERENCES saved_query_versions(workspace, query_name, version)
+    ON DELETE CASCADE
 );
 
 -- One row per run, `entry_json` holding the whole entry verbatim (connection_name/request_id/key_name/
@@ -409,6 +425,21 @@ CREATE TABLE IF NOT EXISTS saved_query_versions (
   PRIMARY KEY (workspace, query_name, version),
   FOREIGN KEY (workspace, query_name) REFERENCES saved_queries(workspace, name) ON DELETE CASCADE
 );
+
+-- A saved query version's result columns and their types (ADR 0034, schema 20): derived from its SQL and the database
+-- when it was described, so kept beside the version, not in its definition - a refresh rewrites it.
+CREATE TABLE IF NOT EXISTS query_result_columns (
+  workspace TEXT COLLATE "C" NOT NULL DEFAULT 'default',
+  query_name TEXT COLLATE "C" NOT NULL,
+  version INTEGER NOT NULL,
+  columns_json TEXT NOT NULL,
+  source TEXT NOT NULL,
+  described_at TEXT NOT NULL,
+  error TEXT,
+  PRIMARY KEY (workspace, query_name, version)
+);
+-- Its foreign key to its version is added by _upgrade(): a store older than schema 17 has no versions.workspace yet,
+-- and PostgreSQL checks a foreign key's columns as it creates one.
 
 -- `rowid` stands in for SQLite's implicit column of the same name: store.py breaks executed_at ties and trims
 -- the oldest runs by it, so the SQL that does so runs unchanged on both backends.
@@ -940,7 +971,9 @@ def _upgrade(conn, postgres):
     18: run_store and run_writer_leases (ADR 0029) - new tables, made by CREATE TABLE IF NOT EXISTS; additive. Both
         stay empty unless QUERYAPIGATE_RUN_STORE_URL is set.
     19: cdc_sources (ADR 0033 §11) - a new table, made by CREATE TABLE IF NOT EXISTS; additive: a 0.50 process ignores
-        it (and serves only QUERYAPIGATE_CDC_SOURCES's sources at ingest)."""
+        it (and serves only QUERYAPIGATE_CDC_SOURCES's sources at ingest).
+    20: query_result_columns (ADR 0034) - a new table, made by CREATE TABLE IF NOT EXISTS; additive: a 0.53 process
+        ignores it, and a version it saves is described at its first run on an upgraded one."""
     if 'entry_json' not in _columns(conn, 'execution_history', postgres):
         _replace_placeholder_history(conn, postgres)
     if 'status' not in _columns(conn, 'execution_history', postgres):
@@ -989,6 +1022,20 @@ def _upgrade(conn, postgres):
             conn.execute('CREATE INDEX IF NOT EXISTS idx_execution_history_time ON execution_history(executed_at)')
     _add_workspaces(conn, postgres)
     _start_event_log(conn, postgres)
+    if postgres:
+        _link_result_columns(conn)
+
+
+def _link_result_columns(conn):
+    """Schema 20 on PostgreSQL: query_result_columns' foreign key to its version - so its rows go with the version -
+    added once versions have their workspace (schema 17). Checks for itself, so it's safe to re-run."""
+    # this schema's table: a constraint's name is unique per table, not per database - another schema may have one
+    exists = conn.execute("SELECT 1 FROM pg_constraint WHERE conname = 'query_result_columns_version_fk' "
+                          "AND conrelid = 'query_result_columns'::regclass").fetchone()
+    if exists is None:
+        conn.execute('ALTER TABLE query_result_columns ADD CONSTRAINT query_result_columns_version_fk FOREIGN KEY '
+                     '(workspace, query_name, version) REFERENCES saved_query_versions(workspace, query_name, version) '
+                     'ON DELETE CASCADE')
 
 
 # Schema 17 (ADR 0023): the tables a workspace owns, each with the primary key it now has - (workspace, ...) - and the
@@ -1341,6 +1388,8 @@ _MIGRATED_TABLES = (
     ('saved_queries', ('workspace', 'name', 'collection', 'example', 'published_version'), 'name'),
     ('saved_query_versions', ('workspace', 'query_name', 'version', 'uuid', 'status', 'created_at', 'last_modified_at',
                               'fields_json'), 'query_name, version'),
+    ('query_result_columns', ('workspace', 'query_name', 'version', 'columns_json', 'source', 'described_at', 'error'),
+     'query_name, version'),
     ('execution_history', ('workspace', 'query_name', 'version', 'executed_at', 'entry_json', 'status',
                            'key_name'), 'rowid'),
     ('api_keys', ('workspace', 'name', 'hash', 'active', 'expires_at', 'created_at', 'details_json', 'previous_hash',

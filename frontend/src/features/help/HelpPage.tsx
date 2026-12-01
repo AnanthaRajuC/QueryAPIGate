@@ -435,6 +435,12 @@ const DOCS = [
     path: 'how-to/67-push-new-results-when-the-data-changes.md',
     group: 'How-to guides',
   },
+  {
+    id: 'howto-68',
+    title: 'Generate a typed client',
+    path: 'how-to/68-generate-a-typed-client.md',
+    group: 'How-to guides',
+  },
 ];
 
 type Doc = (typeof DOCS)[number];

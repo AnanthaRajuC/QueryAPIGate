@@ -85,6 +85,13 @@ FEATURES: dict[str, dict[str, Any]] = {
                        ('delete', '/api/v1/cdc-sources/{name}/previous')),
         'docs': ('documentation/API.md', 'Live queries'),
     },
+    'typed_result_columns': {
+        'name': 'Typed result columns',
+        'why': 'new (ADR 0034): the kinds, the result_columns and column_types fields, the describe route and command, '
+               'and the row schemas in /openapi.json and MCP may change before it graduates, ahead of 1.0.0-rc1',
+        'operations': (('post', '/api/v1/queries/{name}/versions/{version}/describe'),),
+        'docs': ('documentation/API.md', 'Typed result columns'),
+    },
 }
 
 DB_TYPES = frozenset(t for f in FEATURES.values() for t in f.get('db_types', ()))

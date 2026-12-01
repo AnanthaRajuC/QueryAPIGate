@@ -32,7 +32,8 @@ release still never breaks them), and every such change is noted here. Each is m
 callout in its documentation, `x-experimental: true` on its operations in `/openapi.json`, an "experimental" tag on
 its rows in the Console's Settings, and a warning in the log at startup while one is in use. Today: H2, JDBC and Trino
 connections, workspaces, secrets and credentials from AWS (`${aws-sm:...}`, `aws-rds-iam`), semantic search (embed parameters), the Rust data plane in front of /q/
-(`QUERYAPIGATE_DATAPLANE_SECRET`), and live queries (`QUERYAPIGATE_LIVE_QUERIES`). The list is `queryapigate/experimental.py`.
+(`QUERYAPIGATE_DATAPLANE_SECRET`), live queries (`QUERYAPIGATE_LIVE_QUERIES`), and typed result columns (ADR 0034). The
+list is `queryapigate/experimental.py`.
 
 **Graduating.** A feature leaves that list - and comes under the promise - when it's tested for real in CI against
 what it works with; has had a security review, if it guards access or data; hasn't changed shape for a release, with
@@ -58,6 +59,18 @@ features (above) need no deprecation period, and a security fix that can't be ma
 sooner, saying why. The list of what is deprecated now is `queryapigate/deprecations.py`.
 
 ## [Unreleased]
+
+### Added
+
+- **Typed result columns (experimental, ADR 0034).** A saved query's result columns and their types, known before it
+  runs: described when a version is saved - its statement run for no rows, the driver's column types mapped to the
+  shape each value takes on the wire - and kept beside the version (schema 20). `/openapi.json` types each query's
+  rows (`<operationId>_row`), so a client generated from it gets a property per column; MCP tools' output schemas and
+  `/catalog` carry them too - each caller's masking applied. Parquet exports keep one schema across runs, an empty one
+  included. A new version's breaking changes - a column removed, its type changed - come back from Validate with who
+  ran the query in the last 7 days, and the Console asks before publishing one. `column_types` declares what a describe
+  can't type (MongoDB, SQLite expressions); `POST .../versions/{n}/describe` and `queryapigate describe` describe
+  again. Tested against PostgreSQL, MySQL, MariaDB, ClickHouse, DuckDB, SQLite, H2 and Trino in CI.
 
 ### Security
 

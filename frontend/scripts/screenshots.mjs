@@ -224,6 +224,13 @@ async function seed() {
     params: { since: '2026-01-01' },
   });
   await call('POST', '/api/v1/exports/acme-rentals/runs');
+  // A heavy query's own limits, for every caller, beside its cache: the Cache & limits tab and the head's chips
+  await call('PATCH', '/api/v1/queries/example_top_films/versions/1', {
+    cache_ttl: 60,
+    rate_limit: '600/minute',
+    rate_limit_burst: 20,
+    max_concurrent: 4,
+  });
 }
 
 await waitUp();
@@ -303,6 +310,24 @@ await page.selectOption('#mv-select', 'examples-partner');
 await wait(700);
 await shot('collections-move');
 await page.keyboard.press('Escape');
+await wait(400);
+
+await page.locator('[data-subtab="cache"]').click(); // its cache, and its own limits for every caller
+await page.waitForSelector('#limits-save');
+await wait(500);
+await shot('query-limits', 900);
+
+// A query's result columns and their types (ADR 0034), on its SQL tab: what /openapi.json and MCP tell callers
+await go('/queries/example_film_lookup', '.subtabs');
+await page.locator('[data-subtab="sql"]').click();
+await page.waitForSelector('#result-columns table');
+// from the Parameters heading just above, so the section's own heading and table are both in view
+await page
+  .locator('.sub-h', { hasText: 'Parameters' })
+  .first()
+  .evaluate((el) => el.scrollIntoView({ block: 'start' }));
+await wait(500);
+await shot('saved-query-columns', 900);
 
 await go('/catalog', '.cat-table tbody tr'); // API Catalog: every saved query as a row
 await shot('api-catalog', 860);
@@ -331,6 +356,8 @@ await go('/roles', 'table.grid tbody tr');
 await shot('roles', 620);
 await go('/access-map', 'table');
 await shot('access-map', 900, 1820); // a column per key
+await go('/security-posture', '#posture-score'); // what could be safer, with what to change
+await shot('security-posture', 1100);
 await go('/caching', 'h1');
 await shot('caching', 760);
 await go('/mcp?tab=tools', '#mcp-tools table tbody tr'); // the Tools tab

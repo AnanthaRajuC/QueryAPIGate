@@ -100,8 +100,10 @@ def _quote(text):
     return "'" + str(text).replace("'", "''") + "'"
 
 
-def stage(columns, rows, track=None):
+def stage(columns, rows, track=None, declared=None):
     """Write `rows` once to a temporary newline-delimited JSON file, working out each column's type on the way.
+    ``declared`` ({column: DuckDB type}, ADR 0034) wins over what the values say: a saved query's known types, so an
+    empty result or a column of nulls keeps its schema.
     Returns a Staged; the caller removes `staged.path` (os.unlink) when done. `track`, a column name, also finds the
     largest non-null value in that column (an export's incremental watermark).
 
@@ -148,6 +150,8 @@ def stage(columns, rows, track=None):
         kinds.append(set())
         scales.append(0)
     types = [_column_type(k, s) for k, s in zip(kinds, scales, strict=False)]
+    declared = declared or {}
+    types = [declared.get(name) or inferred for name, inferred in zip(columns, types, strict=False)]
     return Staged(staging, columns, types, count, largest)
 
 
@@ -168,7 +172,19 @@ COPY_FORMATS = {'parquet': '(FORMAT parquet)', 'csv': '(FORMAT csv, HEADER true)
 
 def copy(conn, staged, target, fmt='parquet'):
     """Have DuckDB write the staged rows to `target` (a local path, or an object-storage URL `conn` may write to) as
-    Parquet, CSV or NDJSON."""
+    Parquet, CSV or NDJSON. A value that doesn't fit its column's declared type (ADR 0034) fails it: the query's result
+    has changed shape since it was described, and writing a file of another schema is what declared types prevent."""
+    try:
+        _copy(conn, staged, target, fmt)
+    except Exception as error:  # noqa: BLE001 - DuckDB's conversion errors have no common base worth naming
+        if type(error).__name__ not in ('ConversionException', 'InvalidInputException'):
+            raise
+        raise ApiError("A value doesn't fit its column's declared type, so the query's result has changed shape since "
+                       f'it was described - describe it again (POST .../describe), then export. ({error})', 500,
+                       code='result_shape_changed') from None
+
+
+def _copy(conn, staged, target, fmt):
     options = COPY_FORMATS[fmt]
     if staged.count:
         # Each line holds the row as a JSON array; columns are picked out by position, so names (duplicates, odd
@@ -182,11 +198,11 @@ def copy(conn, staged, target, fmt='parquet'):
         conn.execute(f'COPY (SELECT {empty} WHERE false) TO {_quote(target)} {options}')
 
 
-def write(columns, rows, path):
+def write(columns, rows, path, declared=None):
     """Write `rows` (any iterable of sequences) under `columns` to a Parquet file at `path`. Returns the row count."""
     _require()
     import duckdb
-    staged = stage(columns, rows)
+    staged = stage(columns, rows, declared=declared)
     try:
         conn = duckdb.connect()
         try:
@@ -215,25 +231,25 @@ def _json_select(columns, types):
     return ', '.join(out)
 
 
-def to_bytes(columns, rows):
+def to_bytes(columns, rows, declared=None):
     """The Parquet file for a (page of a) result, as bytes."""
     fd, path = tempfile.mkstemp(suffix='.parquet', prefix='qag-parquet-')
     os.close(fd)
     try:
-        write(columns, rows, path)
+        write(columns, rows, path, declared)
         with open(path, 'rb') as f:
             return f.read()
     finally:
         os.unlink(path)
 
 
-def stream(columns, rows, chunk_size=1 << 16):
+def stream(columns, rows, chunk_size=1 << 16, declared=None):
     """Parquet as chunks for a streamed HTTP response: the file is written first (a Parquet footer comes last), then
     sent in pieces and removed."""
     fd, path = tempfile.mkstemp(suffix='.parquet', prefix='qag-parquet-')
     os.close(fd)
     try:
-        write(columns, rows, path)
+        write(columns, rows, path, declared)
         with open(path, 'rb') as f:
             while True:
                 chunk = f.read(chunk_size)

@@ -45,6 +45,31 @@ function reportError(showError: ReturnType<typeof useFeedback>['showError'], err
 
 /** New API, or (with `base`) a new version of one. `starter` pre-fills a new one's connection and SQL - the Access
  * map's "New API on <table>". */
+/** Before publishing a new version (ADR 0034): what it changes against the published one, from Validate - and when
+ * that breaks something for callers who ran the query in the last 7 days, whether to publish anyway. Warn, never block:
+ * the API publishes either way. A check that fails says nothing and lets the save go on. */
+async function confirmChanges(name: string, body: QueryVersionInput) {
+  try {
+    const check = unwrap(await api.POST('/api/v1/queries/validate', { body: { ...body, name } }));
+    const breaking = (check.changes?.changes ?? []).filter((c) => c.breaking);
+    const callers = check.changes?.callers ?? [];
+    if (!breaking.length || !callers.length) return true;
+    const lines = breaking.map((c) =>
+      c.change === 'removed'
+        ? `- ${c.column} is removed`
+        : c.change === 'kind'
+          ? `- ${c.column} changes from ${String(c.from)} to ${String(c.to)}`
+          : `- ${c.column} ${c.to ? 'may now be null' : 'is never null now'}`,
+    );
+    return window.confirm(
+      `Publishing this version of ${name} changes what its callers get:\n${lines.join('\n')}\n\n` +
+        `Called in the last 7 days by: ${callers.join(', ')}.\n\nPublish anyway?`,
+    );
+  } catch {
+    return true;
+  }
+}
+
 export function QueryForm({
   base,
   starter,
@@ -168,16 +193,20 @@ export function QueryForm({
         base || existing
           ? ({ kind: 'version', name: base?.query.name ?? name, etag: base?.etag ?? null, body } as const)
           : ({ kind: 'create', body: createBody } as const);
-      save.mutate(input, {
-        onSuccess: (saved) => {
-          showError('');
-          closeDrawer();
-          const version = saved.latest_version;
-          toast(`Saved ${saved.name} v${version}${publish ? '' : ' as a draft'}`);
-          navigate(`/queries/${encodeURIComponent(saved.name)}`);
-        },
-        onError: (e) => reportError(showError, e),
-      });
+      void (async () => {
+        if (publish && input.kind === 'version' && !isMongo && !(await confirmChanges(input.name, body)))
+          return;
+        save.mutate(input, {
+          onSuccess: (saved) => {
+            showError('');
+            closeDrawer();
+            const version = saved.latest_version;
+            toast(`Saved ${saved.name} v${version}${publish ? '' : ' as a draft'}`);
+            navigate(`/queries/${encodeURIComponent(saved.name)}`);
+          },
+          onError: (e) => reportError(showError, e),
+        });
+      })();
     };
   }
 

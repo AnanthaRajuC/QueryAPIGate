@@ -241,7 +241,11 @@ class ValidateTests(V1TestCase):
         res = self.call('post', '/api/v1/queries/validate', '/api/v1/queries/validate', 200, json={
             'description': 'd', 'sql': 'SELECT f.title FROM film f WHERE f.film_id = :id', 'connection_name': 'lite',
             'parameters': {'id': 'int'}})
-        self.assertEqual(res.get_json(), {'valid': True, 'errors': [], 'placeholders': ['id'], 'tables': ['film']})
+        body = res.get_json()
+        self.assertEqual({k: body[k] for k in ('valid', 'errors', 'placeholders', 'tables', 'changes')},
+                         {'valid': True, 'errors': [], 'placeholders': ['id'], 'tables': ['film'], 'changes': None})
+        # its result columns, described as a save would (ADR 0034) - a new query: nothing to compare with
+        self.assertEqual([(c['name'], c['kind']) for c in body['result_columns']['columns']], [('title', 'string')])
 
     def test_every_problem_is_reported_not_raised(self):
         res = self.call('post', '/api/v1/queries/validate', '/api/v1/queries/validate', 200, json={

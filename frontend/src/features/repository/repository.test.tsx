@@ -396,6 +396,55 @@ describe('API Repository - detail and publishing', () => {
     expect(await screen.findByText("'films' is no longer an MCP tool")).toBeInTheDocument();
   });
 
+  it("shows a version's result columns and their types, and describes it again on request", async () => {
+    const { calls } = fakeBackend({
+      ...baseRoutes(),
+      'GET /api/v1/queries/films': () =>
+        jsonResponse(
+          {
+            ...FILMS,
+            versions: [
+              version(1, 'previous'),
+              version(2, 'published', {
+                columns: { title: 'As released' },
+                result_columns: {
+                  source: 'describe',
+                  described_at: '2026-12-01 10:00:00',
+                  error: null,
+                  columns: [
+                    { name: 'title', kind: 'string', db_type: 'text', nullable: true },
+                    { name: 'tags', kind: 'array', db_type: 'text[]', nullable: true, items: 'string' },
+                    { name: 'n', kind: 'unknown', db_type: null, nullable: true },
+                  ],
+                },
+              }),
+            ],
+          },
+          200,
+          { ETag: ETAG },
+        ),
+      'POST /api/v1/queries/films/versions/2/describe': () => ({ ...FILMS }),
+    });
+    renderAt('/queries/films');
+    await userEvent.click(await screen.findByRole('tab', { name: 'SQL' }));
+    const section = await waitFor(() => {
+      const el = document.getElementById('result-columns');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    const rows = within(section).getAllByRole('row').slice(1);
+    expect(rows.map((r) => [...r.querySelectorAll('td')].map((td) => td.textContent))).toEqual([
+      ['title', 'string', 'text', 'yes', 'As released'],
+      ['tags', 'array of string', 'text[]', 'yes', ''],
+      ['n', 'unknown', '—', 'yes', ''],
+    ]);
+    await userEvent.click(within(section).getByRole('button', { name: 'Describe again' }));
+    await waitFor(() =>
+      expect(calls.some((c) => c.path === '/api/v1/queries/films/versions/2/describe')).toBe(true),
+    );
+    expect(await screen.findByText('Described v2 again')).toBeInTheDocument();
+  });
+
   it("saves the query's own limits in place, a burst only with a rate limit", async () => {
     const { calls } = fakeBackend({
       ...baseRoutes(),
@@ -474,6 +523,42 @@ describe('API Repository - the New version drawer', () => {
       parameters: { film_id: { type: 'integer', required: true, min: 1 } },
     });
     expect(await screen.findByText('Saved films v3 as a draft')).toBeInTheDocument();
+  });
+
+  it('asks before publishing a version that breaks what recent callers get, and saves nothing on No', async () => {
+    const changes = {
+      against: 2,
+      callers: ['partner'],
+      changes: [
+        { column: 'title', change: 'removed', from: 'string', to: null, breaking: true },
+        { column: 'rating', change: 'added', from: null, to: 'string', breaking: false },
+      ],
+    };
+    const { calls } = fakeBackend({
+      ...baseRoutes(),
+      'POST /api/v1/queries/validate': () => ({
+        valid: true,
+        errors: [],
+        placeholders: [],
+        tables: [],
+        result_columns: null,
+        changes,
+      }),
+    });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    renderAt('/queries/films');
+    await userEvent.click(await screen.findByRole('button', { name: 'New version' }));
+    const drawer = document.getElementById('drawer')!;
+    await userEvent.click(within(drawer).getByRole('button', { name: 'Save as v3' }));
+    await waitFor(() => expect(confirm).toHaveBeenCalled());
+    const asked = String(confirm.mock.calls[0]?.[0]);
+    expect(asked).toContain('- title is removed');
+    expect(asked).not.toContain('rating'); // an added column breaks nobody
+    expect(asked).toContain('Called in the last 7 days by: partner.');
+    const validated = calls.find((c) => c.path === '/api/v1/queries/validate')!;
+    expect(validated.body).toMatchObject({ name: 'films', publish: true });
+    expect(calls.some((c) => c.path === '/api/v1/queries/films/versions')).toBe(false);
+    confirm.mockRestore();
   });
 
   it('refuses query_parameters that are not JSON, before sending anything', async () => {

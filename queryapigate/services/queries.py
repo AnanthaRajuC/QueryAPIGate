@@ -79,6 +79,7 @@ def to_version(content, number, data):
         'placeholders': _placeholders(data),
         'cache_ttl': data.get('cache_ttl') or None,
         'columns': data.get('column_descriptions') or {},
+        'column_types': data.get('column_types') or {},
         'agent_writes': data.get('agent_writes'),
         'max_affected_rows': data.get('max_affected_rows'),
         'mask': data.get('mask') or [],
@@ -129,9 +130,12 @@ def to_summary(name, content, last_runs=None):
 
 
 def to_detail(name, content):
+    from .. import resultcolumns
     counts = history.run_counts(name)
+    described = {version: record for (query, version), record in resultcolumns.load_all().items() if query == name}
     return {**to_summary(name, content),
-            'versions': [{**to_version(content, number, data), 'run_count': counts.get(number, 0)}
+            'versions': [{**to_version(content, number, data), 'run_count': counts.get(number, 0),
+                          'result_columns': described.get(number)}
                          for number, data in _versions(content)]}
 
 
@@ -195,7 +199,8 @@ def _legacy_body(data, name, caller):
     if not isinstance(data, dict):
         raise ApiError('The request body must be a JSON object', code='invalid_body')
     unknown = sorted(set(data) - {'name', 'description', 'author', 'tags', 'query_type', 'sql', 'connection_name',
-                                  'parameters', 'cache_ttl', 'columns', 'agent_writes', 'max_affected_rows',
+                                  'parameters', 'cache_ttl', 'columns', 'column_types', 'agent_writes',
+                                  'max_affected_rows',
                                   'mask', 'mcp', 'collection', 'publish', *QUERY_LIMIT_FIELDS, *_MONGO_FIELDS})
     if unknown:
         raise ApiError(f"Unknown field(s): {', '.join(unknown)}", code='unknown_field')
@@ -204,7 +209,8 @@ def _legacy_body(data, name, caller):
             'description': data.get('description'), 'tags': data.get('tags', []),
             'query_type': data.get('query_type', 'sql'), 'query_parameters': data.get('parameters') or {},
             'connection_name': data.get('connection_name'), 'cache_ttl': data.get('cache_ttl'),
-            'column_descriptions': data.get('columns'), 'agent_writes': data.get('agent_writes'),
+            'column_descriptions': data.get('columns'), 'column_types': data.get('column_types'),
+            'agent_writes': data.get('agent_writes'),
             'max_affected_rows': data.get('max_affected_rows'), 'mask': data.get('mask'),
             'mcp': data.get('mcp', True), **{field: data.get(field) for field in QUERY_LIMIT_FIELDS}}
     if body['query_type'] == 'sql':
@@ -224,7 +230,15 @@ def _publish_flag(data):
     return value
 
 
-def create(data, caller):
+def _record(fields, describe):
+    """A new version's result columns (ADR 0034), described before it's saved - so a declared type the database
+    contradicts refuses the save - or None when this save doesn't describe (configuration as code: a server applying
+    many queries at start must not wait on their databases)."""
+    from .. import resultcolumns
+    return resultcolumns.record_for(fields) if describe else None
+
+
+def create(data, caller, describe=True):
     """A new saved query with its first version - a draft unless ``publish`` is true. 409 if the name is taken."""
     name = data.get('name') if isinstance(data, dict) else None
     store.saved_path_for_name(name)
@@ -233,7 +247,11 @@ def create(data, caller):
                        code='query_exists')
     publish = _publish_flag(data)
     fields, collection = definitions.validate_definition(_legacy_body(data, name, caller))
+    record = _record(fields, describe)
     _, number = store.save_version(name, fields, collection, publish=publish)
+    if record is not None:
+        from .. import resultcolumns
+        resultcolumns.save(name, number, record)
     changes = {'version': number, 'connection_name': fields.get('connection_name'), 'published': publish}
     if collection is not definitions.NO_COLLECTION_GIVEN:
         changes['collection'] = collection  # filing it there grants it to every key on that collection
@@ -250,7 +268,7 @@ def _base_version(content):
     return content.get(str(number)) or {} if number is not None else {}
 
 
-def add_version(name, data, caller, keep=('mcp', *QUERY_LIMIT_FIELDS)):
+def add_version(name, data, caller, keep=('mcp', *QUERY_LIMIT_FIELDS), describe=True):
     """The next version of an existing query - a draft unless ``publish`` is true. Its collection is the query's,
     changed through update() rather than here.
 
@@ -270,9 +288,17 @@ def add_version(name, data, caller, keep=('mcp', *QUERY_LIMIT_FIELDS)):
         if field not in data:
             body[field] = base.get(field, True) if field == 'mcp' else base.get(field)
     fields, _ = definitions.validate_definition(body)
+    record = _record(fields, describe)
+    from .. import resultcolumns
+    report = resultcolumns.change_report(name, record) if record is not None else None
     _, number = store.save_version(name, fields, publish=publish)
-    store.record_audit(caller, 'save_query', name, {'version': number, 'connection_name': fields.get('connection_name'),
-                                                   'published': publish})
+    if record is not None:
+        resultcolumns.save(name, number, record)
+    audited = {'version': number, 'connection_name': fields.get('connection_name'), 'published': publish}
+    breaking = [c for c in (report or {}).get('changes', []) if c['breaking']]
+    if breaking:  # what it changes for callers, against the published version - and who ran that lately
+        audited['result_columns'] = {'against': report['against'], 'breaking': breaking, 'callers': report['callers']}
+    store.record_audit(caller, 'save_query', name, audited)
     return number
 
 
@@ -282,7 +308,13 @@ def publish(name, version, caller):
         raise ApiError('version must be an integer', code='invalid_body')
     previous = store.publish_version(name, version)
     if previous != version:
-        store.record_audit(caller, 'publish_query', name, {'version': {'from': previous, 'to': version}})
+        from .. import resultcolumns
+        audited = {'version': {'from': previous, 'to': version}}
+        breaking = [c for c in resultcolumns.compare(resultcolumns.load(name, previous) if previous else None,
+                                                     resultcolumns.load(name, version)) if c['breaking']]
+        if breaking:
+            audited['result_columns'] = {'breaking': breaking}
+        store.record_audit(caller, 'publish_query', name, audited)
 
 
 def unpublish(name, caller):
@@ -297,8 +329,9 @@ def validate(data, caller):
     definition itself: every problem found is returned, alongside what the SQL uses (placeholders, tables)."""
     errors = []
     sql = data.get('sql') if isinstance(data, dict) else None
+    fields = None
     try:
-        definitions.validate_definition(_legacy_body(data, 'draft', caller))
+        fields, _ = definitions.validate_definition(_legacy_body(data, 'draft', caller))
     except ApiError as error:
         errors.append({'message': error.message, **({'parameters': error.extra['errors']}
                                                      if isinstance(error.extra.get('errors'), dict) else {})})
@@ -317,6 +350,18 @@ def validate(data, caller):
             errors.append({'message': error.message, 'field': 'sql'})
         flow = sqlflow.extract_flow(sql, dialect)
         tables = flow.get('tables') or []
+    # Its result columns (ADR 0034), described as a save would - and, for a new version of a query that has a
+    # published one, what that changes for its callers: the editor warns before publishing a breaking change
+    record = report = None
+    if not errors and fields is not None:
+        from .. import resultcolumns
+        try:
+            record = resultcolumns.record_for(fields)
+        except ApiError as error:
+            errors.append({'message': error.message, 'field': 'column_types'})
+        name = data.get('name') if isinstance(data, dict) else None
+        if record is not None and isinstance(name, str) and store.saved_query_exists(name):
+            report = resultcolumns.change_report(name, record)
     return {'valid': not errors, 'errors': errors,
             'placeholders': list(sqltools.placeholder_names(sql)) if isinstance(sql, str) else [],
-            'tables': tables}
+            'tables': tables, 'result_columns': record, 'changes': report}

@@ -36,6 +36,8 @@ guide covers one scenario end to end, and every command and response in it was r
 11. [**Browse a connection's schema before writing a query**](11-browse-a-connections-schema.md) - the schema
     browser, or `GET /connections/<name>/schema`.
 12. [**Export a Postman collection for a set of APIs**](12-export-a-postman-collection.md).
+68. [**Generate a typed client from your saved queries**](68-generate-a-typed-client.md) - typed result columns
+    (experimental): each query's rows as TypeScript types, from your own `/openapi.json`.
 
 ## Security and access control
 

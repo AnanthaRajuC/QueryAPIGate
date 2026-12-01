@@ -256,7 +256,10 @@ class ListToolsForTests(McpTestCase):
         tool = next(t for t in tools if t['name'] == 'q1')
         self.assertEqual(tool['description'], 'd')
         self.assertEqual(tool['inputSchema']['required'], ['id'])
-        self.assertEqual(tool['outputSchema'], mcp_server.ROWS_OUTPUT_SCHEMA)
+        rows = tool['outputSchema']['properties']['rows']['items']  # typed from its description (ADR 0034)
+        self.assertEqual(rows['properties'], {'id': {'type': ['integer', 'null'], 'format': 'int64'},
+                                              'name': {'type': ['string', 'null']}})
+        self.assertEqual(tool['outputSchema']['required'], ['rows', 'truncated'])
         self.assertTrue(tool['readOnlyHint'])
         self.assertTrue(tool['idempotentHint'])
 

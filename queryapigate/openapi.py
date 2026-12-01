@@ -95,10 +95,19 @@ _METHOD_ORDER = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']
 _RENAMED = {'publish': 'publish_query', 'unpublish': 'unpublish_query'}  # what they act on, in the name
 
 
+def _rows(row_ref):
+    """_ROWS, its JSON rows typed by a saved query's row schema (ADR 0034) when its columns are known."""
+    if row_ref is None:
+        return _ROWS
+    content = {**_ROWS['content'], 'application/json': {'schema': {'type': 'array', 'items': {'$ref': row_ref}}}}
+    return {**_ROWS, 'content': content}
+
+
 def _saved_query_paths(queries, taken=frozenset()):
-    """One documented endpoint per saved query, with its declared parameters and rules. Its operationId is `run_` and
-    its name, never one of ``taken`` - the fixed operations' (operation_ids()) - which keep theirs whatever is saved."""
-    paths, seen = {}, set(taken)
+    """One documented endpoint per saved query, with its declared parameters and rules - and its typed row, as
+    ({path: item}, {schema name: row schema}). Its operationId is `run_` and its name, never one of ``taken`` - the
+    fixed operations' (operation_ids()) - which keep theirs whatever is saved. Its row schema is `<operationId>_row`."""
+    paths, schemas, seen = {}, {}, set(taken)
     for query in queries:
         name = query['name']
         has_default_connection = bool(query.get('connection_name'))
@@ -128,21 +137,25 @@ def _saved_query_paths(queries, taken=frozenset()):
         while operation_id in seen:
             operation_id += '_'
         seen.add(operation_id)
+        row_ref = None
+        if query.get('row_schema'):
+            schemas[operation_id + '_row'] = query['row_schema']
+            row_ref = f'#/components/schemas/{operation_id}_row'
         body_properties = {'params': _object_schema(properties, required),
                            'connection_name': connection['schema'], 'version': {'type': 'integer'},
                            'format': {'type': 'string'}, 'timeout': {'type': 'number'}}
         paths['/q/' + quote(name, safe='')] = {
             'get': {'summary': summary, 'description': detail, 'tags': ['Saved queries (live)'],
                     'operationId': operation_id, 'parameters': [*query_params, *common],
-                    'responses': {'200': _ROWS, **_ERRORS}},
+                    'responses': {'200': _rows(row_ref), **_ERRORS}},
             'post': {'summary': summary + ' (parameters in a JSON body)', 'description': detail,
                      'tags': ['Saved queries (live)'], 'operationId': operation_id + '_post',
                      'parameters': [_FORMAT_PARAM, *_PAGE_PARAMS],
                      'requestBody': {'required': bool(required), 'content': {'application/json': {
                          'schema': _object_schema(body_properties)}}},
-                     'responses': {'200': _ROWS, **_ERRORS}},
+                     'responses': {'200': _rows(row_ref), **_ERRORS}},
         }
-    return paths
+    return paths, schemas
 
 
 def build_spec(version, saved_queries=None, jwt=None):
@@ -294,6 +307,14 @@ def build_spec(version, saved_queries=None, jwt=None):
                                 'Seconds a response may be served from cache, or null when uncached.'},
                             'can_write': {'type': 'boolean', 'description':
                                 'Whether this caller specifically can write through this query.'},
+                            'columns': {'type': 'array', 'description':
+                                'Its result columns as this caller gets them - their masking applied - with their '
+                                'kinds (ADR 0034, experimental); empty until the query is described.',
+                                'items': {'type': 'object', 'properties': {
+                                    'name': {'type': 'string'}, 'kind': {'type': 'string'},
+                                    'db_type': {'type': 'string', 'nullable': True},
+                                    'nullable': {'type': 'boolean'},
+                                    'description': {'type': 'string', 'nullable': True}}}},
                             'masking': {'type': 'object', 'description':
                                 'Only for a caller with column-masking rules: the result columns it gets masked, and '
                                 'how - or, in refused, why its rules would refuse this query (experimental).',
@@ -390,7 +411,9 @@ def build_spec(version, saved_queries=None, jwt=None):
         spec['paths'][path] = {method: {**operation, 'operationId': ids[(route, method)]}
                                if (route, method) in ids else operation for method, operation in item.items()}
     if saved_queries:
-        spec['paths'].update(_saved_query_paths(saved_queries, frozenset(ids.values())))
+        paths, schemas = _saved_query_paths(saved_queries, frozenset(ids.values()))
+        spec['paths'].update(paths)
+        spec['components'].setdefault('schemas', {}).update(schemas)
         spec['tags'] = [{'name': 'Saved queries (live)',
                          'description': 'One endpoint per saved query, generated from its published version: its '
                                         'declared parameters and their rules, and its default connection.'}]

@@ -1,6 +1,7 @@
 # ADR 0034: Typed result columns: a saved query's columns and their types, known before it runs
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-01): built on `feat/typed-result-columns`, shipping experimental. Section 11's two
+  questions are decided there. First proposed 2026-11-30.
 - **Date:** 2026-11-30
 - **Backlog:** #106. It also picks up what BACKLOG #86's MCP work left open: "Real per-column types remain
   un-started design work if ever wanted - a saved query's result columns are still only known once it runs."
@@ -74,11 +75,15 @@ A saved query version's result is described as an ordered list of columns:
 | `time` | `12:03:10[.ffffff]`, with an offset for `TIMETZ` | `type: string`, a pattern | `TIME`, `TIMETZ` |
 | `interval` | Python's text of a `timedelta` | `type: string` | `INTERVAL`, MySQL `TIME` |
 | `binary` | base64 | `type: string, format: byte` | `BYTEA`, `BLOB`, `VARBINARY` |
-| `json` | any JSON value | no `type` | PostgreSQL `JSON`/`JSONB` |
-| `array` | array of one kind | `type: array, items: <kind>` | `int[]`, `Array(String)`, DuckDB `LIST` |
+| `json` | an object or array as its JSON text, a scalar as itself | no `type` | PostgreSQL `JSON`/`JSONB` |
+| `array` | the array as its JSON text, `"[1, 2]"` | `type: string`; `items` in the record | `int[]`, `Array(String)`, DuckDB `LIST` |
 | `unknown` | any | no `type` | anything else; see sections 2 and 4 |
 
 Some wire shapes need care:
+
+- **An array is written as its JSON text,** `"[1, 2]"`, as every list and object in a result is (`formats._cell()`,
+  and the data plane alike). So its schema is a string, and its elements' kind is kept in the record (`items`).
+  *(Found by the conformance test while building: the proposal declared it `type: array`.)*
 
 - **A timestamp without a zone isn't `format: date-time`.** It has a space and no offset, so it isn't RFC 3339.
   It gets a pattern instead, so a generated client doesn't parse it as one. Changing that wire shape is out of
@@ -132,9 +137,11 @@ The describe is careful about what it runs and what it touches:
 A version can be saved without types: when a describe failed, or when the version arrived through configuration as
 code, a bundle import, or an upgrade from a release before this one. Three things fill the types in:
 
-- **The first run.** When Python runs a version that has no types, it records them from that run's
-  `cursor.description`, once per version and not once per run. Each process remembers which versions already
-  have types, so a typed version costs one lookup in memory.
+- **The first run.** When Python runs a version that has no types, it describes it right after, once per version
+  and not once per run: one more zero-row statement, through the same path as a save's describe, so no runner
+  changes what it returns. Each process remembers which versions already have types, so a typed version costs one
+  lookup in memory. *(Changed while building: the proposal read the run's own `cursor.description`, which would
+  have changed every runner's return value for one call per version.)*
   - The data plane doesn't record types. It serves PostgreSQL and MySQL versions, which the save-time describe
     already covers.
 - **Refresh.** `POST /api/v1/queries/{name}/versions/{n}/describe` (an editor's action, audited) describes the
@@ -287,13 +294,14 @@ Blocking is an open question (section 11).
 named properties, and a client generated from today's schema keeps working. Graduation is decided with the rc1
 list of what stays experimental; the workspaces decision already holds rc1 back.
 
-### 11. Open questions
+### 11. Decided (2026-12-01)
 
-1. **Block, or warn?** Should publishing a breaking change that recent callers depend on need an explicit
-   `force` through the API too, not only a confirmation in the Console? This ADR proposes warning only: an
-   administrator may have told the callers already.
-2. **Graduation timing.** Graduate before rc1 if a release goes by without a change to its shape, or stay
-   experimental into 1.0?
+1. **Warn, don't block.** Publishing a breaking change that recent callers depend on is reported - by Validate,
+   with the callers, and in the audit log - and the Console asks for confirmation; the API doesn't refuse it. An
+   administrator may have told the callers already, and with no deployments depending on it yet there is nothing a
+   block would protect.
+2. **Graduate before rc1.** It ships experimental and graduates in a later 0.x release, before 1.0.0-rc1 - rc1 is
+   still a few releases away, so its shape can settle first.
 
 ## Alternatives considered
 
