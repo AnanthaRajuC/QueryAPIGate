@@ -169,9 +169,10 @@ class LimitedTestCase(unittest.TestCase):
         return request('127.0.0.1', cls.pair.python_port, method, path, headers, body)
 
     @classmethod
-    def key(cls, name, rate_limit=None):
+    def key(cls, name, rate_limit=None, burst=None):
         status, _h, body = cls.api('POST', '/api/v1/api-keys', {'name': name, 'connections': ['shop'],
-                                                                **({'rate_limit': rate_limit} if rate_limit else {})})
+                                                                **({'rate_limit': rate_limit} if rate_limit else {}),
+                                                                **({'rate_limit_burst': burst} if burst else {})})
         assert status == 201, body
         return json.loads(body)['secret']
 
@@ -185,12 +186,13 @@ class LimitedTestCase(unittest.TestCase):
         log = (self.pair.home / 'dataplane.log').read_text()
         return log.count('Executing on '), len(re.findall(r' -> 429 in ', log))
 
-    def compare(self, steps, limit, through_client=THROUGH, direct_client=DIRECT):
+    def compare(self, steps, limit, through_client=THROUGH, direct_client=DIRECT, burst=None):
         """Each step - a call (query, value), or a pause in seconds - made through the data plane and directly, each
-        with its own key of `limit`; returns the pairs of answers, having checked each pair is the same."""
+        with its own key of `limit` (and `burst`); returns the pairs of answers, having checked each pair is the
+        same."""
         tag = f'{self.id().rsplit(".", 1)[1][:40]}-{time.monotonic_ns()}'
-        through_key = self.key(f'through-{tag}', limit)
-        direct_key = self.key(f'direct-{tag}', limit)
+        through_key = self.key(f'through-{tag}', limit, burst)
+        direct_key = self.key(f'direct-{tag}', limit, burst)
         answers = []
         for number, step in enumerate(steps):
             if isinstance(step, (int, float)):
@@ -232,6 +234,16 @@ class KeyLimitTests(LimitedTestCase):
         queries, refusals = (after - was for after, was in zip(self.served(), before, strict=True))
         self.assertGreaterEqual(queries, 4, 'the data plane served too few of the limited calls')
         self.assertGreaterEqual(refusals, 6, 'the data plane refused too few of them itself')
+
+    def test_a_key_s_burst_is_answered_as_python_answers_it(self):
+        before = self.served()
+        # 60/minute refills a call a second; a burst of 3 is the bucket - three at once, then the limit's pace. The
+        # pause leaves the buckets half a token from a whole one: the two paths agree however far apart calls land
+        answers = self.compare([('rl_item', 1)] * 5 + [1.5] + [('rl_item', 2)] * 3, '60/minute', burst=3)
+        self.assertEqual(statuses(answers), [200, 200, 200, 429, 429, 200, 429, 429])
+        self.assertEqual({header(t, 'X-RateLimit-Key-Limit') for t, _d in answers}, {'60'})
+        queries, refusals = (after - was for after, was in zip(self.served(), before, strict=True))
+        self.assertGreaterEqual(queries + refusals, 3, 'the data plane counted too few of the calls itself')
 
     def test_one_budget_spent_through_both_is_refused_where_python_alone_refuses(self):
         secret = self.key('shared', '6/minute')
@@ -317,6 +329,16 @@ class ServerLimitTests(LimitedTestCase):
         answers = self.compare([('rl_item', 2)] * 6, None, through_client='2001:db8::1', direct_client='2001:db8::2')
         self.assertEqual(statuses(answers), [200, 200, 200, 200, 429, 429])
         self.assertEqual(header(answers[4][0], 'Retry-After'), '15')
+
+
+class ServerBurstTests(LimitedTestCase):
+    env = {'QUERYAPIGATE_RATE_LIMIT': '60/minute', 'QUERYAPIGATE_RATE_LIMIT_BURST': '3'}
+
+    def test_the_server_wide_burst_is_answered_as_python_answers_it(self):
+        # as the key's burst above: whole tokens a second apart, the pause half a token from one
+        answers = self.compare([('rl_item', 1)] * 5 + [1.5] + [('rl_item', 2)] * 3, None)
+        self.assertEqual(statuses(answers), [200, 200, 200, 429, 429, 200, 429, 429])
+        self.assertEqual({header(t, 'X-RateLimit-Limit') for t, _d in answers}, {'60'})
 
 
 class WithoutRedisTests(LimitedTestCase):

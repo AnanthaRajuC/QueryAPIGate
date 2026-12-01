@@ -59,6 +59,9 @@ const CachingPage = lazy(() =>
   import('@/features/caching/CachingPage').then((m) => ({ default: m.CachingPage })),
 );
 
+const SecurityPosturePage = lazy(() =>
+  import('@/features/posture/SecurityPosturePage').then((m) => ({ default: m.SecurityPosturePage })),
+);
 const AccessMapPage = lazy(() =>
   import('@/features/accessmap/AccessMapPage').then((m) => ({ default: m.AccessMapPage })),
 );
@@ -298,6 +301,14 @@ export function App() {
             element={
               <Suspense fallback={<Loading />}>
                 <AccessMapPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="security-posture"
+            element={
+              <Suspense fallback={<Loading />}>
+                <SecurityPosturePage />
               </Suspense>
             }
           />

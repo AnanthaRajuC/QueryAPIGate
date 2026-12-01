@@ -913,7 +913,7 @@ export function CacheTab({ query, v, etag }: { query: Query; v: QueryVersion; et
     );
   };
   return (
-    <div className="form" style={{ maxWidth: 420 }}>
+    <div className="form" style={{ maxWidth: 560 }}>
       <label className="switch">
         <input
           id="cache-on"
@@ -952,7 +952,95 @@ export function CacheTab({ query, v, etag }: { query: Query; v: QueryVersion; et
       >
         Save
       </button>
+      <LimitsForm query={query} v={v} etag={etag} />
     </div>
+  );
+}
+
+/** The query's own limits, for every caller - administrators too: runs at once, and a rate limit with its burst.
+ * They protect the database behind the query whoever calls; a cached answer never counts. Changed in place. */
+function LimitsForm({ query, v, etag }: { query: Query; v: QueryVersion; etag: string | null }) {
+  const { showError, toast } = useFeedback();
+  const actions = useQueryActions(query.name);
+  const [maxConcurrent, setMaxConcurrent] = useState(v.max_concurrent?.toString() ?? '');
+  const [rateLimit, setRateLimit] = useState(v.rate_limit ?? '');
+  const [burst, setBurst] = useState(v.rate_limit_burst?.toString() ?? '');
+  const num = (text: string) => (text.trim() ? Number(text) : null);
+  const save = () =>
+    actions.setLimits.mutate(
+      {
+        version: v.version,
+        limits: {
+          max_concurrent: num(maxConcurrent),
+          rate_limit: rateLimit.trim() || null,
+          rate_limit_burst: rateLimit.trim() ? num(burst) : null,
+        },
+        etag,
+      },
+      {
+        onSuccess: () => {
+          showError('');
+          toast(`Limits saved for v${v.version}`);
+        },
+        onError: (e) => showError((e as Error).message),
+      },
+    );
+  return (
+    <section className="limits-form" aria-labelledby="limits-title">
+      <h3 id="limits-title">Limits, for every caller</h3>
+      <p className="hint">
+        Protect the database behind this query, whoever calls it — administrators too. A cached answer never
+        counts. Over a limit, a call gets 429. Blank: no limit of its own.
+      </p>
+      <div className="grant-limits">
+        <Field id="limit-concurrent" label="Runs at once" hint="Across every caller and instance.">
+          <input
+            id="limit-concurrent"
+            type="number"
+            min={1}
+            max={1000}
+            step={1}
+            value={maxConcurrent}
+            onChange={(e) => setMaxConcurrent(e.target.value)}
+          />
+        </Field>
+        <Field id="limit-rate" label="Rate limit" hint='Runs across every caller, e.g. "100/minute".'>
+          <input
+            id="limit-rate"
+            value={rateLimit}
+            placeholder="e.g. 100/minute"
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(e) => setRateLimit(e.target.value)}
+          />
+        </Field>
+        <Field
+          id="limit-burst"
+          label="Burst"
+          hint="Runs at once within the rate limit. Blank: the whole limit."
+        >
+          <input
+            id="limit-burst"
+            type="number"
+            min={1}
+            step={1}
+            value={burst}
+            disabled={!rateLimit.trim()}
+            placeholder={rateLimit.trim() ? 'whole limit' : 'needs a rate limit'}
+            onChange={(e) => setBurst(e.target.value)}
+          />
+        </Field>
+      </div>
+      <button
+        type="button"
+        id="limits-save"
+        className="btn primary"
+        disabled={actions.setLimits.isPending}
+        onClick={save}
+      >
+        Save limits
+      </button>
+    </section>
   );
 }
 

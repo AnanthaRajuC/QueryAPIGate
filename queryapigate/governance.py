@@ -84,7 +84,7 @@ def check_client_limit(flask_app, client_ip):
         return None
     count, period = limit
     allowed, remaining, retry_after = flask_app.extensions['queryapigate_limiter'].hit(
-        client_ip or 'unknown', count, period)
+        client_ip or 'unknown', count, period, config.rate_limit_burst())
     if not allowed:
         metrics.inc_rate_limit_rejection()
         alerts.note_rate_limited('client', client_ip)
@@ -98,7 +98,7 @@ def check_key_limit(flask_app, permission):
         return None
     count, period = permission.rate_limit
     allowed, remaining, retry_after = flask_app.extensions['queryapigate_key_limiter'].hit(
-        ratelimit.budget_name(permission), count, period)
+        ratelimit.budget_name(permission), count, period, permission.rate_limit_burst)
     if not allowed:
         metrics.inc_rate_limit_rejection()
         alerts.note_rate_limited('key', (getattr(permission, 'workspace', 'default'), permission.name))

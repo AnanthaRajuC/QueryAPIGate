@@ -226,14 +226,16 @@ def version_flow(name, version):
 
 @bp.route('/queries/<name>/versions/<int:version>', methods=['PATCH'])
 def update_version(name, version):
-    """A version's `cache_ttl` (null or 0 turns caching off) or `mcp` (whether it's exposed as an MCP tool) - the
-    two things that change in place. Everything else changes by adding a version."""
+    """A version's `cache_ttl` (null or 0 turns caching off), `mcp` (whether it's exposed as an MCP tool) and the
+    query's own limits (`max_concurrent`, `rate_limit`, `rate_limit_burst`; null clears one) - what changes in place.
+    Everything else changes by adding a version."""
     name, content = queries.load(name)
     _check_if_match(content)
     data = get_json_body()
-    unknown = sorted(set(data) - {'cache_ttl', 'mcp'})
+    in_place = ('cache_ttl', 'mcp', *queries.QUERY_LIMIT_FIELDS)
+    unknown = sorted(set(data) - set(in_place))
     if unknown:
-        raise ApiError(f"Only 'cache_ttl' and 'mcp' can be changed on a version (unknown: {', '.join(unknown)})",
+        raise ApiError(f"Only {', '.join(in_place)} can be changed on a version (unknown: {', '.join(unknown)})",
                        code='unknown_field')
     if not isinstance(content.get(str(version)), dict):
         raise ApiError(f'Version {version} not found', 404, code='version_not_found')
@@ -248,6 +250,23 @@ def update_version(name, version):
             raise ApiError('mcp must be true or false', code='invalid_body')
         store.set_mcp(name, version, data['mcp'])
         store.record_audit(caller_key_name(), 'set_mcp', name, {'version': version, 'mcp': data['mcp']})
+    given = {field: data[field] for field in queries.QUERY_LIMIT_FIELDS if field in data}
+    if given:
+        from . import definitions
+
+        def change(fields):
+            merged = {field: fields.get(field) for field in queries.QUERY_LIMIT_FIELDS} | given
+            if 'rate_limit_burst' not in given and not merged['rate_limit']:
+                merged['rate_limit_burst'] = None  # clearing the limit clears its burst, as on a key
+            checked = definitions.validate_query_limits(merged)
+            return {field: checked.get(field) for field in queries.QUERY_LIMIT_FIELDS}
+
+        before = store.set_version_fields(name, version, change)
+        after = queries.load(name)[1].get(str(version)) or {}
+        changes = {field: {'from': before.get(field), 'to': after.get(field)} for field in queries.QUERY_LIMIT_FIELDS
+                   if before.get(field) != after.get(field)}
+        if changes:
+            store.record_audit(caller_key_name(), 'set_query_limits', name, {'version': version, **changes})
     return _detail_response(name)
 
 
@@ -850,6 +869,15 @@ def revoke_admin_token(name, token_id):
 def list_alerts():
     """What needs an admin's attention now (alerts.py), worked out afresh each time."""
     return jsonify({'items': alerts.collect(server_wide=g.permission.server_wide), 'checked_at': store.now()}), 200
+
+
+@bp.route('/security/posture', methods=['GET'])
+def security_posture():
+    """What could be safer, check by check, with what to change (posture.py) - this workspace's keys, roles, queries
+    and connections, and, for a server-wide role, the server's own settings and administrators. Worked out afresh
+    each time, from what the server holds: no database is read."""
+    from . import posture
+    return jsonify(posture.assess(server_wide=g.permission.server_wide)), 200
 
 
 @bp.route('/write-requests', methods=['GET'])

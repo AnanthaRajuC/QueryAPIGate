@@ -46,14 +46,16 @@ _VAR_UNSAFE_RE = re.compile(r'[^A-Z0-9]+')
 # The fields an object of each kind may carry in a file - the API's create fields, less what a file can't hold.
 _QUERY_FIELDS = frozenset({'name', 'description', 'author', 'tags', 'query_type', 'sql', 'connection_name',
                            'parameters', 'cache_ttl', 'columns', 'agent_writes', 'max_affected_rows', 'collection',
-                           'mask', 'mcp', 'mongo_collection', 'mongo_filter', 'mongo_projection', 'mongo_sort'})
+                           'mask', 'mcp', 'mongo_collection', 'mongo_filter', 'mongo_projection', 'mongo_sort',
+                           *query_service.QUERY_LIMIT_FIELDS})
 # What a saved query's definition is compared on - its v1 shape (query_service.to_version()), less what isn't its
 # definition (version, status, timestamps) and `author`, compared only when the file gives one - as `mask` and `mcp`
 # are: a file that leaves them out keeps the query's own (_KEPT_UNLESS_GIVEN), so a file written before it could hold
-# them never takes a query's masking off or puts it back on MCP.
+# them never takes a query's masking off or puts it back on MCP. A query's own limits likewise: a file that leaves them
+# out never lifts the limits protecting a database (null clears one).
 _QUERY_COMPARED = ('description', 'tags', 'query_type', 'sql', 'mongo', 'connection_name', 'parameters', 'cache_ttl',
-                   'columns', 'agent_writes', 'max_affected_rows', 'mask', 'mcp')
-_KEPT_UNLESS_GIVEN = ('mask', 'mcp')
+                   'columns', 'agent_writes', 'max_affected_rows', 'mask', 'mcp', *query_service.QUERY_LIMIT_FIELDS)
+_KEPT_UNLESS_GIVEN = ('mask', 'mcp', *query_service.QUERY_LIMIT_FIELDS)
 _KEY_FIELDS = frozenset({'name', 'role', 'active', 'expires_at', 'secret_sha256', *access.GRANT_FIELDS})
 _ROLE_FIELDS = frozenset({'name', *access.GRANT_FIELDS, *access.ROLE_ONLY_FIELDS})
 
@@ -984,7 +986,8 @@ def _query_entry(name, content):
         entry['sql'] = shape['sql']
     if data.get('query_parameters'):
         entry['parameters'] = {param: _parameter(spec) for param, spec in data['query_parameters'].items()}
-    for field in ('cache_ttl', 'columns', 'agent_writes', 'max_affected_rows', 'mask'):
+    for field in ('cache_ttl', 'columns', 'agent_writes', 'max_affected_rows', 'mask',
+                  *query_service.QUERY_LIMIT_FIELDS):
         if shape.get(field) not in (None, {}, []):
             entry[field] = shape[field]
     if shape['mcp'] is False:

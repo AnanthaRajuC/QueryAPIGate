@@ -46,7 +46,8 @@ _refusals: dict[tuple, deque] = {}  # ('key' | 'client', who) -> monotonic times
 
 def note_rate_limited(kind, who, count=1):
     """A rate-limit refusal (`count` of them, now), for the 'keeps hitting its limit' alert: kind 'key' (a key's own
-    rate_limit) or 'client' (QUERYAPIGATE_RATE_LIMIT, by address - checked before the caller is known)."""
+    rate_limit), 'client' (QUERYAPIGATE_RATE_LIMIT, by address - checked before the caller is known) or 'query' (a
+    saved query's own rate_limit or max_concurrent, by (workspace, name))."""
     now = time.monotonic()
     with _lock:
         times = _refusals.setdefault((kind, who or 'unknown'), deque(maxlen=1000))
@@ -55,7 +56,8 @@ def note_rate_limited(kind, who, count=1):
 
 # Every kind of alert, the one list: the OpenAPI enum is built from it and tests/test_alerts.py checks API.md's table.
 KINDS = ('open_server', 'break_glass_used', 'connection_failing', 'key_expired', 'key_expiring', 'query_errors',
-         'query_timeouts', 'query_slow', 'key_rate_limited', 'client_rate_limited', 'history_failed', 'history_dropped',
+         'query_timeouts', 'query_slow', 'key_rate_limited', 'client_rate_limited', 'query_limited', 'history_failed',
+         'history_dropped',
          'instances_not_shared', 'instances_versions_differ', 'rate_limits_not_shared', 'export_failing', 'key_unused',
          'agent_unusual_volume', 'sso_unreachable', 'writes_awaiting_approval', 'encryption_key_rotation_incomplete',
          'quota_nearly_used', 'audit_chain_broken', 'audit_delivery_behind', 'secret_provider_failing')
@@ -421,6 +423,15 @@ def _rate_limited(server_wide=True):
                 'warning', 'key_rate_limited', who, f"API key '{who}' keeps hitting its rate limit",
                 f"{_plural(count, 'call')} refused in the last hour by its own rate_limit. Raise the limit if the "
                 'traffic is expected, or ask its owner to slow down or cache.', {'type': 'key', 'name': who}))
+        elif kind == 'query':
+            if not isinstance(who, tuple) or who[0] != workspace:
+                continue
+            who = who[1]
+            found.append(_alert(
+                'warning', 'query_limited', who, f"Saved query '{who}' keeps hitting its own limits",
+                f"{_plural(count, 'call')} refused in the last hour by its own rate_limit or max_concurrent, across "
+                'every caller. Raise them if the database can take more, or give it a cache_ttl.',
+                {'type': 'query', 'name': who}))
         elif server_wide:
             found.append(_alert(
                 'warning', 'client_rate_limited', who, f'Client {who} keeps hitting the rate limit',

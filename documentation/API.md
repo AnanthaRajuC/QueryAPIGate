@@ -1340,6 +1340,21 @@ ceiling every caller already sits under, and a per-key limit still applies even 
 on its own. Omitted (or `null`) means no limit of this key's own - `PATCH /api/v1/api-keys/<name>` with an
 explicit `{"rate_limit": null}` clears an existing one, the same pattern `expires_at` uses.
 
+**Bursts.** A key's bucket starts full, so `1000/hour` lets it spend all 1000 calls in its first second.
+`rate_limit_burst` caps how many may come at once:
+
+~~~json
+{"name": "acme-corp", "connections": [], "queries": ["monthly_revenue"], "rate_limit": "1000/hour",
+ "rate_limit_burst": 20}
+~~~
+
+The bucket holds 20 calls and refills at the limit's own pace, one every 3.6 seconds, so the key makes 20 calls at
+once, then about one every 3.6 seconds, and never more than 1000 in an hour. It's a whole number from 1 to the
+limit's count, and needs a `rate_limit`: clearing the limit clears its burst, and lowering the limit below the burst is
+refused. Roles carry it too, and a key created from a role copies it. The server-wide `QUERYAPIGATE_RATE_LIMIT` has
+its own, `QUERYAPIGATE_RATE_LIMIT_BURST`. A refusal is the same `429` with `Retry-After`; `X-RateLimit-Key-Limit` is
+still the limit's count.
+
 ### Per-key limits: concurrency, time and rows
 
 A rate limit counts calls, not their cost: twenty slow queries a minute stay under `60/minute` and can still hold
@@ -1364,6 +1379,34 @@ give one caller less than the server allows - each **narrows** the server's own 
   key's `effective_limits` (`GET /api/v1/api-keys/{name}`) says what each comes to now.
 - **Signed-in users** get their role's, counted per user. Administrators and the break-glass key have none.
 - `null` clears one (`PATCH /api/v1/api-keys/{name}` with `{"max_rows": null}`), as for `rate_limit`.
+
+### A saved query's own limits
+
+A key's limits protect the server from one caller. A heavy query - a report that scans a big table - is exposed to
+every key that can reach it, so protecting the database behind it that way means limiting each of them. A saved query
+can carry limits of its own, counted **across every caller**, administrators too:
+
+| Field | Limits | Over it |
+|---|---|---|
+| `max_concurrent` (1-1000) | runs of this query at once, across every caller and instance - a stream holds its place until its last row | `429 query_busy`, `Retry-After: 1` |
+| `rate_limit` | runs of this query, in the keys' grammar (`100/minute`) | `429 query_rate_limited`, with `Retry-After` |
+| `rate_limit_burst` | how many of `rate_limit`'s runs may come at once (see [bursts](#per-key-rate-limiting)) | |
+
+Set them when saving a version (`POST /api/v1/queries`, `.../versions`), or change them in place, as `cache_ttl` is:
+
+~~~bash
+curl -X PATCH -H "X-API-Key: $ADMIN" -H "If-Match: $ETAG" -H 'Content-Type: application/json' \
+  -d '{"rate_limit": "600/minute", "rate_limit_burst": 20, "max_concurrent": 4}' \
+  http://localhost:5000/api/v1/queries/monthly_revenue/versions/3
+~~~
+
+`null` clears one; clearing `rate_limit` clears its burst. A new version that leaves them out keeps the query's own,
+and so does a configuration file - neither lifts a limit by leaving it out. What counts is a run that reaches the
+database: REST, a stream, an MCP tool, a live query's re-run. A **cached answer doesn't**, so `cache_ttl` and a rate
+limit work together - the limit caps how often the database is asked. Neither do ad-hoc SQL on the same tables, nor a
+scheduled export, which isn't a call. With `QUERYAPIGATE_REDIS_URL` they're counted in Redis, one budget across
+instances. A query with limits of its own is always served by Python, never the data plane, so every run is counted.
+Refusals feed the `query_limited` alert. In the Console: the query's **Cache & limits** tab.
 
 ### Usage quotas
 
@@ -2152,6 +2195,7 @@ already reported or dismissed. `target` names what to fix: a `key`, `query`, `co
 | `query_slow` | warning | A saved query's median successful run (of its last 50 in 7 days, 5 or more) is over `QUERYAPIGATE_SLOW_QUERY_THRESHOLD` - typically slow, not slow once |
 | `key_rate_limited` | warning | A key's own `rate_limit` refused it 10 times or more in the last hour |
 | `client_rate_limited` | warning | `QUERYAPIGATE_RATE_LIMIT` refused one client address 10 times or more in the last hour |
+| `query_limited` | warning | A saved query's own `rate_limit` or `max_concurrent` refused 10 calls or more in the last hour |
 | `history_failed`, `history_dropped` | warning | Runs could not be recorded, or were dropped because the store could not keep up |
 | `instances_not_shared` | warning | Several processes share this store, and some of them without Redis - their rate limits and cache are per process |
 | `instances_versions_differ` | warning | Processes sharing this store run different versions - expected only during a rolling upgrade |
@@ -2178,6 +2222,49 @@ The history checks read the newest 5,000 runs, so their cost doesn't grow with h
 and history-write counts are this process's own, since it started (like `/metrics`): with several instances, each
 reports its share. For production paging, alert on `/metrics` from Prometheus too - this list is for the people
 running QueryAPIGate day to day, not a replacement for an on-call alerting system.
+
+## Security posture
+
+`GET /api/v1/security/posture` (`access.read`: owners, admins, auditors) answers what could be safer, check by check,
+with what each found and what to change - and a score. It reads what the server holds - keys, roles, saved queries,
+connections, administrators and settings - never a database, so it answers at once. In the Console: **Access →
+Security posture**.
+
+~~~json
+{"score": 70, "grade": "C", "counts": {"fail": 6, "manual": 1, "pass": 9}, "checked_at": "2026-12-01 10:14:09",
+ "checks": [{"id": "pii_masked", "title": "Personal data is masked", "severity": "high", "status": "fail",
+             "summary": "6 columns that look like personal data - a name, an email, an address - leave saved queries unmasked.",
+             "fix": "Add a masking rule (hash, mask or drop) on the query, or on every key and role that calls it - ...",
+             "items": [{"name": "example_all_rentals", "type": "query", "note": "customer.first_name"}],
+             "scope": "workspace"}]}
+~~~
+
+A check is `pass`, `fail` - with the objects it found (`items`) and the `fix` - or `manual`: something only its
+operator can check. Each failure costs the score by its severity - critical 40, high 15, medium 7, low 3 - and the
+grade follows: A from 90, B from 75, C from 60, D from 40, else F. Checks come failed first, most severe first.
+
+| Check (`id`) | Severity | Fails when |
+|---|---|---|
+| `open_server` | critical | No credential is configured: local callers are an unrestricted administrator |
+| `pii_masked` | high | A saved query returns a column that looks like personal data - a person's name, an email, a phone number, an address, a date of birth, a card or IBAN, a password - and neither its own masking rules nor every key and role in the workspace mask it. Found by the column's name, or by a description (the connection's or the query's) that says so; a `SELECT *` isn't seen into |
+| `passwords_encrypted` | high | A connection keeps its password in the store as plain text (no `QUERYAPIGATE_ENCRYPTION_KEY`) |
+| `narrow_writes` | high | With writes on, a key or role may write with neither `allowed_write_ops` nor `allowed_tables` |
+| `shared_admin_key` | medium, low | `QUERYAPIGATE_API_KEY` is set beside named owners (medium), or everyone shares it (low) |
+| `stale_admins` | medium | An active administrator hasn't been active in 90 days |
+| `writes_unused` | medium | `QUERYAPIGATE_ALLOW_WRITES` is on, but no key, role or agent tool writes |
+| `scoped_connections` | medium | A key or role reaches every connection (`"*"`) |
+| `keys_used` | medium | An active key hasn't been used in `QUERYAPIGATE_ALERT_KEY_UNUSED_DAYS` (default 90) |
+| `agent_writes_approved` | medium | A saved query lets an agent insert without approval (`agent_writes: insert`) |
+| `server_rate_limit` | low | There is no `QUERYAPIGATE_RATE_LIMIT`, so guessing keys isn't slowed |
+| `mcp_oauth` | low | Saved queries are MCP tools, but agents can't sign in as their users (no OAuth for MCP) |
+| `keys_expire` | low | An active key has no `expires_at` |
+| `keys_expired` | low | An expired key is still marked active |
+| `keys_pinned` | low | An active key has no `allowed_ips` |
+| `read_only_accounts` | manual | Always: QueryAPIGate can't see what a database account may do - give each connection one that can only read what its queries need |
+
+The checks on keys, roles, queries and connections read the workspace the request is in. The server's own -
+`open_server`, `shared_admin_key`, `server_rate_limit`, `stale_admins`, `mcp_oauth`, `writes_unused`, marked
+`"scope": "server"` - are shown to a server-wide role only, as alerts are.
 
 ## Agent usage
 
@@ -2662,6 +2749,8 @@ An error with no more specific code gets the one for its status: `invalid_reques
 | `rate_limited` | 429 | Over `QUERYAPIGATE_RATE_LIMIT` or the key's own `rate_limit`; retry after `retry_after` seconds |
 | `quota_exceeded` | 429 | The caller's usage quota for this period is used up; `quota` says which (`calls`, `rows`), `resets_at` when it resets |
 | `too_many_concurrent` | 429 | The caller already has `max_concurrent` queries running; retry when one finishes (`Retry-After: 1`) |
+| `query_rate_limited` | 429 | The saved query's own `rate_limit` is spent, across every caller; retry after `retry_after` seconds |
+| `query_busy` | 429 | The saved query already has its own `max_concurrent` runs in progress, across every caller; retry when one finishes (`Retry-After: 1`) |
 | `query_failed` | 500 | The database rejected the query (`detail` has why, where shown) |
 | `driver_missing` | 500 | The database driver isn't installed on the server, or is too old (DuckDB before 1.2) |
 | `connection_misconfigured` | 400, 500 | The connection's settings are incomplete (no database file, a missing environment variable, JDBC fields) |

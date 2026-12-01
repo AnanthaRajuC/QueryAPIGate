@@ -7,6 +7,7 @@ import { AccessCell } from '@/features/repository/reach';
 
 import { useAccessDrawers, useRevokeKey } from './forms';
 import { ScopeNode } from './grants';
+import { rateLimitText } from './rateLimit';
 import { grantBreadth, grantWords, ratePerSecond, writeLevel } from './grantSort';
 import { ActivitySpark } from './KeyActivity';
 import { useKeyActivityMap } from './activity';
@@ -208,7 +209,7 @@ export function ApiKeysPage() {
                     </td>
                     <AccessCell entry={k} />
                     <td className={k.rate_limit ? 'mono' : 'mono dim'} style={{ whiteSpace: 'nowrap' }}>
-                      {k.rate_limit || 'server default'}
+                      {rateLimitText(k)}
                     </td>
                     <td className="dim">
                       {ips.length ? (

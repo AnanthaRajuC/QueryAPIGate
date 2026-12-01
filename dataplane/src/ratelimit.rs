@@ -17,16 +17,17 @@ use redis::aio::{ConnectionManager, ConnectionManagerConfig};
 pub const TOKEN_BUCKET: &str = r#"
 local count = tonumber(ARGV[1])
 local period = tonumber(ARGV[2])
+local capacity = tonumber(ARGV[3]) or count
 local t = redis.call('TIME')
 local now = tonumber(t[1]) + tonumber(t[2]) / 1000000
 local state = redis.call('HMGET', KEYS[1], 'tokens', 'seen')
 local tokens = tonumber(state[1])
 local seen = tonumber(state[2])
 if tokens == nil or seen == nil then
-  tokens = count
+  tokens = capacity
   seen = now
 end
-tokens = math.min(count, tokens + math.max(0, now - seen) * count / period)
+tokens = math.min(capacity, tokens + math.max(0, now - seen) * count / period)
 local allowed = 0
 if tokens >= 1 then
   tokens = tokens - 1
@@ -58,18 +59,37 @@ const PERIODS: [(&str, u64); 4] = [
     ("day", 86400),
 ];
 
-/// A limit as config.parse_rate_limit() gives it: `count` calls per `period` seconds.
+/// A limit as config.parse_rate_limit() gives it: `count` calls per `period` seconds - and its `burst`, the bucket's
+/// size when it isn't the whole count (config.check_burst()).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limit {
     pub count: u64,
     pub period: u64,
+    pub burst: Option<u64>,
 }
 
 impl Limit {
-    /// A plan's `[count, period]`, when it is one Python could have made.
-    pub fn from_plan((count, period): (u64, u64)) -> Option<Limit> {
+    /// A plan's `[count, period]` and `rate_limit_burst`, when they are ones Python could have made.
+    pub fn from_plan((count, period): (u64, u64), burst: Option<u64>) -> Option<Limit> {
         (count >= 1 && PERIODS.iter().any(|&(_, seconds)| seconds == period))
-            .then_some(Limit { count, period })
+            .then_some(Limit {
+                count,
+                period,
+                burst: None,
+            })
+            .and_then(|limit| limit.with_burst(burst))
+    }
+
+    /// This limit with a burst: None for none, else one from 1 to the count - or None for any other, Python's to read.
+    pub fn with_burst(self, burst: Option<u64>) -> Option<Limit> {
+        match burst {
+            None => Some(self),
+            Some(b) if (1..=self.count).contains(&b) => Some(Limit {
+                burst: Some(b),
+                ..self
+            }),
+            Some(_) => None,
+        }
     }
 }
 
@@ -94,6 +114,7 @@ pub fn parse(text: &str) -> Option<Limit> {
     (count >= 1).then_some(Limit {
         count,
         period: seconds,
+        burst: None,
     })
 }
 
@@ -151,10 +172,17 @@ impl Limiter {
         {
             return None;
         }
-        // `{period:g}`: Python writes 60, not 60.0 - the periods are whole numbers of seconds
-        let key = format!("{PREFIX}{scope}:{}/{}:{client}", limit.count, limit.period);
+        // ratelimit.bucket_key(). `{period:g}`: Python writes 60, not 60.0 - the periods are whole numbers of seconds
+        let burst = limit.burst.map(|b| format!("b{b}")).unwrap_or_default();
+        let key = format!(
+            "{PREFIX}{scope}:{}/{}{burst}:{client}",
+            limit.count, limit.period
+        );
         let mut invocation = self.script.prepare_invoke();
         invocation.key(key).arg(limit.count).arg(limit.period);
+        if let Some(burst) = limit.burst {
+            invocation.arg(burst); // the bucket's size: ARGV[3]
+        }
         let mut connection = self.connection.clone();
         // connecting and answering: each has its own TIMEOUT, as in Python
         let counted = tokio::time::timeout(
@@ -209,7 +237,13 @@ mod tests {
 
     #[test]
     fn a_limit_as_python_reads_one() {
-        let limit = |count, period| Some(Limit { count, period });
+        let limit = |count, period| {
+            Some(Limit {
+                count,
+                period,
+                burst: None,
+            })
+        };
         for (text, read) in [
             ("60/minute", limit(60, 60)),
             (" 10 / Seconds ", limit(10, 1)),
@@ -238,15 +272,19 @@ mod tests {
 
     #[test]
     fn only_the_limits_a_plan_can_carry() {
-        assert_eq!(
-            Limit::from_plan((3, 60)),
-            Some(Limit {
-                count: 3,
-                period: 60
-            })
-        );
-        assert_eq!(Limit::from_plan((0, 60)), None);
-        assert_eq!(Limit::from_plan((3, 61)), None);
+        let limit = |burst| Limit {
+            count: 3,
+            period: 60,
+            burst,
+        };
+        assert_eq!(Limit::from_plan((3, 60), None), Some(limit(None)));
+        assert_eq!(Limit::from_plan((3, 60), Some(1)), Some(limit(Some(1))));
+        assert_eq!(Limit::from_plan((3, 60), Some(3)), Some(limit(Some(3))));
+        assert_eq!(Limit::from_plan((0, 60), None), None);
+        assert_eq!(Limit::from_plan((3, 61), None), None);
+        // a burst Python wouldn't have stored: bigger than the count, or none at all
+        assert_eq!(Limit::from_plan((3, 60), Some(4)), None);
+        assert_eq!(Limit::from_plan((3, 60), Some(0)), None);
     }
 
     #[test]

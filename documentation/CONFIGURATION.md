@@ -20,6 +20,7 @@ stops it with a message naming the setting, rather than running with the default
 | `QUERYAPIGATE_MAX_QUERY_REQUEST_BYTES` | `1048576` (1 MiB) | Largest body of a query call: `/q/<name>`, `/execute_sql`, `/execute_mongo` and the MCP server. Their bodies are parameters and SQL, and every key can send them. Never more than `QUERYAPIGATE_MAX_REQUEST_BYTES`. At least 65536 (64 KiB): the data plane reads that much of a `/q/` call itself. |
 | `QUERYAPIGATE_CORS_ORIGINS` | unset | Websites allowed to call the API from a browser: comma-separated origins such as `https://app.example.com`, or `*`. Off by default. |
 | `QUERYAPIGATE_RATE_LIMIT` | unset | Requests allowed per client address, e.g. `60/minute` (also `second`, `hour`, `day`). Off by default; a malformed value stops startup. |
+| `QUERYAPIGATE_RATE_LIMIT_BURST` | unset | How many of `QUERYAPIGATE_RATE_LIMIT`'s calls a client may make at once. The bucket still refills at the limit's rate: `600/minute` with a burst of `20` allows 20 calls at once, then ten a second. Unset, the bucket holds the whole limit. At least 1, at most the limit's count; it needs `QUERYAPIGATE_RATE_LIMIT`, and a bad value stops startup. |
 | `QUERYAPIGATE_TRUST_PROXY` | `0` | Number of reverse proxies in front of the app whose `X-Forwarded-*` headers are trusted. Set it (usually `1`) behind nginx, a load balancer or a platform router, or every client looks like the proxy. |
 | `QUERYAPIGATE_AUDIT_SYSLOG_URL` | *(unset)* | Stream every audit entry to a SIEM over syslog: `tls://host:6514` or `tcp://host:514`. With `QUERYAPIGATE_AUDIT_SYSLOG_CA`, and `_CERT`/`_KEY` for mutual TLS. |
 | `QUERYAPIGATE_AUDIT_OTLP` | `false` | Stream every audit entry as OTLP log records to the OTLP logs endpoint. |
@@ -172,3 +173,9 @@ state is per process: with several workers or instances, the effective limit is 
 
 An API key can also carry its own `rate_limit` (same grammar), checked in addition to the server-wide limit, never
 instead of it - a request has to pass both. See [Per-key rate limiting](API.md#per-key-rate-limiting).
+
+**Bursts.** A bucket starts full, so a `1000/hour` limit lets a caller spend all 1000 calls in its first second. A
+burst caps how many may come at once: the bucket holds that many, and still refills at the limit's rate. `1000/hour`
+with a burst of 20 allows 20 calls at once, then one every 3.6 seconds, and never more than 1000 in an hour. Set
+`QUERYAPIGATE_RATE_LIMIT_BURST` for the server-wide limit, and `rate_limit_burst` on a key or role for its own. Bursts
+are counted in the same Redis buckets, by the same script, in Python and in the data plane.

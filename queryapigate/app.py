@@ -250,6 +250,7 @@ def create_app():
                     'only local (loopback) clients; set QUERYAPIGATE_API_KEY to allow access from other hosts.')
     app.extensions['queryapigate_limiter'] = ratelimit.client_limiter(config.redis_url())
     app.extensions['queryapigate_key_limiter'] = ratelimit.key_limiters(config.redis_url())
+    app.extensions['queryapigate_query_limiter'] = ratelimit.query_limiters(config.redis_url())
     app.extensions['queryapigate_broadcaster'] = broadcast.Broadcaster()
     redis_url = config.redis_url()
     if redis_url:
@@ -731,7 +732,8 @@ def stream_sql_response(sql, connection_name, params, timeout, output_format, fi
         raise ApiError('stream=true exports the whole result and does not accept page/page_size', code='invalid_stream')
     key_name = metrics_key_name()
     columns, rows = engine.stream_sql(sql, connection_name, params, timeout, key_name=key_name,
-                                      allowed_tables=allowed_tables, mask=mask, database=database)
+                                      allowed_tables=allowed_tables, mask=mask, database=database,
+                                      query_limits=g.get('query_limits'))
     # Captured here, not inside _record_stream_history(): that generator's body runs lazily, as the response
     # streams out - by then the request/app context this view function runs in is long gone (no
     # flask.stream_with_context() wrapping is used), so g, caller_key_name() and current_app are only safe to read
@@ -772,7 +774,7 @@ def stream_mongo_response(collection, filter_doc, connection_name, params, timeo
         raise ApiError('stream=true exports the whole result and does not accept page/page_size', code='invalid_stream')
     docs = engine.stream_mongo(collection, filter_doc, connection_name, params, timeout, projection=projection,
                                sort=sort, key_name=metrics_key_name(), allowed_tables=g.permission.allowed_tables,
-                               mask=g.permission.mask)
+                               mask=g.permission.mask, query_limits=g.get('query_limits'))
     broadcaster = current_app.extensions['queryapigate_broadcaster']  # captured now: see stream_sql_response()
     entry = {**run_entry(connection_name), **(entry or {})}
     shaped = None
@@ -945,7 +947,8 @@ def execute_mongo_endpoint():
                                           data['connection_name'], limit, offset, params, timeout,
                                           projection=data.get('projection'), sort=data.get('sort'),
                                           key_name=metrics_key_name(), mask=g.permission.mask,
-                                          allowed_tables=g.permission.allowed_tables)
+                                          allowed_tables=g.permission.allowed_tables,
+                                          query_limits=g.get('query_limits'))
     except ApiError as error:
         _record_adhoc_and_broadcast(statement, params,
                                     {**entry, 'status': 'error', 'error': error.message, 'code': error.code})
@@ -1118,6 +1121,9 @@ def _run_saved(ref, body, url_params):
     if not connection_name:
         raise ApiError('Connection name is missing', code='connection_required')
     query_name = store.query_name(path)
+    # The query's own limits, for every caller (limits.QueryLimits): handed to the engine for this run alone, never to
+    # a schema lookup on the way, and not spent by a cached answer
+    g.query_limits = limits.for_query(query_name, saved)
     query_span = g.get('query_span')
     if query_span is not None:
         query_span.update_name(f'query {query_name}')
@@ -1221,7 +1227,8 @@ def _run_saved(ref, body, url_params):
         result, elapsed_ms = engine.timed(engine.execute_sql, sql, connection_name, limit, offset, values, timeout,
                                           allow_writes=effective_allow_writes, key_name=metrics_key_name(),
                                           allowed_write_ops=g.permission.allowed_write_ops,
-                                          allowed_tables=g.permission.allowed_tables, mask=effective_mask)
+                                          allowed_tables=g.permission.allowed_tables, mask=effective_mask,
+                                          query_limits=g.get('query_limits'))
     except ApiError as error:
         _record_and_broadcast(path, number,
                               {**entry, 'status': 'error', 'error': error.message, 'code': error.code})
@@ -1286,7 +1293,7 @@ def _execute_agent_write(request, saved, path, number, connection_name, values, 
                                                       timeout, key_name=metrics_key_name(),
                                                       allowed_write_ops=g.permission.allowed_write_ops,
                                                       allowed_tables=g.permission.allowed_tables,
-                                                      mask=effective_mask)
+                                                      mask=effective_mask, query_limits=g.get('query_limits'))
     except ApiError as error:
         agentwrites.finish(request['id'], error={'error': error.message, 'code': error.code or 'internal_error'})
         _record_and_broadcast(path, number,
@@ -1338,7 +1345,8 @@ def run_saved_mongo(saved, path, number, ref, connection_name, raw, output_forma
                                           connection_name, limit, offset, timeout=timeout,
                                           projection=saved.get('mongo_projection'), sort=saved.get('mongo_sort'),
                                           key_name=metrics_key_name(), mask=g.permission.mask,
-                                          allowed_tables=g.permission.allowed_tables)
+                                          allowed_tables=g.permission.allowed_tables,
+                                          query_limits=g.get('query_limits'))
     except ApiError as error:
         _record_and_broadcast(path, number,
                               {**entry, 'status': 'error', 'error': error.message, 'code': error.code})

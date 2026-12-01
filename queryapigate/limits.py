@@ -11,10 +11,16 @@ so a stream holds its slot for as long as it streams. With QUERYAPIGATE_REDIS_UR
 every instance - and each slot has a lease (its time limit plus a margin), renewed while a stream runs, so a slot held
 by a process that crashed is freed when its lease runs out. Without Redis, or while Redis is failing, each process
 counts its own, as rate limits do (ratelimit.degraded()).
+
+A saved query can carry limits of its own (QueryLimits, 2026-12-01): `max_concurrent` runs at once and a `rate_limit`
+(with its `rate_limit_burst`) on its runs, across every caller - administrators too - to protect the database behind it
+whoever calls. They're counted only where app.run_saved() hands them to the engine, so a cached answer, or a schema
+lookup made on the way, never spends them; and they're checked before the caller's own slot is taken.
 """
 import secrets
 import threading
 import time
+from dataclasses import dataclass
 
 from . import config, ratelimit
 from .errors import ApiError
@@ -202,6 +208,27 @@ class Slot:
         self.release()
 
 
+class _Slots:
+    """A caller's slot and a saved query's own, held and released together."""
+
+    def __init__(self, slots):
+        self._slots = slots
+
+    def renew(self):
+        for slot in self._slots:
+            slot.renew()
+
+    def release(self):
+        for slot in self._slots:
+            slot.release()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.release()
+
+
 class _NoSlot:
     def renew(self):
         pass
@@ -219,21 +246,91 @@ class _NoSlot:
 NO_SLOT = _NoSlot()
 
 
-def acquire(query_timeout=None):
+@dataclass(frozen=True)
+class QueryLimits:
+    """A saved query's own limits, for every caller: `budget` is what they're counted under - `<workspace>~<name>`,
+    as a caller's are, since names repeat across workspaces."""
+    name: str
+    budget: str
+    max_concurrent: int | None
+    rate_limit: tuple | None
+    rate_limit_burst: int | None
+
+
+def for_query(name, saved):
+    """The QueryLimits of a saved query's version ``saved`` (its stored fields), or None when it has none. Read
+    leniently, as a key's stored grants are: a malformed stored limit is none, never a refusal."""
+    maximum = saved.get('max_concurrent')
+    maximum = maximum if isinstance(maximum, int) and not isinstance(maximum, bool) and maximum >= 1 else None
+    try:
+        rate = config.parse_rate_limit(saved['rate_limit']) if saved.get('rate_limit') else None
+    except ValueError:
+        rate = None
+    burst = saved.get('rate_limit_burst')
+    try:
+        config.check_burst(burst, rate, 'rate_limit_burst')
+    except ValueError:
+        burst = None
+    if maximum is None and rate is None:
+        return None
+    from . import scope
+    return QueryLimits(name, f'{scope.current()}~{name}', maximum, rate, burst)
+
+
+def _check_query_rate(query):
+    """Count one run against the query's own rate_limit: 429 query_rate_limited when it's spent. Counted in the app's
+    query limiter - in Redis when QUERYAPIGATE_REDIS_URL is set, so one budget across instances."""
+    from flask import current_app, has_app_context
+
+    from . import alerts, metrics
+    if query.rate_limit is None or not has_app_context():
+        return
+    count, period = query.rate_limit
+    allowed, _remaining, retry_after = current_app.extensions['queryapigate_query_limiter'].hit(
+        query.budget, count, period, query.rate_limit_burst)
+    if not allowed:
+        metrics.inc_rate_limit_rejection()
+        alerts.note_rate_limited('query', tuple(query.budget.split('~', 1)))
+        shown = config.format_rate_limit(query.rate_limit)
+        raise ApiError(f"The saved query '{query.name}' runs at most {shown} across all callers - retry after "
+                       f'{retry_after}s', 429, code='query_rate_limited', retry_after=retry_after)
+
+
+def acquire(query_timeout=None, query=None):
     """A slot in the caller's max_concurrent for one query - or 429 too_many_concurrent when they're all taken. A
-    caller without max_concurrent gets NO_SLOT, which costs nothing. Use as a context manager, or release() it."""
+    caller without max_concurrent gets NO_SLOT, which costs nothing. Use as a context manager, or release() it.
+
+    ``query``, a saved query's QueryLimits: its rate_limit is counted first (429 query_rate_limited), then, after the
+    caller's slot, a slot in its own max_concurrent (429 query_busy) - held and released with the caller's."""
+    if query is not None:
+        _check_query_rate(query)
+    slots = []
+    lease = (query_timeout or LEASE_WITHOUT_TIMEOUT) + LEASE_MARGIN
     permission = caller()
     maximum = getattr(permission, 'max_concurrent', None)
-    if maximum is None:
-        return NO_SLOT
-    lease = (query_timeout or LEASE_WITHOUT_TIMEOUT) + LEASE_MARGIN
-    token = secrets.token_hex(8)
     store = counter()
-    name = ratelimit.budget_name(permission)
-    if not store.acquire(name, maximum, token, lease):
-        raise ApiError(f'This caller already has {maximum} queries running, its max_concurrent - retry when one '
-                       'finishes', 429, code='too_many_concurrent', retry_after=1, max_concurrent=maximum)
-    return Slot(name, token, lease, store)
+    if maximum is not None:
+        token = secrets.token_hex(8)
+        name = ratelimit.budget_name(permission)
+        if not store.acquire(name, maximum, token, lease):
+            raise ApiError(f'This caller already has {maximum} queries running, its max_concurrent - retry when one '
+                           'finishes', 429, code='too_many_concurrent', retry_after=1, max_concurrent=maximum)
+        slots.append(Slot(name, token, lease, store))
+    if query is not None and query.max_concurrent is not None:
+        token = secrets.token_hex(8)
+        name = f'query:{query.budget}'  # no caller's budget starts so: a workspace name has no ':'
+        if not store.acquire(name, query.max_concurrent, token, lease):
+            for slot in slots:
+                slot.release()
+            from . import alerts
+            alerts.note_rate_limited('query', tuple(query.budget.split('~', 1)))
+            raise ApiError(f"The saved query '{query.name}' already has {query.max_concurrent} runs in progress, its "
+                           'max_concurrent - retry when one finishes', 429, code='query_busy', retry_after=1,
+                           max_concurrent=query.max_concurrent)
+        slots.append(Slot(name, token, lease, store))
+    if not slots:
+        return NO_SLOT
+    return slots[0] if len(slots) == 1 else _Slots(slots)
 
 
 def effective(grants):

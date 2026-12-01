@@ -2742,3 +2742,127 @@ a.flow-node:focus-visible {
     height: 24px;
   }
 }
+
+/* A query's own limits, under its cache on the Cache & limits tab */
+.limits-form {
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.limits-form h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+.limits-form > .hint {
+  margin: 0 0 12px;
+}
+
+/* Security posture (features/posture): a score, then the checks - failed, to check yourself, passing. */
+.sev.high {
+  background: color-mix(in oklab, var(--danger) 10%, transparent);
+  color: var(--danger);
+}
+.sev.medium {
+  background: color-mix(in oklab, var(--warn) 18%, transparent);
+  color: var(--warn);
+}
+.sev.low {
+  background: var(--surface-2);
+  color: var(--ink-2);
+}
+.sev.pass {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.posture-score {
+  margin-bottom: 14px;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 16px 20px;
+  flex-wrap: wrap;
+}
+.posture-grade {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font: 700 24px var(--mono);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.posture-score.grade-C .posture-grade {
+  background: color-mix(in oklab, var(--warn) 18%, transparent);
+  color: var(--warn);
+}
+.posture-score.grade-D .posture-grade,
+.posture-score.grade-F .posture-grade {
+  background: color-mix(in oklab, var(--danger) 16%, transparent);
+  color: var(--danger);
+}
+.posture-number .mono {
+  font-size: 28px;
+  font-weight: 600;
+}
+.posture-counts {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  color: var(--ink-2);
+}
+.posture-group h2 {
+  margin: 0;
+  padding: 14px 18px 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.posture-group h2 .count {
+  font: 11px var(--mono);
+  color: var(--ink-3);
+}
+.posture-row {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr) auto;
+  gap: 14px;
+  align-items: start;
+  padding: 12px 18px;
+  border-top: 1px solid var(--line);
+}
+.posture-what {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.posture-summary {
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+.posture-fix {
+  font-size: 12.5px;
+}
+.posture-items {
+  list-style: none;
+  margin: 2px 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.posture-scope {
+  font: 10.5px var(--mono);
+  color: var(--ink-3);
+  text-transform: uppercase;
+}
+.posture-passing {
+  margin-top: 4px;
+}
+@media (max-width: 700px) {
+  .posture-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

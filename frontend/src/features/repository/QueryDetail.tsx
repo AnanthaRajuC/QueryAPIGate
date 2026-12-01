@@ -182,6 +182,21 @@ function Detail({ query, etag, lead }: { query: Query; etag: string | null; lead
               Cached {v.cache_ttl}s
             </span>
           ) : null}
+          {v.rate_limit || v.max_concurrent ? (
+            <span
+              className="d-cache"
+              title="This query's own limits, for every caller - see the Cache & limits tab"
+            >
+              Limited{' '}
+              {[
+                v.rate_limit &&
+                  (v.rate_limit_burst ? `${v.rate_limit} · burst ${v.rate_limit_burst}` : v.rate_limit),
+                v.max_concurrent && `${v.max_concurrent} at once`,
+              ]
+                .filter(Boolean)
+                .join(', ')}
+            </span>
+          ) : null}
           <span className="spacer" />
           <span className="d-actions">
             <HeadActions query={query} v={v} etag={etag} />
@@ -211,7 +226,7 @@ function Detail({ query, etag, lead }: { query: Query; etag: string | null; lead
           {tabButton('metrics', 'Metrics')}
           {tabButton('access', 'Access')}
           {tabButton('flow', 'Flow')}
-          {tabButton('cache', 'Cache')}
+          {tabButton('cache', 'Cache & limits')}
           {tabButton('connect', 'Connect')}
         </div>
       </div>

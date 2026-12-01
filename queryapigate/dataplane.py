@@ -174,6 +174,8 @@ def build(record, permission, query_name, number, saved, connection_name, result
     dialect = details['db']
     if dialect not in DIALECTS or connection_name != saved.get('connection_name') or saved.get('cache_ttl'):
         return None
+    if saved.get('max_concurrent') or saved.get('rate_limit'):  # the query's own limits: Python counts every call
+        return None
     if sqltools._BRACE_RE.search(saved['sql_query']) or not sqltools.is_read_only(prepared['sql'], dialect):
         return None
     if any(isinstance(rule, dict) and rule.get('embed') for rule in (saved.get('query_parameters') or {}).values()):
@@ -192,6 +194,7 @@ def build(record, permission, query_name, number, saved, connection_name, result
     return {'v': VERSION, 'rows': rows, 'key': {'workspace': permission.workspace, 'name': permission.name},
             # (count, period in seconds): counted by the data plane in Redis, in the bucket Python counts it in
             'rate_limit': list(permission.rate_limit) if permission.rate_limit else None,
+            'rate_limit_burst': permission.rate_limit_burst,  # the bucket's size, when the key gives one
             # the key's own limits (ADR 0011), applied as limits.timeout() and limits.rows() apply them; an int
             # query_timeout stays one, as min() keeps it
             'query_timeout': permission.query_timeout, 'max_rows': permission.max_rows,

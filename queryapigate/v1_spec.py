@@ -35,6 +35,17 @@ _NAME = {'name': 'name', 'in': 'path', 'required': True, 'schema': {'type': 'str
 _VERSION = {'name': 'version', 'in': 'path', 'required': True, 'schema': {'type': 'integer'}}
 
 _NULLABLE_STRING = {'type': 'string', 'nullable': True}
+# A saved query's own limits, for every caller (limits.QueryLimits): on a version, and in a version's request
+_QUERY_LIMITS = {
+    'max_concurrent': {'type': 'integer', 'nullable': True, 'minimum': 1, 'maximum': 1000,
+                       'description': 'Runs of this query at once, across every caller and instance; more get 429 '
+                                      'query_busy. Null for none.'},
+    'rate_limit': {'type': 'string', 'nullable': True,
+                   'description': 'Runs of this query across every caller, e.g. 100/minute; more get 429 '
+                                  'query_rate_limited. A cached answer is not a run. Null for none.'},
+    'rate_limit_burst': {'type': 'integer', 'nullable': True, 'minimum': 1,
+                         'description': "How many of rate_limit's runs may come at once. Null for the whole count."},
+}
 ROLE_SCHEMA = {'type': 'string', 'enum': ['owner', 'admin', 'developer', 'auditor']}
 _INCREMENTAL = {
     'type': 'object', 'required': ['column', 'parameter'],
@@ -112,6 +123,7 @@ SCHEMAS = {
                      'description': 'Column-masking rules applied to this query\'s result for every caller (ADR 0005), '
                                     'unioned with any the caller\'s key has.'},
             'mcp': {'type': 'boolean', 'description': 'Whether this version is exposed as an MCP tool (default true).'},
+            **_QUERY_LIMITS,
             'created_at': _NULLABLE_STRING,
             'last_modified_at': _NULLABLE_STRING,
             'run_count': {'type': 'integer', 'description': "Runs of this version stored in history - in a "
@@ -180,6 +192,7 @@ SCHEMAS = {
             'mcp': {'type': 'boolean', 'default': True,
                     'description': 'Expose this query as an MCP tool (default true). Toggle later with PATCH on the '
                                    'version.'},
+            **_QUERY_LIMITS,
             'mongo_collection': {'type': 'string'}, 'mongo_filter': {'type': 'object'},
             'mongo_projection': {'type': 'object'}, 'mongo_sort': {'type': 'object'},
             'publish': {'type': 'boolean', 'default': False,
@@ -247,6 +260,42 @@ SCHEMAS = {
                 'type': {'type': 'string', 'enum': ['key', 'query', 'connection', 'settings', 'export', 'agent',
                                                     'approvals', 'audit']},
                 'name': {'type': 'string'}}},
+        },
+    },
+    'PostureCheck': {
+        'type': 'object', 'required': ['id', 'title', 'severity', 'status', 'summary', 'fix', 'items', 'scope'],
+        'properties': {
+            'id': {'type': 'string', 'description': 'Stable: what is checked (e.g. pii_masked, keys_expire).'},
+            'title': {'type': 'string', 'description': 'What a pass means, e.g. "API keys expire".'},
+            'severity': {'type': 'string', 'enum': ['critical', 'high', 'medium', 'low']},
+            'status': {'type': 'string', 'enum': ['pass', 'fail', 'manual'],
+                       'description': 'manual: only its operator can check it, e.g. what a database account may do.'},
+            'summary': {'type': 'string'},
+            'fix': {'type': 'string', 'nullable': True,
+                    'description': 'What to change - for a fail or a manual check.'},
+            'items': {'type': 'array', 'items': {
+                'type': 'object', 'required': ['name', 'type', 'note'], 'properties': {
+                    'name': {'type': 'string'},
+                    'type': {'type': 'string', 'enum': ['key', 'role', 'query', 'connection', 'admin', 'setting']},
+                    'note': {'type': 'string', 'nullable': True}}},
+                'description': 'What the check found.'},
+            'scope': {'type': 'string', 'enum': ['workspace', 'server'],
+                      'description': "server: the server's own settings and administrators - shown to a server-wide "
+                                     'role only.'},
+        },
+    },
+    'SecurityPosture': {
+        'type': 'object', 'required': ['score', 'grade', 'counts', 'checks', 'checked_at'],
+        'properties': {
+            'score': {'type': 'integer', 'minimum': 0, 'maximum': 100,
+                      'description': '100, less each failed check by its severity: critical 40, high 15, medium 7, '
+                                     'low 3.'},
+            'grade': {'type': 'string', 'enum': ['A', 'B', 'C', 'D', 'F']},
+            'counts': {'type': 'object', 'required': ['fail', 'manual', 'pass'], 'properties': {
+                'fail': {'type': 'integer'}, 'manual': {'type': 'integer'}, 'pass': {'type': 'integer'}}},
+            'checks': {'type': 'array', 'items': _ref('PostureCheck'),
+                       'description': 'Failed first, then manual, then passed; most severe first within each.'},
+            'checked_at': {'type': 'string'},
         },
     },
     'WriteRequest': {
@@ -998,7 +1047,8 @@ SCHEMAS = {
     'Grants': {
         'type': 'object',
         'required': ['connections', 'queries', 'collections', 'allow_writes', 'allowed_write_ops', 'allowed_tables',
-                     'rate_limit', 'allowed_ips', 'mask', 'max_concurrent', 'query_timeout', 'max_rows', 'quota'],
+                     'rate_limit', 'rate_limit_burst', 'allowed_ips', 'mask', 'max_concurrent', 'query_timeout',
+                     'max_rows', 'quota'],
         'properties': {
             'mask': {'type': 'array', 'nullable': True, 'items': _ref('MaskRule'),
                      'description': 'Column-masking rules applied to everything this caller receives.'},
@@ -1018,6 +1068,10 @@ SCHEMAS = {
             'allowed_write_ops': {'type': 'array', 'items': {'type': 'string'}, 'nullable': True},
             'allowed_tables': {'type': 'array', 'items': {'type': 'string'}, 'nullable': True},
             'rate_limit': {'type': 'string', 'nullable': True, 'description': 'e.g. 100/minute.'},
+            'rate_limit_burst': {'type': 'integer', 'nullable': True, 'minimum': 1,
+                                 'description': "How many of rate_limit's calls may come at once: the bucket's size, "
+                                                "refilled at rate_limit's pace. Null for the whole count; at most "
+                                                "rate_limit's count."},
             'allowed_ips': {'type': 'array', 'items': {'type': 'string'}, 'nullable': True,
                             'description': 'Addresses or CIDR ranges.'},
             'max_concurrent': {'type': 'integer', 'nullable': True, 'minimum': 1, 'maximum': 1000,
@@ -1107,6 +1161,7 @@ SCHEMAS = {
             'allowed_tables': {'type': 'array', 'items': {'type': 'string'}, 'nullable': True},
             'mask': {'type': 'array', 'items': _ref('MaskRule'), 'nullable': True},
             'rate_limit': {'type': 'string', 'nullable': True},
+            'rate_limit_burst': {'type': 'integer', 'nullable': True, 'minimum': 1},
             'allowed_ips': {'type': 'array', 'items': {'type': 'string'}, 'nullable': True},
             'max_concurrent': {'type': 'integer', 'nullable': True, 'minimum': 1, 'maximum': 1000},
             'query_timeout': {'type': 'number', 'nullable': True, 'minimum': 0.1, 'maximum': 86400},
@@ -1141,6 +1196,7 @@ SCHEMAS = {
             'allowed_tables': {'type': 'array', 'items': {'type': 'string'}, 'nullable': True},
             'mask': {'type': 'array', 'items': _ref('MaskRule'), 'nullable': True},
             'rate_limit': {'type': 'string', 'nullable': True},
+            'rate_limit_burst': {'type': 'integer', 'nullable': True, 'minimum': 1},
             'allowed_ips': {'type': 'array', 'items': {'type': 'string'}, 'nullable': True},
             'max_concurrent': {'type': 'integer', 'nullable': True, 'minimum': 1, 'maximum': 1000},
             'query_timeout': {'type': 'number', 'nullable': True, 'minimum': 0.1, 'maximum': 86400},
@@ -1262,10 +1318,11 @@ PATHS = {
     },
     '/api/v1/queries/{name}/versions/{version}': {
         'get': _op('Get one version', {'200': _ok(_ref('QueryVersion'))}, parameters=[_NAME, _VERSION]),
-        'patch': _op("Change a version's cache_ttl, or its MCP exposure (mcp)", {'200': _QUERY, **_PRECONDITION},
+        'patch': _op("Change a version's cache_ttl, its MCP exposure (mcp), or the query's own limits",
+                     {'200': _QUERY, **_PRECONDITION},
                      parameters=[_NAME, _VERSION, _IF_MATCH],
                      body={'type': 'object', 'properties': {'cache_ttl': {'type': 'integer', 'nullable': True},
-                                                            'mcp': {'type': 'boolean'}}}),
+                                                            'mcp': {'type': 'boolean'}, **_QUERY_LIMITS}}),
         'delete': _op('Delete one version (publishing an older one if it was the published version)',
                       {'200': _QUERY, '204': {'description': 'Deleted the last version, and so the query'},
                        **_PRECONDITION}, parameters=[_NAME, _VERSION, _IF_MATCH]),
@@ -1317,6 +1374,10 @@ PATHS = {
     '/api/v1/alerts': {
         'get': _op('What needs attention now - expiring keys, failing connections, slow or failing queries, '
                    'rate limits being hit - most severe first', {'200': _ok(_ref('AlertList'))}),
+    },
+    '/api/v1/security/posture': {
+        'get': _op('Security posture: what could be safer, check by check, with what to change - and a score',
+                   {'200': _ok(_ref('SecurityPosture'))}),
     },
     '/api/v1/write-requests': {
         'get': _op('Writes AI agents asked to make over MCP, newest first (ADR 0008)',

@@ -134,6 +134,25 @@ export function useQueryActions(name: string) {
         ),
       onSettled: settle,
     }),
+    /** The query's own limits, for every caller - changed in place, as cache_ttl is; null clears one */
+    setLimits: useMutation({
+      mutationFn: async ({
+        version,
+        limits,
+        etag,
+      }: {
+        version: number;
+        limits: { max_concurrent: number | null; rate_limit: string | null; rate_limit_burst: number | null };
+        etag: string | null;
+      }) =>
+        unwrap(
+          await api.PATCH('/api/v1/queries/{name}/versions/{version}', {
+            params: { path: { name, version }, header: ifMatch(etag) },
+            body: limits,
+          }),
+        ),
+      onSettled: settle,
+    }),
     setMcp: useMutation({
       mutationFn: async ({ version, mcp, etag }: { version: number; mcp: boolean; etag: string | null }) =>
         unwrap(

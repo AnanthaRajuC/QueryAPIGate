@@ -100,7 +100,7 @@ def logged_sql(sql):
 
 
 def execute_sql(sql, connection_name, limit, offset, params=None, timeout=None, allow_writes=True, key_name='-',
-                allowed_write_ops=None, database=None, allowed_tables=None, mask=None):
+                allowed_write_ops=None, database=None, allowed_tables=None, mask=None, query_limits=None):
     """Run ``sql`` on a named connection and return the requested page as a ResultSetDTO.
 
     ``allow_writes`` is the caller's own permission (e.g. a scoped API key); the connection is only ever
@@ -112,7 +112,8 @@ def execute_sql(sql, connection_name, limit, offset, params=None, timeout=None, 
     ``sqltools.validate_sql()``/``tableguard.py``. ``database`` overrides the connection's own configured
     database for just this call - Run SQL's "browse a different database on this same server" picker (see
     schema.fetch_schema()); a stored, scoped API key can never send this itself (there is no request field
-    for it), only the admin UI's own ad-hoc calls do.
+    for it), only the admin UI's own ad-hoc calls do. ``query_limits`` is the saved query's own (limits.QueryLimits),
+    counted for this run alone - not for a schema lookup made on the way.
     """
     details = with_database(_sql_connection(connection_name), database)
     effective_allow_writes = config.allow_writes() and allow_writes
@@ -134,7 +135,7 @@ def execute_sql(sql, connection_name, limit, offset, params=None, timeout=None, 
     status = 'error'
     metrics.inc_active_query()
     try:
-        with limits.acquire(timeout), _db_span(details, sql, connection_name) as span:
+        with limits.acquire(timeout, query_limits), _db_span(details, sql, connection_name) as span:
             columns, rows = RUNNERS[details['db']](details, sql, params, limit, offset, not effective_allow_writes,
                                                  timeout, get_pool(), **_search_path(details, allowed_tables))
             tracing.set_attributes(span, db__response__returned_rows=min(len(rows), limit))
@@ -175,7 +176,7 @@ def execute_sql(sql, connection_name, limit, offset, params=None, timeout=None, 
 
 
 def execute_mongo(collection, filter_doc, connection_name, limit, offset, params=None, timeout=None,
-                  projection=None, sort=None, key_name='-', mask=None, allowed_tables=None):
+                  projection=None, sort=None, key_name='-', mask=None, allowed_tables=None, query_limits=None):
     """Run a Mongo find() on a named connection and return the requested page as a ResultSetDTO - the
     non-SQL sibling of execute_sql(). Always read-only: MongoDB support is find-only in this version (see
     mongotools.py and BACKLOG #36), so unlike execute_sql there is no allow_writes/allowed_write_ops
@@ -214,7 +215,8 @@ def execute_mongo(collection, filter_doc, connection_name, limit, offset, params
     metrics.inc_active_query()
     try:
         attributes = tracing.db_attributes(details, 'find', connection_name, collection)
-        with limits.acquire(timeout), tracing.span(tracing.db_span_name(attributes), 'client', attributes) as span:
+        with limits.acquire(timeout, query_limits), \
+                tracing.span(tracing.db_span_name(attributes), 'client', attributes) as span:
             docs = mongo_find(details, collection, filter_doc, projection, sort, limit, offset, timeout, get_pool())
             tracing.set_attributes(span, db__response__returned_rows=min(len(docs), limit))
         status = 'success'
@@ -373,7 +375,7 @@ def list_collections(details):
 
 
 def execute_agent_write(sql, connection_name, params, max_affected_rows, timeout=None, key_name='-',
-                        allowed_write_ops=None, allowed_tables=None, mask=None):
+                        allowed_write_ops=None, allowed_tables=None, mask=None, query_limits=None):
     """An AI agent's write through a saved query (ADR 0008): checked as every statement is - the server's write
     ceiling, the caller's allowed_write_ops and allowed_tables, masking on what a RETURNING clause gives back - then run
     in a transaction that is committed only if it changed at most `max_affected_rows` rows. Returns (ResultSetDTO,
@@ -396,7 +398,7 @@ def execute_agent_write(sql, connection_name, params, max_affected_rows, timeout
     status = 'error'
     metrics.inc_active_query()
     try:
-        with limits.acquire(timeout), _db_span(details, sql, connection_name) as span:
+        with limits.acquire(timeout, query_limits), _db_span(details, sql, connection_name) as span:
             columns, rows, affected = WRITE_RUNNERS[details['db']](details, sql, params, max_affected_rows, timeout,
                                                                    get_pool(), **_search_path(details, allowed_tables))
             tracing.set_attributes(span, db__response__affected_rows=affected)
@@ -426,7 +428,7 @@ def execute_agent_write(sql, connection_name, params, max_affected_rows, timeout
 
 
 def stream_sql(sql, connection_name, params=None, timeout=None, key_name='-', allowed_tables=None, mask=None,
-               database=None):
+               database=None, query_limits=None):
     """Like execute_sql, but for the whole result rather than one page - and, unlike execute_sql, always
     read-only regardless of QUERYAPIGATE_ALLOW_WRITES or the caller's own permission. A large export has no
     business mutating data, and forcing this sidesteps a lot of incidental complexity around commit timing
@@ -450,7 +452,7 @@ def stream_sql(sql, connection_name, params=None, timeout=None, key_name='-', al
     masked = masking.prepare(mask, sql, connection_name, details['db'], database)
     timeout = limits.timeout(timeout)
     row_limit = limits.rows(config.stream_max_rows())  # read now, in the request: the rows are read after it returns
-    slot = limits.acquire(timeout)  # held until the last row is read - _drain() or _Rows.close() releases it
+    slot = limits.acquire(timeout, query_limits)  # held until the last row is read - _drain() or _Rows.close() frees it
     if config.log_requests():
         log.info('Streaming from %s (%s): %s', connection_name, details['db'], logged_sql(sql),
                  extra={'connection': connection_name, 'dialect': details['db'], 'sql_hash': _sql_hash(sql)})
@@ -493,7 +495,7 @@ def stream_sql(sql, connection_name, params=None, timeout=None, key_name='-', al
 
 
 def stream_mongo(collection, filter_doc, connection_name, params=None, timeout=None, projection=None, sort=None,
-                 key_name='-', allowed_tables=None, mask=None):
+                 key_name='-', allowed_tables=None, mask=None, query_limits=None):
     """stream_sql() for a find() (ADR 0022): the same checks as execute_mongo(), the same bookkeeping as a SQL
     stream - the caller's slot held, the stream row limit, the active-query count, the rows counted as they leave.
     Returns the documents, lazily, as a _Rows: each a dict, as the server sent it after the projection. Turning them
@@ -511,7 +513,7 @@ def stream_mongo(collection, filter_doc, connection_name, params=None, timeout=N
         filter_doc = mongotools.fill_placeholders(filter_doc, params)
     timeout = limits.timeout(timeout)
     row_limit = limits.rows(config.stream_max_rows())  # read now, in the request: the rows are read after it returns
-    slot = limits.acquire(timeout)  # held until the last document is read - _drain() or _Rows.close() releases it
+    slot = limits.acquire(timeout, query_limits)  # held until the last document is read: _drain()/_Rows.close()
     if config.log_requests():
         log.info('Streaming a find from %s (mongo), collection=%s', connection_name, collection,
                  extra={'connection': connection_name, 'dialect': 'mongo', 'timeout': timeout})

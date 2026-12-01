@@ -124,7 +124,11 @@ class WhoGetsAPlanTests(PlanTestCase):
         with mock.patch.dict(os.environ, {'QUERYAPIGATE_REDIS_URL': 'redis://127.0.0.1:1/0'}):
             plan = self.call('/q/by_id?id=1', self.limited)[1]
             self.assertEqual(plan['rate_limit'], [100, 60])
+            self.assertIsNone(plan['rate_limit_burst'])
             self.assertIsNone(self.call('/q/by_id?id=1', self.plain)[1]['rate_limit'])
+            # a burst sizes the key's bucket: the data plane counts it with the same script, ARGV[3]
+            apikeys.update_key('limited', rate_limit_burst=5)
+            self.assertEqual(self.call('/q/by_id?id=1', self.limited)[1]['rate_limit_burst'], 5)
 
     def test_never_for_the_limits_that_keep_their_own_state_with_redis_or_without(self):
         with mock.patch.dict(os.environ, {'QUERYAPIGATE_REDIS_URL': 'redis://127.0.0.1:1/0'}):

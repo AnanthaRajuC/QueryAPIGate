@@ -806,6 +806,13 @@ left at its default of `0` with a direct-connecting client, or set to the actual
 getting this wrong in either direction lets a client forge its apparent IP and evade both the rate limiter
 and `allowed_ips` checks.
 
+A bucket starts full, so without a burst a caller can spend a whole period's budget at once - a `1000/hour` key, 1000
+calls in a second, all on the database. A burst (`rate_limit_burst` on a key or role, `QUERYAPIGATE_RATE_LIMIT_BURST`
+server-wide) is the bucket's size: what a caller can send at once, refilled at the limit's rate. It's counted in the
+same Redis bucket by the same script in Python and the data plane, with the burst in the bucket's key, so buckets of
+different sizes are never counted together. A stored burst that no longer fits its limit is read as none - the whole
+count, never a bigger bucket.
+
 
 A rate limit counts calls, not what they cost, so a key under its rate can still hold every pooled connection with
 slow queries and starve everyone sharing them. A key's or role's own `max_concurrent`, `query_timeout` and `max_rows`
@@ -815,6 +822,13 @@ a crashed process can't hold a caller's slots forever; without Redis, per proces
 cap a caller's calls and rows per day or month. They're a contract's meter, not a hard security
 boundary: a caller overshoots by its calls in flight, and with several instances but no Redis by up to a quota per
 instance in a short burst. `max_concurrent` and the rate limit are what bound a burst.
+
+A saved query can also carry limits of its own - `max_concurrent`, `rate_limit` and its burst - counted across every
+caller, administrators too, so a heavy query can be protected whoever calls it rather than through every key that can
+reach it. They're counted only for the run that reaches the database, never for a cached answer or a schema lookup on
+the way, and a query with them is never planned for the data plane, so Python counts every call. They're kept by a new
+version or a configuration file that leaves them out: lifting one takes an explicit `null`, which is audited
+(`set_query_limits`).
 
 **Request bodies are capped.** A body is read whole and parsed, which takes about three times its size in memory, so
 one large request could take a process down. Every endpoint refuses a body over `QUERYAPIGATE_MAX_REQUEST_BYTES`

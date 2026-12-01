@@ -29,6 +29,9 @@ export function version(
     cache_ttl: null,
     mask: [],
     mcp: true,
+    max_concurrent: null,
+    rate_limit: null,
+    rate_limit_burst: null,
     created_at: '2026-10-03 10:00:00',
     last_modified_at: '2026-10-03 10:00:00',
     ...extra,
@@ -147,6 +150,7 @@ const GRANTS = {
   allowed_write_ops: null as string[] | null,
   allowed_tables: null as string[] | null,
   rate_limit: null as string | null,
+  rate_limit_burst: null as number | null,
   allowed_ips: null as string[] | null,
 };
 

@@ -15,11 +15,12 @@ from ..errors import ApiError
 
 # A grant's fields, shared by keys and roles.
 GRANT_FIELDS = ('connections', 'queries', 'collections', 'allow_writes', 'allowed_write_ops', 'allowed_tables',
-                'rate_limit', 'allowed_ips', 'mask', 'max_concurrent', 'query_timeout', 'max_rows', 'quota')
+                'rate_limit', 'rate_limit_burst', 'allowed_ips', 'mask', 'max_concurrent', 'query_timeout',
+                'max_rows', 'quota')
 LIMIT_FIELDS = ('max_concurrent', 'query_timeout', 'max_rows')  # ADR 0011
 # Fields where an explicit null means "clear it" (apikeys' _UNSET sentinel), so presence matters, not just value.
-_CLEARABLE = ('expires_at', 'rate_limit', 'allowed_ips', 'allowed_write_ops', 'allowed_tables', 'mask',
-              *LIMIT_FIELDS, 'quota')
+_CLEARABLE = ('expires_at', 'rate_limit', 'rate_limit_burst', 'allowed_ips', 'allowed_write_ops', 'allowed_tables',
+              'mask', *LIMIT_FIELDS, 'quota')
 
 
 def _diff(before, after):
@@ -37,6 +38,7 @@ def _grants(entry):
         'allowed_write_ops': entry.get('allowed_write_ops'),
         'allowed_tables': entry.get('allowed_tables'),
         'rate_limit': entry.get('rate_limit'),
+        'rate_limit_burst': entry.get('rate_limit_burst'),
         'allowed_ips': entry.get('allowed_ips'),
         'mask': entry.get('mask'),
         **{field: entry.get(field) for field in LIMIT_FIELDS},
@@ -217,7 +219,8 @@ def create_role(data, actor):
         apikeys.require_connections(data.get('connections'))
     apikeys.create_role(name, connections=data.get('connections'), allow_writes=bool(data.get('allow_writes', False)),
                         queries=data.get('queries'), rate_limit=data.get('rate_limit'),
-                        allowed_ips=data.get('allowed_ips'), allowed_write_ops=data.get('allowed_write_ops'),
+                        rate_limit_burst=data.get('rate_limit_burst'), allowed_ips=data.get('allowed_ips'),
+                        allowed_write_ops=data.get('allowed_write_ops'),
                         collections=data.get('collections'), allowed_tables=data.get('allowed_tables'),
                         mask=data.get('mask'), quota=data.get('quota'),
                         require_claim_binding=data.get('require_claim_binding'),

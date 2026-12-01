@@ -72,6 +72,28 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ### Added
 
+- **Bursts on rate limits.** A bucket starts full, so a `1000/hour` key could spend all 1000 calls in its first
+  second. `rate_limit_burst` on a key or role, and `QUERYAPIGATE_RATE_LIMIT_BURST` for the server-wide limit, cap how
+  many calls may come at once: the bucket holds that many and refills at the limit's pace. `1000/hour` with a burst of
+  20 allows 20 at once, then one every 3.6 seconds. Counted in the same Redis buckets by Python and the data plane,
+  whose shared script gains the bucket's size as an optional third argument. Shown and set in the Console beside the
+  rate limit.
+
+- **A saved query's own limits.** `max_concurrent`, `rate_limit` and `rate_limit_burst` on a saved query, counted
+  across every caller - administrators too - so a heavy query protects the database behind it whoever calls, not only
+  through every key that can reach it. Over them, `429 query_busy` or `429 query_rate_limited`. Only a run that reaches
+  the database counts: a cached answer, or a schema lookup on the way, doesn't. Set them with a version or in place
+  (`PATCH .../versions/{n}`, audited as `set_query_limits`); a new version or a configuration file that leaves them out
+  keeps them. With Redis, one budget across instances. A query with them is served by Python, not the data plane.
+  Refusals feed a new `query_limited` alert. In the Console, the query's tab is now **Cache & limits**.
+
+- **A security posture page.** Access → Security posture, and `GET /api/v1/security/posture`: what could be safer,
+  check by check - personal data a saved query returns unmasked, passwords stored in plain text, keys that never
+  expire, go unused, reach every connection or can write anything, administrators no longer active, the shared admin
+  key beside named owners, writes switched on that nothing uses, agent inserts without approval, no server-wide rate
+  limit - each with what it found and what to change, and a score and grade. It reads what the server holds, never a
+  database. What it can't see, such as what a database account may do, is listed to check yourself.
+
 - **`QUERYAPIGATE_MAX_REQUEST_BYTES` and `QUERYAPIGATE_MAX_QUERY_REQUEST_BYTES`:** the two caps above, shown in
   Settings. Each is at least 64 KiB, what the data plane reads of a `/q/` call itself.
 
