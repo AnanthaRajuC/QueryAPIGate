@@ -79,6 +79,9 @@ ROWS_OUTPUT_SCHEMA = {
         'truncated': {'type': 'boolean'},
         'note': {'type': 'string',
                  'description': 'Present when the result was capped: how to get the rest, or a summary instead.'},
+        'next_cursor': {'type': 'string',
+                        'description': "A query paged by its keyset, when more rows follow: call the tool again with "
+                                       "this as `cursor`, and the same arguments, for the next rows."},
     },
     'required': ['rows', 'truncated'],
 }
@@ -139,6 +142,9 @@ def input_schema(data):
         properties[name] = params.json_schema(spec)
         if spec['required']:
             required.append(name)
+    if data.get('keyset'):  # paged by its keyset (keyset.py): the next rows, from where the last call stopped
+        properties['cursor'] = {'type': 'string', 'description': "Leave it out for the first rows; then the last "
+                                                                 "result's next_cursor, for the rows after them."}
     return {'type': 'object', 'properties': properties, 'required': required}
 
 
@@ -393,6 +399,8 @@ def call_tool_for(flask_app, permission, name, arguments):
                     'structuredContent': structured}
         rows = response.get_json()  # a list (its outputSchema) - [] for none, as REST answers since rc1
         structured = {'rows': rows, 'truncated': response.headers.get('X-Has-More') == 'true'}
+        if response.headers.get('X-Next-Cursor'):  # a query paged by its keyset: where the next call starts
+            structured['next_cursor'] = response.headers['X-Next-Cursor']
         return _rows_result(structured)
 
 
@@ -404,9 +412,14 @@ def _rows_result(structured):
     content = [{'type': 'text', 'text': json.dumps(structured)}]
     if structured.get('truncated'):
         shown = len(structured.get('rows') or [])
-        note = (f'Showing the first {shown} rows; more rows match. Add a WHERE filter to narrow the result, '
-                f'or ask for a summary with an aggregate (COUNT, SUM, GROUP BY) to get the answer itself '
-                f'instead of raw rows.')
+        if structured.get('next_cursor'):
+            note = (f'Showing {shown} rows; more rows follow. To read them, call this tool again with the same '
+                    f'arguments and cursor set to next_cursor - or narrow the result with the query\'s parameters, '
+                    f'if the answer is a summary rather than every row.')
+        else:
+            note = (f'Showing the first {shown} rows; more rows match. Add a WHERE filter to narrow the result, '
+                    f'or ask for a summary with an aggregate (COUNT, SUM, GROUP BY) to get the answer itself '
+                    f'instead of raw rows.')
         structured = {**structured, 'note': note}
         content = [{'type': 'text', 'text': json.dumps(structured)}, {'type': 'text', 'text': note}]
     return {'content': content, 'structuredContent': structured}

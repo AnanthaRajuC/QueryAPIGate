@@ -224,7 +224,7 @@ async function seed() {
     params: { since: '2026-01-01' },
   });
   await call('POST', '/api/v1/exports/acme-rentals/runs');
-  // A heavy query's own limits, for every caller, beside its cache: the Cache & limits tab and the head's chips
+  // A heavy query's own limits, for every caller, and its cache: the Limits tab and the head's chips
   await call('PATCH', '/api/v1/queries/example_top_films/versions/1', {
     cache_ttl: 60,
     rate_limit: '600/minute',
@@ -312,7 +312,7 @@ await shot('collections-move');
 await page.keyboard.press('Escape');
 await wait(400);
 
-await page.locator('[data-subtab="cache"]').click(); // its cache, and its own limits for every caller
+await page.locator('[data-subtab="limits"]').click(); // its own limits for every caller
 await page.waitForSelector('#limits-save');
 await wait(500);
 await shot('query-limits', 900);

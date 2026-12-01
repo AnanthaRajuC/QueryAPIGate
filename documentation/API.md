@@ -269,7 +269,7 @@ query that declares a **`keyset`** pages with a cursor instead:
   value - and one sent is `400 cursor_unavailable`: a cursor is a `WHERE` on its values, which could find out what
   masking hides. `?page=` still pages it for them.
 - Cached pages keep their cursor; each cursor is a cache entry of its own. A keyset query is served by Python, not the
-  data plane. MCP tools don't page - an agent filters instead.
+  data plane. Over MCP, its tool takes `cursor` and answers `next_cursor` ([MCP.md](MCP.md)).
 
 ### Retrying a write: `Idempotency-Key`
 
@@ -284,17 +284,17 @@ curl -X POST -H 'X-API-Key: ...' -H 'Idempotency-Key: order-7f3a' -H 'Content-Ty
 
 | The same key again | Answer |
 |---|---|
-| with the same request | the first answer, as it was - `Idempotent-Replayed: true`, nothing run |
+| with the same request, after it succeeded | the first answer, as it was - `Idempotent-Replayed: true`, nothing run |
 | with another request (another query, version, parameters, SQL or format) | `422 idempotency_key_reused` |
 | while the first is still running | `409 idempotency_in_progress`, `Retry-After: 1` |
-| after a 5xx or a 429 | runs it: an answer like that is released, for the retry to run |
+| after it failed - any 4xx or 5xx | runs it: only a write that succeeded is kept |
 | after a day | runs it: answers are kept 24 hours |
 
 - A key is 1 to 255 visible ASCII characters - a UUID is a good one - plain or as a quoted string; anything else is
   `400 invalid_idempotency_key`. It's the caller's own: another key, or another signed-in user, with the same value
   is a different key. It's kept hashed.
-- Any other answer is kept: a refusal after the write started - a grant that doesn't allow it - is replayed, as
-  sending it again would fail the same way. A database's own error is a 500, and releases the key.
+- Only a write that succeeded is kept. One that failed changed nothing, so there's no second write to stop - and what
+  it failed on may be fixed by the retry: a database file that didn't exist yet, a grant since given.
 - A read ignores the header: running it again changes nothing. A write's answer larger than 1 MiB isn't kept - the
   key still stops a second write, and a retry gets `409 idempotency_response_not_kept`.
 - A process that stops mid-write leaves its key taken until its lease ends - the query timeout and a minute - and then
@@ -349,6 +349,7 @@ curl -X PATCH -H 'X-API-Key: ...' -H 'Content-Type: application/json' \
   who ran it in the last 7 days - while its published version is deprecated.
 - In a configuration file they're fields of the query, kept when the file leaves them out.
 - A deprecated query is served by Python, not the data plane: its headers, and its 410, are Python's.
+- In the Console: the query's **Lifecycle** tab, with who called it lately.
 
 ## Response caching
 
@@ -792,6 +793,26 @@ store of its own:
 QAG_API_KEY=<owner key> queryapigate config diff  --server https://prod.example.com queryapigate.yaml
 QAG_API_KEY=<owner key> queryapigate config apply --server https://prod.example.com queryapigate.yaml
 ~~~
+
+`GET /api/v1/config/export` (`?kinds=`, `?examples=true`; owners only) is the other way: a running server's
+configuration, as `config export` writes it - `queryapigate config export --server URL` saves it to a file.
+
+**Promoting between environments.** `queryapigate config promote` does both in one step - development to staging,
+staging to production - exporting from one running server and applying to the other, every change audited there:
+
+~~~sh
+QAG_FROM_API_KEY=<dev owner key> QAG_TO_API_KEY=<prod owner key> \
+  queryapigate config promote --from https://dev.example.com --to https://prod.example.com --dry-run
+~~~
+
+- It copies **saved queries and their descriptions** by default. Connections, keys and roles usually differ by
+  environment - another database host, other callers - so they're copied only when `--kinds` names them. A query
+  promoted needs its connection to exist on the target under the same name.
+- `--dry-run` shows what would change on the target, and changes nothing; `--prune` also deletes there what a file put
+  there and the source no longer has. A password the source holds as a value travels as a `${VAR}` reference, to set
+  where the target runs.
+- Each server's key is in its own environment variable (`QAG_FROM_API_KEY`, `QAG_TO_API_KEY`, else `QAG_API_KEY`) -
+  never an argument. Both must be an owner's (`config.apply`). With workspaces, `--workspace` names the one to copy.
 
 ~~~yaml
 format: queryapigate-config
@@ -1492,7 +1513,7 @@ database: REST, a stream, an MCP tool, a live query's re-run. A **cached answer 
 limit work together - the limit caps how often the database is asked. Neither do ad-hoc SQL on the same tables, nor a
 scheduled export, which isn't a call. With `QUERYAPIGATE_REDIS_URL` they're counted in Redis, one budget across
 instances. A query with limits of its own is always served by Python, never the data plane, so every run is counted.
-Refusals feed the `query_limited` alert. In the Console: the query's **Cache & limits** tab.
+Refusals feed the `query_limited` alert. In the Console: the query's **Limits** tab.
 
 ### Usage quotas
 
@@ -2837,6 +2858,20 @@ events` and MCP tool calls - has the same shape:
   can reveal schema details to a caller who didn't write the SQL. The full message is always in the server log.
 - **MCP:** a tool error is `isError: true` with the message as text, as before, and `{"error", "code"}` (plus
   `retry_after` when rate limited) in `structuredContent`.
+
+**As RFC 9457 problem details.** A client that sends `Accept: application/problem+json` - by name, and preferred at
+least as much as `application/json` - gets each error of the main server as `application/problem+json`:
+
+~~~json
+{"type": "urn:queryapigate:error:query_not_found", "title": "Not Found", "status": 404,
+ "detail": "Saved query 'films' not found", "instance": "/q/films",
+ "code": "query_not_found", "request_id": "3f2a9c1d8b7e"}
+~~~
+
+`type` is the code as a URN - one per code - `title` the HTTP status's phrase, `detail` the message, `instance` the
+request's path. Every other field stays beside them (`code`, `request_id`, `retry_after`, `errors`, ...), except the
+database's own text, `detail` above, which is `cause` here: `detail` is RFC 9457's. Without the header, or with
+`*/*`, errors are as above. The data plane forwards such a call, so Python answers it.
 
 An error with no more specific code gets the one for its status: `invalid_request` (400), `unauthorized` (401),
 `forbidden` (403), `not_found` (404), `method_not_allowed` (405), `conflict` (409), `precondition_failed` (412),

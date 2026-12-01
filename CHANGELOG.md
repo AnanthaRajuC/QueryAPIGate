@@ -98,7 +98,8 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   the database counts: a cached answer, or a schema lookup on the way, doesn't. Set them with a version or in place
   (`PATCH .../versions/{n}`, audited as `set_query_limits`); a new version or a configuration file that leaves them out
   keeps them. With Redis, one budget across instances. A query with them is served by Python, not the data plane.
-  Refusals feed a new `query_limited` alert. In the Console, the query's tab is now **Cache & limits**.
+  Refusals feed a new `query_limited` alert. In the Console, the query's **Limits** tab - beside **Cache** and
+  **Lifecycle**, three tabs where there was one.
 
 - **A security posture page.** Access → Security posture, and `GET /api/v1/security/posture`: what could be safer,
   check by check - personal data a saved query returns unmasked, passwords stored in plain text, keys that never
@@ -129,14 +130,28 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 - **`Idempotency-Key` on REST writes.** A write to `/q/` or `/execute_sql` sent with the header runs once: a retry
   with the same key and request gets the first answer back (`Idempotent-Replayed: true`) for a day, another request
-  under the same key is `422 idempotency_key_reused`, and one still running `409 idempotency_in_progress`. A 5xx or
-  429 releases the key, so the retry runs. Keys are each caller's own, kept hashed (schema 21).
+  under the same key is `422 idempotency_key_reused`, and one still running `409 idempotency_in_progress`. Only a
+  write that succeeded is kept: one that failed changed nothing, so its retry runs. Keys are each caller's own, kept
+  hashed (schema 21).
 
 - **Deprecating a saved query.** `deprecated`, `sunset` and `successor` on a version, changed in place (audited as
   `set_query_lifecycle`) and kept by a new version. Every answer then says so - `Deprecation` (RFC 9745), `Sunset`
   (RFC 8594) and `Link: rel="successor-version"` - its operations are `deprecated: true` in `/openapi.json`, its MCP
   tool's description starts with it, and `/catalog` lists it. From its sunset it answers `410 query_sunset` and leaves
   `/openapi.json` and the MCP tools. A query's detail lists who called it in the last 7 days: who to tell.
+
+- **Errors as RFC 9457 problem details, on request.** A client that sends `Accept: application/problem+json` gets
+  each error as `application/problem+json`: `type` (`urn:queryapigate:error:<code>`), `title`, `status`, `detail`
+  and `instance`, with `code`, `request_id` and the error's other fields beside them - the database's own text as
+  `cause`. Without the header nothing changes.
+
+- **Promoting between environments: `queryapigate config promote --from URL --to URL`.** Exports from one running
+  server and applies to another - saved queries and their descriptions by default, `--kinds` for more - with
+  `--dry-run` and `--prune`, each server's owner key in its own environment variable. `config export --server` and
+  `GET /api/v1/config/export` export a running server's configuration.
+
+- **Cursor pagination over MCP.** A keyset query's tool takes `cursor` and answers `next_cursor`, so an agent can read
+  every row, page by page.
 
 ### Changed
 
