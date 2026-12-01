@@ -108,6 +108,7 @@ export function QueryForm({
   const [collection, setCollection] = useState('');
   const [tags, setTags] = useState(prefill?.tags.join(', ') ?? '');
   const [mask, setMask] = useState<MaskRule[]>(prefill?.mask ?? []);
+  const [keyset, setKeyset] = useState(prefill?.keyset?.join(', ') ?? '');
   const [params, setParams] = useState(
     prefill && Object.keys(prefill.parameters).length ? JSON.stringify(prefill.parameters, null, 2) : '',
   );
@@ -178,6 +179,11 @@ export function QueryForm({
         body.sql = sql;
         const rules = maskPayload(mask, undefined);
         if (rules) body.mask = rules;
+        const keys = keyset
+          .split(',')
+          .map((k) => k.trim())
+          .filter(Boolean);
+        if (keys.length) body.keyset = keys;
       }
       // As before: saving under a name that already exists adds a version to it.
       const existing = queries.data?.find((q) => q.name === name);
@@ -341,6 +347,22 @@ export function QueryForm({
           onChange={(e) => setTags(e.target.value)}
         />
       </Field>
+      {!isMongo && (
+        <Field
+          id="q-keyset"
+          label="Cursor pagination (keyset)"
+          hint="Optional. Result columns the rows are ordered by — unique together, never null — as in an ORDER BY, e.g. “created_at desc, id”. Each page then answers with a cursor for the next."
+        >
+          <input
+            id="q-keyset"
+            value={keyset}
+            placeholder="e.g. created_at desc, id"
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(e) => setKeyset(e.target.value)}
+          />
+        </Field>
+      )}
       <Field
         id="q-params"
         label="query_parameters"

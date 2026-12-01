@@ -8,7 +8,7 @@
 	reverse_proxy queryapigate-1:5000 queryapigate-2:5000 queryapigate-3:5000 {
 		lb_policy round_robin
 		lb_try_duration 5s
-		health_uri /health
+		health_uri /ready
 		health_interval 10s
 	}
 

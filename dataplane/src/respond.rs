@@ -3,9 +3,13 @@
 //! with an Origin is forwarded. HSTS is added to a call that arrived over HTTPS, which only a trusted proxy can say
 //! (proxy.rs).
 
+use std::io::Write;
+
 use bytes::Bytes;
+use flate2::Compression;
+use flate2::write::GzEncoder;
 use http_body_util::{BodyExt, Full};
-use hyper::header::{self, HeaderName, HeaderValue};
+use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::{Response, StatusCode};
 
 use crate::forward::Body;
@@ -60,10 +64,65 @@ fn with_headers(status: StatusCode, body: String, request_id: &str) -> Response<
         HeaderValue::from_static("no-referrer"),
     );
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    // compression.py's: a JSON body may be compressed for one client and not another
+    headers.insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
     response
 }
 
-/// A page: the body, and render()'s X-Page, X-Page-Size, X-Row-Count and X-Has-More.
+/// compression.MIN_BYTES: a smaller body is sent as it is
+const MIN_COMPRESSED: usize = 1024;
+
+/// compression.accepts_gzip(): `gzip`, `x-gzip` or `*` with a q-value above 0, and gzip not refused by name.
+pub fn accepts_gzip(headers: &HeaderMap) -> bool {
+    let mut named: Option<f64> = None;
+    let mut star: Option<f64> = None;
+    for line in headers.get_all(header::ACCEPT_ENCODING) {
+        let Ok(text) = line.to_str() else { continue };
+        for item in text.split(',') {
+            let mut pieces = item.trim().split(';');
+            let coding = pieces
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase();
+            let mut q = 1.0;
+            for param in pieces {
+                let (name, value) = param.trim().split_once('=').unwrap_or((param.trim(), ""));
+                if name.trim().eq_ignore_ascii_case("q") {
+                    q = value.trim().parse::<f64>().unwrap_or(0.0);
+                }
+            }
+            if coding == "gzip" || coding == "x-gzip" {
+                named = Some(named.map_or(q, |n: f64| n.max(q)));
+            } else if coding == "*" {
+                star = Some(q);
+            }
+        }
+    }
+    match named {
+        Some(q) => q > 0.0,
+        None => star.is_some_and(|q| q > 0.0),
+    }
+}
+
+/// `body` gzipped at compression.LEVEL, when it is worth it: None for a body under MIN_COMPRESSED.
+fn gzipped(body: &str) -> Option<Vec<u8>> {
+    if body.len() < MIN_COMPRESSED {
+        return None;
+    }
+    let mut encoder = GzEncoder::new(
+        Vec::with_capacity(body.len() / 4),
+        Compression::new(COMPRESSION_LEVEL),
+    );
+    encoder.write_all(body.as_bytes()).ok()?;
+    encoder.finish().ok()
+}
+
+/// compression.LEVEL
+const COMPRESSION_LEVEL: u32 = 5;
+
+/// A page: the body, and render()'s X-Page, X-Page-Size, X-Row-Count and X-Has-More - gzipped when `gzip` (the
+/// client accepts it and compression is on) and the body is large enough.
 pub fn page(
     body: String,
     page: i64,
@@ -71,9 +130,24 @@ pub fn page(
     rows: usize,
     has_more: bool,
     request_id: &str,
+    gzip: bool,
 ) -> Response<Body> {
-    let mut response = with_headers(StatusCode::OK, body, request_id);
+    let packed = if gzip { gzipped(&body) } else { None };
+    let compressed = packed.is_some();
+    let mut response = match packed {
+        Some(bytes) => {
+            let mut response = with_headers(StatusCode::OK, String::new(), request_id);
+            *response.body_mut() = Full::new(Bytes::from(bytes))
+                .map_err(|never| match never {})
+                .boxed();
+            response
+        }
+        None => with_headers(StatusCode::OK, body, request_id),
+    };
     let headers = response.headers_mut();
+    if compressed {
+        headers.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+    }
     let number = |n: String| HeaderValue::from_str(&n).expect("digits");
     headers.insert(HeaderName::from_static("x-page"), number(page.to_string()));
     headers.insert(
@@ -173,6 +247,63 @@ pub fn timed_out(timeout: pyfmt::Seconds, request_id: &str) -> (Response<Body>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Read;
+
+    fn accepting(values: &[&str]) -> bool {
+        let mut headers = HeaderMap::new();
+        for value in values {
+            headers.append(
+                header::ACCEPT_ENCODING,
+                HeaderValue::from_str(value).unwrap(),
+            );
+        }
+        accepts_gzip(&headers)
+    }
+
+    #[test]
+    fn reads_accept_encoding_as_python_does() {
+        for yes in [
+            &["gzip"][..],
+            &["deflate, gzip;q=0.5"],
+            &["br", "GZIP"],
+            &["*"],
+            &["x-gzip"],
+            &["gzip;q=0, gzip;q=0.1"],
+        ] {
+            assert!(accepting(yes), "{yes:?}");
+        }
+        for no in [
+            &[][..],
+            &["identity"],
+            &["br, deflate"],
+            &["gzip;q=0"],
+            &["gzip;q=0, *"],
+            &["*;q=0"],
+            &["gzip;q=nonsense"],
+        ] {
+            assert!(!accepting(no), "{no:?}");
+        }
+    }
+
+    #[test]
+    fn gzips_a_page_only_when_asked_and_large_enough() {
+        let body = format!("[{}]", vec![r#"{"id": 1, "name": "a"}"#; 200].join(", "));
+        let response = page(body.clone(), 1, 200, 200, false, "r", true);
+        assert_eq!(response.headers()[header::CONTENT_ENCODING], "gzip");
+        assert_eq!(response.headers()[header::VARY], "Accept-Encoding");
+        let packed = gzipped(&body).unwrap();
+        assert!(packed.len() * 5 < body.len());
+        let mut unpacked = String::new();
+        flate2::read::GzDecoder::new(&packed[..])
+            .read_to_string(&mut unpacked)
+            .unwrap();
+        assert_eq!(unpacked, body);
+        for (body, gzip) in [(body.clone(), false), ("[]".to_string(), true)] {
+            let response = page(body, 1, 10, 0, false, "r", gzip);
+            assert!(!response.headers().contains_key(header::CONTENT_ENCODING));
+            assert_eq!(response.headers()[header::VARY], "Accept-Encoding");
+        }
+    }
 
     #[test]
     fn keeps_an_acceptable_request_id_and_replaces_any_other() {
@@ -257,15 +388,18 @@ mod tests {
 
     #[test]
     fn hsts_only_when_it_is_given() {
-        let sent = hsts(page("[]\n".into(), 1, 10, 0, false, "rid"), Some(600));
+        let sent = hsts(
+            page("[]\n".into(), 1, 10, 0, false, "rid", false),
+            Some(600),
+        );
         assert_eq!(sent.headers()["strict-transport-security"], "max-age=600");
-        let none = hsts(page("[]\n".into(), 1, 10, 0, false, "rid"), None);
+        let none = hsts(page("[]\n".into(), 1, 10, 0, false, "rid", false), None);
         assert!(!none.headers().contains_key("strict-transport-security"));
     }
 
     #[test]
     fn the_security_headers_python_adds() {
-        let response = page("[]\n".into(), 2, 10, 0, false, "rid");
+        let response = page("[]\n".into(), 2, 10, 0, false, "rid", false);
         let headers = response.headers();
         assert_eq!(headers["x-content-type-options"], "nosniff");
         assert_eq!(headers["content-security-policy"], API_CSP);

@@ -552,6 +552,10 @@ class EventServer:
                 # Open to anyone - so no counts: how many streams are open and events delivered is every workspace's
                 # activity together (ADR 0023). /metrics has both, behind QUERYAPIGATE_METRICS_TOKEN.
                 await _respond(writer, 200, {'status': 'ok'}, allow_origin)
+            elif path == '/ready' and method == 'GET':  # readiness.py: the store keys are read from answers
+                from . import readiness
+                status, body = await asyncio.to_thread(readiness.check)
+                await _respond(writer, status, body, allow_origin)
             elif path == '/metrics' and method == 'GET':
                 from . import metrics
                 if metrics.authorized(headers.get('authorization'), (writer.get_extra_info('peername') or (None,))[0]):

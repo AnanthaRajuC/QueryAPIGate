@@ -95,12 +95,24 @@ _METHOD_ORDER = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']
 _RENAMED = {'publish': 'publish_query', 'unpublish': 'unpublish_query'}  # what they act on, in the name
 
 
-def _rows(row_ref):
-    """_ROWS, its JSON rows typed by a saved query's row schema (ADR 0034) when its columns are known."""
+_CURSOR_PARAM = {'name': 'cursor', 'in': 'query', 'schema': {'type': 'string'},
+                 'description': "The page after the one whose X-Next-Cursor this is - this query pages by its keyset's "
+                                'order. Not with page.'}
+_CURSOR_HEADERS = {
+    'X-Next-Cursor': {'schema': {'type': 'string'},
+                      'description': 'While more rows follow: send it back as ?cursor= for the next page.'},
+    'Link': {'schema': {'type': 'string'}, 'description': 'The next page\'s URL, as <...>; rel="next".'},
+}
+
+
+def _rows(row_ref, cursor=False):
+    """_ROWS, its JSON rows typed by a saved query's row schema (ADR 0034) when its columns are known - and, for a
+    query paged by its keyset, the cursor headers."""
+    rows = _ROWS if not cursor else {**_ROWS, 'headers': {**_ROWS['headers'], **_CURSOR_HEADERS}}
     if row_ref is None:
-        return _ROWS
-    content = {**_ROWS['content'], 'application/json': {'schema': {'type': 'array', 'items': {'$ref': row_ref}}}}
-    return {**_ROWS, 'content': content}
+        return rows
+    content = {**rows['content'], 'application/json': {'schema': {'type': 'array', 'items': {'$ref': row_ref}}}}
+    return {**rows, 'content': content}
 
 
 def _saved_query_paths(queries, taken=frozenset()):
@@ -124,15 +136,20 @@ def _saved_query_paths(queries, taken=frozenset()):
         connection = {'name': 'connection_name', 'in': 'query', 'required': not has_default_connection,
                       'schema': {'type': 'string', **({'default': query['connection_name']}
                                                       if has_default_connection else {})}}
+        paging = [*_PAGE_PARAMS, _CURSOR_PARAM] if query.get('keyset') else _PAGE_PARAMS
         common = [connection, {'name': 'version', 'in': 'query', 'schema': {'type': 'integer'},
                                'description': f"Saved version to run (default: the published one, "
                                               f"{query['version']})."},
-                  _FORMAT_PARAM, *_PAGE_PARAMS]
+                  _FORMAT_PARAM, *paging]
         summary = query.get('description') or f'Run the saved query {name}'
         tags = query.get('tags')
         detail = f"Runs version {query['version']} of the saved query '{name}'."
         if tags:
             detail += ' Tags: ' + (tags if isinstance(tags, str) else ', '.join(map(str, tags))) + '.'
+        on_its_way_out = query.get('lifecycle')
+        if on_its_way_out:  # lifecycle.py: its operations are marked, so a generated client warns where it's called
+            from . import lifecycle
+            detail = f'**{lifecycle.note(on_its_way_out)}** {detail}'
         operation_id = 'run_' + re.sub(r'\W', '_', name)
         while operation_id in seen:
             operation_id += '_'
@@ -144,17 +161,21 @@ def _saved_query_paths(queries, taken=frozenset()):
         body_properties = {'params': _object_schema(properties, required),
                            'connection_name': connection['schema'], 'version': {'type': 'integer'},
                            'format': {'type': 'string'}, 'timeout': {'type': 'number'}}
+        rows = _rows(row_ref, cursor=bool(query.get('keyset')))
         paths['/q/' + quote(name, safe='')] = {
             'get': {'summary': summary, 'description': detail, 'tags': ['Saved queries (live)'],
                     'operationId': operation_id, 'parameters': [*query_params, *common],
-                    'responses': {'200': _rows(row_ref), **_ERRORS}},
+                    'responses': {'200': rows, **_ERRORS}},
             'post': {'summary': summary + ' (parameters in a JSON body)', 'description': detail,
                      'tags': ['Saved queries (live)'], 'operationId': operation_id + '_post',
-                     'parameters': [_FORMAT_PARAM, *_PAGE_PARAMS],
+                     'parameters': [_FORMAT_PARAM, *paging],
                      'requestBody': {'required': bool(required), 'content': {'application/json': {
                          'schema': _object_schema(body_properties)}}},
-                     'responses': {'200': _rows(row_ref), **_ERRORS}},
+                     'responses': {'200': rows, **_ERRORS}},
         }
+        if on_its_way_out:
+            for operation in paths['/q/' + quote(name, safe='')].values():
+                operation['deprecated'] = True
     return paths, schemas
 
 
@@ -307,6 +328,12 @@ def build_spec(version, saved_queries=None, jwt=None):
                                 'Seconds a response may be served from cache, or null when uncached.'},
                             'can_write': {'type': 'boolean', 'description':
                                 'Whether this caller specifically can write through this query.'},
+                            'deprecated': {'type': 'string', 'format': 'date', 'nullable': True, 'description':
+                                'When the query was deprecated, or null.'},
+                            'sunset': {'type': 'string', 'format': 'date', 'nullable': True, 'description':
+                                'When it stops answering (410 query_sunset from then on), or null.'},
+                            'successor': {'type': 'string', 'nullable': True, 'description':
+                                'What to use instead, or null.'},
                             'columns': {'type': 'array', 'description':
                                 'Its result columns as this caller gets them - their masking applied - with their '
                                 'kinds (ADR 0034, experimental); empty until the query is described.',
@@ -344,6 +371,20 @@ def build_spec(version, saved_queries=None, jwt=None):
                                                       'it can tell (e.g. Asia/Kolkata).'},
                                         'utc_offset': {'type': 'string', 'description':
                                                        "That zone's current UTC offset, e.g. +05:30."}}}}}}}}},
+            '/ready': {'get': {
+                'summary': 'Readiness check', 'tags': ['Service'],
+                'description': 'Whether this instance can serve: its metadata store answers. Redis, when set, is '
+                               'reported but never fails it - everything that uses Redis falls back without it. For '
+                               "a load balancer or a readinessProbe; /health is the liveness check.",
+                'responses': {s: {'description': d, 'content': {'application/json': {'schema': {
+                    'type': 'object', 'required': ['status', 'checks'], 'properties': {
+                        'status': {'type': 'string', 'enum': e},
+                        'checks': {'type': 'object', 'description': 'Each dependency checked: ok or failed.',
+                                   'properties': {'metadata_store': {'type': 'string', 'enum': ['ok', 'failed']},
+                                                  'redis': {'type': 'string', 'enum': ['ok', 'failed']}}}}}}}}
+                    for s, d, e in (('200', 'Ready (or degraded: Redis is down, and the instance still serves)',
+                                     ['ready', 'degraded']),
+                                    ('503', 'Not ready: the metadata store did not answer', ['not_ready']))}}},
             '/auth/sso/login': {'get': {
                 'summary': "Console sign-in through SSO: redirects to the identity provider (ADR 0007)",
                 'tags': ['Console sign-in'], 'security': [],

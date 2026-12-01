@@ -176,6 +176,10 @@ def build(record, permission, query_name, number, saved, connection_name, result
         return None
     if saved.get('max_concurrent') or saved.get('rate_limit'):  # the query's own limits: Python counts every call
         return None
+    if saved.get('deprecated'):  # its Deprecation and Sunset headers, and its 410, are Python's (lifecycle.py)
+        return None
+    if saved.get('keyset'):  # its cursors, and the statement they wrap it in, are Python's (keyset.py)
+        return None
     if sqltools._BRACE_RE.search(saved['sql_query']) or not sqltools.is_read_only(prepared['sql'], dialect):
         return None
     if any(isinstance(rule, dict) and rule.get('embed') for rule in (saved.get('query_parameters') or {}).values()):

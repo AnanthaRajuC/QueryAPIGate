@@ -3081,6 +3081,37 @@
           },
           {
             "properties": {
+              "lifecycle": {
+                "description": "Null unless the published version is deprecated: its lifecycle, and who still calls it - who to tell before the sunset.",
+                "nullable": true,
+                "properties": {
+                  "callers": {
+                    "description": "The callers that ran it in the last 7 days.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "deprecated": {
+                    "description": "When it was deprecated (true in a request: today). Every answer says so in a Deprecation header; its operations are deprecated in /openapi.json. Null for not deprecated.",
+                    "format": "date",
+                    "nullable": true,
+                    "type": "string"
+                  },
+                  "successor": {
+                    "description": "What to use instead: a saved query's name, a path or a URL - sent as Link: <...>; rel=\"successor-version\". Needs deprecated.",
+                    "nullable": true,
+                    "type": "string"
+                  },
+                  "sunset": {
+                    "description": "When it stops answering: a Sunset header until then, 410 query_sunset from 00:00 UTC that day. Implies deprecated. Null for none.",
+                    "format": "date",
+                    "nullable": true,
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
               "versions": {
                 "items": {
                   "$ref": "#/components/schemas/QueryVersion"
@@ -3089,7 +3120,8 @@
               }
             },
             "required": [
-              "versions"
+              "versions",
+              "lifecycle"
             ],
             "type": "object"
           }
@@ -3360,8 +3392,24 @@
             "nullable": true,
             "type": "string"
           },
+          "deprecated": {
+            "description": "When it was deprecated (true in a request: today). Every answer says so in a Deprecation header; its operations are deprecated in /openapi.json. Null for not deprecated.",
+            "format": "date",
+            "nullable": true,
+            "type": "string"
+          },
           "description": {
             "type": "string"
+          },
+          "keyset": {
+            "description": "Pages this query with a cursor: the result columns its rows are ordered by - unique together, never null - each as in an ORDER BY, e.g. [\"created_at desc\", \"id\"]. Each page answers with X-Next-Cursor; send it back as ?cursor= for the next. Null for none.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "nullable": true,
+            "type": "array"
           },
           "last_modified_at": {
             "nullable": true,
@@ -3544,6 +3592,17 @@
             ],
             "type": "string"
           },
+          "successor": {
+            "description": "What to use instead: a saved query's name, a path or a URL - sent as Link: <...>; rel=\"successor-version\". Needs deprecated.",
+            "nullable": true,
+            "type": "string"
+          },
+          "sunset": {
+            "description": "When it stops answering: a Sunset header until then, 410 query_sunset from 00:00 UTC that day. Implies deprecated. Null for none.",
+            "format": "date",
+            "nullable": true,
+            "type": "string"
+          },
           "tags": {
             "items": {
               "type": "string"
@@ -3631,8 +3690,24 @@
           "connection_name": {
             "type": "string"
           },
+          "deprecated": {
+            "description": "When it was deprecated (true in a request: today). Every answer says so in a Deprecation header; its operations are deprecated in /openapi.json. Null for not deprecated.",
+            "format": "date",
+            "nullable": true,
+            "type": "string"
+          },
           "description": {
             "type": "string"
+          },
+          "keyset": {
+            "description": "Pages this query with a cursor: the result columns its rows are ordered by - unique together, never null - each as in an ORDER BY, e.g. [\"created_at desc\", \"id\"]. Each page answers with X-Next-Cursor; send it back as ?cursor= for the next. Null for none.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "nullable": true,
+            "type": "array"
           },
           "mask": {
             "description": "Column-masking rules for this query's result, applied to every caller (ADR 0005).",
@@ -3703,6 +3778,17 @@
           },
           "sql": {
             "description": "Required for query_type 'sql'.",
+            "type": "string"
+          },
+          "successor": {
+            "description": "What to use instead: a saved query's name, a path or a URL - sent as Link: <...>; rel=\"successor-version\". Needs deprecated.",
+            "nullable": true,
+            "type": "string"
+          },
+          "sunset": {
+            "description": "When it stops answering: a Sunset header until then, 410 query_sunset from 00:00 UTC that day. Implies deprecated. Null for none.",
+            "format": "date",
+            "nullable": true,
             "type": "string"
           },
           "tags": {
@@ -11680,6 +11766,12 @@
                     "nullable": true,
                     "type": "integer"
                   },
+                  "deprecated": {
+                    "description": "When it was deprecated (true in a request: today). Every answer says so in a Deprecation header; its operations are deprecated in /openapi.json. Null for not deprecated.",
+                    "format": "date",
+                    "nullable": true,
+                    "type": "string"
+                  },
                   "max_concurrent": {
                     "description": "Runs of this query at once, across every caller and instance; more get 429 query_busy. Null for none.",
                     "maximum": 1000,
@@ -11700,6 +11792,17 @@
                     "minimum": 1,
                     "nullable": true,
                     "type": "integer"
+                  },
+                  "successor": {
+                    "description": "What to use instead: a saved query's name, a path or a URL - sent as Link: <...>; rel=\"successor-version\". Needs deprecated.",
+                    "nullable": true,
+                    "type": "string"
+                  },
+                  "sunset": {
+                    "description": "When it stops answering: a Sunset header until then, 410 query_sunset from 00:00 UTC that day. Implies deprecated. Null for none.",
+                    "format": "date",
+                    "nullable": true,
+                    "type": "string"
                   }
                 },
                 "type": "object"
@@ -11778,7 +11881,7 @@
             "description": "Changed since read (If-Match)"
           }
         },
-        "summary": "Change a version's cache_ttl, its MCP exposure (mcp), or the query's own limits",
+        "summary": "Change a version's cache_ttl, its MCP exposure (mcp), the query's own limits or its lifecycle",
         "tags": [
           "Management API v1"
         ]
@@ -13918,6 +14021,12 @@
                           "connection_name": {
                             "type": "string"
                           },
+                          "deprecated": {
+                            "description": "When the query was deprecated, or null.",
+                            "format": "date",
+                            "nullable": true,
+                            "type": "string"
+                          },
                           "description": {
                             "type": "string"
                           },
@@ -13950,6 +14059,17 @@
                           },
                           "parameters": {
                             "type": "object"
+                          },
+                          "successor": {
+                            "description": "What to use instead, or null.",
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "sunset": {
+                            "description": "When it stops answering (410 query_sunset from then on), or null.",
+                            "format": "date",
+                            "nullable": true,
+                            "type": "string"
                           },
                           "tags": {
                             "items": {
@@ -15172,6 +15292,103 @@
         "summary": "Run a saved query with a JSON body of parameters",
         "tags": [
           "Saved queries"
+        ]
+      }
+    },
+    "/ready": {
+      "get": {
+        "description": "Whether this instance can serve: its metadata store answers. Redis, when set, is reported but never fails it - everything that uses Redis falls back without it. For a load balancer or a readinessProbe; /health is the liveness check.",
+        "operationId": "ready",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "checks": {
+                      "description": "Each dependency checked: ok or failed.",
+                      "properties": {
+                        "metadata_store": {
+                          "enum": [
+                            "ok",
+                            "failed"
+                          ],
+                          "type": "string"
+                        },
+                        "redis": {
+                          "enum": [
+                            "ok",
+                            "failed"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "status": {
+                      "enum": [
+                        "ready",
+                        "degraded"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "checks"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Ready (or degraded: Redis is down, and the instance still serves)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "checks": {
+                      "description": "Each dependency checked: ok or failed.",
+                      "properties": {
+                        "metadata_store": {
+                          "enum": [
+                            "ok",
+                            "failed"
+                          ],
+                          "type": "string"
+                        },
+                        "redis": {
+                          "enum": [
+                            "ok",
+                            "failed"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "status": {
+                      "enum": [
+                        "not_ready"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "checks"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Not ready: the metadata store did not answer"
+          }
+        },
+        "summary": "Readiness check",
+        "tags": [
+          "Service"
         ]
       }
     }

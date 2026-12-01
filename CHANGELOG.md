@@ -110,7 +110,39 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 - **`QUERYAPIGATE_MAX_REQUEST_BYTES` and `QUERYAPIGATE_MAX_QUERY_REQUEST_BYTES`:** the two caps above, shown in
   Settings. Each is at least 64 KiB, what the data plane reads of a `/q/` call itself.
 
+- **Responses are compressed.** A response of 1 KiB or more is gzipped for a client that sends
+  `Accept-Encoding: gzip`: pages in every text format, streams chunk by chunk, `/openapi.json`, the Management API
+  and the Console's files. A page of JSON rows is about 8x smaller, for under a millisecond per 150 KB. The data plane
+  compresses the pages it serves on the same rules. Parquet and XLSX aren't compressed again, and a response that
+  carries a secret shown once - a new key, a token - never is. `QUERYAPIGATE_COMPRESSION=off` leaves it to a proxy.
+
+- **`GET /ready`, a readiness check.** 503 `not_ready` when the metadata store doesn't answer, so a load balancer or
+  Kubernetes takes the instance out of rotation; 200 `degraded` when Redis is down, as everything that uses Redis falls
+  back without it. `/health` stays the liveness check. The MCP and events servers have it too. The Helm chart, the
+  Kubernetes manifest and the scale-out Caddyfile now probe readiness on `/ready`.
+
+- **Cursor pagination.** `keyset` on a saved query - the columns its rows are ordered by, e.g.
+  `["created_at desc", "id"]` - pages it with a cursor: each page answers `X-Next-Cursor` and `Link: rel="next"`, and
+  `?cursor=` gets the next. A deep page costs what the first does, and rows added between calls don't shift the next
+  page, as they do with `?page=`. Its values are bound as parameters; a cursor is refused on a column masked for the
+  caller, since it would show what masking hides. Tested on every SQL engine in CI.
+
+- **`Idempotency-Key` on REST writes.** A write to `/q/` or `/execute_sql` sent with the header runs once: a retry
+  with the same key and request gets the first answer back (`Idempotent-Replayed: true`) for a day, another request
+  under the same key is `422 idempotency_key_reused`, and one still running `409 idempotency_in_progress`. A 5xx or
+  429 releases the key, so the retry runs. Keys are each caller's own, kept hashed (schema 21).
+
+- **Deprecating a saved query.** `deprecated`, `sunset` and `successor` on a version, changed in place (audited as
+  `set_query_lifecycle`) and kept by a new version. Every answer then says so - `Deprecation` (RFC 9745), `Sunset`
+  (RFC 8594) and `Link: rel="successor-version"` - its operations are `deprecated: true` in `/openapi.json`, its MCP
+  tool's description starts with it, and `/catalog` lists it. From its sunset it answers `410 query_sunset` and leaves
+  `/openapi.json` and the MCP tools. A query's detail lists who called it in the last 7 days: who to tell.
+
 ### Changed
+
+- **`If-Match` and `If-None-Match` take a weak ETag (`W/"..."`)** - what a proxy that compresses makes of ours.
+- **A saved query's `ETag` changes when its limits or its lifecycle do**, so an `If-Match` made before such a change
+  is refused, as for any other edit.
 
 - **CI:** the upgrade fixtures from 0.53.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.53.0.

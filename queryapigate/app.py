@@ -20,6 +20,7 @@ from . import (
     apikeys,
     broadcast,
     cache,
+    compression,
     config,
     console,
     cors,
@@ -35,8 +36,11 @@ from . import (
     experimental,
     governance,
     history,
+    idempotency,
     instances,
     jwtauth,
+    keyset,
+    lifecycle,
     limits,
     live,
     logging_setup,
@@ -67,8 +71,8 @@ bp = Blueprint('api', __name__)
 
 # Query-string arguments that control a request rather than supplying query parameters.
 RESERVED_ARGS = {'format', 'page', 'page_size', 'connection_name', 'version', 'timeout', 'stream'}
-PUBLIC_ENDPOINTS = {'api.index', 'api.favicon', 'api.health', 'api.docs', 'api.openapi_spec', 'api.admin_ui',
-                    'api.console_page', 'api.metrics_endpoint',
+PUBLIC_ENDPOINTS = {'api.index', 'api.favicon', 'api.health', 'api.ready', 'api.docs', 'api.openapi_spec',
+                    'api.admin_ui', 'api.console_page', 'api.metrics_endpoint',
                     # Debezium Server's changes (live.py): signed with the source's own secret, never a key or token
                     'api.ingest_cdc',
                     # the data plane's reports and run store lease: gate() lets only its secret through (ADR 0028)
@@ -78,8 +82,8 @@ PUBLIC_ENDPOINTS = {'api.index', 'api.favicon', 'api.health', 'api.docs', 'api.o
 DATAPLANE_ENDPOINTS = {'api.dataplane_runs', 'api.dataplane_lease'}
 # Monitoring keeps working while a client is throttled; the Console's static files are exempt so loading the page
 # (several hashed assets) never spends a client's quota - they carry no data and no key.
-RATE_LIMIT_EXEMPT = {'api.health', 'api.metrics_endpoint', 'api.console_page'}
-ACCESS_LOG_QUIET = {'api.health', 'api.metrics_endpoint'}  # polled too often to log every hit
+RATE_LIMIT_EXEMPT = {'api.health', 'api.ready', 'api.metrics_endpoint', 'api.console_page'}
+ACCESS_LOG_QUIET = {'api.health', 'api.ready', 'api.metrics_endpoint'}  # polled too often to log every hit
 SAVED_QUERY_ENDPOINTS = {'api.run_named_query'}  # where run_saved() is reached
 # Where a call returns data - what a caller's usage quota counts (quotas.py, ADR 0011)
 QUOTA_ENDPOINTS = SAVED_QUERY_ENDPOINTS | {'api.execute_sql_endpoint', 'api.execute_mongo_endpoint'}
@@ -351,6 +355,7 @@ def create_app():
 
     @app.teardown_request
     def end_trace(_error):
+        idempotency.abandon()  # a claimed Idempotency-Key nothing answered: released (idempotency.py)
         tracing.finish(g.pop('trace', None))
         token = g.pop('dataplane_token', None)
         if token is not None:
@@ -436,11 +441,17 @@ def create_app():
                 span.set_attribute('error.type', g.get('error_code') or str(response.status_code))
             if response.status_code >= 500:
                 tracing.mark_error(span, g.get('error_code') or str(response.status_code))
+        if g.get('query_lifecycle') is not None:  # a saved query on its way out (lifecycle.py)
+            for name, value in lifecycle.headers(*g.query_lifecycle):
+                response.headers.add(name, value)  # a Link beside any other the response has
         rule = request.url_rule.rule if request.url_rule is not None else None
         if rule in deprecations.ROUTES:  # on its way out (deprecations.py): say so, and name its successor
             response.headers['Deprecation'] = deprecations.header_value(rule)
             response.headers['Link'] = f'<{deprecations.ROUTES[rule]["successor"]}>; rel="successor-version"'
             deprecations.warn(rule)
+        idempotency.finish(response)  # a write's answer, kept for a retry with its Idempotency-Key - uncompressed
+        # Last, so every header above is on the response it compresses (compression.py)
+        compression.apply(response, request, asset=request.endpoint in ('api.console_page', 'api.admin_ui'))
         elapsed = time.monotonic() - g.get('request_started', time.monotonic())
         endpoint = request.endpoint or 'unmatched'
         governance.observe(request.method, endpoint, response.status_code, elapsed, metrics_key_name())
@@ -891,6 +902,12 @@ def execute_sql_endpoint():
     params = get_object(data.get('params'), 'params')
     output_format = get_output_format(data)
     timeout = get_timeout(data)
+    if (request.headers.get(idempotency.HEADER) is not None and g.permission.allow_writes
+            and not sqltools.is_read_only(data['sql'], store.get_connection(data['connection_name'])['db'])):
+        replay = idempotency.begin(caller_key_name(), {'sql': data['sql'], 'params': params, 'database': database,
+                                                       'connection': data['connection_name']})
+        if replay is not None:  # a retried write gets its first answer back (idempotency.py)
+            return replay
     # Optional ad-hoc masking (ADR 0005), e.g. the API Designer previewing a query's mask - unioned with the caller's
     # own key mask, so a preview can never reveal a column the key already hides.
     mask = masking.validate_rules(data.get('mask'))
@@ -977,7 +994,7 @@ def cache_lookup(cache_key, ttl, fields=()):
         return None, generations
     body, content_type, headers, etag = hit
     quoted = f'"{etag}"'
-    if request.headers.get('If-None-Match') == quoted:
+    if compression.etag_matches(request.headers.get('If-None-Match'), quoted):
         response = Response(status=304)
     else:
         response = Response(body, content_type=content_type)
@@ -1126,6 +1143,12 @@ def _run_saved(ref, body, url_params):
     # The query's own limits, for every caller (limits.QueryLimits): handed to the engine for this run alone, never to
     # a schema lookup on the way, and not spent by a cached answer
     g.query_limits = limits.for_query(query_name, saved)
+    # On its way out (lifecycle.py): said in every answer's headers (decorate()), and from its sunset a 410
+    on_its_way_out = lifecycle.of(saved)
+    if on_its_way_out is not None:
+        g.query_lifecycle = (on_its_way_out, request.script_root)  # a successor's link under the same /w/ prefix
+        if lifecycle.retired(on_its_way_out):
+            raise lifecycle.gone(query_name, on_its_way_out)
     query_span = g.get('query_span')
     if query_span is not None:
         query_span.update_name(f'query {query_name}')
@@ -1144,6 +1167,10 @@ def _run_saved(ref, body, url_params):
 
     if 'placeholders' in body:
         deprecations.warn('placeholders')
+    keys = None
+    if saved.get('keyset') and saved.get('query_type') != 'mongo':  # cursor pagination (keyset.py)
+        keys = keyset.parse(saved['keyset'])
+        url_params = {name: value for name, value in url_params.items() if name != keyset.PARAMETER}
     raw = {**url_params, **get_object(body.get('params'), 'params'),
            **get_object(body.get('placeholders'), 'placeholders')}
     raw = bind_claims(saved, raw)
@@ -1188,6 +1215,15 @@ def _run_saved(ref, body, url_params):
     effective_mask = (saved.get('mask') or []) + (g.permission.mask or []) or None
     if agent_write:
         return run_agent_write(saved, path, number, query_name, connection_name, values, sql, timeout)
+    if (request.headers.get(idempotency.HEADER) is not None and g.get('transport', 'rest') == 'rest'
+            and effective_allow_writes
+            and not sqltools.is_read_only(sql, store.get_connection(connection_name)['db'])):
+        # A retried write gets its first answer back (idempotency.py)
+        replay = idempotency.begin(caller_key_name(), {'query': query_name, 'version': number,
+                                                       'connection': connection_name, 'values': values,
+                                                       'format': output_format})
+        if replay is not None:
+            return replay
 
     if get_stream_flag():
         # No caching for a streamed export - caching would require materialising the whole body anyway,
@@ -1200,6 +1236,15 @@ def _run_saved(ref, body, url_params):
                                    if output_format == 'parquet' else None)
 
     limit, offset, page = get_pagination()
+    after = token = check = None
+    if keys is not None:
+        check = keyset.fingerprint(query_name, keys)
+        token = request.args.get(keyset.PARAMETER)
+        if token is not None:
+            if request.args.get('page'):
+                raise ApiError('Send cursor or page, not both: a cursor says where the page starts',
+                               code='invalid_paging')
+            after, offset = keyset.decode(token, check, len(keys)), 0
 
     # A saved query is only ever cached when it declares a cache_ttl *and* its SQL is read-only - never a
     # write, no matter the setting, since serving a cached response would silently skip that write.
@@ -1213,7 +1258,7 @@ def _run_saved(ref, body, url_params):
             cache_key = cache.ResponseCache.key(name=ref, version=number, connection=connection_name,
                                                 values=values, format=output_format, page=page, page_size=limit,
                                                 mask=masking.fingerprint(effective_mask),
-                                                workspace=scope.current())
+                                                workspace=scope.current(), cursor=token)
             cache_meta = {'name': path, 'version': number, 'connection': connection_name,
                          'format': output_format, 'page': page, 'workspace': scope.current()}
             # With live queries on, a signal on its tables makes the entry a miss (live.cache_fields(), ADR 0033)
@@ -1233,7 +1278,17 @@ def _run_saved(ref, body, url_params):
                                           allow_writes=effective_allow_writes, key_name=metrics_key_name(),
                                           allowed_write_ops=g.permission.allowed_write_ops,
                                           allowed_tables=g.permission.allowed_tables, mask=effective_mask,
-                                          query_limits=g.get('query_limits'))
+                                          query_limits=g.get('query_limits'),
+                                          keyset=(keys, after) if keys is not None else None)
+        next_cursor = None
+        if keys is not None:
+            masked_columns = {fired['column'] for fired in result.masked}
+            if after is not None and keyset.masked(keys, result.columns, masked_columns):
+                # a cursor is a WHERE on its values: on a masked column, a way to find out what masking hides
+                raise ApiError("This query's cursor is on a column masked for you - page it with page instead",
+                               code='cursor_unavailable')
+            if result.has_more:
+                next_cursor = keyset.next_cursor(keys, check, result.columns, result.rows, masked_columns)
     except ApiError as error:
         _record_and_broadcast(path, number,
                               {**entry, 'status': 'error', 'error': error.message, 'code': error.code})
@@ -1245,6 +1300,9 @@ def _run_saved(ref, body, url_params):
         result.parquet_types = resultcolumns.without_masked(
             resultcolumns.parquet_types_for(query_name, number, saved), result.masked)
     response = render(result, output_format, page, limit)  # sets g.serialization_ms - see render()
+    if next_cursor is not None:
+        response.headers['X-Next-Cursor'] = next_cursor
+        response.headers.add('Link', f'<{_next_page_url(next_cursor)}>; rel="next"')
     _record_and_broadcast(path, number, {**entry, 'status': 'success', 'rows': len(result.rows),
                                          'duration_ms': elapsed_ms,
                                          'serialization_ms': g.serialization_ms,
@@ -1258,6 +1316,13 @@ def _run_saved(ref, body, url_params):
         if plan is not None:
             response.headers[dataplane.PLAN_HEADER] = dataplane.encode(plan)
     return response
+
+
+def _next_page_url(cursor):
+    """This request's URL - its workspace prefix, path and arguments - with ``cursor`` for page's place."""
+    from urllib.parse import urlencode
+    args = [(name, value) for name, value in request.args.items(multi=True) if name not in ('page', keyset.PARAMETER)]
+    return request.script_root + request.path + '?' + urlencode([*args, (keyset.PARAMETER, cursor)])
 
 
 def run_agent_write(saved, path, number, name, connection_name, values, sql, timeout):
@@ -1606,6 +1671,14 @@ def health():
                     'utc_offset': offset})
 
 
+@bp.route('/ready', methods=['GET'])
+def ready():
+    """Whether this instance can serve: its metadata store answers (readiness.py). /health stays the liveness check."""
+    from . import readiness
+    status, body = readiness.check()
+    return jsonify(body), status
+
+
 @bp.route('/metrics', methods=['GET'])
 def metrics_endpoint():
     """For a scraper (metrics.authorized(): its token, or without one a client on this machine), or an administrator
@@ -1643,6 +1716,9 @@ def describe_saved_queries(permission):
     for name, number, data, collection in store.live_versions():
         if not _is_runnable(data):
             continue
+        on_its_way_out = lifecycle.of(data)
+        if lifecycle.retired(on_its_way_out):  # past its sunset: a 410, nothing to generate a client for
+            continue
         connection_name = data.get('connection_name')
         if not apikeys.can_run_saved(permission, name, collection, connection_name, data.get('query_parameters')):
             continue
@@ -1650,7 +1726,8 @@ def describe_saved_queries(permission):
         described.append({'name': name, 'version': number, 'description': data.get('description'),
                           'tags': data.get('tags'), 'collection': collection,
                           'connection_name': data.get('connection_name'), 'parameters': parameters,
-                          'row_schema': row_schema_for(permission, name, number, data, records)})
+                          'row_schema': row_schema_for(permission, name, number, data, records),
+                          'lifecycle': on_its_way_out, 'keyset': data.get('keyset')})
     return described
 
 
@@ -1697,7 +1774,8 @@ def describe_catalog(permission):
         entry = {'name': name, 'version': number, 'description': data.get('description'),
                  'tags': data.get('tags'), 'collection': collection, 'connection_name': connection_name,
                  'parameters': parameters, 'cache_ttl': data.get('cache_ttl') or None,
-                 'can_write': apikeys.can_write_query(permission, name)}
+                 'can_write': apikeys.can_write_query(permission, name),
+                 **{field: data.get(field) for field in lifecycle.FIELDS}}
         if permission.mask:  # what this caller's masking rules do to it - or that they'd refuse it
             try:
                 dialect = store.get_connection(connection_name)['db'] if data.get('query_type') != 'mongo' else 'mongo'

@@ -25,7 +25,7 @@ spec:
           ports: [{name: http, containerPort: {{ $spec.port }}}]
           {{- include "queryapigate.env" (dict "root" $ "server" false) | nindent 10 }}
           readinessProbe:
-            httpGet: {path: /health, port: http}
+            httpGet: {path: /ready, port: http}
             periodSeconds: 10
           livenessProbe:
             httpGet: {path: /health, port: http}

@@ -160,7 +160,18 @@ def validate_definition(data):
     column_descriptions = validate_column_descriptions(data.get('column_descriptions'))
     agent_writes = validate_agent_writes(data, query_type)
     query_limits = validate_query_limits(data)
-    from . import resultcolumns
+    from . import keyset, lifecycle, resultcolumns
+    on_its_way_out = lifecycle.validate(data)
+    keys = None
+    if data.get('keyset') is not None:  # cursor pagination (keyset.py)
+        if query_type == 'mongo':
+            raise ApiError('keyset is not supported on a Mongo query', code='invalid_body')
+        keys = keyset.normalize(data['keyset'])
+        if keyset.PARAMETER in {*query_parameters, *used}:
+            raise ApiError(f"A query with a keyset can't have a parameter named {keyset.PARAMETER}: it's the "
+                           'next page\'s cursor', code='invalid_body')
+        if not sqltools.is_read_only(data['sql_query']):
+            raise ApiError('keyset pages a query that reads - this one writes', code='invalid_body')
     column_types = resultcolumns.validate_declared(data.get('column_types'))
     # Query-level masking (ADR 0005): rules applied to this query's result for every caller, unioned with any the
     # caller's key has. SQL only - masking traces result columns to their source through the SQL (masking.py).
@@ -189,6 +200,8 @@ def validate_definition(data):
         **({'column_types': column_types} if column_types else {}),
         **agent_writes,
         **query_limits,
+        **on_its_way_out,
+        **({'keyset': keys} if keys else {}),
         **({'mask': mask} if mask else {}),
         **({} if mcp else {'mcp': False}),
     }

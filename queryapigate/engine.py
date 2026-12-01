@@ -100,7 +100,8 @@ def logged_sql(sql):
 
 
 def execute_sql(sql, connection_name, limit, offset, params=None, timeout=None, allow_writes=True, key_name='-',
-                allowed_write_ops=None, database=None, allowed_tables=None, mask=None, query_limits=None):
+                allowed_write_ops=None, database=None, allowed_tables=None, mask=None, query_limits=None,
+                keyset=None):
     """Run ``sql`` on a named connection and return the requested page as a ResultSetDTO.
 
     ``allow_writes`` is the caller's own permission (e.g. a scoped API key); the connection is only ever
@@ -113,7 +114,8 @@ def execute_sql(sql, connection_name, limit, offset, params=None, timeout=None, 
     database for just this call - Run SQL's "browse a different database on this same server" picker (see
     schema.fetch_schema()); a stored, scoped API key can never send this itself (there is no request field
     for it), only the admin UI's own ad-hoc calls do. ``query_limits`` is the saved query's own (limits.QueryLimits),
-    counted for this run alone - not for a schema lookup made on the way.
+    counted for this run alone - not for a schema lookup made on the way. ``keyset`` is a saved query's (keyset.py),
+    (keys, the last row's values or None): the statement is run wrapped, after those values in that order.
     """
     details = with_database(_sql_connection(connection_name), database)
     effective_allow_writes = config.allow_writes() and allow_writes
@@ -126,6 +128,11 @@ def execute_sql(sql, connection_name, limit, offset, params=None, timeout=None, 
     masked = masking.prepare(mask, sql, connection_name, details['db'], database)
     # The caller's own limits (limits.py, ADR 0011), within the server's
     timeout, limit = limits.timeout(timeout), limits.rows(limit)
+    sent, sent_params = sql, params
+    if keyset is not None:  # wrapped after it was checked and traced: what it adds is ours, its values bound
+        from . import keyset as keysets
+        sent, added = keysets.wrap(sql, *keyset, details['db'])
+        sent_params = {**(params or {}), **added}
     if config.log_requests():
         log.info('Executing on %s (%s), limit=%s offset=%s timeout=%s: %s',
                  connection_name, details['db'], limit, offset, timeout, logged_sql(sql),
@@ -136,8 +143,9 @@ def execute_sql(sql, connection_name, limit, offset, params=None, timeout=None, 
     metrics.inc_active_query()
     try:
         with limits.acquire(timeout, query_limits), _db_span(details, sql, connection_name) as span:
-            columns, rows = RUNNERS[details['db']](details, sql, params, limit, offset, not effective_allow_writes,
-                                                 timeout, get_pool(), **_search_path(details, allowed_tables))
+            columns, rows = RUNNERS[details['db']](details, sent, sent_params, limit, offset,
+                                                 not effective_allow_writes, timeout, get_pool(),
+                                                 **_search_path(details, allowed_tables))
             tracing.set_attributes(span, db__response__returned_rows=min(len(rows), limit))
         status = 'success'
     except ApiError:

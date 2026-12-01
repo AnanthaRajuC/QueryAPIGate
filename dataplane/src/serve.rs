@@ -96,6 +96,9 @@ pub struct Settings {
     /// QUERYAPIGATE_METADATA_CACHE_TTL: how long the key, query and connection rows a call reads are reused, as
     /// metacache.py reuses them - this process is one more instance, so a change is seen up to this much later
     pub metadata_ttl: Duration,
+    /// QUERYAPIGATE_COMPRESSION: a page is gzipped for a client that accepts it, unless it is `off` (compression.py;
+    /// any other value stopped Python at startup)
+    pub compress: bool,
 }
 
 fn off(value: Option<String>) -> bool {
@@ -235,6 +238,8 @@ impl Settings {
                 .filter(|v| v.is_finite()) // NaN.max(0.0) is 0.0
                 .and_then(|v| Duration::try_from_secs_f64(v.max(0.0)).ok())
                 .unwrap_or(Duration::ZERO),
+            compress: get("QUERYAPIGATE_COMPRESSION")
+                .is_none_or(|v| !v.trim().eq_ignore_ascii_case("off")),
         }
     }
 }
@@ -1001,7 +1006,16 @@ impl App {
             return counted.forward();
         };
         let serialization_seconds = serialize_started.elapsed().as_secs_f64();
-        let response = respond::page(body, request.page, page_size, rows, has_more, &request_id);
+        let gzip = self.settings.compress && respond::accepts_gzip(&parts.headers);
+        let response = respond::page(
+            body,
+            request.page,
+            page_size,
+            rows,
+            has_more,
+            &request_id,
+            gzip,
+        );
         let response = respond::rate_limits(respond::hsts(response, hsts), counted.headers());
         let mut fields = json!({
             "status": "success", "rows": rows, "duration_ms": (query_seconds * 1000.0).round() as i64,

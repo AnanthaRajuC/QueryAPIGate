@@ -207,7 +207,7 @@ class ShapeTests(unittest.TestCase):
         self.assertEqual(dataplane['ports'], [{'name': 'http', 'containerPort': 5000}])
         self.assertNotIn('ports', python)
         self.assertIn('127.0.0.1:5001/health', ' '.join(python['livenessProbe']['exec']['command']))
-        self.assertEqual(dataplane['readinessProbe']['httpGet']['path'], '/health')
+        self.assertEqual(dataplane['readinessProbe']['httpGet']['path'], '/ready')
         self.assertIn('tcpSocket', dataplane['livenessProbe'])
         self.assertEqual(sorted(m['mountPath'] for m in dataplane['volumeMounts']), ['/data', '/tmp'])
         self.assertEqual(dataplane['resources']['limits'], {'memory': '256Mi'})
@@ -255,7 +255,7 @@ class HardeningTests(unittest.TestCase):
                                                       'capabilities': {'drop': ['ALL']}})
             self.assertEqual(sorted(m['mountPath'] for m in ctr['volumeMounts']), ['/data', '/tmp'])
             self.assertIn('limits', ctr['resources'])
-            self.assertEqual(ctr['readinessProbe']['httpGet']['path'], '/health')
+            self.assertEqual(ctr['readinessProbe']['httpGet']['path'], '/ready')
         # the data plane's container is held to the same
         server = by_kind(render(*POSTGRES, '--set', 'dataplane.enabled=true'), 'Deployment')[0]
         dataplane = server['spec']['template']['spec']['containers'][1]

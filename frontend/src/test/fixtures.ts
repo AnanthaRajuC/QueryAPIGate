@@ -69,6 +69,7 @@ export function summary(
 export const FILMS: Query = {
   ...summary('films', 1, 2),
   versions: [version(1, 'published'), version(2, 'draft', { description: 'Films v2' })],
+  lifecycle: null,
 };
 
 /** Every route the shell and the API Repository read, with sensible data; override per test. */

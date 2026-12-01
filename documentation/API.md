@@ -31,6 +31,7 @@ These apply to every endpoint that returns rows.
 | `format` | `json` | `json`, `ndjson`, `csv`, `tsv`, `xml`, `yaml`, `xlsx` or `parquet`. For the POST endpoints it may also be given in the JSON body. |
 | `page` | `1` | 1-based page number. |
 | `page_size` | `10` | Rows per page, at most `QUERYAPIGATE_MAX_PAGE_SIZE` (default 1000). |
+| `cursor` | - | A saved query with a `keyset`: the page after the one whose `X-Next-Cursor` this is - see [Cursor pagination](#cursor-pagination). Not with `page`. |
 | `timeout` | server limit | Seconds the query may run before it is cancelled with a 504. It can lower the server limit (`QUERYAPIGATE_QUERY_TIMEOUT`, default 30; `0` disables it) but never raise it. For the POST endpoints it may also be given in the JSON body. |
 
 Paging happens *within* the statement's own row window. A query that ends in `LIMIT 3` returns at most 3 rows
@@ -240,6 +241,67 @@ be removed in 2.0.0 - send `params`:
   (`QUERYAPIGATE_HISTORY_LIMIT`); how many are kept, and for how long, is configurable - see
   [Run history](#run-history).
 
+### Cursor pagination
+
+`?page=` is an `OFFSET`: page 1,000 makes the database read and skip 999 pages first, and a row added or removed
+between two calls shifts every page after it - a client paging through a feed sees a row twice, or never. A saved
+query that declares a **`keyset`** pages with a cursor instead:
+
+~~~json
+{"name": "orders_feed", "sql": "SELECT id, created_at, total FROM orders WHERE customer = :customer",
+ "keyset": ["created_at desc", "id"], "...": "..."}
+~~~
+
+- **`keyset`** is one to four of the query's result columns, unique together and never null, each written as in an
+  `ORDER BY` - a name or a `"quoted"` one, then `asc` (the default) or `desc`. A column the described result doesn't
+  have refuses the save; so does a parameter named `cursor`, or a statement that writes.
+- **Every page is in the keyset's order.** The statement runs as a subquery, filtered to the rows after the cursor and
+  ordered by the keyset: `SELECT * FROM (<sql>) qag_keyset WHERE (created_at < :a0) OR (created_at = :a0 AND id >
+  :a1) ORDER BY created_at DESC, id`. The cursor's values are bound as parameters, never written into the SQL. An
+  index on the keyset's columns serves it.
+- **Each page answers** `X-Next-Cursor` while more rows follow, and `Link: <...?cursor=...>; rel="next"` - the URL
+  of the next page, with the same arguments. `GET /q/orders_feed?customer=7&page_size=50&cursor=<X-Next-Cursor>`
+  is that page. With `page` as well it's `400 invalid_paging`; a cursor from another query, or from before its keyset
+  changed, is `400 invalid_cursor`.
+- **A cursor isn't signed** and needs no secret: it's the last row's keyset values, encoded, and all it can say is
+  where in the caller's own result to start.
+- **Masking:** no cursor is given when a keyset column is masked for the caller - it would carry the column's real
+  value - and one sent is `400 cursor_unavailable`: a cursor is a `WHERE` on its values, which could find out what
+  masking hides. `?page=` still pages it for them.
+- Cached pages keep their cursor; each cursor is a cache entry of its own. A keyset query is served by Python, not the
+  data plane. MCP tools don't page - an agent filters instead.
+
+### Retrying a write: `Idempotency-Key`
+
+A client whose write timed out, or whose connection dropped, doesn't know whether it ran. Sent with an
+`Idempotency-Key` header, a write - a saved query's on `/q/`, or ad-hoc SQL on `/execute_sql` - runs once, however
+often it's retried:
+
+~~~bash
+curl -X POST -H 'X-API-Key: ...' -H 'Idempotency-Key: order-7f3a' -H 'Content-Type: application/json' \
+  -d '{"params": {"item": "pen"}}' https://api.example.com/q/add_order
+~~~
+
+| The same key again | Answer |
+|---|---|
+| with the same request | the first answer, as it was - `Idempotent-Replayed: true`, nothing run |
+| with another request (another query, version, parameters, SQL or format) | `422 idempotency_key_reused` |
+| while the first is still running | `409 idempotency_in_progress`, `Retry-After: 1` |
+| after a 5xx or a 429 | runs it: an answer like that is released, for the retry to run |
+| after a day | runs it: answers are kept 24 hours |
+
+- A key is 1 to 255 visible ASCII characters - a UUID is a good one - plain or as a quoted string; anything else is
+  `400 invalid_idempotency_key`. It's the caller's own: another key, or another signed-in user, with the same value
+  is a different key. It's kept hashed.
+- Any other answer is kept: a refusal after the write started - a grant that doesn't allow it - is replayed, as
+  sending it again would fail the same way. A database's own error is a 500, and releases the key.
+- A read ignores the header: running it again changes nothing. A write's answer larger than 1 MiB isn't kept - the
+  key still stops a second write, and a retry gets `409 idempotency_response_not_kept`.
+- A process that stops mid-write leaves its key taken until its lease ends - the query timeout and a minute - and then
+  another call may run it. Browsers may send the header (CORS allows it) and read `Idempotent-Replayed`.
+
+An AI agent's insert over MCP has its own `idempotency_key` argument ([MCP.md](MCP.md)).
+
 ### Drafts and publishing
 
 Every saved query has at most one **published** version: the one `/q/<name>` runs, and the one the catalog,
@@ -263,6 +325,30 @@ newest version, so nothing a caller sees changes.
 
 `POST /execute_sql_from_file` and `POST /execute_sql_with_parameters_from_file`, which ran a saved query named in
 the body, were deprecated in 0.14 and removed in 0.15 - use `/q/{name}`.
+
+### Deprecating and retiring a query
+
+Retire a saved query the way HTTP clients and code generators understand, not by deleting it one day:
+
+~~~bash
+curl -X PATCH -H 'X-API-Key: ...' -H 'Content-Type: application/json' \
+  -d '{"deprecated": true, "sunset": "2027-03-31", "successor": "films_v2"}' \
+  https://api.example.com/api/v1/queries/films/versions/3
+~~~
+
+| Field | Meaning | What callers see |
+|---|---|---|
+| `deprecated` | the date it was deprecated (`true`: today) | every answer: `Deprecation: @<unix seconds>` (RFC 9745). `/openapi.json`: its operations `deprecated: true`, so generated clients warn where it's called. MCP: its tool's description starts with it. `/catalog`: the three fields |
+| `sunset` | the date it stops answering; implies `deprecated` | until then, `Sunset: <date>` (RFC 8594); from 00:00 UTC that day, `410 query_sunset`, naming the successor - and it leaves `/openapi.json` and the MCP tools |
+| `successor` | what to use instead: a saved query's name, a path or a URL | `Link: </q/films_v2>; rel="successor-version"` - under the same `/w/<workspace>` prefix the call used |
+
+- They change in place on a version (`PATCH /api/v1/queries/{name}/versions/{n}`, audited as `set_query_lifecycle`),
+  as a query's limits do, and a new version keeps them unless it gives its own - a new version of a deprecated query
+  is deprecated. `"deprecated": false` undoes all three.
+- **Who to tell:** a query's detail (`GET /api/v1/queries/{name}`) has `lifecycle` - the three fields and `callers`,
+  who ran it in the last 7 days - while its published version is deprecated.
+- In a configuration file they're fields of the query, kept when the file leaves them out.
+- A deprecated query is served by Python, not the data plane: its headers, and its 410, are Python's.
 
 ## Response caching
 
@@ -1712,6 +1798,37 @@ exact Swagger UI release, each file with its Subresource Integrity hash, and its
 its own script - a changed file on the CDN is refused by the browser, rather than run on the page where people type
 their API key.
 
+## Compression
+
+A response of 1 KiB or more is gzipped for a client that sends `Accept-Encoding: gzip` - most HTTP clients do - and
+says so with `Content-Encoding: gzip`. A page of JSON rows is about 8x smaller (150 KB in under a millisecond).
+
+- **What:** pages in every text format (JSON, NDJSON, CSV, TSV, XML, YAML), streams - chunk by chunk, each sent as
+  it's compressed, so rows still arrive as they're read - `/openapi.json`, the Management API, and the Console's files
+  (compressed once, kept by their `ETag`). The data plane compresses the pages it serves on the same rules.
+- **Not:** Parquet and XLSX (compressed already), a `HEAD`, a 204/206/304, `/auth/` - and a response carrying a secret
+  shown once: a new key, an administrator's token, a CDC source's secret, the examples' keys. Compression beside text
+  a caller chose is how BREACH reads a secret out of HTTPS.
+- `Vary: Accept-Encoding` is on every response that could be compressed, so a cache between never hands a gzipped
+  body to a client that didn't ask. `ETag`s are left as they are; `If-None-Match` and `If-Match` also take the weak
+  `W/"..."` form a compressing proxy makes of them.
+- `QUERYAPIGATE_COMPRESSION=off` turns it off - for a proxy in front that compresses already.
+
+## Health and readiness
+
+| Endpoint | Answers | For |
+|---|---|---|
+| `GET /health` | `200 {"status": "ok", "version", "time_zone", "utc_offset"}` whenever the process runs | liveness: restart the process when it stops answering |
+| `GET /ready` | `200 {"status": "ready", "checks": {...}}`; `200 "degraded"` when Redis is down; `503 "not_ready"` when the metadata store doesn't answer | readiness: send traffic only while it answers 200 |
+
+`/ready` checks the metadata store - every call reads a key or a query from it - and Redis, when
+`QUERYAPIGATE_REDIS_URL` is set. Redis doesn't fail it: rate limits, quotas and concurrency fall back to counting per
+instance and the cache to a miss, and taking every instance out at once when Redis goes down would make an outage of
+a degraded service. It says which check failed, never why (an error can name a host): the log has that. Both need no
+key and aren't rate limited; `/ready`'s answer is reused for a second, so probes cost the store at most a query a
+second. The MCP server and `queryapigate events` answer both on their own ports. The Helm chart, the Kubernetes
+manifest and the scale-out Caddyfile probe readiness on `/ready` and liveness on `/health`.
+
 ## Observability
 
 Every response carries `X-Request-Id` (12 hex characters by default); log lines written while handling that request
@@ -2731,7 +2848,10 @@ An error with no more specific code gets the one for its status: `invalid_reques
 | `invalid_body` | 400 | The request body isn't valid JSON, isn't an object, or has a field with a wrong value |
 | `unknown_field` | 400 | The body has a field this route doesn't take |
 | `invalid_name` | 400 | A query, key, role, collection or connection name with characters it can't have |
-| `invalid_paging` | 400 | `page`/`page_size` not a positive whole number, or `page_size` over `QUERYAPIGATE_MAX_PAGE_SIZE` |
+| `invalid_paging` | 400 | `page`/`page_size` not a positive whole number, or `page_size` over `QUERYAPIGATE_MAX_PAGE_SIZE` - or `cursor` and `page` together |
+| `invalid_cursor` | 400 | `cursor` isn't one this query gave - from another query, or from before its keyset changed |
+| `cursor_unavailable` | 400 | A cursor on a query whose keyset column is masked for the caller - page it with `page` |
+| `invalid_idempotency_key` | 400 | `Idempotency-Key` isn't 1 to 255 visible ASCII characters |
 | `invalid_version` | 400 | A run's `version` isn't a whole number |
 | `invalid_format` | 400 | An unsupported `format` |
 | `invalid_timeout` | 400 | `timeout` isn't a positive number of seconds |
@@ -2826,10 +2946,14 @@ An error with no more specific code gets the one for its status: `invalid_reques
 | `own_write` | 403 | Approving or rejecting a write asked for under your own name - another approver must |
 | `too_many_pending_writes` | 429 | An agent has 100 writes waiting for approval already |
 | `idempotency_conflict` | 409 | An insert's idempotency key was used before with other arguments |
+| `idempotency_in_progress` | 409 | A write with this `Idempotency-Key` is still running; retry when it finishes (`Retry-After: 1`) |
+| `idempotency_response_not_kept` | 409 | This `Idempotency-Key`'s write already ran, and its answer was too large to keep |
+| `query_sunset` | 410 | The saved query's `sunset` has come: it no longer answers. The message names its successor, if it has one |
 | `too_many_rows_affected` | 409 | An agent's write would have changed more rows than its query's `max_affected_rows` - rolled back, nothing changed |
 | `last_owner` | 409 | The change would leave no active owner while `QUERYAPIGATE_API_KEY` isn't set |
 | `examples_conflict` | 409 | Loading the examples would overwrite things that aren't examples |
 | `precondition_failed` | 412 | `If-Match` names a version of the resource that is no longer current |
+| `idempotency_key_reused` | 422 | This `Idempotency-Key` was used with another request - a new write needs a new key |
 | `rate_limited` | 429 | Over `QUERYAPIGATE_RATE_LIMIT` or the key's own `rate_limit`; retry after `retry_after` seconds |
 | `quota_exceeded` | 429 | The caller's usage quota for this period is used up; `quota` says which (`calls`, `rows`), `resets_at` when it resets |
 | `too_many_concurrent` | 429 | The caller already has `max_concurrent` queries running; retry when one finishes (`Retry-After: 1`) |

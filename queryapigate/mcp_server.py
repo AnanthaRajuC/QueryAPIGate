@@ -32,6 +32,7 @@ from . import (
     descriptions,
     engine,
     history,
+    lifecycle,
     metrics,
     params,
     schema,
@@ -170,13 +171,19 @@ def list_tools_for(permission):
             continue
         if data.get('mcp') is False:  # exposure turned off for this query (BACKLOG #54); default is on
             continue
+        on_its_way_out = lifecycle.of(data)
+        if lifecycle.retired(on_its_way_out):  # past its sunset it only answers 410 (lifecycle.py)
+            continue
         connection_name = data.get('connection_name')
         if not apikeys.can_run_saved(permission, name, collection, connection_name, data.get('query_parameters')):
             continue
+        description = data.get('description') or name
+        if on_its_way_out is not None:  # said first, where an agent choosing a tool reads
+            description = f'{lifecycle.note(on_its_way_out)} {description}'
         if is_read_only(data):
             tools.append({
                 'name': tool,
-                'description': data.get('description') or name,
+                'description': description,
                 'inputSchema': input_schema(data),
                 'outputSchema': output_schema(data, app_module.row_schema_for(permission, name, number, data, records,
                                                                               flavor='json')),
@@ -184,7 +191,10 @@ def list_tools_for(permission):
                 'idempotentHint': True,
             })
         elif agent_may_write(permission, name, data):
-            tools.append({**write_tool(name, data), 'name': tool})
+            written = write_tool(name, data)
+            if on_its_way_out is not None:
+                written['description'] = f"{lifecycle.note(on_its_way_out)} {written['description']}"
+            tools.append({**written, 'name': tool})
     return tools + fixed_tools_for(permission)
 
 
@@ -832,8 +842,8 @@ def build_server(flask_app):
 
 def build_asgi_app(flask_app):
     """The MCP server over Streamable HTTP at /mcp (stateless - no server-side session tied to one API key across
-    calls, matching this server's own per-request auth model), plus this process's own /metrics and /health. Like
-    REST's, those two need no key: MCP calls are counted here, in this process, so REST's /metrics can't show them
+    calls, matching this server's own per-request auth model), plus this process's own /metrics, /health and /ready.
+    Like REST's, they need no key: MCP calls are counted here, in this process, so REST's /metrics can't show them
     (BACKLOG #61)."""
     import contextlib
 
@@ -862,8 +872,15 @@ def build_asgi_app(flask_app):
     async def health(_request):
         return JSONResponse({'status': 'ok', 'version': __version__})
 
+    async def ready(_request):  # readiness.py: the store this process reads keys and queries from answers
+        import anyio
+
+        from . import readiness
+        status, body = await anyio.to_thread.run_sync(readiness.check)
+        return JSONResponse(body, status_code=status)
+
     routes = [Mount('/mcp', app=gate(flask_app, session_manager.handle_request)),
-              Route('/metrics', metrics_endpoint), Route('/health', health)]
+              Route('/metrics', metrics_endpoint), Route('/health', health), Route('/ready', ready)]
     if config.mcp_oauth_enabled():
         async def protected_resource(_request):
             # Public by design, and read by browser-based clients too.

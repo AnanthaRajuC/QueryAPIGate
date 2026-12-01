@@ -197,6 +197,23 @@ function Detail({ query, etag, lead }: { query: Query; etag: string | null; lead
                 .join(', ')}
             </span>
           ) : null}
+          {v.deprecated ? (
+            <span
+              className="d-deprecated"
+              title={`Deprecated since ${v.deprecated}${v.successor ? ` - use ${v.successor} instead` : ''} - see the Cache & limits tab`}
+            >
+              {v.sunset && v.sunset <= new Date().toISOString().slice(0, 10)
+                ? `Retired ${v.sunset}`
+                : v.sunset
+                  ? `Deprecated · sunset ${v.sunset}`
+                  : 'Deprecated'}
+            </span>
+          ) : null}
+          {v.keyset?.length ? (
+            <span className="d-cache" title="Paged with a cursor, in this order (X-Next-Cursor)">
+              Cursor: {v.keyset.join(', ')}
+            </span>
+          ) : null}
           <span className="spacer" />
           <span className="d-actions">
             <HeadActions query={query} v={v} etag={etag} />

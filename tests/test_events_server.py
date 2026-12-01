@@ -149,6 +149,13 @@ class RequestTests(EventServerTestCase):
         stream = Stream(self.server.port, path='/health')
         self.assertEqual((stream.status, stream.body()), (200, {'status': 'ok'}))
 
+    def test_ready(self):  # readiness.py: the store keys are read from answers
+        from queryapigate import readiness
+        readiness.forget()
+        stream = Stream(self.server.port, path='/ready')
+        self.assertEqual((stream.status, stream.body()),
+                         (200, {'status': 'ready', 'checks': {'metadata_store': 'ok'}}))
+
     def test_only_get_events_is_served(self):
         self.assertEqual(Stream(self.server.port, path='/q/q').status, 404)
         self.assertEqual(Stream(self.server.port, method='POST', headers=self.admin).status, 405)

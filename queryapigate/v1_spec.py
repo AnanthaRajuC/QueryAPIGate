@@ -88,6 +88,24 @@ _QUERY_LIMITS = {
     'rate_limit_burst': {'type': 'integer', 'nullable': True, 'minimum': 1,
                          'description': "How many of rate_limit's runs may come at once. Null for the whole count."},
 }
+# Cursor pagination's columns (keyset.py): on a version, and in a version's request
+_KEYSET = {'type': 'array', 'nullable': True, 'minItems': 1, 'maxItems': 4, 'items': {'type': 'string'},
+           'description': 'Pages this query with a cursor: the result columns its rows are ordered by - unique '
+                          'together, never null - each as in an ORDER BY, e.g. ["created_at desc", "id"]. Each page '
+                          'answers with X-Next-Cursor; send it back as ?cursor= for the next. Null for none.'}
+# A saved query on its way out (lifecycle.py): on a version, and in a version's request
+_LIFECYCLE = {
+    'deprecated': {'type': 'string', 'format': 'date', 'nullable': True,
+                   'description': 'When it was deprecated (true in a request: today). Every answer says so in a '
+                                  'Deprecation header; its operations are deprecated in /openapi.json. Null for '
+                                  'not deprecated.'},
+    'sunset': {'type': 'string', 'format': 'date', 'nullable': True,
+               'description': 'When it stops answering: a Sunset header until then, 410 query_sunset from 00:00 UTC '
+                              'that day. Implies deprecated. Null for none.'},
+    'successor': {'type': 'string', 'nullable': True,
+                  'description': 'What to use instead: a saved query\'s name, a path or a URL - sent as Link: <...>; '
+                                 'rel="successor-version". Needs deprecated.'},
+}
 ROLE_SCHEMA = {'type': 'string', 'enum': ['owner', 'admin', 'developer', 'auditor']}
 _INCREMENTAL = {
     'type': 'object', 'required': ['column', 'parameter'],
@@ -167,7 +185,9 @@ SCHEMAS = {
                      'description': 'Column-masking rules applied to this query\'s result for every caller (ADR 0005), '
                                     'unioned with any the caller\'s key has.'},
             'mcp': {'type': 'boolean', 'description': 'Whether this version is exposed as an MCP tool (default true).'},
+            'keyset': _KEYSET,
             **_QUERY_LIMITS,
+            **_LIFECYCLE,
             'created_at': _NULLABLE_STRING,
             'last_modified_at': _NULLABLE_STRING,
             'run_count': {'type': 'integer', 'description': "Runs of this version stored in history - in a "
@@ -203,8 +223,17 @@ SCHEMAS = {
     },
     'Query': {
         'allOf': [_ref('QuerySummary'), {
-            'type': 'object', 'required': ['versions'],
-            'properties': {'versions': {'type': 'array', 'items': _ref('QueryVersion')}},
+            'type': 'object', 'required': ['versions', 'lifecycle'],
+            'properties': {
+                'versions': {'type': 'array', 'items': _ref('QueryVersion')},
+                'lifecycle': {
+                    'type': 'object', 'nullable': True,
+                    'description': 'Null unless the published version is deprecated: its lifecycle, and who still '
+                                   'calls it - who to tell before the sunset.',
+                    'properties': {**_LIFECYCLE, 'callers': {
+                        'type': 'array', 'items': {'type': 'string'},
+                        'description': 'The callers that ran it in the last 7 days.'}}},
+            },
         }],
     },
     'QueryList': {
@@ -237,7 +266,9 @@ SCHEMAS = {
             'mcp': {'type': 'boolean', 'default': True,
                     'description': 'Expose this query as an MCP tool (default true). Toggle later with PATCH on the '
                                    'version.'},
+            'keyset': _KEYSET,
             **_QUERY_LIMITS,
+            **_LIFECYCLE,
             'mongo_collection': {'type': 'string'}, 'mongo_filter': {'type': 'object'},
             'mongo_projection': {'type': 'object'}, 'mongo_sort': {'type': 'object'},
             'publish': {'type': 'boolean', 'default': False,
@@ -1369,11 +1400,12 @@ PATHS = {
     },
     '/api/v1/queries/{name}/versions/{version}': {
         'get': _op('Get one version', {'200': _ok(_ref('QueryVersion'))}, parameters=[_NAME, _VERSION]),
-        'patch': _op("Change a version's cache_ttl, its MCP exposure (mcp), or the query's own limits",
+        'patch': _op("Change a version's cache_ttl, its MCP exposure (mcp), the query's own limits or its lifecycle",
                      {'200': _QUERY, **_PRECONDITION},
                      parameters=[_NAME, _VERSION, _IF_MATCH],
                      body={'type': 'object', 'properties': {'cache_ttl': {'type': 'integer', 'nullable': True},
-                                                            'mcp': {'type': 'boolean'}, **_QUERY_LIMITS}}),
+                                                            'mcp': {'type': 'boolean'}, **_QUERY_LIMITS,
+                                                            **_LIFECYCLE}}),
         'delete': _op('Delete one version (publishing an older one if it was the published version)',
                       {'200': _QUERY, '204': {'description': 'Deleted the last version, and so the query'},
                        **_PRECONDITION}, parameters=[_NAME, _VERSION, _IF_MATCH]),

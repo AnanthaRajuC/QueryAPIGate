@@ -47,7 +47,7 @@ spec:
           ports: [{name: http, containerPort: 5000}]
           {{- include "queryapigate.env" (dict "root" . "server" true) | nindent 10 }}
           readinessProbe:
-            httpGet: {path: /health, port: http}
+            httpGet: {path: /ready, port: http}
             periodSeconds: 10
           livenessProbe:
             httpGet: {path: /health, port: http}
@@ -81,7 +81,7 @@ spec:
             - {name: QUERYAPIGATE_DATAPLANE_LISTEN, value: "0.0.0.0:5000"}
             - {name: QUERYAPIGATE_DATAPLANE_UPSTREAM, value: "http://127.0.0.1:5001"}
           readinessProbe:   # through it to Python: ready when both are
-            httpGet: {path: /health, port: http}
+            httpGet: {path: /ready, port: http}
             periodSeconds: 10
           livenessProbe:    # its own: a slow Python doesn't restart it
             tcpSocket: {port: http}

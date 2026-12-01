@@ -231,6 +231,26 @@ class IntegrationBase:
         jsonschema.validate(result['structuredContent']['rows'], rows_schema)
         self.assertEqual(len(self.query('SELECT * FROM queryapigate_it', '?page_size=100').get_json()), 7)
 
+    def test_keyset_pages_walk_every_row_once_in_order(self):
+        """Cursor pagination (keyset.py): the statement wrapped and ordered by its keyset, the cursor's values - a
+        timestamp, a decimal - bound back as each driver handed them over. Seven rows, three a page: three pages."""
+        for name, sql, keyset, expected in (
+                ('by_added', 'SELECT id, name, added FROM queryapigate_it', ['added desc', 'id'],
+                 [7, 6, 5, 4, 3, 2, 1]),
+                ('by_price', 'WITH x AS (SELECT id, price FROM queryapigate_it) SELECT id, price FROM x -- note',
+                 ['price', 'id'], [1, 2, 3, 4, 5, 6, 7])):
+            res = self.client.post('/api/v1/queries', json={'name': name, 'connection_name': 'it', 'description': 'd',
+                                                            'sql': sql, 'publish': True, 'keyset': keyset})
+            self.assertEqual(res.status_code, 201, res.get_data(as_text=True))
+            seen, url, pages = [], f'/q/{name}?page_size=3', 0
+            while url:
+                res = self.client.get(url)
+                self.assertEqual(res.status_code, 200, res.get_data(as_text=True))
+                seen += [int(next(v for k, v in row.items() if k.lower() == 'id')) for row in res.get_json()]
+                cursor, pages = res.headers.get('X-Next-Cursor'), pages + 1
+                url = f'/q/{name}?page_size=3&cursor={cursor}' if cursor else None
+            self.assertEqual((seen, pages), (expected, 3), name)
+
     def test_query_timeout_cancels_the_statement_and_keeps_the_service_usable(self):
         started = time.monotonic()
         res = self.query(self.slow_sql, '?timeout=1')

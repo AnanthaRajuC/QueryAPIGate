@@ -535,6 +535,7 @@
   .d-status i { width: 7px; height: 7px; border-radius: 50%; background: var(--ink-3); }
   .d-status.ok i { background: var(--accent); }
   .d-cache { font-size: 12px; color: var(--ink-3); }
+  .d-deprecated { font-size: 12px; color: var(--warn); }
   .d-actions { display: flex; flex-wrap: wrap; gap: 8px; }
   .d-desc { color: var(--ink-2); margin: 0; text-wrap: pretty; }
   /* the query's facts as one quiet line: label then value, tags as chips */

@@ -292,6 +292,9 @@ What remains:
 - **Inference.** A caller that writes SQL can filter and group on a masked column (`WHERE email LIKE 'a%'`, `GROUP BY
   email`) - masking hides values in results, not answers about them. For callers near sensitive data, especially AI
   agents, grant saved queries only, or `allowed_tables` on a view that leaves the column out.
+- **Cursors would be an oracle - so they're refused.** A keyset-paged query's cursor (`?cursor=`) is a `WHERE` on
+  its values: sent on a column masked for the caller, it would bisect what masking hides. No cursor is given to such
+  a caller, and one sent is `400 cursor_unavailable`; `?page=` still pages it.
 - **Hashes show equality.** `hash` is keyed (HMAC; the key never leaves the server), so a guessed value can't be
   hashed and compared, but equal values give equal codes - by design, for grouping and joining.
 - **Tracing is only as good as the parser.** A construct sqlglot reads wrongly, rather than not at all, could trace a
@@ -629,6 +632,12 @@ rule doesn't cover - the 0.22.1 fix) and, on API responses, a CSP that runs noth
 is the deployer's choice (`QUERYAPIGATE_HSTS_MAX_AGE`), sent only over HTTPS. `/docs`, where people type an API key,
 loads one exact Swagger UI release with Subresource Integrity hashes and a CSP allowing only those files: a compromised
 CDN, or a bad release of the library, can't run script there. The Console bundles everything it runs.
+
+**Compression** (`QUERYAPIGATE_COMPRESSION`, gzip by default) is what BREACH reads secrets through: an attacker who
+can add text to a compressed HTTPS response and watch its size learns, byte by byte, a secret in the same response. So
+the responses that carry a secret shown once - a new key, an administrator's token, a CDC source's secret, the example
+keys - are never compressed, nor is the Console's sign-in (`/auth/`). Query results are compressed: a value in them is
+data the caller may read anyway. A deployer for whom that isn't enough sets it `off`.
 
 **Tracing** (ADR 0010, stable since 0.50, off unless an OTLP endpoint is set) sends spans to a collector the deployer runs.
 Its readers are treated like the audit log's: no data access. So spans carry the route, the saved query's name and
