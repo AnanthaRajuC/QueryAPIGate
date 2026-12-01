@@ -43,6 +43,7 @@ one it supersedes.
 | [0032](0032-dataplane-rate-limits.md) | The data plane serves rate-limited keys, counting in Redis with Python | Accepted |
 | [0033](0033-live-queries.md) | Live queries: a saved query's result, pushed again when the data behind it changes | Accepted |
 | [0034](0034-typed-result-columns.md) | Typed result columns: a saved query's columns and their types, known before it runs | Accepted |
+| [0035](0035-async-jobs-and-webhooks.md) | Async jobs and outbound webhooks: a long query answered later, and events pushed to a URL | Proposed |
 
 Statuses: **Proposed** (under discussion) → **Accepted** (in effect) → optionally **Superseded by NNNN** or
 **Deprecated**.

@@ -3349,4 +3349,19 @@ it already. Five gaps were left, each something a team would otherwise put in fr
 a caller without masking - about 5,000 pages a second against about 600 through Python alone.
 
 **Left for later:** the data plane for date, timestamp and decimal keysets (bound as psycopg2 and mysql-connector bind
-them); outbound webhooks and async jobs (202, then poll) - an ADR first.
+them); outbound webhooks and async jobs (202, then poll) - an ADR first: ADR 0035, #108.
+
+## 108. Async jobs and outbound webhooks
+
+**Status: proposed in [ADR 0035](documentation/adr/0035-async-jobs-and-webhooks.md) (2026-12-01).** The last gap of
+#107's check against common API practice, and the use case parked on 2026-11-10 - a call starts work in the backend,
+and the result reaches the user's app when it's ready.
+
+- **Async jobs:** `Prefer: respond-async` on `/q/` or `/execute_sql` answers `202` with a job to poll; the job runs
+  as its caller, through the same governance, with its own time limit; its result is kept a day, capped.
+- **Webhooks:** subscriptions to the event log (`query.run`, `job.finished`, an agent's write waiting for approval, a
+  live query's result changing), POSTed signed per Standard Webhooks, retried in order, with SSRF rules on where they
+  may point.
+
+**Who it helps:** anyone with a query too slow for one request, and every system that wants to be told rather than
+poll. **Notes:** jobs first, then webhooks, each experimental; four decisions are listed at the end of the ADR.
