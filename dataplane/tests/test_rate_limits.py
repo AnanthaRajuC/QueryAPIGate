@@ -237,10 +237,11 @@ class KeyLimitTests(LimitedTestCase):
 
     def test_a_key_s_burst_is_answered_as_python_answers_it(self):
         before = self.served()
-        # 600/minute refills a call every 0.1 s; a burst of 3 is the bucket - three at once, then the limit's pace
-        answers = self.compare([('rl_item', 1)] * 5 + [0.25] + [('rl_item', 2)] * 3, '600/minute', burst=3)
-        self.assertEqual(statuses(answers), [200, 200, 200, 429, 429, 200, 200, 429])
-        self.assertEqual({header(t, 'X-RateLimit-Key-Limit') for t, _d in answers}, {'600'})
+        # 60/minute refills a call a second; a burst of 3 is the bucket - three at once, then the limit's pace. The
+        # pause leaves the buckets half a token from a whole one: the two paths agree however far apart calls land
+        answers = self.compare([('rl_item', 1)] * 5 + [1.5] + [('rl_item', 2)] * 3, '60/minute', burst=3)
+        self.assertEqual(statuses(answers), [200, 200, 200, 429, 429, 200, 429, 429])
+        self.assertEqual({header(t, 'X-RateLimit-Key-Limit') for t, _d in answers}, {'60'})
         queries, refusals = (after - was for after, was in zip(self.served(), before, strict=True))
         self.assertGreaterEqual(queries + refusals, 3, 'the data plane counted too few of the calls itself')
 
@@ -331,12 +332,13 @@ class ServerLimitTests(LimitedTestCase):
 
 
 class ServerBurstTests(LimitedTestCase):
-    env = {'QUERYAPIGATE_RATE_LIMIT': '600/minute', 'QUERYAPIGATE_RATE_LIMIT_BURST': '3'}
+    env = {'QUERYAPIGATE_RATE_LIMIT': '60/minute', 'QUERYAPIGATE_RATE_LIMIT_BURST': '3'}
 
     def test_the_server_wide_burst_is_answered_as_python_answers_it(self):
-        answers = self.compare([('rl_item', 1)] * 5 + [0.25] + [('rl_item', 2)] * 3, None)
-        self.assertEqual(statuses(answers), [200, 200, 200, 429, 429, 200, 200, 429])
-        self.assertEqual({header(t, 'X-RateLimit-Limit') for t, _d in answers}, {'600'})
+        # as the key's burst above: whole tokens a second apart, the pause half a token from one
+        answers = self.compare([('rl_item', 1)] * 5 + [1.5] + [('rl_item', 2)] * 3, None)
+        self.assertEqual(statuses(answers), [200, 200, 200, 429, 429, 200, 429, 429])
+        self.assertEqual({header(t, 'X-RateLimit-Limit') for t, _d in answers}, {'60'})
 
 
 class WithoutRedisTests(LimitedTestCase):
