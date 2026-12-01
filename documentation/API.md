@@ -2616,7 +2616,7 @@ value on the wire - and the database's own name for its type:
 
 | Kind | Wire value (JSON) | JSON Schema | For example |
 |---|---|---|---|
-| `integer` | number | `integer`, `int64` | `int4`, `BIGINT`, MySQL `BOOLEAN` (a `TINYINT`), `UInt64` |
+| `integer` | number | `integer`, `int64` | `int4`, `BIGINT`, MySQL `BOOLEAN` (a `TINYINT`), H2's `BOOLEAN` (JayDeBeApi gives 1 or 0), `UInt64` |
 | `decimal` | number, its exact digits | `number` | `NUMERIC(p,s)`, `DECIMAL(p,s)` |
 | `float` | number | `number`, `double` | `REAL`, `DOUBLE`, H2's `DECIMAL` (JayDeBeApi gives a float) |
 | `boolean` | `true` / `false` | `boolean` | PostgreSQL and DuckDB `BOOLEAN`, ClickHouse `Bool` |
@@ -2642,8 +2642,8 @@ where the database says so (ClickHouse's non-`Nullable` types, JDBC's metadata).
 types), nor one with a `{name}` text placeholder that has neither a default nor an example. A describe that fails - the
 database is down, the statement errors - never fails the save: `result_columns.error` says why. SQLite reports no
 types: its statement becomes a temporary view, in an in-memory database that attaches the file read-only, and the
-view's declared types are read - plain columns and `CAST`s get theirs, an expression stays `unknown`, and SQLite
-doesn't enforce them unless the table is `STRICT`.
+view's declared types are read - plain columns get theirs, a `CAST` does on newer SQLite (3.45 does, 3.34 doesn't), an
+expression stays `unknown`, and SQLite doesn't enforce them unless the table is `STRICT`.
 
 **`column_types`** in a definition fills what a describe couldn't type - a MongoDB query's columns, an SQLite
 expression's: `{"total": "decimal"}`. It may only fill `unknown`: one the database contradicts refuses the save, with

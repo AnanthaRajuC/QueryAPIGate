@@ -192,15 +192,15 @@ def _trino_kind(type_name):
 
 
 def _jdbc_kind(type_name):
-    """H2's and a JDBC driver's type names, as JayDeBeApi converts their values: DECIMAL comes back a float, dates and
-    times as ISO text; a zoned timestamp or binary arrives as a Java object, so it stays unknown."""
+    """H2's and a JDBC driver's type names, as JayDeBeApi converts their values: DECIMAL comes back a float, BOOLEAN as
+    1 or 0, dates and times as ISO text; a zoned timestamp or binary arrives as a Java object, so it stays unknown."""
     name = type_name.upper()
     if name in ('INTEGER', 'INT', 'BIGINT', 'SMALLINT', 'TINYINT'):
         return 'integer'
     if name in ('DECIMAL', 'NUMERIC', 'DOUBLE PRECISION', 'DOUBLE', 'REAL', 'FLOAT', 'DECFLOAT'):
         return 'float'
     if name == 'BOOLEAN':
-        return 'boolean'
+        return 'integer'  # a java.lang.Boolean reaches the JSON as 1 or 0
     if name in ('CHARACTER VARYING', 'VARCHAR', 'CHARACTER', 'CHAR', 'CLOB', 'CHARACTER LARGE OBJECT',
                 'VARCHAR_IGNORECASE', 'ENUM'):
         return 'string'

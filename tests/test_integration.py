@@ -82,7 +82,7 @@ TYPED = {
                     'ids': ('array', 'integer'), 'uid': 'uuid', 'doc': 'json'}),
     'h2': (', TRUE AS flag, CURRENT_DATE AS on_day, CAST(1.5 AS DOUBLE PRECISION) AS f, RANDOM_UUID() AS uid, '
            'LOCALTIME AS t',
-           {'flag': 'boolean', 'on_day': 'date', 'f': 'float', 'uid': 'uuid', 't': 'time'}),
+           {'flag': 'integer', 'on_day': 'date', 'f': 'float', 'uid': 'uuid', 't': 'time'}),  # JayDeBeApi: 1 or 0
     'duckdb': (", true AS flag, current_date AS on_day, now() AS at, 1.5::DOUBLE AS f, [1, 2] AS ids, uuid() AS uid, "
                "'x'::BLOB AS raw, INTERVAL 1 DAY AS gap, {'a': 1} AS doc",
                {'flag': 'boolean', 'on_day': 'date', 'at': 'timestamptz', 'f': 'float', 'ids': ('array', 'integer'),

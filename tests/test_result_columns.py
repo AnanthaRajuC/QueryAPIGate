@@ -245,7 +245,8 @@ class ChangeTests(ApiTestCase):
         self.assertEqual(self.client.get('/q/orders', headers={'X-API-Key': key}).status_code, 200)
         from queryapigate import history
         history.flush()
-        body = self.validate('SELECT id, email AS mail, CAST(amount AS TEXT) AS amount, placed FROM orders')
+        # amount becomes the integer id: a plain column, typed by every SQLite (a CAST's type is lost before 3.37)
+        body = self.validate('SELECT id, email AS mail, id AS amount, placed FROM orders')
         found = {(c['column'], c['change']) for c in body['changes']['changes'] if c['breaking']}
         self.assertEqual(found, {('email', 'removed'), ('amount', 'kind')})
         self.assertEqual(body['changes']['against'], 1)

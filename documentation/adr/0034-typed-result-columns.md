@@ -110,7 +110,7 @@ reports. How the server reads the types:
 | DuckDB | `LIMIT 0`, `description` | Exact |
 | Trino | `LIMIT 0`, `description` | Exact |
 | H2, JDBC | `LIMIT 0`, the result set's metadata | Exact |
-| SQLite | A temporary view over the statement, in an in-memory connection that attaches the file read-only, then `PRAGMA table_info` | Declared types of plain columns and `CAST`s; other expressions are `unknown` |
+| SQLite | A temporary view over the statement, in an in-memory connection that attaches the file read-only, then `PRAGMA table_info` | Declared types of plain columns, and of `CAST`s on newer SQLite (3.45 yes, 3.34 no); other expressions are `unknown` |
 | MongoDB | None | `unknown`, unless declared (section 4) |
 
 The describe is careful about what it runs and what it touches:
@@ -126,7 +126,8 @@ The describe is careful about what it runs and what it touches:
   session where the connection has one, with the run timeout capped at 10 seconds.
 - **SQLite** attaches only the connection's own file, after the same path checks the connection passes today. A
   read-only connection refuses even a temporary view, so the view lives in a separate in-memory database. Tried
-  on 2026-11-30: plain columns and `CAST`s get their declared types, expressions get none. Each declared type is
+  on 2026-11-30: plain columns and `CAST`s get their declared types, expressions get none. *(CI found while building:
+  SQLite 3.34, Red Hat's, keeps no `CAST`'s type in a view.)* Each declared type is
   mapped by SQLite's affinity rules.
 - **A failed describe never fails the save.** If the database is unreachable or the describe times out or errors,
   the version is saved with no types and the reason. The Console shows the reason, and section 3 fills the types
