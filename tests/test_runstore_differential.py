@@ -128,7 +128,8 @@ class DifferentialTests(unittest.TestCase):
                 self.assertEqual(listed['run_store'], listed['metadata'])
                 details = {side: self.read(side, f'/api/v1/queries/{name}') for side in self.servers}
                 for detail in details.values():  # every time in it is when its side's call happened
-                    for item in (detail, *detail['versions']):
+                    for item in (detail, *detail['versions'], *[v['result_columns'] for v in detail['versions']
+                                                                if v.get('result_columns')]):
                         for field in [f for f in item if f.endswith('_at') or f == 'uuid']:
                             item.pop(field)
                 self.assertEqual(details['run_store'], details['metadata'])

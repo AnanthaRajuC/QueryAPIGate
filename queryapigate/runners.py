@@ -97,7 +97,7 @@ def _keep_description(cursor=None, clickhouse=None):
         except Exception:  # noqa: BLE001 - a driver's metadata we can't read leaves the types unknown
             jdbc = None
     _describe.found = {'description': list(getattr(cursor, 'description', None) or []), 'jdbc': jdbc,
-                       'clickhouse': clickhouse}
+                       'clickhouse': clickhouse, 'duckdb': None}
 
 
 def _prepare(sql, params, style, limit, offset, dialect):
@@ -125,6 +125,13 @@ def _fetch_page(cursor, sql, params, style, limit, offset, dialect, wrap=None):
     _keep_description(cursor)
     if not cursor.description:
         return [], []
+    if _describing() and dialect == 'duckdb':
+        # DuckDB's description names its types only from 1.3 (before, DB-API's NUMBER, DATETIME); DESCRIBE names them
+        # in every release the duckdb extra allows, nullability included - and plans the statement without running it
+        names = [d[0] for d in cursor.description]
+        cursor.execute(f'DESCRIBE {sql}', *([args] if args is not None else []))
+        _describe.found['duckdb'] = [tuple(row) for row in cursor.fetchall()]
+        return names, []
     if _describing() and not sliced:  # a statement that can't be windowed: its columns are known, its rows unread
         return [d[0] for d in cursor.description], []
     rows = cursor.fetchall() if sliced else cursor.fetchmany(offset + limit + 1)[offset:]

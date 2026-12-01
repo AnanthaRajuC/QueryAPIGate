@@ -68,28 +68,28 @@ MASKED_DIALECT['trino'] = ['SELECT CAST(name AS varchar) AS c FROM queryapigate_
 # must be described as - then every row it returns must fit the schema that makes.
 TYPED_BASE = {'id': 'integer', 'name': 'string', 'price': 'decimal', 'added': 'timestamp'}
 TYPED = {
-    'postgres': (", true AS flag, CURRENT_DATE AS day, now() AS at, gen_random_uuid() AS uid, ARRAY[1, 2] AS ids, "
+    'postgres': (", true AS flag, CURRENT_DATE AS on_day, now() AS at, gen_random_uuid() AS uid, ARRAY[1, 2] AS ids, "
                  "'{\"a\": 1}'::jsonb AS doc, '\\x0102'::bytea AS raw, interval '1 day' AS gap, 1.5::float8 AS f",
-                 {'flag': 'boolean', 'day': 'date', 'at': 'timestamptz', 'uid': 'uuid', 'ids': ('array', 'integer'),
+                 {'flag': 'boolean', 'on_day': 'date', 'at': 'timestamptz', 'uid': 'uuid', 'ids': ('array', 'integer'),
                   'doc': 'json', 'raw': 'binary', 'gap': 'interval', 'f': 'float'}),
-    'mysql': (", CAST(1 AS UNSIGNED) AS u, CURDATE() AS day, NOW() AS at, 1.5e0 AS f, CAST('x' AS BINARY) AS raw, "
+    'mysql': (", CAST(1 AS UNSIGNED) AS u, CURDATE() AS on_day, NOW() AS at, 1.5e0 AS f, CAST('x' AS BINARY) AS raw, "
               "CAST('10:00:00' AS TIME) AS gap, JSON_OBJECT('a', 1) AS doc",
-              {'u': 'integer', 'day': 'date', 'at': 'timestamp', 'f': 'float', 'raw': 'binary', 'gap': 'interval',
+              {'u': 'integer', 'on_day': 'date', 'at': 'timestamp', 'f': 'float', 'raw': 'binary', 'gap': 'interval',
                'doc': 'string'}),
-    'clickhouse': (", toUInt64(1) AS u, today() AS day, toDateTime(now(), 'UTC') AS at, toFloat64(1.5) AS f, "
+    'clickhouse': (", toUInt64(1) AS u, today() AS on_day, toDateTime(now(), 'UTC') AS at, toFloat64(1.5) AS f, "
                    "true AS flag, [1, 2] AS ids, generateUUIDv4() AS uid, map('a', 1) AS doc",
-                   {'u': 'integer', 'day': 'date', 'at': 'timestamptz', 'f': 'float', 'flag': 'boolean',
+                   {'u': 'integer', 'on_day': 'date', 'at': 'timestamptz', 'f': 'float', 'flag': 'boolean',
                     'ids': ('array', 'integer'), 'uid': 'uuid', 'doc': 'json'}),
-    'h2': (', TRUE AS flag, CURRENT_DATE AS day, CAST(1.5 AS DOUBLE PRECISION) AS f, RANDOM_UUID() AS uid, '
+    'h2': (', TRUE AS flag, CURRENT_DATE AS on_day, CAST(1.5 AS DOUBLE PRECISION) AS f, RANDOM_UUID() AS uid, '
            'LOCALTIME AS t',
-           {'flag': 'boolean', 'day': 'date', 'f': 'float', 'uid': 'uuid', 't': 'time'}),
-    'duckdb': (", true AS flag, current_date AS day, now() AS at, 1.5::DOUBLE AS f, [1, 2] AS ids, uuid() AS uid, "
+           {'flag': 'boolean', 'on_day': 'date', 'f': 'float', 'uid': 'uuid', 't': 'time'}),
+    'duckdb': (", true AS flag, current_date AS on_day, now() AS at, 1.5::DOUBLE AS f, [1, 2] AS ids, uuid() AS uid, "
                "'x'::BLOB AS raw, INTERVAL 1 DAY AS gap, {'a': 1} AS doc",
-               {'flag': 'boolean', 'day': 'date', 'at': 'timestamptz', 'f': 'float', 'ids': ('array', 'integer'),
+               {'flag': 'boolean', 'on_day': 'date', 'at': 'timestamptz', 'f': 'float', 'ids': ('array', 'integer'),
                 'uid': 'uuid', 'raw': 'binary', 'gap': 'interval', 'doc': 'json'}),
-    'trino': (", true AS flag, current_date AS day, current_timestamp AS at, CAST(1.5 AS DOUBLE) AS f, "
+    'trino': (", true AS flag, current_date AS on_day, current_timestamp AS at, CAST(1.5 AS DOUBLE) AS f, "
               "ARRAY[1, 2] AS ids, uuid() AS uid, CAST('x' AS VARBINARY) AS raw, MAP(ARRAY['a'], ARRAY[1]) AS doc",
-              {'flag': 'boolean', 'day': 'date', 'at': 'timestamptz', 'f': 'float', 'ids': ('array', 'integer'),
+              {'flag': 'boolean', 'on_day': 'date', 'at': 'timestamptz', 'f': 'float', 'ids': ('array', 'integer'),
                'uid': 'uuid', 'raw': 'binary', 'doc': 'json'}),
 }
 TYPED['jdbc'] = TYPED['h2']

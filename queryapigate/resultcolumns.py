@@ -264,6 +264,12 @@ def _from_description(dialect, found, names, connection_name):
             out.append(_column(name, kind, type_name, nullable=_unwrap(type_name, 'Nullable', 'LowCardinality')[1],
                                items=items))
         return out
+    if dialect == 'duckdb' and found.get('duckdb') is not None:
+        out = []
+        for name, (_, type_name, null, *_) in zip(names, found['duckdb'], strict=False):
+            kind, items = _split(_duckdb_kind(str(type_name)))
+            out.append(_column(name, kind, str(type_name), nullable=null != 'NO', items=items))
+        return out
     if dialect in ('h2', 'jdbc') and found.get('jdbc'):
         return [_column(name, _jdbc_kind(type_name), type_name, nullable)
                 for name, (type_name, nullable) in zip(names, found['jdbc'], strict=False)]
@@ -322,7 +328,9 @@ def _describe_sqlite(details, sql):
 
     from . import runners
     path = runners._resolve_db_file(details, 'SQLite')
-    conn = sqlite3.connect(':memory:', timeout=config.CONNECT_TIMEOUT)
+    # URI filenames on, for ATTACH's `file:...?mode=ro`: off by default in some SQLite builds (RHEL's), which would read
+    # it as a plain file name - and make a new, empty database by it
+    conn = sqlite3.connect('file::memory:', uri=True, timeout=config.CONNECT_TIMEOUT)
     try:
         conn.execute('ATTACH DATABASE ? AS source', (f'{Path(path).as_uri()}?mode=ro',))
         conn.execute(f'CREATE TEMP VIEW qag_describe AS {sql}')
