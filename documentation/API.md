@@ -2223,6 +2223,49 @@ and history-write counts are this process's own, since it started (like `/metric
 reports its share. For production paging, alert on `/metrics` from Prometheus too - this list is for the people
 running QueryAPIGate day to day, not a replacement for an on-call alerting system.
 
+## Security posture
+
+`GET /api/v1/security/posture` (`access.read`: owners, admins, auditors) answers what could be safer, check by check,
+with what each found and what to change - and a score. It reads what the server holds - keys, roles, saved queries,
+connections, administrators and settings - never a database, so it answers at once. In the Console: **Access →
+Security posture**.
+
+~~~json
+{"score": 70, "grade": "C", "counts": {"fail": 6, "manual": 1, "pass": 9}, "checked_at": "2026-12-01 10:14:09",
+ "checks": [{"id": "pii_masked", "title": "Personal data is masked", "severity": "high", "status": "fail",
+             "summary": "6 columns that look like personal data - a name, an email, an address - leave saved queries unmasked.",
+             "fix": "Add a masking rule (hash, mask or drop) on the query, or on every key and role that calls it - ...",
+             "items": [{"name": "example_all_rentals", "type": "query", "note": "customer.first_name"}],
+             "scope": "workspace"}]}
+~~~
+
+A check is `pass`, `fail` - with the objects it found (`items`) and the `fix` - or `manual`: something only its
+operator can check. Each failure costs the score by its severity - critical 40, high 15, medium 7, low 3 - and the
+grade follows: A from 90, B from 75, C from 60, D from 40, else F. Checks come failed first, most severe first.
+
+| Check (`id`) | Severity | Fails when |
+|---|---|---|
+| `open_server` | critical | No credential is configured: local callers are an unrestricted administrator |
+| `pii_masked` | high | A saved query returns a column that looks like personal data - a person's name, an email, a phone number, an address, a date of birth, a card or IBAN, a password - and neither its own masking rules nor every key and role in the workspace mask it. Found by the column's name, or by a description (the connection's or the query's) that says so; a `SELECT *` isn't seen into |
+| `passwords_encrypted` | high | A connection keeps its password in the store as plain text (no `QUERYAPIGATE_ENCRYPTION_KEY`) |
+| `narrow_writes` | high | With writes on, a key or role may write with neither `allowed_write_ops` nor `allowed_tables` |
+| `shared_admin_key` | medium, low | `QUERYAPIGATE_API_KEY` is set beside named owners (medium), or everyone shares it (low) |
+| `stale_admins` | medium | An active administrator hasn't been active in 90 days |
+| `writes_unused` | medium | `QUERYAPIGATE_ALLOW_WRITES` is on, but no key, role or agent tool writes |
+| `scoped_connections` | medium | A key or role reaches every connection (`"*"`) |
+| `keys_used` | medium | An active key hasn't been used in `QUERYAPIGATE_ALERT_KEY_UNUSED_DAYS` (default 90) |
+| `agent_writes_approved` | medium | A saved query lets an agent insert without approval (`agent_writes: insert`) |
+| `server_rate_limit` | low | There is no `QUERYAPIGATE_RATE_LIMIT`, so guessing keys isn't slowed |
+| `mcp_oauth` | low | Saved queries are MCP tools, but agents can't sign in as their users (no OAuth for MCP) |
+| `keys_expire` | low | An active key has no `expires_at` |
+| `keys_expired` | low | An expired key is still marked active |
+| `keys_pinned` | low | An active key has no `allowed_ips` |
+| `read_only_accounts` | manual | Always: QueryAPIGate can't see what a database account may do - give each connection one that can only read what its queries need |
+
+The checks on keys, roles, queries and connections read the workspace the request is in. The server's own -
+`open_server`, `shared_admin_key`, `server_rate_limit`, `stale_admins`, `mcp_oauth`, `writes_unused`, marked
+`"scope": "server"` - are shown to a server-wide role only, as alerts are.
+
 ## Agent usage
 
 > **Stable** since 0.30, under the compatibility promise ([what that means](../CHANGELOG.md#versioning-and-compatibility)). Fields per agent,

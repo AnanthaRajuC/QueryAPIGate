@@ -76,6 +76,13 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   keeps them. With Redis, one budget across instances. A query with them is served by Python, not the data plane.
   Refusals feed a new `query_limited` alert. In the Console, the query's tab is now **Cache & limits**.
 
+- **A security posture page.** Access → Security posture, and `GET /api/v1/security/posture`: what could be safer,
+  check by check - personal data a saved query returns unmasked, passwords stored in plain text, keys that never
+  expire, go unused, reach every connection or can write anything, administrators no longer active, the shared admin
+  key beside named owners, writes switched on that nothing uses, agent inserts without approval, no server-wide rate
+  limit - each with what it found and what to change, and a score and grade. It reads what the server holds, never a
+  database. What it can't see, such as what a database account may do, is listed to check yourself.
+
 ### Changed
 
 - **CI:** the upgrade fixtures from 0.53.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the

@@ -2985,6 +2985,95 @@
         ],
         "type": "object"
       },
+      "PostureCheck": {
+        "properties": {
+          "fix": {
+            "description": "What to change - for a fail or a manual check.",
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "description": "Stable: what is checked (e.g. pii_masked, keys_expire).",
+            "type": "string"
+          },
+          "items": {
+            "description": "What the check found.",
+            "items": {
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "note": {
+                  "nullable": true,
+                  "type": "string"
+                },
+                "type": {
+                  "enum": [
+                    "key",
+                    "role",
+                    "query",
+                    "connection",
+                    "admin",
+                    "setting"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "type",
+                "note"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "scope": {
+            "description": "server: the server's own settings and administrators - shown to a server-wide role only.",
+            "enum": [
+              "workspace",
+              "server"
+            ],
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "critical",
+              "high",
+              "medium",
+              "low"
+            ],
+            "type": "string"
+          },
+          "status": {
+            "description": "manual: only its operator can check it, e.g. what a database account may do.",
+            "enum": [
+              "pass",
+              "fail",
+              "manual"
+            ],
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "title": {
+            "description": "What a pass means, e.g. \"API keys expire\".",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "severity",
+          "status",
+          "summary",
+          "fix",
+          "items",
+          "scope"
+        ],
+        "type": "object"
+      },
       "Query": {
         "allOf": [
           {
@@ -3810,6 +3899,63 @@
         "required": [
           "tables",
           "truncated"
+        ],
+        "type": "object"
+      },
+      "SecurityPosture": {
+        "properties": {
+          "checked_at": {
+            "type": "string"
+          },
+          "checks": {
+            "description": "Failed first, then manual, then passed; most severe first within each.",
+            "items": {
+              "$ref": "#/components/schemas/PostureCheck"
+            },
+            "type": "array"
+          },
+          "counts": {
+            "properties": {
+              "fail": {
+                "type": "integer"
+              },
+              "manual": {
+                "type": "integer"
+              },
+              "pass": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "fail",
+              "manual",
+              "pass"
+            ],
+            "type": "object"
+          },
+          "grade": {
+            "enum": [
+              "A",
+              "B",
+              "C",
+              "D",
+              "F"
+            ],
+            "type": "string"
+          },
+          "score": {
+            "description": "100, less each failed check by its severity: critical 40, high 15, medium 7, low 3.",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "score",
+          "grade",
+          "counts",
+          "checks",
+          "checked_at"
         ],
         "type": "object"
       },
@@ -11821,6 +11967,67 @@
           }
         },
         "summary": "Change some of its grants (keys created from it are not touched)",
+        "tags": [
+          "Management API v1"
+        ]
+      }
+    },
+    "/api/v1/security/posture": {
+      "get": {
+        "operationId": "security_posture",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecurityPosture"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not an administrator (admin_only), or not one whose role may (role_forbidden)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not found"
+          }
+        },
+        "summary": "Security posture: what could be safer, check by check, with what to change - and a score",
         "tags": [
           "Management API v1"
         ]

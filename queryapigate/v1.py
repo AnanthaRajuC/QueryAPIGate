@@ -871,6 +871,15 @@ def list_alerts():
     return jsonify({'items': alerts.collect(server_wide=g.permission.server_wide), 'checked_at': store.now()}), 200
 
 
+@bp.route('/security/posture', methods=['GET'])
+def security_posture():
+    """What could be safer, check by check, with what to change (posture.py) - this workspace's keys, roles, queries
+    and connections, and, for a server-wide role, the server's own settings and administrators. Worked out afresh
+    each time, from what the server holds: no database is read."""
+    from . import posture
+    return jsonify(posture.assess(server_wide=g.permission.server_wide)), 200
+
+
 @bp.route('/write-requests', methods=['GET'])
 def list_write_requests():
     """Writes AI agents asked to make over MCP (agentwrites.py), newest first; `?status=pending` for those

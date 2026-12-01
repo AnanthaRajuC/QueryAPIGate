@@ -26,7 +26,14 @@ describe('the Access section', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Access' })).toBeInTheDocument();
     expect(document.getElementById('crumb-page')).toHaveTextContent('API keys');
     await waitFor(() =>
-      expect(tabNames()).toEqual(['API keys1', 'Roles1', 'Access map', 'Workspaces0', 'Administrators']),
+      expect(tabNames()).toEqual([
+        'API keys1',
+        'Roles1',
+        'Access map',
+        'Security posture',
+        'Workspaces0',
+        'Administrators',
+      ]),
     );
     expect(tabs().getByRole('link', { name: /API keys/ })).toHaveAttribute('aria-current', 'page');
     // the screen's own title is the tab's: kept for a screen reader, a level down, not shown again

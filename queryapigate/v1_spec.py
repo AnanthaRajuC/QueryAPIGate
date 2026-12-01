@@ -262,6 +262,42 @@ SCHEMAS = {
                 'name': {'type': 'string'}}},
         },
     },
+    'PostureCheck': {
+        'type': 'object', 'required': ['id', 'title', 'severity', 'status', 'summary', 'fix', 'items', 'scope'],
+        'properties': {
+            'id': {'type': 'string', 'description': 'Stable: what is checked (e.g. pii_masked, keys_expire).'},
+            'title': {'type': 'string', 'description': 'What a pass means, e.g. "API keys expire".'},
+            'severity': {'type': 'string', 'enum': ['critical', 'high', 'medium', 'low']},
+            'status': {'type': 'string', 'enum': ['pass', 'fail', 'manual'],
+                       'description': 'manual: only its operator can check it, e.g. what a database account may do.'},
+            'summary': {'type': 'string'},
+            'fix': {'type': 'string', 'nullable': True,
+                    'description': 'What to change - for a fail or a manual check.'},
+            'items': {'type': 'array', 'items': {
+                'type': 'object', 'required': ['name', 'type', 'note'], 'properties': {
+                    'name': {'type': 'string'},
+                    'type': {'type': 'string', 'enum': ['key', 'role', 'query', 'connection', 'admin', 'setting']},
+                    'note': {'type': 'string', 'nullable': True}}},
+                'description': 'What the check found.'},
+            'scope': {'type': 'string', 'enum': ['workspace', 'server'],
+                      'description': "server: the server's own settings and administrators - shown to a server-wide "
+                                     'role only.'},
+        },
+    },
+    'SecurityPosture': {
+        'type': 'object', 'required': ['score', 'grade', 'counts', 'checks', 'checked_at'],
+        'properties': {
+            'score': {'type': 'integer', 'minimum': 0, 'maximum': 100,
+                      'description': '100, less each failed check by its severity: critical 40, high 15, medium 7, '
+                                     'low 3.'},
+            'grade': {'type': 'string', 'enum': ['A', 'B', 'C', 'D', 'F']},
+            'counts': {'type': 'object', 'required': ['fail', 'manual', 'pass'], 'properties': {
+                'fail': {'type': 'integer'}, 'manual': {'type': 'integer'}, 'pass': {'type': 'integer'}}},
+            'checks': {'type': 'array', 'items': _ref('PostureCheck'),
+                       'description': 'Failed first, then manual, then passed; most severe first within each.'},
+            'checked_at': {'type': 'string'},
+        },
+    },
     'WriteRequest': {
         'type': 'object',
         'required': ['id', 'query', 'version', 'caller', 'status', 'created_at', 'expires_at', 'mode', 'connection',
@@ -1338,6 +1374,10 @@ PATHS = {
     '/api/v1/alerts': {
         'get': _op('What needs attention now - expiring keys, failing connections, slow or failing queries, '
                    'rate limits being hit - most severe first', {'200': _ok(_ref('AlertList'))}),
+    },
+    '/api/v1/security/posture': {
+        'get': _op('Security posture: what could be safer, check by check, with what to change - and a score',
+                   {'200': _ok(_ref('SecurityPosture'))}),
     },
     '/api/v1/write-requests': {
         'get': _op('Writes AI agents asked to make over MCP, newest first (ADR 0008)',
