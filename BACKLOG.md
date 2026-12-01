@@ -3341,5 +3341,12 @@ it already. Five gaps were left, each something a team would otherwise put in fr
 - **Retiring a query** (`deprecated`, `sunset`, `successor`): `Deprecation`, `Sunset` and a successor `Link`,
   `deprecated: true` in `/openapi.json`, then `410 query_sunset`.
 
-**Left for later:** RFC 9457 Problem Details as an option (the error format is already one shape everywhere); outbound
-webhooks and async jobs (202, then poll); cursor pagination in the data plane and over MCP.
+**Then (2026-12-01, `fix/idempotency-keep-success`):** RFC 9457 problem details on request
+(`Accept: application/problem+json`), `queryapigate config promote` between environments (with `config export
+--server`), and cursors over MCP.
+
+**Then (2026-12-01, `feat/dataplane-keyset`):** cursor pagination in the data plane, for integer and text keysets and
+a caller without masking - about 5,000 pages a second against about 600 through Python alone.
+
+**Left for later:** the data plane for date, timestamp and decimal keysets (bound as psycopg2 and mysql-connector bind
+them); outbound webhooks and async jobs (202, then poll) - an ADR first.

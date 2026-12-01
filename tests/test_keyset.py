@@ -177,6 +177,31 @@ class KeysetTests(unittest.TestCase):
         self.assertEqual((second.headers['X-Cache'], [r['id'] for r in second.get_json()]),
                          ('MISS', self.expected()[10:20]))
 
+    def test_an_agent_pages_with_the_cursor_over_mcp(self):
+        from queryapigate import apikeys, mcp_server
+        app = self.client.application
+        tool = next(t for t in mcp_server.list_tools_for(apikeys.OPEN) if t['name'] == 'feed')
+        self.assertIn('cursor', tool['inputSchema']['properties'])
+        self.assertIn('next_cursor', tool['outputSchema']['properties'])
+        seen, arguments = [], {'page_size': 10}
+        for _ in range(5):
+            with app.app_context():
+                result = mcp_server.call_tool_for(app, apikeys.OPEN, 'feed', dict(arguments))
+            self.assertFalse(result.get('isError'), result)
+            structured = result['structuredContent']
+            seen += [row['id'] for row in structured['rows']]
+            if 'next_cursor' not in structured:
+                self.assertFalse(structured['truncated'])
+                break
+            self.assertIn('cursor set to next_cursor', structured['note'])
+            arguments = {'page_size': 10, 'cursor': structured['next_cursor']}
+        self.assertEqual(seen, self.expected())
+        # a query without a keyset has no cursor argument
+        save_query(self.client, {'filename': 'plain', 'sql_query': 'SELECT id FROM events', 'connection_name': 'a',
+                                 'description': 'd'}, headers=ADMIN)
+        plain = next(t for t in mcp_server.list_tools_for(apikeys.OPEN) if t['name'] == 'plain')
+        self.assertNotIn('cursor', plain['inputSchema']['properties'])
+
     def test_documented(self):
         spec = self.client.get('/openapi.json', headers=ADMIN).get_json()
         operation = spec['paths']['/q/feed']['get']

@@ -1610,6 +1610,14 @@ impl Call {
         if headers.contains_key(header::ORIGIN) || headers.contains_key(header::AUTHORIZATION) {
             return None;
         }
+        // Errors as RFC 9457 problem details, asked for (problem.py): Python's, so every error answers alike
+        if headers.get_all(header::ACCEPT).iter().any(|value| {
+            value
+                .to_str()
+                .map_or(true, |v| v.to_ascii_lowercase().contains("problem+json"))
+        }) {
+            return None;
+        }
         let mut keys = headers.get_all("x-api-key").iter();
         let key = keys.next()?.to_str().ok()?.to_string();
         if keys.next().is_some() || key.is_empty() {

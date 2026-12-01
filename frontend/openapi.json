@@ -7,6 +7,11 @@
             "schema": {
               "$ref": "#/components/schemas/V1Error"
             }
+          },
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            }
           }
         },
         "description": "Error"
@@ -3071,6 +3076,50 @@
           "fix",
           "items",
           "scope"
+        ],
+        "type": "object"
+      },
+      "ProblemDetails": {
+        "description": "An error as RFC 9457 problem details - sent instead of V1Error to a client that asks for application/problem+json in Accept. V1Error's other fields are kept beside these, its detail as cause.",
+        "properties": {
+          "cause": {
+            "description": "The database driver's own message, where there is one.",
+            "type": "string"
+          },
+          "code": {
+            "description": "V1Error's code.",
+            "type": "string"
+          },
+          "detail": {
+            "description": "Human-readable; wording may change between releases.",
+            "type": "string"
+          },
+          "instance": {
+            "description": "The request's path.",
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer"
+          },
+          "title": {
+            "description": "The HTTP status's phrase.",
+            "type": "string"
+          },
+          "type": {
+            "description": "urn:queryapigate:error:<code> - one per code.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "title",
+          "status",
+          "detail",
+          "code",
+          "request_id"
         ],
         "type": "object"
       },
@@ -7702,6 +7751,110 @@
           }
         },
         "summary": "What applying a configuration file would change, field by field - nothing is written",
+        "tags": [
+          "Management API v1"
+        ]
+      }
+    },
+    "/api/v1/config/export": {
+      "get": {
+        "description": "As `queryapigate config export` writes it: passwords as ${VAR} references, keys as their hashes, never a secret. What `queryapigate config promote` reads. Owners only (`config.apply`).",
+        "operationId": "config_export",
+        "parameters": [
+          {
+            "description": "Only these, comma-separated: connections, destinations, queries, roles, api_keys, descriptions, exports. Default: all.",
+            "in": "query",
+            "name": "kinds",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Include the bundled examples too.",
+            "in": "query",
+            "name": "examples",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "document": {
+                      "$ref": "#/components/schemas/ConfigFile"
+                    },
+                    "skipped": {
+                      "description": "Saved queries with no published version, which a file leaves out.",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "variables": {
+                      "description": "Each ${VAR} the file names for a password the store held as a value: set it where the file is applied.",
+                      "items": {
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "document",
+                    "variables",
+                    "skipped"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not an administrator (admin_only), or not one whose role may (role_forbidden)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not found"
+          }
+        },
+        "summary": "The server - this workspace - as a configuration file",
         "tags": [
           "Management API v1"
         ]

@@ -184,6 +184,18 @@ class ServingTests(unittest.TestCase):
             python = self.call(path, self.keys[key], 'r', host=self.python)
             self.assertEqual((status, payload), (python[0], python[2]), path)
 
+    def test_a_call_asking_for_problem_details_is_forwarded(self):
+        # problem.py: every error as RFC 9457 problem details is Python's to write, so such a call is its to answer
+        headers = {'X-API-Key': self.keys['plain'], 'X-Request-Id': 'pd'}
+        for _ in range(2):
+            request('127.0.0.1', self.pair.port, 'GET', '/q/by_id?id=3', headers)
+        before = self.served()
+        status, found, payload = request('127.0.0.1', self.pair.port, 'GET', '/q/by_id?id=x',
+                                         {**headers, 'Accept': 'application/problem+json'})
+        self.assertEqual(self.served(), before, 'the data plane served it itself')
+        self.assertEqual((status, found['content-type']), (400, ['application/problem+json']))
+        self.assertEqual(json.loads(payload)['code'], 'param_invalid')
+
     def test_a_call_is_served_as_python_serves_it(self):
         for path in ('/q/by_id?id=3', '/q/by_id?id=999', '/q/everyone', '/q/everyone?page=2&page_size=7',
                      '/q/everyone?page=4&page_size=7', '/q/by_name?name=O%27Brien'):
