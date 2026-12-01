@@ -806,6 +806,13 @@ left at its default of `0` with a direct-connecting client, or set to the actual
 getting this wrong in either direction lets a client forge its apparent IP and evade both the rate limiter
 and `allowed_ips` checks.
 
+A bucket starts full, so without a burst a caller can spend a whole period's budget at once - a `1000/hour` key, 1000
+calls in a second, all on the database. A burst (`rate_limit_burst` on a key or role, `QUERYAPIGATE_RATE_LIMIT_BURST`
+server-wide) is the bucket's size: what a caller can send at once, refilled at the limit's rate. It's counted in the
+same Redis bucket by the same script in Python and the data plane, with the burst in the bucket's key, so buckets of
+different sizes are never counted together. A stored burst that no longer fits its limit is read as none - the whole
+count, never a bigger bucket.
+
 
 A rate limit counts calls, not what they cost, so a key under its rate can still hold every pooled connection with
 slow queries and starve everyone sharing them. A key's or role's own `max_concurrent`, `query_timeout` and `max_rows`

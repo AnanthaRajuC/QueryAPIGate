@@ -998,7 +998,8 @@ SCHEMAS = {
     'Grants': {
         'type': 'object',
         'required': ['connections', 'queries', 'collections', 'allow_writes', 'allowed_write_ops', 'allowed_tables',
-                     'rate_limit', 'allowed_ips', 'mask', 'max_concurrent', 'query_timeout', 'max_rows', 'quota'],
+                     'rate_limit', 'rate_limit_burst', 'allowed_ips', 'mask', 'max_concurrent', 'query_timeout',
+                     'max_rows', 'quota'],
         'properties': {
             'mask': {'type': 'array', 'nullable': True, 'items': _ref('MaskRule'),
                      'description': 'Column-masking rules applied to everything this caller receives.'},
@@ -1018,6 +1019,10 @@ SCHEMAS = {
             'allowed_write_ops': {'type': 'array', 'items': {'type': 'string'}, 'nullable': True},
             'allowed_tables': {'type': 'array', 'items': {'type': 'string'}, 'nullable': True},
             'rate_limit': {'type': 'string', 'nullable': True, 'description': 'e.g. 100/minute.'},
+            'rate_limit_burst': {'type': 'integer', 'nullable': True, 'minimum': 1,
+                                 'description': "How many of rate_limit's calls may come at once: the bucket's size, "
+                                                "refilled at rate_limit's pace. Null for the whole count; at most "
+                                                "rate_limit's count."},
             'allowed_ips': {'type': 'array', 'items': {'type': 'string'}, 'nullable': True,
                             'description': 'Addresses or CIDR ranges.'},
             'max_concurrent': {'type': 'integer', 'nullable': True, 'minimum': 1, 'maximum': 1000,
@@ -1107,6 +1112,7 @@ SCHEMAS = {
             'allowed_tables': {'type': 'array', 'items': {'type': 'string'}, 'nullable': True},
             'mask': {'type': 'array', 'items': _ref('MaskRule'), 'nullable': True},
             'rate_limit': {'type': 'string', 'nullable': True},
+            'rate_limit_burst': {'type': 'integer', 'nullable': True, 'minimum': 1},
             'allowed_ips': {'type': 'array', 'items': {'type': 'string'}, 'nullable': True},
             'max_concurrent': {'type': 'integer', 'nullable': True, 'minimum': 1, 'maximum': 1000},
             'query_timeout': {'type': 'number', 'nullable': True, 'minimum': 0.1, 'maximum': 86400},
@@ -1141,6 +1147,7 @@ SCHEMAS = {
             'allowed_tables': {'type': 'array', 'items': {'type': 'string'}, 'nullable': True},
             'mask': {'type': 'array', 'items': _ref('MaskRule'), 'nullable': True},
             'rate_limit': {'type': 'string', 'nullable': True},
+            'rate_limit_burst': {'type': 'integer', 'nullable': True, 'minimum': 1},
             'allowed_ips': {'type': 'array', 'items': {'type': 'string'}, 'nullable': True},
             'max_concurrent': {'type': 'integer', 'nullable': True, 'minimum': 1, 'maximum': 1000},
             'query_timeout': {'type': 'number', 'nullable': True, 'minimum': 0.1, 'maximum': 86400},

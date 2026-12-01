@@ -340,6 +340,27 @@ def rate_limit():
         return None  # create_app() rejects a malformed value at startup; never limit by accident afterwards
 
 
+def rate_limit_burst():
+    """How many of QUERYAPIGATE_RATE_LIMIT's calls a client may make at once (QUERYAPIGATE_RATE_LIMIT_BURST), or None
+    for the whole count. The bucket still refills at the limit's rate: `600/minute` with a burst of 20 allows 20 calls
+    at once, then ten a second. Checked at startup against the limit (check_settings())."""
+    raw = os.environ.get('QUERYAPIGATE_RATE_LIMIT_BURST', '').strip()
+    return int(raw) if raw.isdigit() and int(raw) >= 1 else None
+
+
+def check_burst(burst, rate_limit, label):
+    """Raise ValueError unless ``burst`` (a whole number, or None) fits ``rate_limit`` ((count, period), or None): at
+    least 1, and at most the limit's count - a bigger bucket than the limit would let a caller past it."""
+    if burst is None:
+        return
+    if isinstance(burst, bool) or not isinstance(burst, int) or burst < 1:
+        raise ValueError(f'{label} must be a whole number of calls, at least 1')
+    if rate_limit is None:
+        raise ValueError(f'{label} needs a rate limit to shape - set one too')
+    if burst > rate_limit[0]:
+        raise ValueError(f'{label} ({burst}) can be at most the rate limit\'s count ({rate_limit[0]})')
+
+
 def proxy_hops():
     """Reverse proxies in front of the app whose X-Forwarded-* headers can be trusted (QUERYAPIGATE_TRUST_PROXY)."""
     try:
@@ -460,6 +481,11 @@ def check_settings():
     raw = os.environ.get('QUERYAPIGATE_RATE_LIMIT', '').strip()
     if raw:
         parse_rate_limit(raw)
+    raw = os.environ.get('QUERYAPIGATE_RATE_LIMIT_BURST', '').strip()
+    if raw:
+        if not raw.isdigit():
+            raise ValueError(f"QUERYAPIGATE_RATE_LIMIT_BURST must be a whole number of calls, not '{raw}'")
+        check_burst(int(raw), rate_limit(), 'QUERYAPIGATE_RATE_LIMIT_BURST')
     raw = os.environ.get('QUERYAPIGATE_STREAM_MAX_ROWS', '').strip()
     if raw and (not raw.isdigit() or int(raw) < 1):
         raise ValueError('QUERYAPIGATE_STREAM_MAX_ROWS must be a positive integer')
@@ -1634,6 +1660,9 @@ def describe_settings():
          'description': 'Per-client throttling and browser origins allowed to call the API.', 'rows': [
             row('Rate limit', 'Requests allowed per client. API keys and roles can set their own.',
                 'QUERYAPIGATE_RATE_LIMIT', format_rate_limit(limit) or 'off'),
+            row('Rate limit burst', 'Calls a client may make at once; the bucket refills at the rate limit.',
+                'QUERYAPIGATE_RATE_LIMIT_BURST', f'{rate_limit_burst()} calls' if rate_limit_burst() and limit
+                else 'the whole limit'),
             row('Counted', 'Where rate limits are counted: in Redis, shared by every instance '
                 '(QUERYAPIGATE_REDIS_URL), or in this process alone.', '',
                 'in Redis - shared' if redis_url() else 'in this process'),  # no variable of its own

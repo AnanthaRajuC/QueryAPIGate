@@ -147,6 +147,7 @@ const GRANTS = {
   allowed_write_ops: null as string[] | null,
   allowed_tables: null as string[] | null,
   rate_limit: null as string | null,
+  rate_limit_burst: null as number | null,
   allowed_ips: null as string[] | null,
 };
 

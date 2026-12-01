@@ -59,6 +59,15 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ## [Unreleased]
 
+### Added
+
+- **Bursts on rate limits.** A bucket starts full, so a `1000/hour` key could spend all 1000 calls in its first
+  second. `rate_limit_burst` on a key or role, and `QUERYAPIGATE_RATE_LIMIT_BURST` for the server-wide limit, cap how
+  many calls may come at once: the bucket holds that many and refills at the limit's pace. `1000/hour` with a burst of
+  20 allows 20 at once, then one every 3.6 seconds. Counted in the same Redis buckets by Python and the data plane,
+  whose shared script gains the bucket's size as an optional third argument. Shown and set in the Console beside the
+  rate limit.
+
 ### Changed
 
 - **CI:** the upgrade fixtures from 0.53.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the

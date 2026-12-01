@@ -7,6 +7,7 @@ import { ActivitySpark } from './KeyActivity';
 import { useKeyActivityMap } from './activity';
 import { useAccessDrawers, useDeleteRole } from './forms';
 import { ExampleBadge, queryGrantTags } from './grants';
+import { rateLimitText } from './rateLimit';
 import { grantBreadth, grantWords, ratePerSecond, writeLevel } from './grantSort';
 import { ManagedTag } from '@/components/Managed';
 import { NoMatches, SortHeader, TableFilter } from '@/components/TableControls';
@@ -156,7 +157,7 @@ export function RolesPage() {
                     </td>
                     <AccessCell entry={r} />
                     <td className={r.rate_limit ? 'mono' : 'mono dim'} style={{ whiteSpace: 'nowrap' }}>
-                      {r.rate_limit || 'server default'}
+                      {rateLimitText(r)}
                     </td>
                     <td className={r.keys_created ? 'mono' : 'mono dim'} title="Keys created from this role">
                       {r.keys_created}

@@ -26,16 +26,20 @@ class RateLimiter:
         self._spec = None
         self._last_sweep = clock()
 
-    def hit(self, client, count, period):
-        """Record a request. Returns (allowed, remaining, retry_after_seconds)."""
+    def hit(self, client, count, period, burst=None):
+        """Record a request. Returns (allowed, remaining, retry_after_seconds).
+
+        The bucket holds ``burst`` calls when one is given, else the whole ``count``, and refills at count/period
+        either way: `1000/hour` with a burst of 20 allows 20 calls at once, then one every 3.6 seconds."""
         now = self._clock()
+        capacity = float(burst or count)
         with self._lock:
-            if self._spec != (count, period):  # limit changed: start again rather than mix old and new rules
+            if self._spec != (count, period, burst):  # limit changed: start again rather than mix old and new rules
                 self._buckets.clear()
-                self._spec = (count, period)
+                self._spec = (count, period, burst)
             self._sweep(now, period)
-            tokens, seen = self._buckets.pop(client, (float(count), now))
-            tokens = min(float(count), tokens + (now - seen) * count / period)
+            tokens, seen = self._buckets.pop(client, (capacity, now))
+            tokens = min(capacity, tokens + (now - seen) * count / period)
             allowed = tokens >= 1
             if allowed:
                 tokens -= 1
@@ -79,33 +83,35 @@ class KeyRateLimiters:
         self._lock = threading.Lock()
         self._limiters = {}  # (count, period) -> RateLimiter
 
-    def hit(self, key_name, count, period):
-        spec = (count, period)
+    def hit(self, key_name, count, period, burst=None):
+        spec = (count, period, burst)
         with self._lock:
             limiter = self._limiters.get(spec)
             if limiter is None:
                 limiter = RateLimiter(self._clock)
                 self._limiters[spec] = limiter
-        return limiter.hit(key_name, count, period)
+        return limiter.hit(key_name, count, period, burst)
 
 
 # ---- Shared across instances: Redis (BACKLOG #55) ----
 
 # The same token bucket as RateLimiter.hit(), run atomically inside Redis so every instance and process sharing it
-# counts against one bucket. Time is Redis's own (TIME), so instances with drifting clocks still agree.
+# counts against one bucket. Time is Redis's own (TIME), so instances with drifting clocks still agree. ARGV[3], when
+# given, is the bucket's capacity - a limit's burst (below count); without it the bucket holds the whole count.
 _TOKEN_BUCKET = """
 local count = tonumber(ARGV[1])
 local period = tonumber(ARGV[2])
+local capacity = tonumber(ARGV[3]) or count
 local t = redis.call('TIME')
 local now = tonumber(t[1]) + tonumber(t[2]) / 1000000
 local state = redis.call('HMGET', KEYS[1], 'tokens', 'seen')
 local tokens = tonumber(state[1])
 local seen = tonumber(state[2])
 if tokens == nil or seen == nil then
-  tokens = count
+  tokens = capacity
   seen = now
 end
-tokens = math.min(count, tokens + math.max(0, now - seen) * count / period)
+tokens = math.min(capacity, tokens + math.max(0, now - seen) * count / period)
 local allowed = 0
 if tokens >= 1 then
   tokens = tokens - 1
@@ -120,6 +126,12 @@ end
 return {allowed, math.floor(tokens), retry}
 """
 _PREFIX = 'qag:ratelimit:'
+
+
+def bucket_key(scope, count, period, burst, client):
+    """A bucket's Redis key: the limit is part of it, so a changed limit starts a fresh bucket. A burst is too (`b20`),
+    so a bucket of one capacity is never counted with another's; a limit without one keeps the key it always had."""
+    return f"{_PREFIX}{scope}:{count}/{period:g}{f'b{burst}' if burst else ''}:{client}"
 
 
 def budget_name(permission):
@@ -173,17 +185,17 @@ class SharedRateLimiter:
 
     RETRY_AFTER_FAILURE = 5.0  # so an outage costs one timeout every few seconds, not one per request
 
-    def hit(self, client, count, period):
+    def hit(self, client, count, period, burst=None):
         if time.monotonic() < self._skip_until:
             _note_failure(None)
-            return self._fallback.hit(client, count, period)
-        key = f'{_PREFIX}{self._scope}:{count}/{period:g}:{client}'
+            return self._fallback.hit(client, count, period, burst)
         try:
-            allowed, remaining, retry_after = self._script(keys=[key], args=[count, period])
+            allowed, remaining, retry_after = self._script(keys=[bucket_key(self._scope, count, period, burst, client)],
+                                                           args=[count, period, *([burst] if burst else [])])
         except self._error as error:
             self._skip_until = time.monotonic() + self.RETRY_AFTER_FAILURE
             _note_failure(error)
-            return self._fallback.hit(client, count, period)
+            return self._fallback.hit(client, count, period, burst)
         return bool(allowed), int(remaining), int(retry_after)
 
 

@@ -147,6 +147,7 @@ describe('API keys', () => {
       queries: [],
       collections: [],
       rate_limit: '10/minute',
+      rate_limit_burst: null,
       allowed_ips: ['10.0.0.1', '10.0.0.2'],
       allowed_write_ops: null,
       allowed_tables: null,
@@ -183,6 +184,39 @@ describe('API keys', () => {
       max_rows: 500,
       quota: { calls: 100000, per: 'day' },
     });
+  });
+
+  it('sends a burst only with a rate limit, and lists it beside the limit', async () => {
+    const { calls } = fakeBackend({
+      ...routes(),
+      'POST /api/v1/api-keys': () => jsonResponse({ ...apiKey('partner'), secret: 'sk_p' }, 201),
+    });
+    renderAt('/api-keys');
+    await userEvent.click(await screen.findByRole('button', { name: 'New API key' }));
+    const drawer = document.getElementById('drawer')!;
+    await userEvent.type(within(drawer).getByLabelText('Name'), 'partner');
+    const burst = within(drawer).getByLabelText('Burst');
+    expect(burst).toBeDisabled(); // a burst shapes a rate limit: none without one
+    await userEvent.type(within(drawer).getByLabelText('Rate limit'), '1000/hour');
+    expect(burst).toBeEnabled();
+    await userEvent.type(burst, '20');
+    await userEvent.click(within(drawer).getByRole('button', { name: 'Create key' }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true));
+    expect(calls.find((c) => c.method === 'POST')!.body).toMatchObject({
+      rate_limit: '1000/hour',
+      rate_limit_burst: 20,
+    });
+  });
+
+  it('shows a key’s burst beside its rate limit', async () => {
+    fakeBackend({
+      ...routes(),
+      'GET /api/v1/api-keys': () => ({
+        items: [apiKey('partner', { rate_limit: '1000/hour', rate_limit_burst: 20 })],
+      }),
+    });
+    renderAt('/api-keys');
+    expect(await screen.findByText('1000/hour · burst 20')).toBeInTheDocument();
   });
 
   it('shows how much of its quota a key has used', async () => {

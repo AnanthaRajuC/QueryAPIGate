@@ -1340,6 +1340,21 @@ ceiling every caller already sits under, and a per-key limit still applies even 
 on its own. Omitted (or `null`) means no limit of this key's own - `PATCH /api/v1/api-keys/<name>` with an
 explicit `{"rate_limit": null}` clears an existing one, the same pattern `expires_at` uses.
 
+**Bursts.** A key's bucket starts full, so `1000/hour` lets it spend all 1000 calls in its first second.
+`rate_limit_burst` caps how many may come at once:
+
+~~~json
+{"name": "acme-corp", "connections": [], "queries": ["monthly_revenue"], "rate_limit": "1000/hour",
+ "rate_limit_burst": 20}
+~~~
+
+The bucket holds 20 calls and refills at the limit's own pace, one every 3.6 seconds, so the key makes 20 calls at
+once, then about one every 3.6 seconds, and never more than 1000 in an hour. It's a whole number from 1 to the
+limit's count, and needs a `rate_limit`: clearing the limit clears its burst, and lowering the limit below the burst is
+refused. Roles carry it too, and a key created from a role copies it. The server-wide `QUERYAPIGATE_RATE_LIMIT` has
+its own, `QUERYAPIGATE_RATE_LIMIT_BURST`. A refusal is the same `429` with `Retry-After`; `X-RateLimit-Key-Limit` is
+still the limit's count.
+
 ### Per-key limits: concurrency, time and rows
 
 A rate limit counts calls, not their cost: twenty slow queries a minute stay under `60/minute` and can still hold

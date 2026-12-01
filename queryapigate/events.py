@@ -581,7 +581,7 @@ class EventServer:
         client's rate limit, this server's connection limit, the credential, the workspace."""
         client_ip = _client_ip(writer, headers)
         limit = config.rate_limit()
-        if limit is not None and not self.limiter.hit(client_ip, *limit)[0]:
+        if limit is not None and not self.limiter.hit(client_ip, *limit, config.rate_limit_burst())[0]:
             await _respond(writer, 429, {'error': 'Rate limit exceeded'}, allow_origin)
             return None
         if len(self.clients) + self.live_streams >= self.max_connections:

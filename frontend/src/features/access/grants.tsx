@@ -88,6 +88,8 @@ export interface GrantState {
   writeOps: string;
   tables: string;
   rateLimit: string;
+  /** How many of the rate limit's calls may come at once - '' for the whole count */
+  rateBurst: string;
   ips: string;
   mask: MaskRule[];
   /** ADR 0011: the caller's own limits, narrowing the server's - '' for none */
@@ -117,6 +119,7 @@ export function initialGrants(existing?: RoleEntry): GrantState {
     writeOps: (existing?.allowed_write_ops ?? []).join(', '),
     tables: (existing?.allowed_tables ?? []).join(', '),
     rateLimit: existing?.rate_limit ?? '',
+    rateBurst: existing?.rate_limit_burst?.toString() ?? '',
     ips: (existing?.allowed_ips ?? []).join(', '),
     mask: (existing?.mask ?? []).map((r) => ({ column: r.column, action: r.action })),
     maxConcurrent: existing?.max_concurrent?.toString() ?? '',
@@ -151,6 +154,8 @@ export function grantsPayload(state: GrantState, connectionNames: string[], quer
           .map((q) => (state.queries[q] ? { name: q, allow_writes: true } : q)),
     collections: state.collections,
     rate_limit: state.rateLimit.trim() || null,
+    // a burst shapes a rate limit: none without one
+    rate_limit_burst: state.rateLimit.trim() ? num(state.rateBurst) : null,
     allowed_ips: list(state.ips),
     allowed_write_ops: list(state.writeOps, true),
     allowed_tables: list(state.tables, true),
@@ -171,6 +176,9 @@ export function grantsPayload(state: GrantState, connectionNames: string[], quer
 
 const TABLES_HINT =
   'Optional, comma-separated table names — e.g. "orders, customers, billing.invoices". Restricts every statement (read or write) to only these tables, on mysql/postgres/clickhouse/sqlite/duckdb/trino connections. A bare name is the table in the connection\'s own database or schema (public on PostgreSQL); write schema.table for one elsewhere. A query against an unsupported connection type (h2, jdbc) is always rejected while this is set, not silently unrestricted; on mongo these are collections. Leave blank to allow any table.';
+
+const BURST_HINT =
+  "Optional — how many of the rate limit's calls may come at once. The limit still refills at its own pace: 1000/hour with a burst of 20 allows 20 calls at once, then one every 3.6 seconds. Blank: the whole limit at once.";
 
 const HINTS = {
   k: {
@@ -361,16 +369,30 @@ export function GrantFields({
         onChange={(mask) => set({ mask })}
         who={prefix === 'k' ? 'this key' : 'a key created from this role'}
       />
-      <Field id={`${prefix}-rate-limit`} label="Rate limit" hint={hints.rateLimit}>
-        <input
-          id={`${prefix}-rate-limit`}
-          value={state.rateLimit}
-          placeholder="e.g. 100/minute"
-          autoComplete="off"
-          spellCheck={false}
-          onChange={(e) => set({ rateLimit: e.target.value })}
-        />
-      </Field>
+      <div className="grant-limits">
+        <Field id={`${prefix}-rate-limit`} label="Rate limit" hint={hints.rateLimit}>
+          <input
+            id={`${prefix}-rate-limit`}
+            value={state.rateLimit}
+            placeholder="e.g. 100/minute"
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(e) => set({ rateLimit: e.target.value })}
+          />
+        </Field>
+        <Field id={`${prefix}-rate-burst`} label="Burst" hint={BURST_HINT}>
+          <input
+            id={`${prefix}-rate-burst`}
+            type="number"
+            min={1}
+            step={1}
+            value={state.rateBurst}
+            disabled={!state.rateLimit.trim()}
+            placeholder={state.rateLimit.trim() ? 'whole limit' : 'needs a rate limit'}
+            onChange={(e) => set({ rateBurst: e.target.value })}
+          />
+        </Field>
+      </div>
       <Field id={`${prefix}-allowed-ips`} label="Allowed IPs" hint={hints.ips}>
         <input
           id={`${prefix}-allowed-ips`}

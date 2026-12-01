@@ -10,6 +10,7 @@ import { reachVia, type Via } from '@/features/repository/reach';
 
 import { ActivitySpark } from './KeyActivity';
 import { useKeyQueryActivity } from './activity';
+import { rateLimitText } from './rateLimit';
 import { PageTitle } from '@/components/PageTitle';
 
 // A single API key in full (reached from the Details button on the API keys table, /api-keys/:name): the APIs
@@ -151,7 +152,7 @@ export function ApiKeyDetailPage() {
           <Time value={k.last_used_at} fallback="never" />
         </Fact>
         <Fact term="expires">{k.expires_at ? k.expires_at + (expired ? ' (expired)' : '') : 'never'}</Fact>
-        <Fact term="rate limit">{k.rate_limit || 'server default'}</Fact>
+        <Fact term="rate limit">{rateLimitText(k)}</Fact>
         <Fact term="query timeout">
           {k.effective_limits?.query_timeout != null
             ? `${k.effective_limits.query_timeout}s`

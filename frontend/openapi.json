@@ -715,6 +715,11 @@
             "nullable": true,
             "type": "string"
           },
+          "rate_limit_burst": {
+            "minimum": 1,
+            "nullable": true,
+            "type": "integer"
+          },
           "role": {
             "description": "Create only: copy this role's grants (no grant fields then).",
             "type": "string"
@@ -2519,6 +2524,12 @@
             "description": "e.g. 100/minute.",
             "nullable": true,
             "type": "string"
+          },
+          "rate_limit_burst": {
+            "description": "How many of rate_limit's calls may come at once: the bucket's size, refilled at rate_limit's pace. Null for the whole count; at most rate_limit's count.",
+            "minimum": 1,
+            "nullable": true,
+            "type": "integer"
           }
         },
         "required": [
@@ -2529,6 +2540,7 @@
           "allowed_write_ops",
           "allowed_tables",
           "rate_limit",
+          "rate_limit_burst",
           "allowed_ips",
           "mask",
           "max_concurrent",
@@ -3653,6 +3665,11 @@
           "rate_limit": {
             "nullable": true,
             "type": "string"
+          },
+          "rate_limit_burst": {
+            "minimum": 1,
+            "nullable": true,
+            "type": "integer"
           },
           "require_claim_binding": {
             "description": "See Role.require_claim_binding. Default false.",

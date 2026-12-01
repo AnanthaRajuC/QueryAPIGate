@@ -149,12 +149,25 @@ impl Settings {
             _ => Ok(None),
         };
         // config.rate_limit(), and where it is counted: one budget for both processes, so only in Redis (ADR 0032)
-        let client_limit = get("QUERYAPIGATE_RATE_LIMIT").map(|v| ratelimit::parse(v.trim()));
+        // config.rate_limit_burst(): the digits of a whole number, which check_settings() held to 1..=count at startup
+        let burst = match get("QUERYAPIGATE_RATE_LIMIT_BURST").map(|v| v.trim().to_string()) {
+            None => Ok(None),
+            Some(v) if v.is_empty() => Ok(None),
+            Some(v) if v.bytes().all(|b| b.is_ascii_digit()) => {
+                v.parse::<u64>().map(Some).map_err(|_| ())
+            }
+            Some(_) => Err(()),
+        };
+        let client_limit = get("QUERYAPIGATE_RATE_LIMIT").map(|v| {
+            ratelimit::parse(v.trim()).and_then(|limit| limit.with_burst(burst.ok().flatten()))
+        });
         let redis_url = get("QUERYAPIGATE_REDIS_URL")
             .map(|v| v.trim().to_string())
             .filter(|url| ratelimit::readable(url));
         let forward_everything = if client_limit.is_some_and(|limit| limit.is_none()) {
             Some("QUERYAPIGATE_RATE_LIMIT is a limit only Python reads")
+        } else if burst.is_err() || (client_limit.is_none() && burst.is_ok_and(|b| b.is_some())) {
+            Some("QUERYAPIGATE_RATE_LIMIT_BURST is a number only Python reads")
         } else if client_limit.is_some() && redis_url.is_none() {
             // without Redis each process counts its own: Python counts them all
             Some(
@@ -279,6 +292,9 @@ struct Plan {
     /// The key's own rate limit, `[count, period]`: counted here, in Redis
     #[serde(default)]
     rate_limit: Option<(u64, u64)>,
+    /// How many of its calls may come at once: the bucket's size, when it isn't the whole count
+    #[serde(default)]
+    rate_limit_burst: Option<u64>,
     /// The key's own time limit in seconds (ADR 0011), an int or a float as Python holds it
     #[serde(default)]
     query_timeout: Option<serde_json::Number>,
@@ -554,7 +570,7 @@ impl App {
         };
         let rate_limit = match plan.rate_limit {
             None => None,
-            Some(pair) => match Limit::from_plan(pair) {
+            Some(pair) => match Limit::from_plan(pair, plan.rate_limit_burst) {
                 Some(limit) => Some(limit),
                 None => return false,
             },
@@ -1682,6 +1698,49 @@ mod tests {
     }
 
     #[test]
+    fn a_server_wide_burst_sizes_the_clients_bucket() {
+        let read = |limit: Option<&str>, burst: Option<&str>| {
+            let (limit, burst) = (limit.map(str::to_string), burst.map(str::to_string));
+            Settings::from(move |name| match name {
+                "QUERYAPIGATE_RATE_LIMIT" => limit.clone(),
+                "QUERYAPIGATE_RATE_LIMIT_BURST" => burst.clone(),
+                "QUERYAPIGATE_REDIS_URL" => Some("redis://127.0.0.1:6379/0".into()),
+                _ => None,
+            })
+        };
+        let shaped = read(Some("600/minute"), Some(" 20 "));
+        assert!(shaped.forward_everything.is_none());
+        assert_eq!(
+            shaped.client_limit,
+            Some(Limit {
+                count: 600,
+                period: 60,
+                burst: Some(20),
+            })
+        );
+        assert_eq!(
+            read(Some("600/minute"), Some(""))
+                .client_limit
+                .unwrap()
+                .burst,
+            None
+        );
+        // what check_settings() stops Python for: over the count, not a whole number, a burst with no limit
+        for (limit, burst) in [
+            (Some("600/minute"), "601"),
+            (Some("600/minute"), "0"),
+            (Some("600/minute"), "2.5"),
+            (Some("600/minute"), "-1"),
+            (None, "20"),
+        ] {
+            assert!(
+                read(limit, Some(burst)).forward_everything.is_some(),
+                "{limit:?} {burst}"
+            );
+        }
+    }
+
+    #[test]
     fn the_encryption_key_by_its_name_or_its_old_one() {
         let keys = |new: Option<&str>, old: Option<&str>| {
             let (new, old) = (new.map(str::to_string), old.map(str::to_string));
@@ -1716,7 +1775,8 @@ mod tests {
             counted.client_limit,
             Some(Limit {
                 count: 10,
-                period: 60
+                period: 60,
+                burst: None,
             })
         );
         assert_eq!(counted.redis_url.as_deref(), redis);

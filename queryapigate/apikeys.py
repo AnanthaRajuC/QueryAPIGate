@@ -113,9 +113,10 @@ DEFAULT_GRACE_MINUTES = 60
 Permission = namedtuple('Permission', ['name', 'admin', 'connections', 'allow_writes', 'queries', 'rate_limit',
                                        'allowed_write_ops', 'collections', 'allowed_tables', 'claims', 'role',
                                        'via', 'mask', 'max_concurrent', 'query_timeout', 'max_rows', 'quota',
-                                       'claim_binding', 'workspace', 'memberships', 'server_wide'],
+                                       'claim_binding', 'workspace', 'memberships', 'server_wide',
+                                       'rate_limit_burst'],
                         defaults=(frozenset(), None, None, None, None, None, None, None, None, None, False,
-                                  'default', None, True))
+                                  'default', None, True, None))
 # `claims`: a signed-in user's verified token claims (jwtauth.py) - None for every API key, admin included.
 # `role`: the administrator role (adminroles.py) - 'owner' for the shared key and an open server, an administrator's
 # own role for an admin token, None for a scoped key or a signed-in app user (they can't manage anything).
@@ -124,6 +125,7 @@ Permission = namedtuple('Permission', ['name', 'admin', 'connections', 'allow_wr
 # parameter from their token (`from_claim`), and no connection at all (can_use(), can_run_saved()). False for any key.
 # `max_concurrent`, `query_timeout`, `max_rows`: this caller's own limits (limits.py, ADR 0011) - each narrows the
 # server's, never widens it; None for none. `quota`: calls and rows per day or month (quotas.py) - None for none.
+# `rate_limit_burst`: how many of `rate_limit`'s calls may come at once - the bucket's size; None for the whole count.
 # `via`: how an administrator authenticated - 'break-glass' (QUERYAPIGATE_API_KEY), 'token' or 'open'; it goes into
 # the audit log next to the actor's name.
 # `workspace`: the workspace this caller acts in (ADR 0023) - a key's or role's own; for an administrator, the one a
@@ -372,6 +374,27 @@ def _validate_rate_limit(rate_limit):
     return rate_limit
 
 
+def _validate_burst(burst, rate_limit):
+    """A key's or role's `rate_limit_burst` (ratelimit.py): None for none, else a whole number from 1 to its
+    `rate_limit`'s count - which it needs."""
+    try:
+        config.check_burst(burst, config.parse_rate_limit(rate_limit, label='rate_limit') if rate_limit else None,
+                           'rate_limit_burst')
+    except ValueError as error:
+        raise ApiError(str(error), code='invalid_body') from None
+    return burst
+
+
+def _update_burst(entry, burst):
+    """Apply a PATCH's `rate_limit_burst` (or _UNSET) to ``entry``, whose `rate_limit` may have just changed: clearing
+    the limit clears its burst too, unless the same request sets one - which is then refused, as it has no limit."""
+    if burst is not _UNSET:
+        entry['rate_limit_burst'] = burst
+    elif not entry.get('rate_limit'):
+        entry['rate_limit_burst'] = None
+    entry['rate_limit_burst'] = _validate_burst(entry.get('rate_limit_burst'), entry.get('rate_limit'))
+
+
 LIMIT_RANGES = {'max_concurrent': (1, 1000), 'query_timeout': (0.1, 86400), 'max_rows': (1, 10_000_000)}
 
 
@@ -456,7 +479,7 @@ def _validate_allowed_tables(allowed_tables):
 
 def normalize_grants(connections=None, allow_writes=False, queries=None, collections=None, rate_limit=None,
                      allowed_ips=None, allowed_write_ops=None, allowed_tables=None, mask=None, max_concurrent=None,
-                     query_timeout=None, max_rows=None, quota=None):
+                     query_timeout=None, max_rows=None, quota=None, rate_limit_burst=None):
     """A key's or role's grants, checked and normalised as they're stored - without writing anything, or checking that
     the collections named exist (_require_existing_collections() does, where they're saved). The one place a grant's
     rules are applied: creating a key or role, and reading one from a configuration file (configcode.py)."""
@@ -466,6 +489,7 @@ def normalize_grants(connections=None, allow_writes=False, queries=None, collect
         'queries': _normalize_queries(queries),
         'collections': _normalize_collections(collections),
         'rate_limit': _validate_rate_limit(rate_limit),
+        'rate_limit_burst': _validate_burst(rate_limit_burst, rate_limit if isinstance(rate_limit, str) else None),
         'allowed_ips': _validate_allowed_ips(allowed_ips),
         'allowed_write_ops': _validate_allowed_write_ops(allowed_write_ops),
         'allowed_tables': _validate_allowed_tables(allowed_tables),
@@ -547,7 +571,8 @@ def secret_hashes():
 
 def create_key(name, connections=None, allow_writes=None, queries=None, expires_at=None, rate_limit=None,
                allowed_ips=None, allowed_write_ops=None, role=None, collections=None, allowed_tables=None,
-               example=False, mask=None, max_concurrent=None, query_timeout=None, max_rows=None, quota=None):
+               example=False, mask=None, max_concurrent=None, query_timeout=None, max_rows=None, quota=None,
+               rate_limit_burst=None):
     if not isinstance(name, str) or not _NAME_RE.match(name):
         raise ApiError("API key name may only contain letters, digits, spaces, '.', '_' and '-'", code='invalid_name')
     if name in admins.RESERVED_NAMES:  # `admin` is every administrator's label in /metrics, `-` no caller's
@@ -559,7 +584,7 @@ def create_key(name, connections=None, allow_writes=None, queries=None, expires_
     else:
         given = [field for field, value in (('connections', connections), ('allow_writes', allow_writes),
                                             ('queries', queries), ('collections', collections),
-                                            ('rate_limit', rate_limit),
+                                            ('rate_limit', rate_limit), ('rate_limit_burst', rate_limit_burst),
                                             ('allowed_ips', allowed_ips),
                                             ('allowed_write_ops', allowed_write_ops),
                                             ('allowed_tables', allowed_tables), ('mask', mask),
@@ -574,6 +599,7 @@ def create_key(name, connections=None, allow_writes=None, queries=None, expires_
         queries = role_entry['queries']
         collections = role_entry.get('collections', [])  # copied as the role holds it - see the role note above
         rate_limit = role_entry['rate_limit']
+        rate_limit_burst = role_entry.get('rate_limit_burst')
         allowed_ips = role_entry['allowed_ips']
         allowed_write_ops = role_entry['allowed_write_ops']
         allowed_tables = role_entry.get('allowed_tables')
@@ -591,7 +617,7 @@ def create_key(name, connections=None, allow_writes=None, queries=None, expires_
             'hash': _hash(secret),
             **normalize_grants(connections, allow_writes, queries, collections, rate_limit, allowed_ips,
                                allowed_write_ops, allowed_tables, mask, max_concurrent, query_timeout, max_rows,
-                               quota),
+                               quota, rate_limit_burst=rate_limit_burst),
             'expires_at': _validate_expiry(expires_at),
             'created_from_role': role,
             'active': True,
@@ -605,7 +631,7 @@ def create_key(name, connections=None, allow_writes=None, queries=None, expires_
 def update_key(name, connections=None, allow_writes=None, active=None, queries=None, expires_at=_UNSET,
                rate_limit=_UNSET, allowed_ips=_UNSET, allowed_write_ops=_UNSET, collections=None,
                allowed_tables=_UNSET, mask=_UNSET, max_concurrent=_UNSET, query_timeout=_UNSET, max_rows=_UNSET,
-               quota=_UNSET):
+               quota=_UNSET, rate_limit_burst=_UNSET):
     with db.transaction() as conn:
         row = conn.execute(
             'SELECT hash, active, expires_at, created_at, details_json FROM api_keys WHERE workspace = ? AND name = ?',
@@ -629,6 +655,7 @@ def update_key(name, connections=None, allow_writes=None, active=None, queries=N
             entry['expires_at'] = _validate_expiry(expires_at)
         if rate_limit is not _UNSET:  # same as expires_at: None here explicitly clears it
             entry['rate_limit'] = _validate_rate_limit(rate_limit)
+        _update_burst(entry, rate_limit_burst)
         if allowed_ips is not _UNSET:  # same as expires_at/rate_limit: None here explicitly clears it
             entry['allowed_ips'] = _validate_allowed_ips(allowed_ips)
         if allowed_write_ops is not _UNSET:  # same as the others: None here explicitly clears it
@@ -776,7 +803,8 @@ def list_roles():
 
 def create_role(name, connections=None, allow_writes=False, queries=None, rate_limit=None, allowed_ips=None,
                 allowed_write_ops=None, collections=None, example=False, allowed_tables=None, mask=None,
-                max_concurrent=None, query_timeout=None, max_rows=None, quota=None, require_claim_binding=False):
+                max_concurrent=None, query_timeout=None, max_rows=None, quota=None, require_claim_binding=False,
+                rate_limit_burst=None):
     if not isinstance(name, str) or not _NAME_RE.match(name):
         raise ApiError("Role name may only contain letters, digits, spaces, '.', '_' and '-'", code='invalid_name')
     require_claim_binding = _validate_claim_binding(require_claim_binding)
@@ -791,7 +819,7 @@ def create_role(name, connections=None, allow_writes=False, queries=None, rate_l
         entry = {
             **normalize_grants(connections, allow_writes, queries, collections, rate_limit, allowed_ips,
                                allowed_write_ops, allowed_tables, mask, max_concurrent, query_timeout, max_rows,
-                               quota),
+                               quota, rate_limit_burst=rate_limit_burst),
             'created_at': store.now(),
             **({'example': True} if example else {}),  # installed by `examples load` - see examples.py
             **({'require_claim_binding': True} if require_claim_binding else {}),
@@ -803,7 +831,7 @@ def create_role(name, connections=None, allow_writes=False, queries=None, rate_l
 def update_role(name, connections=None, allow_writes=None, queries=None, rate_limit=_UNSET, allowed_ips=_UNSET,
                 allowed_write_ops=_UNSET, collections=None, allowed_tables=_UNSET, mask=_UNSET,
                 max_concurrent=_UNSET, query_timeout=_UNSET, max_rows=_UNSET, quota=_UNSET,
-                require_claim_binding=_UNSET):
+                require_claim_binding=_UNSET, rate_limit_burst=_UNSET):
     with db.transaction() as conn:
         row = conn.execute('SELECT name, created_at, details_json FROM roles WHERE workspace = ? AND name = ?',
                            (scope.current(), name)).fetchone()
@@ -822,6 +850,7 @@ def update_role(name, connections=None, allow_writes=None, queries=None, rate_li
             entry['queries'] = _normalize_queries(queries)
         if rate_limit is not _UNSET:
             entry['rate_limit'] = _validate_rate_limit(rate_limit)
+        _update_burst(entry, rate_limit_burst)
         if allowed_ips is not _UNSET:
             entry['allowed_ips'] = _validate_allowed_ips(allowed_ips)
         if allowed_write_ops is not _UNSET:
@@ -919,6 +948,17 @@ def _parsed_rate_limit(entry):
         return None
 
 
+def _parsed_burst(entry):
+    """The stored rate_limit_burst, when it still fits the stored limit - else None, the whole count, as a malformed
+    stored value is read leniently rather than breaking authentication (see _parsed_rate_limit())."""
+    burst, limit = entry.get('rate_limit_burst'), _parsed_rate_limit(entry)
+    try:
+        config.check_burst(burst, limit, 'rate_limit_burst')
+    except ValueError:
+        return None
+    return burst
+
+
 def authenticate(supplied, client_ip=None):
     """Resolve the ``X-API-Key`` header value to a Permission, or None if it matches no key at all (wrong
     secret, or a right one that's inactive, expired, or used from outside its allowed_ips - all three fail
@@ -971,6 +1011,7 @@ def permission_from_grants(name, entry, claims=None, workspace=None):
                       allow_writes=bool(entry.get('allow_writes', False)),
                       queries=queries if queries == ALL_QUERIES else _queries_map(queries),
                       rate_limit=_parsed_rate_limit(entry),
+                      rate_limit_burst=_parsed_burst(entry),
                       allowed_write_ops=entry.get('allowed_write_ops'),
                       collections=frozenset(entry.get('collections', [])),
                       allowed_tables=frozenset(entry['allowed_tables'])
