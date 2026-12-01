@@ -224,6 +224,23 @@ def version_flow(name, version):
     return jsonify(sqlflow.extract_flow(data['sql_query'], connection['db'] if connection else None)), 200
 
 
+@bp.route('/queries/<name>/versions/<int:version>/describe', methods=['POST'])
+def describe_version(name, version):
+    """Describe a version's result columns again (ADR 0034) - after an ALTER TABLE behind its SELECT *, or a describe
+    that failed. Audited; answers the query, the version's result_columns as now described."""
+    from . import resultcolumns
+    name, content = queries.load(name)
+    data = content.get(str(version))
+    if not isinstance(data, dict):
+        raise ApiError(f'Version {version} not found', 404, code='version_not_found')
+    before = resultcolumns.load(name, version)
+    record = resultcolumns.describe_version(name, version, data)
+    store.record_audit(caller_key_name(), 'describe_query', name, {
+        'version': version, 'error': record['error'],
+        'changes': resultcolumns.compare(before, record)})
+    return _detail_response(name)
+
+
 @bp.route('/queries/<name>/versions/<int:version>', methods=['PATCH'])
 def update_version(name, version):
     """A version's `cache_ttl` (null or 0 turns caching off), `mcp` (whether it's exposed as an MCP tool) and the

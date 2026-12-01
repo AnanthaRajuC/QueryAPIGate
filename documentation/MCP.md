@@ -47,9 +47,11 @@ Every tool - a saved query, `list_tables`, or `execute_sql` - declares an `outpu
 successful call returns a matching `structuredContent` alongside the usual text content (the text is a
 serialized copy of the same object, kept for clients that don't read `structuredContent`). A row-returning
 tool (a saved query or `execute_sql`) always returns `{"rows": [...], "truncated": <bool>}`; `list_tables`
-returns `{"tables": [...], "truncated": <bool>}`. This is deliberately a generic envelope, not a per-column
-schema - a saved query's actual result columns are only known once it runs, not from its stored definition,
-so declaring real per-column types would need a new admin-authored field this version doesn't add.
+returns `{"tables": [...], "truncated": <bool>}`. A saved query's rows are typed, column by column, once the query is
+described ([typed result columns](API.md#typed-result-columns), experimental): `"amount": {"type": ["number", "null"],
+"description": "Net revenue in EUR"}` - each column's type beside its description, and the caller's masking applied (a
+hashed column is a string, a dropped one isn't there). Until it's described, and for `execute_sql`, a row is a generic
+object.
 
 **Breaking, if you already have an MCP integration**: before this, a row-returning tool's text content was
 a bare JSON array of rows with an ad-hoc `"(truncated to N rows)"` suffix string when capped. It is now
@@ -181,7 +183,8 @@ What an agent is told the data means:
 
 - **`list_tables`** carries each table's and column's `description`, the connection's `notes`, and `masked` on each
   column the caller gets masked.
-- **A saved-query tool's output schema** describes its result columns, from the query's `columns`.
+- **A saved-query tool's output schema** describes its result columns, from the query's `columns` - typed, once the
+  query is described (ADR 0034).
 - **The data dictionary** is an MCP resource per connection the caller may use -
   `queryapigate://connections/<name>/dictionary`, Markdown: the notes, then every table it can reach, each column
   with its type, its description and whether it's masked for this caller. `resources/list` lists them;

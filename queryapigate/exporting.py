@@ -56,7 +56,8 @@ def render_path(template, name, params=None, run_id=None, now=None):
     return rendered
 
 
-def deliver(destination, relative, columns, rows, fmt='parquet', track=None, skip_empty=False, check_largest=None):
+def deliver(destination, relative, columns, rows, fmt='parquet', track=None, skip_empty=False, check_largest=None,
+            declared=None):
     """Write `rows` under `columns` to `relative` in `destination`. Returns {'object', 'rows', 'bytes', 'largest'}:
     `object` None when `skip_empty` and there were no rows; `bytes` for a local folder only; `largest` the largest
     value of the `track` column (an incremental watermark), or None. `check_largest(value)` runs once the rows are
@@ -64,7 +65,7 @@ def deliver(destination, relative, columns, rows, fmt='parquet', track=None, ski
     if fmt not in FORMATS:
         raise ApiError(f"format must be one of: {', '.join(FORMATS)}", code='invalid_body')
     destinations.require_duckdb()  # before the rows are read and staged, whatever the format
-    staged = parquet.stage(columns, rows, track)
+    staged = parquet.stage(columns, rows, track, declared)  # the query's known types, when it has them (ADR 0034)
     try:
         if skip_empty and not staged.count:
             return {'object': None, 'rows': 0, 'bytes': None, 'largest': None}

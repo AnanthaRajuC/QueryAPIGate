@@ -639,7 +639,17 @@ def load(now=None):
         _seed_execution_history(added['queries'], now)
         with scope.using(WORKSPACE):
             _seed_execution_history(workspace['queries'], now)
+        _describe(added['queries'])
+        with scope.using(WORKSPACE):
+            _describe(workspace['queries'])
     return added
+
+
+def _describe(names):
+    """The example queries' result columns (ADR 0034), as a save describes them - a local SQLite file, so at once."""
+    from . import resultcolumns
+    if names:
+        resultcolumns.describe_published(set(names))
 
 
 def _remove_here(state):

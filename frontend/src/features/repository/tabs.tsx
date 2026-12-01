@@ -283,6 +283,7 @@ export function SqlTab({ query, v }: { query: Query; v: QueryVersion }) {
           </table>
         </div>
       )}
+      <ResultColumns query={query} v={v} />
       <p className="sub-h" style={{ marginTop: 14 }}>
         Query
       </p>
@@ -304,6 +305,87 @@ export function SqlTab({ query, v }: { query: Query; v: QueryVersion }) {
       </pre>
       <FlowPanel query={query} v={v} reach={null} />
     </>
+  );
+}
+
+/** A version's result columns and their types (ADR 0034): described when it was saved, at its first run, or again
+ * from here - what /openapi.json, MCP and the catalog tell callers its rows hold. */
+function ResultColumns({ query, v }: { query: Query; v: QueryVersion }) {
+  const { showError, toast } = useFeedback();
+  const actions = useQueryActions(query.name);
+  const record = v.result_columns;
+  const again = () =>
+    actions.describe.mutate(
+      { version: v.version },
+      {
+        onSuccess: () => {
+          showError('');
+          toast(`Described v${v.version} again`);
+        },
+        onError: (e) => showError((e as Error).message),
+      },
+    );
+  const button = (
+    <button
+      type="button"
+      id="describe-again"
+      className="btn sm ghost"
+      disabled={actions.describe.isPending}
+      onClick={again}
+    >
+      {record ? 'Describe again' : 'Describe now'}
+    </button>
+  );
+  return (
+    <section id="result-columns">
+      <p className="sub-h" style={{ marginTop: 14 }}>
+        Result columns <span className="tag-chip">experimental</span>
+      </p>
+      {!record ? (
+        <div className="hint">Not described yet - it will be at its next run. {button}</div>
+      ) : record.error ? (
+        <div className="hint">
+          Not described: {record.error} {button}
+        </div>
+      ) : (
+        <>
+          <div className="panel" style={{ overflow: 'auto' }}>
+            <table className="grid">
+              <thead>
+                <tr>
+                  {['Name', 'Type', 'Database type', 'Null', 'Description'].map((t) => (
+                    <th key={t}>{t}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {record.columns.map((c) => (
+                  <tr key={c.name}>
+                    <td>
+                      <span className="name">{c.name}</span>
+                    </td>
+                    <td className={c.kind === 'unknown' ? 'mono dim' : 'mono'}>
+                      {c.kind === 'array' ? `array of ${c.items ?? 'unknown'}` : c.kind}
+                      {c.declared ? <span className="dim"> (declared)</span> : null}
+                    </td>
+                    <td className="mono dim">{c.db_type ?? '—'}</td>
+                    <td className="dim">{c.nullable ? 'yes' : 'no'}</td>
+                    <td>{v.columns?.[c.name] ?? ''}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="toolbar" style={{ margin: '-6px 0 0' }}>
+            <span className="dim">
+              Described <Time value={record.described_at} />
+              {record.source === 'run' ? ' at its first run' : ''}.
+            </span>
+            {button}
+          </div>
+        </>
+      )}
+    </section>
   );
 }
 

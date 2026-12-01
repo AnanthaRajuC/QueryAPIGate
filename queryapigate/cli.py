@@ -258,8 +258,10 @@ def _export_run(args):
                     for chunk in body:
                         f.write(chunk)
             elif args.format == 'parquet':
+                from . import exports as export_runs
                 from . import parquet
-                parquet.write(columns, counted(rows), tmp_path)
+                parquet.write(columns, counted(rows), tmp_path,
+                              export_runs._declared(path, version, getattr(rows, 'masked', None)))
             else:
                 with open(tmp_path, 'w', newline='') as f:
                     for chunk in iter_stream_chunks(args.format, columns, counted(rows)):
@@ -303,7 +305,8 @@ def _export_to_destination(args, path, name, version, connection_name, sql, valu
     try:
         columns, rows = exports.open_stream(sql, connection_name, values, config.effective_timeout(args.timeout))
         with contextlib.closing(rows):  # a failed write must still end the query and give its connection back
-            result = exporting.deliver(destination, relative, columns, rows, args.format)
+            result = exporting.deliver(destination, relative, columns, rows, args.format,
+                                       declared=exports._declared(path, version, getattr(rows, 'masked', None)))
     except ApiError as error:
         store.record_execution(path, version, {**entry, 'status': 'error', 'error': error.message, 'code': error.code})
         raise
@@ -761,6 +764,35 @@ def _history_forget(args):
     return 0
 
 
+def _describe(args):
+    """`queryapigate describe [NAME ...] [--all]`: the published versions' result columns (ADR 0034) - the named
+    queries', else those not described yet, or with --all every one. For after configuration as code is applied, which
+    doesn't describe: a server never waits on a database at start."""
+    from . import resultcolumns
+    if not _settings_ok('describe'):
+        return 2
+    try:
+        done = resultcolumns.describe_published(set(args.names) if args.names else None, everything=args.all)
+    except ApiError as error:
+        print(f'queryapigate describe: {error.message}', file=sys.stderr)
+        return 1
+    if args.names:
+        missing = sorted(set(args.names) - {name for name, _, _ in done})
+        for name in missing:
+            print(f'queryapigate describe: {name} has no published version', file=sys.stderr)
+    failed = 0
+    for name, version, record in done:
+        if record['error']:
+            failed += 1
+            print(f'{name} v{version}: not described - {record["error"]}')
+        else:
+            typed = sum(1 for c in record['columns'] if c['kind'] != 'unknown')
+            print(f"{name} v{version}: {len(record['columns'])} column(s), {typed} typed")
+    if not done:
+        print('Nothing to describe: every published query is described already (--all describes them again).')
+    return 1 if failed or (args.names and len(done) < len(set(args.names))) else 0
+
+
 def _runs_copy(args):
     """`queryapigate runs copy-to-clickhouse`: this store's run history into the run store (ADR 0029 §6)."""
     if not _settings_ok('runs copy-to-clickhouse'):
@@ -1047,6 +1079,13 @@ def build_parser():
     history_forget.add_argument('--dry-run', action='store_true', help='say how much would go; delete nothing')
     history_forget.set_defaults(func=_history_forget)
 
+    describe_parser = commands.add_parser(
+        'describe', help="describe published saved queries' result columns and their types (ADR 0034) - those not "
+                         'described yet, the ones named, or every one with --all')
+    describe_parser.add_argument('names', nargs='*', metavar='NAME', help='saved queries to describe')
+    describe_parser.add_argument('--all', action='store_true', help='describe every published query again')
+    describe_parser.set_defaults(func=_describe)
+
     runs_parser = commands.add_parser('runs', help='where run history and the event log are kept: a ClickHouse run '
                                                    'store (ADR 0029)')
     runs_parser.set_defaults(func=lambda a: runs_parser.print_help() or 2)
@@ -1076,12 +1115,12 @@ def build_parser():
 
     for sub in (serve, init, export, collection_export, collection_import, examples_load, examples_unload,
                 examples_status, admins_create, admins_token, admins_list, exports_run, exports_list, rekey_parser,
-                audit_verify):
+                audit_verify, describe_parser):
         sub.add_argument('--home', help='folder holding queryapigate.db '
                                         '(default: $QUERYAPIGATE_HOME or the current directory)')
     # What a workspace owns (ADR 0023): these act in one. `config diff` and `config apply` take theirs from the file.
     for sub in (export, collection_export, collection_import, config_export, examples_load, examples_unload,
-                examples_status, exports_run, exports_list):
+                examples_status, exports_run, exports_list, describe_parser):
         sub.add_argument('--workspace', metavar='NAME',
                          help='experimental, with workspaces: the workspace whose queries, connections, keys and '
                               'exports this acts on (default: default)')

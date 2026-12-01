@@ -219,8 +219,10 @@ class SavedQueryColumnTests(DescriptionTestCase):
                             columns={'title': 'As released', 'film_id': ' '})
         self.assertEqual(query['versions'][0]['columns'], {'title': 'As released'})
         tool = next(t for t in mcp_server.list_tools_for(store_permission()) if t['name'] == 'films')
+        # typed (ADR 0034), each column's description beside its type
         self.assertEqual(tool['outputSchema']['properties']['rows']['items']['properties'],
-                         {'title': {'description': 'As released'}})
+                         {'film_id': {'type': ['integer', 'null'], 'format': 'int64'},
+                          'title': {'type': ['string', 'null'], 'description': 'As released'}})
         self.assertEqual(tool['outputSchema']['required'], ['rows', 'truncated'])
         for bad in ({'title': 5}, ['title'], {'': 'x'}):
             with self.subTest(columns=bad):
@@ -228,8 +230,10 @@ class SavedQueryColumnTests(DescriptionTestCase):
                                        json={'description': 'v', 'sql': 'SELECT 1', 'columns': bad})
                 self.assertEqual(res.status_code, 400)
 
-    def test_without_descriptions_the_tool_schema_is_the_plain_one(self):
+    def test_without_descriptions_or_types_the_tool_schema_is_the_plain_one(self):
         self.create(publish=True)
+        from queryapigate import db
+        db.connection().execute('DELETE FROM query_result_columns')  # as a version saved before ADR 0034 has none
         tool = next(t for t in mcp_server.list_tools_for(store_permission()) if t['name'] == 'films')
         self.assertIs(tool['outputSchema'], mcp_server.ROWS_OUTPUT_SCHEMA)
 

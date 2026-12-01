@@ -721,7 +721,7 @@ def get_stream_flag():
 
 
 def stream_sql_response(sql, connection_name, params, timeout, output_format, filename, saved=None,
-                        allowed_tables=None, database=None, mask=None):
+                        allowed_tables=None, database=None, mask=None, parquet_types=None):
     """Shared by execute_sql_endpoint() and run_saved(): validates the stream=true-specific constraints
     (format, no pagination) and returns the chunked Response, the run recorded in history once the stream
     finishes - in its saved query's, when ``saved`` is (path, version), or as an ad-hoc run."""
@@ -753,8 +753,10 @@ def stream_sql_response(sql, connection_name, params, timeout, output_format, fi
         def record(finished):
             _record_adhoc_and_broadcast(sql, params, finished, broadcaster)
     opened = rows
+    from . import resultcolumns
     response = stream_response(output_format, columns,
-                               _record_stream_history(rows, entry, record, g.get('permission')), filename)
+                               _record_stream_history(rows, entry, record, g.get('permission')), filename,
+                               resultcolumns.without_masked(parquet_types, getattr(rows, 'masked', None)))
     # A response closed before its first chunk - the client gone at once - closes a generator that never started,
     # which runs none of its code: the rows' own close() is what ends the query, returns its connection and frees
     # its slot in the caller's max_concurrent. Idempotent, so a stream read to its end is unaffected.
@@ -1190,9 +1192,12 @@ def _run_saved(ref, body, url_params):
     if get_stream_flag():
         # No caching for a streamed export - caching would require materialising the whole body anyway,
         # defeating the point - but the run is still recorded once the stream finishes, same as any other.
+        from . import resultcolumns
         return stream_sql_response(sql, connection_name, values, timeout, output_format, filename=ref,
                                    saved=(path, number), allowed_tables=g.permission.allowed_tables,
-                                   mask=effective_mask)
+                                   mask=effective_mask,
+                                   parquet_types=resultcolumns.parquet_types_for(query_name, number, saved)
+                                   if output_format == 'parquet' else None)
 
     limit, offset, page = get_pagination()
 
@@ -1234,6 +1239,11 @@ def _run_saved(ref, body, url_params):
                               {**entry, 'status': 'error', 'error': error.message, 'code': error.code})
         raise
     tracing.set_attributes(query_span, queryapigate__rows=len(result.rows), queryapigate__masked=bool(result.masked))
+    from . import resultcolumns
+    resultcolumns.ensure(query_name, number, saved)  # a version nothing described yet: once, then a lookup in memory
+    if output_format == 'parquet':  # the file keeps the query's schema, an empty page's included (ADR 0034)
+        result.parquet_types = resultcolumns.without_masked(
+            resultcolumns.parquet_types_for(query_name, number, saved), result.masked)
     response = render(result, output_format, page, limit)  # sets g.serialization_ms - see render()
     _record_and_broadcast(path, number, {**entry, 'status': 'success', 'rows': len(result.rows),
                                          'duration_ms': elapsed_ms,
@@ -1627,7 +1637,9 @@ def describe_saved_queries(permission):
     ``permission`` may actually call - the same test run_saved() applies, so a key scoped to specific
     queries (see apikeys.py) sees only its own approved list here, not the whole internal catalogue; an
     unrestricted (admin, or connection-wide) key sees everything, unchanged from before this filter."""
+    from . import resultcolumns
     described = []
+    records = resultcolumns.load_all()
     for name, number, data, collection in store.live_versions():
         if not _is_runnable(data):
             continue
@@ -1637,8 +1649,22 @@ def describe_saved_queries(permission):
         parameters = definitions.effective_parameters(data)  # what the SQL needs, in order
         described.append({'name': name, 'version': number, 'description': data.get('description'),
                           'tags': data.get('tags'), 'collection': collection,
-                          'connection_name': data.get('connection_name'), 'parameters': parameters})
+                          'connection_name': data.get('connection_name'), 'parameters': parameters,
+                          'row_schema': row_schema_for(permission, name, number, data, records)})
     return described
+
+
+def row_schema_for(permission, name, number, data, records, flavor='openapi'):
+    """A saved query's row, typed (ADR 0034) as this caller receives it - their masking applied - or None when its
+    columns aren't known, or the caller's masking can't follow it."""
+    from . import resultcolumns
+    record = records.get((name, number))
+    if not record or not record.get('columns'):
+        return None
+    masked = resultcolumns.masked_actions(permission, data, data.get('connection_name'))
+    if masked is None:
+        return None
+    return resultcolumns.row_schema(record, data.get('column_descriptions'), masked, flavor)
 
 
 @bp.route('/openapi.json', methods=['GET'])
@@ -1658,7 +1684,9 @@ def describe_catalog(permission):
     contract other tooling parses, not something to risk changing by threading new fields through it), plus
     the governance facts OpenAPI has no field for: whether this query is cached, and whether *this specific
     caller* can write through it (apikeys.can_write_query() - independent of their blanket allow_writes)."""
+    from . import resultcolumns
     catalog = []
+    records = resultcolumns.load_all()
     for name, number, data, collection in store.live_versions():
         if not _is_runnable(data):
             continue
@@ -1677,6 +1705,13 @@ def describe_catalog(permission):
                                                     dialect)
             except ApiError as error:  # an inactive or missing connection: it can't be run either
                 entry['masking'] = {'masked': [], 'refused': error.message}
+        # its columns and their types (ADR 0034) as this caller gets them - the masking above applied
+        row = row_schema_for(permission, name, number, data, records) or {}
+        entry['columns'] = [{'name': column, 'kind': schema.get('x-queryapigate-kind', 'unknown'),
+                             'db_type': schema.get('x-queryapigate-db-type'),
+                             'nullable': bool(schema.get('nullable', 'type' not in schema)),
+                             'description': schema.get('description')}
+                            for column, schema in row.get('properties', {}).items()]
         catalog.append(entry)
     return catalog
 

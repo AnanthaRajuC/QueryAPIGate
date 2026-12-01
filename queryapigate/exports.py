@@ -66,6 +66,15 @@ def prepare(query, raw_params, connection=None):
     return path, version, connection_name, fill_placeholders(sql, values), values
 
 
+def _declared(path, version, masked):
+    """The file's column types from the query's described result (ADR 0034) - so every run writes one schema, an
+    empty one included - less what masking changed on this run."""
+    from . import resultcolumns
+    saved = store.load_versions(path, with_history=False).get(str(version)) or {}
+    return resultcolumns.without_masked(resultcolumns.parquet_types_for(store.query_name(path), version, saved),
+                                        masked)
+
+
 def open_stream(statement, connection_name, values, timeout, mask=None):
     """(columns, rows) for prepare()'s statement, to be staged - exporting.deliver(). A find()'s documents have
     every field as a column (ADR 0022): staging reads all of them before anything is written, so no field is left
@@ -361,12 +370,13 @@ def _run(name, actor):
         columns, rows = open_stream(sql, connection_name, values, timeout, mask=export.get('mask'))
         if getattr(rows, 'masked', None):
             entry['masked'] = rows.masked
+        declared = _declared(path, version, getattr(rows, 'masked', None))
         with contextlib.closing(rows):  # a failed write must still end the query and give its connection back
             result = exporting.deliver(destination, relative, columns, rows, export.get('format', 'parquet'),
                                        track=incremental['column'] if incremental else None,
                                        skip_empty=export.get('skip_empty', True),
                                        check_largest=(lambda value: _check_watermark(export, value))
-                                       if incremental else None)
+                                       if incremental else None, declared=declared)
     except ApiError as error:
         _release(name)
         # Recorded even when the query couldn't be prepared (deleted, a parameter no longer valid): history keeps no

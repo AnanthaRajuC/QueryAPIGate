@@ -3322,6 +3322,29 @@
             "nullable": true,
             "type": "integer"
           },
+          "column_types": {
+            "additionalProperties": {
+              "enum": [
+                "integer",
+                "decimal",
+                "float",
+                "boolean",
+                "string",
+                "uuid",
+                "date",
+                "timestamp",
+                "timestamptz",
+                "time",
+                "interval",
+                "binary",
+                "json",
+                "array"
+              ],
+              "type": "string"
+            },
+            "description": "Kinds for result columns a describe can't type (ADR 0034) - a MongoDB query's, an SQLite expression's: {\"total\": \"decimal\"}. Fills only what is unknown: one the database contradicts refuses the save.",
+            "type": "object"
+          },
           "columns": {
             "additionalProperties": {
               "type": "string"
@@ -3403,6 +3426,107 @@
             "nullable": true,
             "type": "integer"
           },
+          "result_columns": {
+            "description": "Its result columns and their types (ADR 0034, experimental): described when it was saved, by its first run, or by POST .../describe. Null until one of those has.",
+            "nullable": true,
+            "properties": {
+              "columns": {
+                "items": {
+                  "properties": {
+                    "db_type": {
+                      "description": "The database's own name for it.",
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "declared": {
+                      "description": "Its kind is column_types', not the database's.",
+                      "type": "boolean"
+                    },
+                    "items": {
+                      "description": "An array's elements' kind.",
+                      "enum": [
+                        "integer",
+                        "decimal",
+                        "float",
+                        "boolean",
+                        "string",
+                        "uuid",
+                        "date",
+                        "timestamp",
+                        "timestamptz",
+                        "time",
+                        "interval",
+                        "binary",
+                        "json",
+                        "array",
+                        "unknown"
+                      ],
+                      "type": "string"
+                    },
+                    "kind": {
+                      "description": "The shape of its value on the wire - what the JSON schema says.",
+                      "enum": [
+                        "integer",
+                        "decimal",
+                        "float",
+                        "boolean",
+                        "string",
+                        "uuid",
+                        "date",
+                        "timestamp",
+                        "timestamptz",
+                        "time",
+                        "interval",
+                        "binary",
+                        "json",
+                        "array",
+                        "unknown"
+                      ],
+                      "type": "string"
+                    },
+                    "name": {
+                      "description": "As the response writes it.",
+                      "type": "string"
+                    },
+                    "nullable": {
+                      "description": "False only where the database says so.",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "kind",
+                    "db_type",
+                    "nullable"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "described_at": {
+                "type": "string"
+              },
+              "error": {
+                "description": "Why it could not be described, if it could not.",
+                "nullable": true,
+                "type": "string"
+              },
+              "source": {
+                "enum": [
+                  "describe",
+                  "run"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "columns",
+              "source",
+              "described_at",
+              "error"
+            ],
+            "type": "object"
+          },
           "run_count": {
             "description": "Runs of this version stored in history - in a query's detail only.",
             "type": "integer"
@@ -3473,6 +3597,29 @@
           "cache_ttl": {
             "nullable": true,
             "type": "integer"
+          },
+          "column_types": {
+            "additionalProperties": {
+              "enum": [
+                "integer",
+                "decimal",
+                "float",
+                "boolean",
+                "string",
+                "uuid",
+                "date",
+                "timestamp",
+                "timestamptz",
+                "time",
+                "interval",
+                "binary",
+                "json",
+                "array"
+              ],
+              "type": "string"
+            },
+            "description": "Kinds for result columns a describe can't type (ADR 0034) - a MongoDB query's, an SQLite expression's: {\"total\": \"decimal\"}. Fills only what is unknown: one the database contradicts refuses the save.",
+            "type": "object"
           },
           "columns": {
             "additionalProperties": {
@@ -4113,6 +4260,63 @@
       },
       "ValidationResult": {
         "properties": {
+          "changes": {
+            "description": "What it changes against the query's published version, for callers - null for a new query.",
+            "nullable": true,
+            "properties": {
+              "against": {
+                "description": "The published version compared with.",
+                "type": "integer"
+              },
+              "callers": {
+                "description": "With a breaking change: who ran the published version in the last 7 days.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "changes": {
+                "items": {
+                  "properties": {
+                    "breaking": {
+                      "type": "boolean"
+                    },
+                    "change": {
+                      "enum": [
+                        "removed",
+                        "kind",
+                        "nullable",
+                        "added",
+                        "order"
+                      ],
+                      "type": "string"
+                    },
+                    "column": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "from": {},
+                    "to": {}
+                  },
+                  "required": [
+                    "column",
+                    "change",
+                    "from",
+                    "to",
+                    "breaking"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "against",
+              "changes",
+              "callers"
+            ],
+            "type": "object"
+          },
           "errors": {
             "items": {
               "properties": {
@@ -4141,6 +4345,107 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "result_columns": {
+            "description": "Its result columns and their types (ADR 0034, experimental): described when it was saved, by its first run, or by POST .../describe. Null until one of those has.",
+            "nullable": true,
+            "properties": {
+              "columns": {
+                "items": {
+                  "properties": {
+                    "db_type": {
+                      "description": "The database's own name for it.",
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "declared": {
+                      "description": "Its kind is column_types', not the database's.",
+                      "type": "boolean"
+                    },
+                    "items": {
+                      "description": "An array's elements' kind.",
+                      "enum": [
+                        "integer",
+                        "decimal",
+                        "float",
+                        "boolean",
+                        "string",
+                        "uuid",
+                        "date",
+                        "timestamp",
+                        "timestamptz",
+                        "time",
+                        "interval",
+                        "binary",
+                        "json",
+                        "array",
+                        "unknown"
+                      ],
+                      "type": "string"
+                    },
+                    "kind": {
+                      "description": "The shape of its value on the wire - what the JSON schema says.",
+                      "enum": [
+                        "integer",
+                        "decimal",
+                        "float",
+                        "boolean",
+                        "string",
+                        "uuid",
+                        "date",
+                        "timestamp",
+                        "timestamptz",
+                        "time",
+                        "interval",
+                        "binary",
+                        "json",
+                        "array",
+                        "unknown"
+                      ],
+                      "type": "string"
+                    },
+                    "name": {
+                      "description": "As the response writes it.",
+                      "type": "string"
+                    },
+                    "nullable": {
+                      "description": "False only where the database says so.",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "kind",
+                    "db_type",
+                    "nullable"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "described_at": {
+                "type": "string"
+              },
+              "error": {
+                "description": "Why it could not be described, if it could not.",
+                "nullable": true,
+                "type": "string"
+              },
+              "source": {
+                "enum": [
+                  "describe",
+                  "run"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "columns",
+              "source",
+              "described_at",
+              "error"
+            ],
+            "type": "object"
           },
           "tables": {
             "items": {
@@ -11479,6 +11784,95 @@
         ]
       }
     },
+    "/api/v1/queries/{name}/versions/{version}/describe": {
+      "post": {
+        "description": "**Experimental** - may change in any minor release, noted in the changelog.",
+        "operationId": "describe_version",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Query"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "Send back as If-Match to make a change conditional.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not an administrator (admin_only), or not one whose role may (role_forbidden)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not found"
+          }
+        },
+        "summary": "Describe a version's result columns again (ADR 0034, experimental) - after a schema change behind it, or a describe that failed",
+        "tags": [
+          "Management API v1"
+        ],
+        "x-experimental": true
+      }
+    },
     "/api/v1/queries/{name}/versions/{version}/flow": {
       "get": {
         "operationId": "version_flow",
@@ -13494,6 +13888,32 @@
                           "can_write": {
                             "description": "Whether this caller specifically can write through this query.",
                             "type": "boolean"
+                          },
+                          "columns": {
+                            "description": "Its result columns as this caller gets them - their masking applied - with their kinds (ADR 0034, experimental); empty until the query is described.",
+                            "items": {
+                              "properties": {
+                                "db_type": {
+                                  "nullable": true,
+                                  "type": "string"
+                                },
+                                "description": {
+                                  "nullable": true,
+                                  "type": "string"
+                                },
+                                "kind": {
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "nullable": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "type": "array"
                           },
                           "connection_name": {
                             "type": "string"

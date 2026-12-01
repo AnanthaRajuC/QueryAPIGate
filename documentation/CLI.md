@@ -259,6 +259,17 @@ delete every run by CALLER, its events and its usage counts - a person's data, o
 | `caller` | a key name, or jwt:<subject> for a signed-in person |
 | `--dry-run` | say how much would go; delete nothing |
 
+### `queryapigate describe`
+
+describe published saved queries' result columns and their types (ADR 0034) - those not described yet, the ones named, or every one with --all
+
+| Argument | Meaning |
+|---|---|
+| `NAME` | saved queries to describe (optional; several) |
+| `--all` | describe every published query again |
+| `--home` `HOME` | folder holding queryapigate.db (default: $QUERYAPIGATE_HOME or the current directory) |
+| `--workspace` `NAME` | experimental, with workspaces: the workspace whose queries, connections, keys and exports this acts on (default: default) |
+
 ### `queryapigate runs`
 
 where run history and the event log are kept: a ClickHouse run store (ADR 0029)

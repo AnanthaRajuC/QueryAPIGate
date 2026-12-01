@@ -134,6 +134,16 @@ export function useQueryActions(name: string) {
         ),
       onSettled: settle,
     }),
+    /** Describe a version's result columns again (ADR 0034) - after a schema change behind it, or a failed describe */
+    describe: useMutation({
+      mutationFn: async ({ version }: { version: number }) =>
+        unwrap(
+          await api.POST('/api/v1/queries/{name}/versions/{version}/describe', {
+            params: { path: { name, version } },
+          }),
+        ),
+      onSettled: settle,
+    }),
     /** The query's own limits, for every caller - changed in place, as cache_ttl is; null clears one */
     setLimits: useMutation({
       mutationFn: async ({

@@ -35,6 +35,48 @@ _NAME = {'name': 'name', 'in': 'path', 'required': True, 'schema': {'type': 'str
 _VERSION = {'name': 'version', 'in': 'path', 'required': True, 'schema': {'type': 'integer'}}
 
 _NULLABLE_STRING = {'type': 'string', 'nullable': True}
+# A version's result columns (ADR 0034): what it was described as, kept beside it
+_KINDS = ['integer', 'decimal', 'float', 'boolean', 'string', 'uuid', 'date', 'timestamp', 'timestamptz', 'time',
+          'interval', 'binary', 'json', 'array', 'unknown']
+_RESULT_COLUMNS = {
+    'type': 'object', 'nullable': True, 'required': ['columns', 'source', 'described_at', 'error'],
+    'description': "Its result columns and their types (ADR 0034, experimental): described when it was saved, by its "
+                   "first run, or by POST .../describe. Null until one of those has.",
+    'properties': {
+        'columns': {'type': 'array', 'items': {
+            'type': 'object', 'required': ['name', 'kind', 'db_type', 'nullable'],
+            'properties': {
+                'name': {'type': 'string', 'description': 'As the response writes it.'},
+                'kind': {'type': 'string', 'enum': _KINDS,
+                         'description': 'The shape of its value on the wire - what the JSON schema says.'},
+                'db_type': {'type': 'string', 'nullable': True, 'description': "The database's own name for it."},
+                'nullable': {'type': 'boolean', 'description': 'False only where the database says so.'},
+                'items': {'type': 'string', 'enum': _KINDS, 'description': "An array's elements' kind."},
+                'declared': {'type': 'boolean', 'description': 'Its kind is column_types\', not the database\'s.'}}}},
+        'source': {'type': 'string', 'enum': ['describe', 'run']},
+        'described_at': {'type': 'string'},
+        'error': {'type': 'string', 'nullable': True, 'description': 'Why it could not be described, if it could not.'},
+    },
+}
+_COLUMN_TYPES = {'type': 'object', 'additionalProperties': {'type': 'string', 'enum': _KINDS[:-1]},
+                 'description': "Kinds for result columns a describe can't type (ADR 0034) - a MongoDB query's, an "
+                                "SQLite expression's: {\"total\": \"decimal\"}. Fills only what is unknown: one the "
+                                'database contradicts refuses the save.'}
+_CHANGES = {
+    'type': 'object', 'nullable': True, 'required': ['against', 'changes', 'callers'],
+    'description': "What it changes against the query's published version, for callers - null for a new query.",
+    'properties': {
+        'against': {'type': 'integer', 'description': 'The published version compared with.'},
+        'changes': {'type': 'array', 'items': {
+            'type': 'object', 'required': ['column', 'change', 'from', 'to', 'breaking'],
+            'properties': {
+                'column': {'type': 'string', 'nullable': True},
+                'change': {'type': 'string', 'enum': ['removed', 'kind', 'nullable', 'added', 'order']},
+                'from': {}, 'to': {}, 'breaking': {'type': 'boolean'}}}},
+        'callers': {'type': 'array', 'items': {'type': 'string'},
+                    'description': 'With a breaking change: who ran the published version in the last 7 days.'},
+    },
+}
 # A saved query's own limits, for every caller (limits.QueryLimits): on a version, and in a version's request
 _QUERY_LIMITS = {
     'max_concurrent': {'type': 'integer', 'nullable': True, 'minimum': 1, 'maximum': 1000,
@@ -113,6 +155,8 @@ SCHEMAS = {
             'cache_ttl': {'type': 'integer', 'nullable': True},
             'columns': {'type': 'object', 'additionalProperties': {'type': 'string'},
                         'description': 'What its result columns mean, by name - in its MCP tool\'s output schema.'},
+            'column_types': _COLUMN_TYPES,
+            'result_columns': _RESULT_COLUMNS,
             'agent_writes': {'type': 'string', 'enum': ['approval', 'insert'], 'nullable': True,
                              'description': 'An AI agent may write through it over MCP: approval - each call '
                                             'approved by a person; insert - an INSERT, without one (ADR 0008).'},
@@ -180,6 +224,7 @@ SCHEMAS = {
             'cache_ttl': {'type': 'integer', 'nullable': True},
             'columns': {'type': 'object', 'additionalProperties': {'type': 'string'},
                         'description': 'What each result column means, by name: {"amt": "Net revenue in EUR"}.'},
+            'column_types': _COLUMN_TYPES,
             'agent_writes': {'type': 'string', 'enum': ['approval', 'insert'], 'nullable': True,
                              'description': 'Let AI agents write through it over MCP (ADR 0008): approval, or insert '
                                             '(a single INSERT, no approval). Only an INSERT, UPDATE or DELETE.'},
@@ -215,6 +260,8 @@ SCHEMAS = {
                                'parameters': {'type': 'object', 'additionalProperties': {'type': 'string'}}}}},
             'placeholders': {'type': 'array', 'items': {'type': 'string'}},
             'tables': {'type': 'array', 'items': {'type': 'string'}},
+            'result_columns': _RESULT_COLUMNS,
+            'changes': _CHANGES,
         },
     },
     'HistoryEntry': {
@@ -1315,6 +1362,10 @@ PATHS = {
     '/api/v1/queries/{name}/versions/{version}/flow': {
         'get': _op('The tables and joins its SQL touches, and the SQL formatted (best effort)',
                    {'200': _ok(_ref('QueryFlow'))}, parameters=[_NAME, _VERSION]),
+    },
+    '/api/v1/queries/{name}/versions/{version}/describe': {
+        'post': _op("Describe a version's result columns again (ADR 0034, experimental) - after a schema change behind "
+                    'it, or a describe that failed', {'200': _QUERY}, parameters=[_NAME, _VERSION]),
     },
     '/api/v1/queries/{name}/versions/{version}': {
         'get': _op('Get one version', {'200': _ok(_ref('QueryVersion'))}, parameters=[_NAME, _VERSION]),

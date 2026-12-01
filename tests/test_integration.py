@@ -64,6 +64,35 @@ MASKED_DIALECT['trino'] = ['SELECT CAST(name AS varchar) AS c FROM queryapigate_
                            "SELECT name || '!' AS c FROM queryapigate_it",
                            'SELECT "name" FROM "queryapigate_it"',
                            "SELECT coalesce(name, '-') AS c FROM queryapigate_it"]
+# Typed result columns (ADR 0034): each engine's own expressions beside queryapigate_it's columns, and the kind each
+# must be described as - then every row it returns must fit the schema that makes.
+TYPED_BASE = {'id': 'integer', 'name': 'string', 'price': 'decimal', 'added': 'timestamp'}
+TYPED = {
+    'postgres': (", true AS flag, CURRENT_DATE AS on_day, now() AS at, gen_random_uuid() AS uid, ARRAY[1, 2] AS ids, "
+                 "'{\"a\": 1}'::jsonb AS doc, '\\x0102'::bytea AS raw, interval '1 day' AS gap, 1.5::float8 AS f",
+                 {'flag': 'boolean', 'on_day': 'date', 'at': 'timestamptz', 'uid': 'uuid', 'ids': ('array', 'integer'),
+                  'doc': 'json', 'raw': 'binary', 'gap': 'interval', 'f': 'float'}),
+    'mysql': (", CAST(1 AS UNSIGNED) AS u, CURDATE() AS on_day, NOW() AS at, 1.5e0 AS f, CAST('x' AS BINARY) AS raw, "
+              "CAST('10:00:00' AS TIME) AS gap, JSON_OBJECT('a', 1) AS doc",
+              {'u': 'integer', 'on_day': 'date', 'at': 'timestamp', 'f': 'float', 'raw': 'binary', 'gap': 'interval',
+               'doc': 'string'}),
+    'clickhouse': (", toUInt64(1) AS u, today() AS on_day, toDateTime(now(), 'UTC') AS at, toFloat64(1.5) AS f, "
+                   "true AS flag, [1, 2] AS ids, generateUUIDv4() AS uid, map('a', 1) AS doc",
+                   {'u': 'integer', 'on_day': 'date', 'at': 'timestamptz', 'f': 'float', 'flag': 'boolean',
+                    'ids': ('array', 'integer'), 'uid': 'uuid', 'doc': 'json'}),
+    'h2': (', TRUE AS flag, CURRENT_DATE AS on_day, CAST(1.5 AS DOUBLE PRECISION) AS f, RANDOM_UUID() AS uid, '
+           'LOCALTIME AS t',
+           {'flag': 'integer', 'on_day': 'date', 'f': 'float', 'uid': 'uuid', 't': 'time'}),  # JayDeBeApi: 1 or 0
+    'duckdb': (", true AS flag, current_date AS on_day, now() AS at, 1.5::DOUBLE AS f, [1, 2] AS ids, uuid() AS uid, "
+               "'x'::BLOB AS raw, INTERVAL 1 DAY AS gap, {'a': 1} AS doc",
+               {'flag': 'boolean', 'on_day': 'date', 'at': 'timestamptz', 'f': 'float', 'ids': ('array', 'integer'),
+                'uid': 'uuid', 'raw': 'binary', 'gap': 'interval', 'doc': 'json'}),
+    'trino': (", true AS flag, current_date AS on_day, current_timestamp AS at, CAST(1.5 AS DOUBLE) AS f, "
+              "ARRAY[1, 2] AS ids, uuid() AS uid, CAST('x' AS VARBINARY) AS raw, MAP(ARRAY['a'], ARRAY[1]) AS doc",
+              {'flag': 'boolean', 'on_day': 'date', 'at': 'timestamptz', 'f': 'float', 'ids': ('array', 'integer'),
+               'uid': 'uuid', 'raw': 'binary', 'doc': 'json'}),
+}
+TYPED['jdbc'] = TYPED['h2']
 MASKED_SHAPES = [  # every one of these must come back masked - not refused
     'SELECT name FROM queryapigate_it',
     'SELECT name AS n FROM queryapigate_it',
@@ -173,6 +202,33 @@ class IntegrationBase:
     def test_writes_are_blocked(self):
         res = self.query('DELETE FROM queryapigate_it')
         self.assertEqual(res.status_code, 403)
+
+    def test_described_types_fit_every_row_rest_and_mcp_return(self):
+        """ADR 0034's conformance: a saved query is described as its engine's driver hands its values over, and every
+        row it returns - through REST and as an MCP tool's structured result - fits the schema those kinds make."""
+        import jsonschema
+
+        from queryapigate import apikeys, mcp_server, resultcolumns
+        extra, expected_extra = TYPED.get(self.db, ('', {}))
+        sql = f'SELECT id, name, price, added{extra} FROM queryapigate_it ORDER BY id'
+        res = self.client.post('/api/v1/queries', json={'name': 'typed', 'connection_name': 'it', 'description': 'd',
+                                                        'sql': sql, 'publish': True})
+        self.assertEqual(res.status_code, 201, res.get_data(as_text=True))
+        record = res.get_json()['versions'][-1]['result_columns']
+        self.assertIsNone(record['error'])
+        found = {c['name'].lower(): (('array', c['items']) if c['kind'] == 'array' else c['kind'])
+                 for c in record['columns']}
+        expected = {**TYPED_BASE, **expected_extra}
+        if self.db in ('h2', 'jdbc'):
+            expected['price'] = 'float'  # JayDeBeApi hands a DECIMAL over as a float
+        self.assertEqual({name: found.get(name) for name in expected}, expected)
+        rows_schema = {'type': 'array', 'items': resultcolumns.row_schema(record, flavor='json')}
+        rows = self.client.get('/q/typed?page_size=100').get_json()
+        self.assertEqual(len(rows), 7)
+        jsonschema.validate(rows, rows_schema)
+        result = mcp_server.call_tool_for(self.client.application, apikeys.OPEN, 'typed', {'page_size': 100})
+        self.assertFalse(result.get('isError'), result)
+        jsonschema.validate(result['structuredContent']['rows'], rows_schema)
         self.assertEqual(len(self.query('SELECT * FROM queryapigate_it', '?page_size=100').get_json()), 7)
 
     def test_query_timeout_cancels_the_statement_and_keeps_the_service_usable(self):

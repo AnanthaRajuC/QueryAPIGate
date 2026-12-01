@@ -160,6 +160,8 @@ def validate_definition(data):
     column_descriptions = validate_column_descriptions(data.get('column_descriptions'))
     agent_writes = validate_agent_writes(data, query_type)
     query_limits = validate_query_limits(data)
+    from . import resultcolumns
+    column_types = resultcolumns.validate_declared(data.get('column_types'))
     # Query-level masking (ADR 0005): rules applied to this query's result for every caller, unioned with any the
     # caller's key has. SQL only - masking traces result columns to their source through the SQL (masking.py).
     mask = masking.validate_rules(data.get('mask'))
@@ -184,6 +186,7 @@ def validate_definition(data):
         **({'connection_name': connection_name} if connection_name else {}),
         **({'cache_ttl': cache_ttl} if cache_ttl else {}),
         **({'column_descriptions': column_descriptions} if column_descriptions else {}),
+        **({'column_types': column_types} if column_types else {}),
         **agent_writes,
         **query_limits,
         **({'mask': mask} if mask else {}),

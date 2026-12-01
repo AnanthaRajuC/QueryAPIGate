@@ -2597,6 +2597,88 @@ checked in addition to it, never instead of it. Unlike `/openapi.json`, `/catalo
 requires authentication like any other functional endpoint, since the whole point is answering "what can *I*
 use," which needs a resolved caller to mean anything.
 
+## Typed result columns
+
+> **Experimental** (ADR 0034): the kinds, the `result_columns` and `column_types` fields, the describe route and
+> command, and the row schemas may change before it graduates, ahead of 1.0.0-rc1.
+
+A saved query's result columns and their types are known before it runs. When a version is saved, its statement is
+**described**: run for no rows (`LIMIT 0` where the window is its own), with each parameter bound to its default, else
+its example, else `NULL`, and the driver's column description read. Each column gets a **kind** - the shape of its
+value on the wire - and the database's own name for its type:
+
+~~~json
+"result_columns": {"source": "describe", "described_at": "2026-12-01 10:00:00", "error": null, "columns": [
+  {"name": "id", "kind": "integer", "db_type": "int8", "nullable": true},
+  {"name": "amount", "kind": "decimal", "db_type": "numeric(12,2)", "nullable": true},
+  {"name": "tags", "kind": "array", "db_type": "text[]", "nullable": true, "items": "string"}]}
+~~~
+
+| Kind | Wire value (JSON) | JSON Schema | For example |
+|---|---|---|---|
+| `integer` | number | `integer`, `int64` | `int4`, `BIGINT`, MySQL `BOOLEAN` (a `TINYINT`), H2's `BOOLEAN` (JayDeBeApi gives 1 or 0), `UInt64` |
+| `decimal` | number, its exact digits | `number` | `NUMERIC(p,s)`, `DECIMAL(p,s)` |
+| `float` | number | `number`, `double` | `REAL`, `DOUBLE`, H2's `DECIMAL` (JayDeBeApi gives a float) |
+| `boolean` | `true` / `false` | `boolean` | PostgreSQL and DuckDB `BOOLEAN`, ClickHouse `Bool` |
+| `string` | text | `string` | `TEXT`, `VARCHAR`, `ENUM`, MySQL `JSON` (the connector gives its text) |
+| `uuid` | text | `string`, `uuid` | `UUID` |
+| `date` | `2026-12-01` | `string`, `date` | `DATE` |
+| `timestamp` | `2026-12-01 10:00:00[.ffffff]` | `string`, a pattern | `TIMESTAMP`, `DATETIME` |
+| `timestamptz` | `2026-12-01T10:00:00+05:30` | `string`, `date-time` | `TIMESTAMPTZ`, ClickHouse `DateTime('UTC')` |
+| `time` | `10:00:00`, with an offset for `TIMETZ` | `string`, a pattern | `TIME` |
+| `interval` | a duration's text | `string` | `INTERVAL`, MySQL `TIME` |
+| `binary` | base64 | `string`, `byte` | `BYTEA`, `BLOB`, `VARBINARY` |
+| `json` | an object as its JSON text, a scalar as itself | none | PostgreSQL `JSON`/`JSONB`, ClickHouse `Map` and `Tuple`, DuckDB `STRUCT` |
+| `array` | the array as its JSON text, `"[1, 2]"` | `string` | `int[]`, `Array(String)`, DuckDB lists - `items` says of what |
+| `unknown` | any | none | anything else |
+
+A kind follows what the driver hands over, not the database's name alone: MySQL's `BOOLEAN` is a `TINYINT(1)`, so
+`0`/`1`, an `integer`. A timestamp without a zone isn't RFC 3339 (a space, no offset), so it gets a pattern rather than
+`date-time`. `NaN` and the infinities, which a `DECIMAL` or `FLOAT` can hold, are written as strings. An integer past
+2^53 loses precision in JavaScript - `int64` tells a generator to use a big-integer type. `nullable` is `false` only
+where the database says so (ClickHouse's non-`Nullable` types, JDBC's metadata).
+
+**What can't be described.** A statement that writes is never run to describe it, nor is a MongoDB query (it has no
+types), nor one with a `{name}` text placeholder that has neither a default nor an example. A describe that fails - the
+database is down, the statement errors - never fails the save: `result_columns.error` says why. SQLite reports no
+types: its statement becomes a temporary view, in an in-memory database that attaches the file read-only, and the
+view's declared types are read - plain columns get theirs, a `CAST` does on newer SQLite (3.45 does, 3.34 doesn't), an
+expression stays `unknown`, and SQLite doesn't enforce them unless the table is `STRICT`.
+
+**`column_types`** in a definition fills what a describe couldn't type - a MongoDB query's columns, an SQLite
+expression's: `{"total": "decimal"}`. It may only fill `unknown`: one the database contradicts refuses the save, with
+both kinds in the message. It's a promise the server doesn't check at run time.
+
+**Kept fresh.** The types are kept per version, beside it, not in its definition (`query_result_columns`). A version
+that has none - saved by configuration as code, which doesn't describe, or before this - is described at its first run,
+once. `POST /api/v1/queries/{name}/versions/{n}/describe` (`queries.write`, audited as `describe_query`) describes one
+again - after an `ALTER TABLE` behind a `SELECT *`, or a describe that failed; `queryapigate describe [NAME ...]
+[--all]` does the same from the command line, the ones not described yet by default. The examples are described as
+they load.
+
+**Where they're served**, to each caller as they get them - their masking applied: a dropped column is left out, a
+nulled one is always null, a hashed one is 16 hex characters, a masked one stays text if it was, else null.
+
+- `/openapi.json`: each saved query's JSON rows are `#/components/schemas/<operationId>_row`, one property per column,
+  every one `required`, each with `x-queryapigate-kind` and `x-queryapigate-db-type`. The row stays open (no
+  `additionalProperties: false`), so a result that drifted is never rejected outright.
+- MCP: each saved query tool's `outputSchema` types its rows (`"type": ["integer", "null"]`), its column
+  descriptions alongside.
+- `/catalog`: each query's `columns`, with their kinds.
+
+**What a new version changes.** `POST /api/v1/queries/validate` - the editor's Validate - returns the definition's
+`result_columns`, and, for a new version of an existing query, `changes` against its published version: a column
+`removed`, its `kind` or `nullable` changed (each `breaking`), one `added`, or their `order` changed (which CSV, TSV
+and XLSX read by position) - with the `callers` that ran the published version in the last 7 days when something
+breaks. The Console asks before publishing a breaking change that has callers; the API reports and doesn't block. A
+save's and a publish's audit entries record a breaking change.
+
+**Exports keep their schema.** A Parquet page, a stream, a scheduled export and `queryapigate export` take each
+column's type from the described result - an empty result, or a column of nulls, keeps its schema - for an engine that
+enforces types (not SQLite or MongoDB, and not a type people declared). A kind with no fixed Parquet type (an interval,
+JSON, an array, binary) and a column masking changed are left to the values, as before. A value that doesn't fit its
+column's type fails the export (`result_shape_changed`): the query's result has changed shape since it was described.
+
 ## Client SDKs
 
 `/openapi.json` is a complete, valid OpenAPI 3.0 document (checked in CI against the official validator), so a typed
@@ -2611,7 +2693,9 @@ npx @openapitools/openapi-generator-cli generate \
 
 This is deliberately not something QueryAPIGate ships pre-generated: the spec already includes every saved query
 as its own typed `/q/<name>` endpoint (see [Run a saved query](#run-a-saved-query)), so a client generated against
-*your* server reflects *your* saved queries, not a generic snapshot.
+*your* server reflects *your* saved queries, not a generic snapshot. With [typed result columns](#typed-result-columns)
+its rows are typed too: one class or interface per query (`run_<name>_row`), a property per column - so a column
+renamed in a query fails to compile in the application that reads it, not in production.
 
 ## Errors
 
@@ -2750,6 +2834,8 @@ An error with no more specific code gets the one for its status: `invalid_reques
 | `quota_exceeded` | 429 | The caller's usage quota for this period is used up; `quota` says which (`calls`, `rows`), `resets_at` when it resets |
 | `too_many_concurrent` | 429 | The caller already has `max_concurrent` queries running; retry when one finishes (`Retry-After: 1`) |
 | `query_rate_limited` | 429 | The saved query's own `rate_limit` is spent, across every caller; retry after `retry_after` seconds |
+| `not_described` | - | Never answered: why a version couldn't be described, kept in its `result_columns.error` |
+| `result_shape_changed` | 500 | An export's value doesn't fit its column's described type: the query's result has changed shape - describe it again |
 | `query_busy` | 429 | The saved query already has its own `max_concurrent` runs in progress, across every caller; retry when one finishes (`Retry-After: 1`) |
 | `query_failed` | 500 | The database rejected the query (`detail` has why, where shown) |
 | `driver_missing` | 500 | The database driver isn't installed on the server, or is too old (DuckDB before 1.2) |

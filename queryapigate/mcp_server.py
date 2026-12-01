@@ -141,13 +141,15 @@ def input_schema(data):
     return {'type': 'object', 'properties': properties, 'required': required}
 
 
-def output_schema(data):
-    """ROWS_OUTPUT_SCHEMA, with each row's columns described when the saved query describes them
-    (`column_descriptions`, BACKLOG #86) - what an agent reads to know what `amt` means."""
-    described = data.get('column_descriptions') or {}
-    if not described:
-        return ROWS_OUTPUT_SCHEMA
-    row = {'type': 'object', 'properties': {column: {'description': text} for column, text in described.items()}}
+def output_schema(data, row=None):
+    """ROWS_OUTPUT_SCHEMA, with each row's columns typed when the query's columns are known (``row``, ADR 0034: its
+    types, its descriptions and the caller's masking) - else described when the saved query describes them
+    (`column_descriptions`, BACKLOG #86) - what an agent reads to know that `amt` is a number, and what it means."""
+    if row is None:
+        described = data.get('column_descriptions') or {}
+        if not described:
+            return ROWS_OUTPUT_SCHEMA
+        row = {'type': 'object', 'properties': {column: {'description': text} for column, text in described.items()}}
     return {**ROWS_OUTPUT_SCHEMA,
             'properties': {**ROWS_OUTPUT_SCHEMA['properties'], 'rows': {'type': 'array', 'items': row}}}
 
@@ -159,8 +161,11 @@ def list_tools_for(permission):
     the run path, /openapi.json and /catalog all call this, so a new kind of grant cannot be honoured by one
     and missed by another" - this is that same call, so MCP tool listing is no exception either). Computed
     fresh on every call, never cached: two different API keys reach different queries."""
+    from . import app as app_module
+    from . import resultcolumns
     tools = []
-    for tool, name, data, collection in _saved_query_tools():
+    records = resultcolumns.load_all()
+    for tool, name, data, collection, number in _saved_query_tools():
         if not _is_runnable(data):
             continue
         if data.get('mcp') is False:  # exposure turned off for this query (BACKLOG #54); default is on
@@ -173,7 +178,8 @@ def list_tools_for(permission):
                 'name': tool,
                 'description': data.get('description') or name,
                 'inputSchema': input_schema(data),
-                'outputSchema': output_schema(data),
+                'outputSchema': output_schema(data, app_module.row_schema_for(permission, name, number, data, records,
+                                                                              flavor='json')),
                 'readOnlyHint': True,
                 'idempotentHint': True,
             })
@@ -183,17 +189,17 @@ def list_tools_for(permission):
 
 
 def _saved_query_tools():
-    """(tool name, query name, data, collection) for every published saved query listed over MCP: its tool name is
-    toolnames.tool_name() of its name (rc1, B17). New names that collide are refused at save; of two stored before
-    that, the query named exactly as the tool is listed, else the first by name - the one call_tool_for() runs. One
-    named like a built-in tool isn't listed."""
+    """(tool name, query name, data, collection, version) for every published saved query listed over MCP: its tool
+    name is toolnames.tool_name() of its name (rc1, B17). New names that collide are refused at save; of two stored
+    before that, the query named exactly as the tool is listed, else the first by name - the one call_tool_for() runs.
+    One named like a built-in tool isn't listed."""
     chosen = {}
-    for name, _number, data, collection in sorted(store.live_versions(), key=lambda found: found[0]):
+    for name, number, data, collection in sorted(store.live_versions(), key=lambda found: found[0]):
         tool = toolnames.tool_name(name)
         if tool in RESERVED_TOOL_NAMES:
             continue
         if tool not in chosen or name == tool:
-            chosen[tool] = (tool, name, data, collection)
+            chosen[tool] = (tool, name, data, collection, number)
     return sorted(chosen.values(), key=lambda found: found[1])
 
 
@@ -202,7 +208,7 @@ def query_for_tool(tool):
     clients that called a query by its own name before 1.0 - else the one listed under it (_saved_query_tools())."""
     if store.saved_query_exists(tool) or toolnames.tool_name(tool) != tool:
         return tool
-    for listed, name, _data, _collection in _saved_query_tools():
+    for listed, name, _data, _collection, _number in _saved_query_tools():
         if listed == tool:
             return name
     return tool

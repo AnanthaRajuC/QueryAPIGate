@@ -24,9 +24,20 @@ POSTGRES = details('QUERYAPIGATE_DATAPLANE_TEST_POSTGRES')
 QUERIES = {
     'by_id': ('SELECT id, email, name, balance, born FROM dp_customers WHERE id = :id', {'id': 'int'}),
     'everyone': ('SELECT id, email, name FROM dp_customers ORDER BY id', {}),
+    'ledger': ('SELECT id, email, balance, born FROM dp_customers ORDER BY id', {}),
     'by_name': ('SELECT id, name FROM dp_customers WHERE name = :name ORDER BY id', {'name': 'str'}),
     'sleepy': ('SELECT 1 AS done FROM pg_sleep(:s)', {'s': 'float'}),
 }
+
+
+def _nullable_as_json_schema(schema):
+    """An OpenAPI 3.0 schema's `nullable: true`, as JSON Schema says it - a type array - for jsonschema.validate()."""
+    if isinstance(schema, dict):
+        out = {k: _nullable_as_json_schema(v) for k, v in schema.items() if k != 'nullable'}
+        if schema.get('nullable') and 'type' in schema:
+            out['type'] = [schema['type'], 'null']
+        return out
+    return schema
 
 
 @unittest.skipIf(binary() is None, 'build the data plane first')
@@ -106,6 +117,22 @@ class ServingTests(unittest.TestCase):
                      '/q/everyone?page=4&page_size=7', '/q/by_name?name=O%27Brien'):
             with self.subTest(path=path):
                 self.assertServedAsPython(path, self.keys['plain'])
+
+    def test_what_it_serves_fits_the_querys_declared_row(self):
+        """Typed result columns (ADR 0034): the rows the data plane serves itself fit the row schema Python declares
+        for the query in /openapi.json - for a plain key and a masked one, whose schema masking changed."""
+        import jsonschema
+        for key in ('plain', 'masked'):
+            with self.subTest(key=key):
+                _status, payload = self.assertServedAsPython('/q/ledger?page_size=25', self.keys[key])
+                _s, _h, spec = request(*self.python, 'GET', '/openapi.json', {'X-API-Key': self.keys[key]})
+                spec = json.loads(spec)
+                row = spec['components']['schemas']['run_ledger_row']
+                self.assertEqual({c: row['properties'][c].get('x-queryapigate-kind') for c in ('balance', 'born')},
+                                 {'balance': 'decimal', 'born': 'date'})
+                rows = json.loads(payload)
+                self.assertTrue(rows)
+                jsonschema.validate(rows, {'type': 'array', 'items': _nullable_as_json_schema(row)})
 
     def test_a_post_with_a_json_body(self):
         self.assertServedAsPython('/q/by_name', self.keys['plain'], method='POST', body={'params': {'name': 'Name 5'}})
