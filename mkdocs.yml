@@ -75,6 +75,7 @@ nav:
       - 0032 Rate-limited keys on the data plane: documentation/adr/0032-dataplane-rate-limits.md
       - 0033 Live queries: documentation/adr/0033-live-queries.md
       - 0034 Typed result columns: documentation/adr/0034-typed-result-columns.md
+      - 0035 Async jobs and webhooks: documentation/adr/0035-async-jobs-and-webhooks.md
   - Contributing: CONTRIBUTING.md
   - Code of conduct: CODE_OF_CONDUCT.md
   - Changelog: CHANGELOG.md
