@@ -1089,6 +1089,18 @@ def config_diff():
     return jsonify(configcode.diff(_config_document(), prune=_flag('prune'))), 200
 
 
+@bp.route('/config/export', methods=['GET'])
+def config_export():
+    """The server - this workspace - as a configuration file (ADR 0014), as `queryapigate config export` writes it:
+    passwords as ${VAR} references, keys as their hashes, never a secret. What `config promote` reads from the server
+    it promotes from."""
+    from . import configcode
+    raw = request.args.get('kinds')
+    kinds = tuple(k.strip() for k in raw.split(',') if k.strip()) if raw else configcode.KINDS
+    doc, variables, skipped = configcode.export(kinds, examples=_flag('examples'))
+    return jsonify({'document': doc, 'variables': variables, 'skipped': skipped}), 200
+
+
 @bp.route('/config/managed', methods=['GET'])
 def config_managed():
     """What a configuration file manages, and whether QUERYAPIGATE_CONFIG_LOCKED keeps it to the file."""

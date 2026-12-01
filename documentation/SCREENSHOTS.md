@@ -144,9 +144,9 @@ SQL editor, the demo video and the architecture.
 </td>
 <td width="33%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/query-limits.png">
-<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/query-limits.png" alt="A saved query's Cache and limits tab: its response cache's TTL, and its own limits for every caller - runs at once, a rate limit of 600 a minute with a burst of 20 - with the query's head showing Cached 60s and Limited">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/query-limits.png" alt="A saved query's Limits tab: its own limits for every caller - runs at once, a rate limit of 600 a minute with a burst of 20 - with the query's head showing Cached 60s and Limited, and Cache, Limits and Lifecycle as tabs of their own">
 </a>
-<br><sub>A query's own limits, for every caller: runs at once and a rate limit with its burst, beside its cache</sub>
+<br><sub>A query's own limits, for every caller: runs at once and a rate limit with its burst</sub>
 </td>
 <td width="33%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/security-posture.png">

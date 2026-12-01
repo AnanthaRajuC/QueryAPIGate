@@ -131,6 +131,22 @@ SCHEMAS = {
             'timeout': {'type': 'number', 'description': 'The time limit that was exceeded, when query_timeout.'},
         },
     },
+    'ProblemDetails': {
+        'type': 'object', 'required': ['type', 'title', 'status', 'detail', 'code', 'request_id'],
+        'description': "An error as RFC 9457 problem details - sent instead of V1Error to a client that asks for "
+                       "application/problem+json in Accept. V1Error's other fields are kept beside these, its detail "
+                       'as cause.',
+        'properties': {
+            'type': {'type': 'string', 'description': 'urn:queryapigate:error:<code> - one per code.'},
+            'title': {'type': 'string', 'description': "The HTTP status's phrase."},
+            'status': {'type': 'integer'},
+            'detail': {'type': 'string', 'description': 'Human-readable; wording may change between releases.'},
+            'instance': {'type': 'string', 'description': "The request's path."},
+            'code': {'type': 'string', 'description': "V1Error's code."},
+            'request_id': {'type': 'string'},
+            'cause': {'type': 'string', 'description': "The database driver's own message, where there is one."},
+        },
+    },
     'ParameterRule': {
         'type': 'object', 'required': ['type', 'required'],
         'properties': {
@@ -1589,6 +1605,25 @@ PATHS = {
                     description='The file as JSON, or as YAML with `Content-Type: application/yaml`. A file with '
                                 'problems answers 400 `invalid_config`, listing every one in `problems`. Owners '
                                 'only (`config.apply`).'),
+    },
+    '/api/v1/config/export': {
+        'get': _op('The server - this workspace - as a configuration file',
+                   {'200': _ok({'type': 'object', 'required': ['document', 'variables', 'skipped'], 'properties': {
+                       'document': _ref('ConfigFile'),
+                       'variables': {'type': 'array', 'items': {'type': 'object'},
+                                     'description': 'Each ${VAR} the file names for a password the store held as a '
+                                                    'value: set it where the file is applied.'},
+                       'skipped': {'type': 'array', 'items': {'type': 'string'},
+                                   'description': 'Saved queries with no published version, which a file leaves '
+                                                  'out.'}}})},
+                   parameters=[{'name': 'kinds', 'in': 'query', 'schema': {'type': 'string'},
+                                'description': 'Only these, comma-separated: connections, destinations, queries, '
+                                               'roles, api_keys, descriptions, exports. Default: all.'},
+                               {'name': 'examples', 'in': 'query', 'schema': {'type': 'boolean'},
+                                'description': 'Include the bundled examples too.'}],
+                   description='As `queryapigate config export` writes it: passwords as ${VAR} references, keys as '
+                               'their hashes, never a secret. What `queryapigate config promote` reads. Owners only '
+                               '(`config.apply`).'),
     },
     '/api/v1/config/managed': {
         'get': _op('What a configuration file manages, and whether the server takes changes to it only from a file',

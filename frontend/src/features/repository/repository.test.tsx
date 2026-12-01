@@ -325,7 +325,7 @@ describe('API Repository - detail and publishing', () => {
     expect(within(keys).getByText('60/minute')).toBeInTheDocument();
   });
 
-  it('has eight tabs, in order', async () => {
+  it('has ten tabs, in order', async () => {
     fakeBackend(baseRoutes());
     renderAt('/queries/films');
     const tabs = within(await loadedDetail()).getAllByRole('tab');
@@ -336,10 +336,28 @@ describe('API Repository - detail and publishing', () => {
       'Metrics',
       'Access',
       'Flow',
-      'Cache & limits',
+      'Cache',
+      'Limits',
+      'Lifecycle',
       'Connect',
     ]);
     expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('opens Cache for the old Cache & limits tab name, and Limits and Lifecycle by theirs', async () => {
+    fakeBackend(baseRoutes());
+    for (const [name, label] of [
+      ['cache', 'Cache'],
+      ['limits', 'Limits'],
+      ['lifecycle', 'Lifecycle'],
+    ]) {
+      const { unmount } = renderAt('/queries/films', { tab: name });
+      expect(within(await loadedDetail()).getByRole('tab', { name: label })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      );
+      unmount();
+    }
   });
 
   it('opens the old API Keys tab name on Access', async () => {
@@ -451,7 +469,7 @@ describe('API Repository - detail and publishing', () => {
       'PATCH /api/v1/queries/films/versions/2': () => ({ ...FILMS }),
     });
     renderAt('/queries/films');
-    await userEvent.click(await screen.findByRole('tab', { name: 'Cache & limits' }));
+    await userEvent.click(await screen.findByRole('tab', { name: 'Limits' }));
     const burst = within(detail()).getByLabelText('Burst');
     expect(burst).toBeDisabled();
     await userEvent.type(within(detail()).getByLabelText('Runs at once'), '3');
@@ -492,7 +510,7 @@ describe('API Repository - detail and publishing', () => {
       'PATCH /api/v1/queries/films/versions/2': () => ({ ...FILMS }),
     });
     renderAt('/queries/films');
-    await userEvent.click(await screen.findByRole('tab', { name: 'Cache & limits' }));
+    await userEvent.click(await screen.findByRole('tab', { name: 'Lifecycle' }));
     expect(within(detail()).queryByLabelText('Sunset')).not.toBeInTheDocument();
     await userEvent.click(within(detail()).getByRole('checkbox', { name: 'Deprecated' }));
     fireEvent.change(within(detail()).getByLabelText('Since'), { target: { value: '2026-12-01' } });
@@ -538,7 +556,7 @@ describe('API Repository - detail and publishing', () => {
     renderAt('/queries/films');
     await waitFor(() => expect(detail().querySelector('.d-deprecated')).not.toBeNull());
     expect(detail().querySelector('.d-deprecated')).toHaveTextContent('Deprecated · sunset 2099-01-01');
-    await userEvent.click(await screen.findByRole('tab', { name: 'Cache & limits' }));
+    await userEvent.click(await screen.findByRole('tab', { name: 'Lifecycle' }));
     expect(within(detail()).getByRole('checkbox', { name: 'Deprecated' })).toBeChecked();
     expect(within(detail()).getByText(/Called in the last 7 days by: partner/)).toBeInTheDocument();
   });

@@ -2743,12 +2743,7 @@ a.flow-node:focus-visible {
   }
 }
 
-/* A query's own limits, under its cache on the Cache & limits tab */
-.limits-form {
-  margin-top: 22px;
-  padding-top: 16px;
-  border-top: 1px solid var(--line);
-}
+/* A query's own limits (the Limits tab) and its lifecycle (the Lifecycle tab): each a tab of its own */
 .limits-form h3 {
   margin: 0 0 4px;
   font-size: 14px;

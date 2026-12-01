@@ -1034,7 +1034,23 @@ export function CacheTab({ query, v, etag }: { query: Query; v: QueryVersion; et
       >
         Save
       </button>
+    </div>
+  );
+}
+
+/** Limits: the query's own, for every caller. */
+export function LimitsTab({ query, v, etag }: { query: Query; v: QueryVersion; etag: string | null }) {
+  return (
+    <div className="form" style={{ maxWidth: 560 }}>
       <LimitsForm query={query} v={v} etag={etag} />
+    </div>
+  );
+}
+
+/** Lifecycle: deprecating and retiring the query. */
+export function LifecycleTab({ query, v, etag }: { query: Query; v: QueryVersion; etag: string | null }) {
+  return (
+    <div className="form" style={{ maxWidth: 560 }}>
       <LifecycleForm query={query} v={v} etag={etag} />
     </div>
   );

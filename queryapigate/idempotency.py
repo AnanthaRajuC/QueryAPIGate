@@ -9,8 +9,10 @@ A read ignores it: running a read again changes nothing.
 - **The same key again, the same request:** that answer, replayed - `Idempotent-Replayed: true`, nothing run.
 - **The same key, another request** (another query, version, parameters, SQL or format): `422 idempotency_key_reused`.
 - **While the first is still running:** `409 idempotency_in_progress`, `Retry-After: 1`.
-- **A first attempt that failed in a way worth retrying** (a 5xx, a 429): the key is released, so the retry runs.
-  Any other answer - a 4xx the write itself produced - is kept and replayed: sending it again would fail the same way.
+- **Only a write that succeeded is kept.** Any other answer - a 4xx or a 5xx, a 429 - releases the key, so a retry
+  runs again: a statement that failed changed nothing, so there's no second write to stop, and what it failed on may
+  be fixed by then (a database file that didn't exist yet, a grant since given). Keeping it replayed a stale error for
+  a day (found running the merged build, 2026-12-01).
 
 A key is the caller's own (workspace, key or user): two callers never see each other's. It's kept hashed. A process
 that stops mid-write leaves its row `running`: after the lease (the query timeout and a minute) another call may take
@@ -122,14 +124,15 @@ def begin(caller, what):
 
 
 def finish(response):
-    """Keep ``response`` for the key begin() claimed - or release the key, for an answer a retry should not get."""
+    """Keep ``response`` for the key begin() claimed, when the write succeeded - else release the key, so the retry
+    runs."""
     claimed = g.pop('idempotency', None)
     if claimed is None:
         return
     workspace, caller, key_hash = claimed
     where = (workspace, caller, key_hash)
     try:
-        if response.status_code >= 500 or response.status_code == 429 or response.is_streamed:
+        if not 200 <= response.status_code < 300 or response.is_streamed:
             with db.transaction() as conn:
                 conn.execute('DELETE FROM idempotency_keys WHERE workspace = ? AND caller = ? AND key_hash = ?', where)
             return

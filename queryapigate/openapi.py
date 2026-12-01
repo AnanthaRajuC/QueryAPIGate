@@ -193,8 +193,10 @@ def build_spec(version, saved_queries=None, jwt=None):
                                 **({'BearerAuth': {'type': 'http', 'scheme': 'bearer', 'bearerFormat': 'JWT',
                                                    'description': "A signed-in user's token (see jwtauth.py)"}}
                                    if jwt else {})},
-            'responses': {'Error': {'description': 'Error', 'content': {'application/json': {'schema': {
-                '$ref': '#/components/schemas/V1Error'}}}}},  # one error shape everywhere (errors.py)
+            'responses': {'Error': {'description': 'Error', 'content': {
+                'application/json': {'schema': {'$ref': '#/components/schemas/V1Error'}},  # one shape (errors.py)
+                # RFC 9457, for a client that asks in Accept (problem.py)
+                'application/problem+json': {'schema': {'$ref': '#/components/schemas/ProblemDetails'}}}}},
         },
         'security': [{}, {'ApiKey': []}, *([{'BearerAuth': []}] if jwt else [])],
         'paths': {

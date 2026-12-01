@@ -408,7 +408,11 @@ def _read_config_file(path):
 @_config_command
 def _config_export(args):
     kinds = tuple(k.strip() for k in args.kinds.split(',')) if args.kinds else configcode.KINDS
-    doc, variables, skipped = configcode.export(kinds, examples=args.examples)
+    if args.server:  # a running server's, through its API - the key in QAG_API_KEY (an owner's)
+        exported = _remote_export(args.server, _server_key('QAG_API_KEY'), kinds, args.examples, args.workspace)
+        doc, variables, skipped = exported['document'], exported['variables'], exported['skipped']
+    else:
+        doc, variables, skipped = configcode.export(kinds, examples=args.examples)
     text = configcode.dump(doc, variables)
     if args.out is None:
         sys.stdout.write(text)
@@ -431,21 +435,49 @@ def _config_export(args):
     return 0
 
 
+def _server_key(*names):
+    """The API key for a running server, from the first of these environment variables that is set - an environment
+    variable, so it never shows in a CI log or a process list."""
+    for name in names:
+        key = os.environ.get(name, '').strip()
+        if key:
+            return key
+    raise ApiError(f"a server needs its API key in the {' or '.join(names)} environment variable")
+
+
 def _remote(args, operation, **flags):
-    """POST the file to a running server's /api/v1/config/<operation> (`--server`), with the key in QAG_API_KEY - an
-    environment variable, so it never shows in a CI log or a process list."""
+    """POST the file to a running server's /api/v1/config/<operation> (`--server`), with the key in QAG_API_KEY."""
+    return _remote_document(args.server, _server_key('QAG_API_KEY'), _read_config_file(args.file), operation, **flags)
+
+
+def _workspace_prefix(workspace):
+    return '' if workspace in (None, db.DEFAULT_WORKSPACE) else f'/w/{workspace}'
+
+
+def _remote_export(server, key, kinds, examples, workspace):
+    """A running server's configuration (GET /api/v1/config/export): {document, variables, skipped}."""
+    from urllib.parse import urlencode
+    query = urlencode({'kinds': ','.join(kinds), **({'examples': 'true'} if examples else {})})
+    return _http_json(server.rstrip('/') + f'{_workspace_prefix(workspace)}/api/v1/config/export?{query}', key)
+
+
+def _remote_document(server, key, doc, operation, **flags):
+    """POST ``doc`` to a running server's /api/v1/config/<operation> - in the workspace the file describes, the only
+    one a server applies it to."""
+    query = '&'.join(f'{k}=true' for k, v in flags.items() if v)
+    url = (server.rstrip('/') + f'{_workspace_prefix(configcode.workspace_of(doc))}/api/v1/config/{operation}'
+           + (f'?{query}' if query else ''))
+    return _http_json(url, key, doc)
+
+
+def _http_json(url, key, body=None):
+    """GET ``url`` - or POST ``body`` as JSON - with an API key, and its JSON answer; a refusal as ApiError, a file's
+    problems as ConfigInvalid."""
     import urllib.error
     import urllib.request
-    key = os.environ.get('QAG_API_KEY', '').strip()
-    if not key:
-        raise ApiError('--server needs the API key in the QAG_API_KEY environment variable')
-    doc = _read_config_file(args.file)
-    query = '&'.join(f'{k}=true' for k, v in flags.items() if v)
-    workspace = configcode.workspace_of(doc)  # the server applies a file only to the workspace it describes
-    prefix = '' if workspace == db.DEFAULT_WORKSPACE else f'/w/{workspace}'
-    url = args.server.rstrip('/') + f'{prefix}/api/v1/config/{operation}' + (f'?{query}' if query else '')
-    request = urllib.request.Request(url, data=json.dumps(doc).encode(), method='POST',
-                                     headers={'X-API-Key': key, 'Content-Type': 'application/json'})
+    headers = {'X-API-Key': key, **({'Content-Type': 'application/json'} if body is not None else {})}
+    request = urllib.request.Request(url, data=json.dumps(body).encode() if body is not None else None,
+                                     method='POST' if body is not None else 'GET', headers=headers)
     try:
         with urllib.request.urlopen(request, timeout=120) as response:
             return json.load(response)
@@ -459,6 +491,36 @@ def _remote(args, operation, **flags):
         raise ApiError(f"{url} answered {error.code}: {body.get('error')}") from None
     except urllib.error.URLError as error:
         raise ApiError(f'{url}: {error.reason}') from None
+
+
+@_config_command
+def _config_promote(args):
+    """Copy saved queries (and, with --kinds, more) from one running server to another: export from --from, then
+    apply to --to - or, with --dry-run, say what it would change. Each server's key in its own environment variable."""
+    kinds = tuple(k.strip() for k in args.kinds.split(',') if k.strip())
+    source_key = _server_key('QAG_FROM_API_KEY', 'QAG_API_KEY')
+    target_key = _server_key('QAG_TO_API_KEY', 'QAG_API_KEY')
+    exported = _remote_export(args.source, source_key, kinds, False, args.workspace)
+    doc = exported['document']
+    if args.dry_run:
+        result = {**_remote_document(args.target, target_key, doc, 'diff', prune=args.prune), 'applied': False}
+    else:
+        result = _remote_document(args.target, target_key, doc, 'apply', prune=args.prune)
+    if args.json:
+        print(json.dumps({**result, 'variables': exported['variables'], 'skipped': exported['skipped']}, indent=2,
+                         default=str))
+        return 0
+    print(configcode.render(result))
+    for variable in exported['variables']:
+        print(f"{args.target} needs {variable['name']} set where it runs: {variable['for']}'s password",
+              file=sys.stderr)
+    for name in exported['skipped']:
+        print(f'Left out saved query {name}: it has no published version on {args.source}', file=sys.stderr)
+    if args.dry_run:
+        print('Dry run: nothing was changed.')
+    elif result['applied']:
+        print(f"Promoted: {args.target} matches {args.source}'s {', '.join(kinds)}.")
+    return 0
 
 
 @_config_command
@@ -998,6 +1060,8 @@ def build_parser():
     config_export.add_argument('--kinds', help=f"only these, comma-separated (of: {', '.join(configcode.KINDS)})")
     config_export.add_argument('--examples', action='store_true', help='include the bundled examples too')
     config_export.add_argument('--out', help='write to this file instead of stdout')
+    config_export.add_argument('--server', metavar='URL', help="a running server's base URL, instead of this home's "
+                                                               "store - the key in QAG_API_KEY (an owner's)")
     config_export.set_defaults(func=_config_export)
     config_diff = config_actions.add_parser(
         'diff', help='what applying FILE would create and change, field by field - writes nothing. Exit 0: no '
@@ -1020,6 +1084,23 @@ def build_parser():
     config_apply.add_argument('--server', metavar='URL', help="a running server's base URL, instead of this home's "
                                                               'store - the key in QAG_API_KEY (an owner\'s)')
     config_apply.set_defaults(func=_config_apply)
+    config_promote = config_actions.add_parser(
+        'promote', help='copy saved queries from one running server to another - development to staging to '
+                        'production: export from --from, apply to --to, every change audited there')
+    config_promote.add_argument('--from', dest='source', metavar='URL', required=True,
+                                help="the server to copy from - its key in QAG_FROM_API_KEY (or QAG_API_KEY)")
+    config_promote.add_argument('--to', dest='target', metavar='URL', required=True,
+                                help="the server to copy to - an owner's key in QAG_TO_API_KEY (or QAG_API_KEY)")
+    config_promote.add_argument('--kinds', default='queries,descriptions',
+                                help=f"what to copy, comma-separated (of: {', '.join(configcode.KINDS)}; default: "
+                                     'queries,descriptions - connections, keys and roles differ by environment)')
+    config_promote.add_argument('--prune', action='store_true',
+                                help='also delete, on --to, what a file put there and --from no longer has')
+    config_promote.add_argument('--dry-run', action='store_true', help='say what would change on --to; change nothing')
+    config_promote.add_argument('--json', action='store_true', help='the result as JSON, for a script')
+    config_promote.add_argument('--workspace', metavar='NAME',
+                                help='experimental, with workspaces: the workspace to copy (default: default)')
+    config_promote.set_defaults(func=_config_promote)
     config_new_key = config_actions.add_parser(
         'new-key', help="a fresh API key secret and its secret_sha256, for a key declared in a file - nothing stored")
     config_new_key.set_defaults(func=_config_new_key)
