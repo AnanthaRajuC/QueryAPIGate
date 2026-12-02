@@ -593,6 +593,7 @@ and those `workspaces`.
 | `GET /api/v1/collections` | Every collection by `name`, with its `queries` and the `keys` and `roles` whose grants reach it; `uncollected` lists the queries in none. File a query under one with `PATCH /api/v1/queries/{name}`. |
 | `PATCH /api/v1/collections/{name}` | Rename it: `{"name": "new"}`. Grants follow, and nobody's access narrows part-way. Into an existing collection only with `"merge": true` (409 `collection_exists` otherwise), which also finishes a rename that was interrupted. |
 | `GET /api/v1/collections/{name}/postman` | The collection as a Postman Collection v2.1 file. It holds no key. |
+| `POST /api/v1/collections/import` | A collection bundle - `{"bundle": {...}, "on_conflict": "fail", "collection": null, "dry_run": false}` - imported as `queryapigate collection import` does: checked whole, then all or nothing (409 `query_exists` on a conflict). The answer lists each query with what happens to it (`created`, `new_version`, `skipped`, `conflict`), the connections not defined here, and the keys and roles gaining access. `dry_run: true` answers that and writes nothing, reporting a conflict instead of refusing it. See [Exporting and importing a collection](#exporting-and-importing-a-collection). |
 | `GET /api/v1/examples` | Whether the [example APIs](EXAMPLES.md) are installed: `loaded`, or `partial` after an interrupted load, and what they are. |
 | `POST /api/v1/examples` | Install them, the example workspace and its members too (idempotent; completes an interrupted load). The example keys' secrets and the members' admin tokens are in the response, shown this once. 409 `examples_conflict`, changing nothing, if something that isn't an example holds one of their names. A server-wide owner's. |
 | `DELETE /api/v1/examples` | Remove exactly what is marked as an example, and the example workspace unless something of yours is in it (`workspace_kept`). `keys_still_granted` names other keys granted an example collection, whose grant now reaches nothing. A server-wide owner's. |
@@ -761,6 +762,20 @@ Each query is written atomically and audited as a `save_query` with `"source": "
 part-way, re-run with `--on-conflict skip` to finish. `--collection NAME` imports into a different collection
 than the bundle's. Like `queryapigate export`, it runs in-process against `QUERYAPIGATE_HOME` with the same reach
 as the admin key - no server needs to be running.
+
+**Over the API and in the Console.** `POST /api/v1/collections/import` takes the same bundle, with `on_conflict`,
+`collection` and `dry_run` as the command line's options (`queries.write`). With `"dry_run": true` it answers what
+would happen to each query - `created`, `new_version`, `skipped` or `conflict` - and reports a conflict rather than
+refusing it, so it can be shown first. Filing new queries in a collection that API keys or roles are granted gives
+them reach they don't have now, so that takes `access.write` (owners and admins), as moving a query in does; the
+answer's `gaining_access` names them. The audit log records an `import_collection` entry with the counts, beside each
+query's `save_query`. In the Console, **API Repository → Import collection** picks the file, shows that preview,
+asks what to do with queries that already exist, and imports.
+
+~~~sh
+curl -X POST localhost:5000/api/v1/collections/import -H "X-API-Key: $KEY" -H 'Content-Type: application/json' \
+  -d "{\"bundle\": $(cat reporting.json), \"on_conflict\": \"skip\", \"dry_run\": true}"
+~~~
 
 ## Configuration as code
 

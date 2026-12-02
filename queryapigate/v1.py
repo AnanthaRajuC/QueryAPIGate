@@ -1218,6 +1218,14 @@ def list_collections():
     return jsonify(collections.listing()), 200
 
 
+@bp.route('/collections/import', methods=['POST'])
+def import_collection():
+    """A collection bundle - `{"bundle": {...}, "on_conflict": "fail" | "skip" | "new-version", "collection": null,
+    "dry_run": false}` - imported as `queryapigate collection import` does: checked whole, then all or nothing.
+    `dry_run` answers what would happen to each query, conflicts included, writing nothing."""
+    return jsonify(collections.import_collection(get_json_body(), caller_key_name(), g.permission)), 200
+
+
 @bp.route('/collections/<name>', methods=['PATCH'])
 def rename_collection(name):
     """Rename it: `{"name": "new"}`; into an existing collection only with `"merge": true`. Grants follow, and

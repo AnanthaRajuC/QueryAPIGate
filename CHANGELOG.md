@@ -62,6 +62,16 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ### Added
 
+- **Importing a collection over the API and in the Console.** `POST /api/v1/collections/import` takes the bundle
+  `queryapigate collection export` writes, with the command line's choices - `on_conflict` (`fail`, `skip`,
+  `new-version`), another `collection`, `dry_run` - and the same rules: the whole bundle is checked first, then every
+  query is written or none. A dry run answers what would happen to each query (`created`, `new_version`, `skipped`,
+  `conflict`), the connections not defined here and the keys and roles that would gain access, reporting a conflict
+  rather than refusing it. Filing new queries in a collection that keys or roles are granted takes `access.write`, as
+  moving a query in does. Audited as `import_collection` beside each query's `save_query`. In the Console, **API
+  Repository → Import collection** picks the file, previews it, asks what to do with queries that already exist, and
+  imports. Before, the command line was the only way in.
+
 - **`GET /api/v1/queries/{name}/stats`: a saved query's figures from every run.** Runs, errors, average and slowest
   duration, rows per successful run, the last run, runs per day and the last 24 hours - for one version or all of
   them. Every saved-query run is counted by the hour (`query_run_hours`, schema 22), sampled out of history or not,

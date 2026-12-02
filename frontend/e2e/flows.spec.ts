@@ -232,3 +232,47 @@ test('a collection: rename it and its grants follow', async ({ page }) => {
   expect(role.collections).toEqual(['e2e-dashboard']);
   await api(page, 'PATCH', '/api/v1/collections/e2e-dashboard', { name: 'examples-dashboard' });
 });
+
+test('a collection: import a bundle - the preview, then the queries', async ({ page }) => {
+  const bundle = {
+    format: 'queryapigate-collection',
+    format_version: 2,
+    collection: 'e2e-imported',
+    queries: [
+      {
+        name: 'e2e_film_count',
+        sql: 'SELECT COUNT(*) AS films FROM film',
+        description: 'How many films',
+        connection_name: 'examples',
+      },
+      // exists already, in examples-dashboard: left alone by default
+      {
+        name: 'example_kpi_overdue',
+        sql: 'SELECT 1 AS x',
+        description: 'Not this one',
+        connection_name: 'examples',
+      },
+    ],
+  };
+  await openInSection(page, '/queries/example_kpi_overdue', 'API', /API Repository/);
+  await page.getByRole('button', { name: 'Import collection' }).click();
+  const form = page.getByRole('form', { name: 'Import collection' });
+  await form.getByLabel('Bundle file').setInputFiles({
+    name: 'e2e-imported.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(bundle)),
+  });
+  const preview = form.getByRole('region', { name: 'What the import would do' });
+  await expect(preview).toContainText('1 new query · 0 new versions · 1 skipped');
+  await expect(preview.getByRole('row', { name: /example_kpi_overdue/ })).toContainText(
+    'Skipped - exists (in examples-dashboard)',
+  );
+  await form.getByRole('button', { name: 'Import 1 query' }).click();
+  await expect(page.getByText('Imported into e2e-imported: 1 new query')).toBeVisible();
+  await expect(page).toHaveURL(/\/console\/queries\/e2e_film_count$/);
+  const run = await api(page, 'GET', '/q/e2e_film_count');
+  expect(run.status()).toBe(200);
+  const kept = await (await api(page, 'GET', '/api/v1/queries/example_kpi_overdue')).json();
+  expect(kept.versions).toHaveLength(1); // left as it was
+  await api(page, 'DELETE', '/api/v1/queries/e2e_film_count');
+});

@@ -1068,6 +1068,109 @@
           }
         ]
       },
+      "CollectionImport": {
+        "description": "What an import does - or, with dry_run, would do - to each query in the bundle.",
+        "properties": {
+          "collection": {
+            "description": "The collection the queries are filed in.",
+            "type": "string"
+          },
+          "dry_run": {
+            "type": "boolean"
+          },
+          "gaining_access": {
+            "description": "Keys and roles granted the collection, which would reach queries they do not reach now. Any: the import takes access.write.",
+            "properties": {
+              "keys": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "roles": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "keys",
+              "roles"
+            ],
+            "type": "object"
+          },
+          "missing_connections": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "on_conflict": {
+            "enum": [
+              "fail",
+              "skip",
+              "new-version"
+            ],
+            "type": "string"
+          },
+          "queries": {
+            "items": {
+              "properties": {
+                "connection_missing": {
+                  "description": "Its connection is not defined here: it fails until it is.",
+                  "type": "boolean"
+                },
+                "connection_name": {
+                  "nullable": true,
+                  "type": "string"
+                },
+                "current_collection": {
+                  "description": "Where it's filed now, if it exists.",
+                  "nullable": true,
+                  "type": "string"
+                },
+                "description": {
+                  "nullable": true,
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "outcome": {
+                  "description": "conflict: it exists, and on_conflict leaves no way to import it - fail, or new-version over a query in another collection.",
+                  "enum": [
+                    "created",
+                    "new_version",
+                    "skipped",
+                    "conflict"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "outcome",
+                "current_collection",
+                "connection_name",
+                "description",
+                "connection_missing"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "collection",
+          "on_conflict",
+          "dry_run",
+          "queries",
+          "missing_connections",
+          "gaining_access"
+        ],
+        "type": "object"
+      },
       "CollectionList": {
         "properties": {
           "items": {
@@ -7507,6 +7610,116 @@
           }
         },
         "summary": "Every collection with its queries and who reaches it, and the queries in none",
+        "tags": [
+          "Management API v1"
+        ]
+      }
+    },
+    "/api/v1/collections/import": {
+      "post": {
+        "operationId": "import_collection",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "bundle": {
+                    "additionalProperties": true,
+                    "description": "What `queryapigate collection export` writes (format queryapigate-collection, version 1 or 2).",
+                    "type": "object"
+                  },
+                  "collection": {
+                    "description": "File them here instead of the bundle's collection.",
+                    "nullable": true,
+                    "type": "string"
+                  },
+                  "dry_run": {
+                    "default": false,
+                    "type": "boolean"
+                  },
+                  "on_conflict": {
+                    "default": "fail",
+                    "description": "A query that already exists: stop the import, leave it as it is, or add a version to it.",
+                    "enum": [
+                      "fail",
+                      "skip",
+                      "new-version"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "bundle"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionImport"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not an administrator (admin_only), or not one whose role may (role_forbidden)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Already exists"
+          }
+        },
+        "summary": "Import a collection bundle - checked whole, then all or nothing; dry_run to preview",
         "tags": [
           "Management API v1"
         ]

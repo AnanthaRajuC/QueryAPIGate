@@ -2973,3 +2973,67 @@ a.flow-node:focus-visible {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Import collection (ImportCollection.tsx): the choice for existing queries, then the dry run's preview - a line of
+   counts, what needs attention, and each query with what would happen to it. */
+.import-policy {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.import-policy legend {
+  font-weight: 600;
+  font-size: 12.5px;
+  margin-bottom: 4px;
+}
+.import-choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.import-choice input[type='radio'] {
+  width: auto;
+  margin: 2px 0 0;
+}
+.import-choice .hint {
+  display: block;
+  font-weight: 400;
+}
+.import-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.import-preview p {
+  margin: 0;
+}
+.import-summary {
+  font-size: 13px;
+}
+.import-problem {
+  color: var(--danger);
+}
+.import-warn {
+  color: var(--warn);
+}
+.import-table {
+  max-height: 360px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.import-table td .dim {
+  font-size: 11.5px;
+}
+.import-table tr.import-skipped td,
+.import-table tr.import-conflict td {
+  color: var(--ink-3);
+}

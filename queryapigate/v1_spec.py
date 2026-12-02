@@ -1010,6 +1010,37 @@ SCHEMAS = {
             'uncollected': {'type': 'array', 'items': {'type': 'string'}, 'description': 'Queries in no collection.'},
         },
     },
+    'CollectionImport': {
+        'type': 'object',
+        'required': ['collection', 'on_conflict', 'dry_run', 'queries', 'missing_connections', 'gaining_access'],
+        'description': 'What an import does - or, with dry_run, would do - to each query in the bundle.',
+        'properties': {
+            'collection': {'type': 'string', 'description': 'The collection the queries are filed in.'},
+            'on_conflict': {'type': 'string', 'enum': ['fail', 'skip', 'new-version']},
+            'dry_run': {'type': 'boolean'},
+            'queries': {'type': 'array', 'items': {
+                'type': 'object', 'required': ['name', 'outcome', 'current_collection', 'connection_name',
+                                               'description', 'connection_missing'],
+                'properties': {
+                    'name': {'type': 'string'},
+                    'outcome': {'type': 'string', 'enum': ['created', 'new_version', 'skipped', 'conflict'],
+                                'description': 'conflict: it exists, and on_conflict leaves no way to import it - '
+                                               'fail, or new-version over a query in another collection.'},
+                    'current_collection': {'type': 'string', 'nullable': True,
+                                           'description': "Where it's filed now, if it exists."},
+                    'connection_name': {'type': 'string', 'nullable': True},
+                    'description': {'type': 'string', 'nullable': True},
+                    'connection_missing': {'type': 'boolean',
+                                           'description': 'Its connection is not defined here: it fails until it '
+                                                          'is.'}}}},
+            'missing_connections': {'type': 'array', 'items': {'type': 'string'}},
+            'gaining_access': {'type': 'object', 'required': ['keys', 'roles'],
+                               'description': 'Keys and roles granted the collection, which would reach queries '
+                                              'they do not reach now. Any: the import takes access.write.',
+                               'properties': {'keys': {'type': 'array', 'items': {'type': 'string'}},
+                                              'roles': {'type': 'array', 'items': {'type': 'string'}}}},
+        },
+    },
     'CollectionRenamed': {
         'type': 'object', 'required': ['name', 'moved'],
         'properties': {
@@ -1599,6 +1630,22 @@ PATHS = {
     '/api/v1/collections': {
         'get': _op('Every collection with its queries and who reaches it, and the queries in none',
                    {'200': _ok(_ref('CollectionList'))}),
+    },
+    '/api/v1/collections/import': {
+        'post': _op('Import a collection bundle - checked whole, then all or nothing; dry_run to preview',
+                    {'200': _ok(_ref('CollectionImport')), **_CONFLICT},
+                    body={'type': 'object', 'required': ['bundle'],
+                          'properties': {
+                              'bundle': {'type': 'object', 'additionalProperties': True,
+                                         'description': 'What `queryapigate collection export` writes '
+                                                        '(format queryapigate-collection, version 1 or 2).'},
+                              'on_conflict': {'type': 'string', 'enum': ['fail', 'skip', 'new-version'],
+                                              'default': 'fail',
+                                              'description': 'A query that already exists: stop the import, '
+                                                             'leave it as it is, or add a version to it.'},
+                              'collection': {'type': 'string', 'nullable': True,
+                                             'description': "File them here instead of the bundle's collection."},
+                              'dry_run': {'type': 'boolean', 'default': False}}}),
     },
     '/api/v1/collections/{name}': {
         'patch': _op('Rename it (into an existing one only with merge: true); grants follow',
