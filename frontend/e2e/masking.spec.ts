@@ -6,13 +6,14 @@ import { api, expect, openInSection, test } from './fixtures';
 test('a key with a masking rule never sees the real emails', async ({ page }) => {
   await openInSection(page, '/api-keys', 'Access', /API keys/);
   await page.locator('#new-apikey').click();
-  const drawer = page.locator('#drawer');
-  await drawer.getByLabel('Name').fill('e2e-masked');
-  await drawer.getByRole('button', { name: 'Add a masking rule' }).click();
-  await drawer.getByLabel('Masked column 1').fill('customer.email');
-  await drawer.getByRole('button', { name: 'Create key' }).click();
-  const secret = await drawer.locator('#k-secret').inputValue();
-  await drawer.getByRole('button', { name: 'Done' }).click();
+  const form = page.getByRole('form', { name: 'New API key' });
+  await form.getByLabel('Name').fill('e2e-masked');
+  await form.getByRole('button', { name: 'Add a masking rule' }).click();
+  await form.getByLabel('Masked column 1').fill('customer.email');
+  await form.getByRole('button', { name: 'Create key' }).click();
+  const secret = await page.locator('#k-secret').inputValue();
+  await page.getByRole('button', { name: 'Done' }).click();
+  await openInSection(page, '/api-keys', 'Access', /API keys/);
   await expect(page.locator('#apikeys-table tr[data-name="e2e-masked"]')).toContainText('masked');
   try {
     for (const sql of [

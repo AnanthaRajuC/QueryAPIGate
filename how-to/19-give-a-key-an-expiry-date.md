@@ -20,12 +20,13 @@ curl -X POST http://127.0.0.1:5000/api/v1/api-keys -H 'X-API-Key: demo-key' -H '
 The key works **through the end of that day** (23:59:59, server time) and is refused from the next. Only a date is
 accepted - `"31/12/2026"` gets `400`: *expires_at must be a date in YYYY-MM-DD format, or null for no expiry*.
 
-In the Console, the API key form has an **Expires** date field. A key created from a [role](15-create-a-role.md) can
-have its own expiry too: `{"name": "acme", "role": "partner", "expires_at": "2026-12-31"}`.
+In the Console, the **New API key** screen (API keys → New API key) has an **Expires** date field beside the name, and
+a key's Edit has it too. A key created from a [role](15-create-a-role.md) can have its own expiry as well:
+`{"name": "acme", "role": "partner", "expires_at": "2026-12-31"}`.
 
-[![The New API key form scrolled to its last fields - quota, rate limit and allowed IPs above - and the Expires date field filled in, with the hint: valid through the end of this date, leave blank for no expiry](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-19-new-api-key.png)](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-19-new-api-key.png)
+[![The New API key screen: its Key section with the name acme-reporting and the Expires date filled in beside it, with the hint: valid through the end of this date, blank for never; the summary beside the form says when it expires](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-19-new-api-key.png)](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-19-new-api-key.png)
 
-*The Expires field at the end of the new-key form.*
+*The Expires field beside the key's name, and the summary saying when it expires.*
 
 ## What an expired key gets
 

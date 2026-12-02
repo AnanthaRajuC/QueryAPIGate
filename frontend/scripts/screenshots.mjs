@@ -408,7 +408,7 @@ await page.locator('#k-max-concurrent').evaluate((el) => el.scrollIntoView({ blo
 await blur();
 await wait(300);
 await shot('guide-52-key-limits', 900);
-await drawer.getByRole('button', { name: 'Add a masking rule' }).click();
+await page.getByRole('button', { name: 'Add a masking rule' }).click();
 await page.getByLabel('Masked column 1').fill('customer.email');
 await page.getByLabel('Masking action 1').selectOption('mask');
 await page.getByLabel('Masked column 1').evaluate((el) => el.scrollIntoView({ block: 'center' }));

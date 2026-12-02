@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent, type ReactNode } from 'react';
+import { useNavigate } from 'react-router';
 
 import { ApiError, api, unwrap, unwrapEmpty, unwrapWithEtag, type Schemas } from '@/api/client';
-import { useRoles } from '@/app/data';
 import { copyText, Field, FormActions, Loading, useFeedback } from '@/app/feedback';
 import { Time } from '@/components/Time';
 
@@ -59,127 +59,55 @@ function useDetail<T>(kind: 'api-keys' | 'roles', name?: string) {
 
 // ---- API keys ----
 
-/** New / Edit API key. `fromRole` preselects "Create from" (the Roles table's "New key from this"). */
-export function ApiKeyForm({ name, fromRole }: { name?: string; fromRole?: string }) {
+/** Edit API key - a new one has a screen of its own (NewApiKeyPage). */
+export function ApiKeyForm({ name }: { name: string }) {
   const detail = useDetail<ApiKey>('api-keys', name);
-  if (name && detail.isPending) return <Loading />;
-  if (name && detail.isError) return <div className="hint">{detail.error.message}</div>;
+  if (detail.isPending) return <Loading />;
+  if (detail.isError) return <div className="hint">{detail.error.message}</div>;
   return (
-    <ApiKeyFormFields
-      key={name ?? ''}
-      name={name}
-      existing={detail.data?.data}
-      etag={detail.data?.etag ?? null}
-      fromRole={fromRole}
-    />
+    <ApiKeyFormFields key={name} name={name} existing={detail.data.data} etag={detail.data.etag ?? null} />
   );
 }
 
-function ApiKeyFormFields({
-  name,
-  existing,
-  etag,
-  fromRole,
-}: {
-  name?: string;
-  existing?: ApiKey;
-  etag: string | null;
-  fromRole?: string;
-}) {
-  const isEdit = Boolean(name);
-  const { closeDrawer, openDrawer, showError, toast } = useFeedback();
+function ApiKeyFormFields({ name, existing, etag }: { name: string; existing: ApiKey; etag: string | null }) {
+  const { closeDrawer, showError, toast } = useFeedback();
   const reportError = useReportError();
   const invalidate = useInvalidateAccess();
   const { connectionNames, queryNames } = useGrantChoices();
-  const roles = useRoles();
-  const roleNames = Object.keys(roles.data ?? {}).sort();
-  const [keyName, setKeyName] = useState(name ?? '');
-  const [role, setRole] = useState(fromRole ?? '');
   const [grants, setGrants] = useState<GrantState>(() => initialGrants(existing));
-  const [expires, setExpires] = useState(existing?.expires_at ?? '');
-  const [active, setActive] = useState(existing ? existing.active : true);
+  const [expires, setExpires] = useState(existing.expires_at ?? '');
+  const [active, setActive] = useState(existing.active);
 
   const save = useMutation({
     mutationFn: async () => {
-      const expiresAt = expires || null;
-      if (!isEdit && role) {
-        return unwrap(
-          await api.POST('/api/v1/api-keys', { body: { name: keyName.trim(), role, expires_at: expiresAt } }),
-        );
-      }
-      const body = { ...grantsPayload(grants, connectionNames, queryNames), expires_at: expiresAt };
-      if (isEdit) {
-        return unwrap(
-          await api.PATCH('/api/v1/api-keys/{name}', {
-            params: { path: { name: name! }, header: etag ? { 'If-Match': etag } : {} },
-            body: { ...body, active },
-          }),
-        );
-      }
-      return unwrap(await api.POST('/api/v1/api-keys', { body: { name: keyName.trim(), ...body } }));
+      const body = { ...grantsPayload(grants, connectionNames, queryNames), expires_at: expires || null };
+      return unwrap(
+        await api.PATCH('/api/v1/api-keys/{name}', {
+          params: { path: { name }, header: etag ? { 'If-Match': etag } : {} },
+          body: { ...body, active },
+        }),
+      );
     },
     onSuccess: (saved) => {
       showError('');
       invalidate();
-      if (isEdit) {
-        closeDrawer();
-        toast('Updated ' + saved.name);
-      } else {
-        openDrawer({
-          title: 'API key created',
-          kicker: saved.name,
-          content: <SecretReveal secret={(saved as Schemas['ApiKeyCreated']).secret} />,
-        });
-      }
+      closeDrawer();
+      toast('Updated ' + saved.name);
     },
     onError: (error) => reportError(error, 'API key'),
   });
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!isEdit && !keyName.trim()) {
-      showError('An API key name is required.', { errors: { name: 'This field is required' } });
-      document.getElementById('k-name')?.focus();
-      return;
-    }
     save.mutate();
   };
 
-  const showRole = !isEdit && roleNames.length > 0;
   return (
     <form className="form" noValidate onSubmit={submit}>
-      <Field id="k-name" label="Name" hint={isEdit ? undefined : NAME_HINT}>
-        <input
-          id="k-name"
-          value={keyName}
-          placeholder="reporting"
-          autoComplete="off"
-          spellCheck={false}
-          required={!isEdit}
-          disabled={isEdit}
-          autoFocus
-          onChange={(e) => setKeyName(e.target.value)}
-        />
+      <Field id="k-name" label="Name">
+        <input id="k-name" value={name} disabled readOnly />
       </Field>
-      {showRole && (
-        <Field
-          id="k-role"
-          label="Create from"
-          hint="Optional — copies that role’s connections, queries, collections, write access, rate limit and allowed IPs onto this key once, at creation. Editing or deleting the role afterward never changes this key."
-        >
-          <select id="k-role" value={role} onChange={(e) => setRole(e.target.value)}>
-            <option value="">Custom (choose grants below)</option>
-            {roleNames.map((r) => (
-              <option key={r} value={r}>
-                {r}
-              </option>
-            ))}
-          </select>
-        </Field>
-      )}
-      <div style={showRole && role ? { opacity: 0.4, pointerEvents: 'none' } : { opacity: 1 }}>
-        <GrantFields prefix="k" state={grants} onChange={setGrants} />
-      </div>
+      <GrantFields prefix="k" state={grants} onChange={setGrants} />
       <Field
         id="k-expires"
         label="Expires"
@@ -187,21 +115,14 @@ function ApiKeyFormFields({
       >
         <input id="k-expires" type="date" value={expires} onChange={(e) => setExpires(e.target.value)} />
       </Field>
-      {isEdit && (
-        <label className="switch">
-          <input
-            id="k-active"
-            type="checkbox"
-            checked={active}
-            onChange={(e) => setActive(e.target.checked)}
-          />
-          Active<span className="hint">— unchecking revokes it immediately</span>
-        </label>
-      )}
-      {isEdit && existing && <KeySecret apiKey={existing} />}
+      <label className="switch">
+        <input id="k-active" type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />
+        Active<span className="hint">— unchecking revokes it immediately</span>
+      </label>
+      <KeySecret apiKey={existing} />
       <FormActions onCancel={closeDrawer}>
         <button type="submit" className="btn primary" disabled={save.isPending}>
-          {isEdit ? 'Save' : 'Create key'}
+          Save
         </button>
       </FormActions>
     </form>
@@ -499,16 +420,14 @@ export function useDeleteRole() {
   };
 }
 
-/** Drawer openers, shared with the API Repository's Access tab (its API keys and Roles sections). */
+/** Drawer openers, shared with the API Repository's Access tab (its API keys and Roles sections). A new key has a
+ * screen of its own (NewApiKeyPage, /api-keys/new): the drawer had outgrown its width. */
 export function useAccessDrawers() {
   const { openDrawer } = useFeedback();
+  const navigate = useNavigate();
   return {
     newKey: (fromRole?: string) =>
-      openDrawer({
-        title: 'New API key',
-        kicker: 'POST /api/v1/api-keys',
-        content: <ApiKeyForm key={'new:' + (fromRole ?? '')} fromRole={fromRole} />,
-      }),
+      navigate(fromRole ? `/api-keys/new?role=${encodeURIComponent(fromRole)}` : '/api-keys/new'),
     editKey: (name: string) =>
       openDrawer({ title: 'Edit API key', kicker: name, content: <ApiKeyForm key={name} name={name} /> }),
     newRole: () =>

@@ -106,7 +106,7 @@ describe('API keys', () => {
     });
     renderAt('/api-keys');
     await userEvent.click(await screen.findByRole('button', { name: 'New API key' }));
-    const drawer = document.getElementById('drawer')!;
+    const drawer = await screen.findByRole('form', { name: 'New API key' }); // a screen of its own, not a drawer
     await userEvent.type(within(drawer).getByLabelText('Name'), 'partner');
     await userEvent.click(within(drawer).getByRole('button', { name: 'Add a masking rule' }));
     await userEvent.type(within(drawer).getByLabelText('Masked column 1'), 'customers.email');
@@ -132,7 +132,7 @@ describe('API keys', () => {
     });
     renderAt('/api-keys');
     await userEvent.click(await screen.findByRole('button', { name: 'New API key' }));
-    const drawer = document.getElementById('drawer')!;
+    const drawer = await screen.findByRole('form', { name: 'New API key' }); // a screen of its own, not a drawer
     await userEvent.type(within(drawer).getByLabelText('Name'), 'reporting');
     await userEvent.click(within(drawer).getByLabelText('All connections'));
     await userEvent.click(await within(drawer).findByRole('checkbox', { name: 'lite' }));
@@ -158,9 +158,44 @@ describe('API keys', () => {
       quota: null,
       expires_at: null,
     });
-    expect(await within(drawer).findByLabelText('Secret key')).toHaveValue('sk_secret123');
-    expect(document.getElementById('drawer-title')).toHaveTextContent('API key created');
-    expect(drawer).toHaveTextContent('Store this now — it cannot be shown again.');
+    // the form gives way to the secret, shown once, on the same screen
+    expect(await screen.findByLabelText('Secret key')).toHaveValue('sk_secret123');
+    const created = screen.getByRole('region', { name: 'API key created' });
+    expect(created).toHaveTextContent('Created reporting');
+    expect(created).toHaveTextContent('Store this now — it cannot be shown again.');
+    expect(screen.queryByRole('form', { name: 'New API key' })).toBeNull();
+  });
+
+  it('sums the key up as it is built, cautions what is broad, and Done opens the key', async () => {
+    fakeBackend({
+      ...routes(),
+      'POST /api/v1/api-keys': () => jsonResponse({ ...apiKey('reporting'), secret: 'sk_s' }, 201),
+    });
+    renderAt('/api-keys/new');
+    const form = await screen.findByRole('form', { name: 'New API key' });
+    const summary = within(form).getByRole('complementary', { name: 'Summary' });
+    // a new key starts on every connection: said, and flagged
+    expect(summary).toHaveTextContent('ConnectionsAll - ad-hoc SQL on every one');
+    expect(within(summary).getByRole('list', { name: 'Worth a second look' })).toHaveTextContent(
+      'It reaches every connection, and any added later.',
+    );
+    await userEvent.type(within(form).getByLabelText('Name'), 'reporting');
+    await userEvent.click(within(form).getByLabelText('All connections'));
+    await userEvent.click(await within(form).findByRole('checkbox', { name: 'lite' }));
+    await userEvent.click(within(form).getByLabelText(/^Allow writes/));
+    await userEvent.type(within(form).getByLabelText('Rate limit'), '10/minute');
+    expect(summary).toHaveTextContent('Namereporting');
+    expect(summary).toHaveTextContent('Connectionslite');
+    expect(summary).toHaveTextContent('WritesAllowed');
+    expect(summary).toHaveTextContent('Rate limit10/minute');
+    expect(within(summary).getByRole('list', { name: 'Worth a second look' })).toHaveTextContent(
+      'It may write with any statement.',
+    );
+    await userEvent.click(within(form).getByRole('button', { name: 'Create key' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Done' }));
+    // the key's own page
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'API key created' })).toBeNull());
+    expect(await screen.findByRole('heading', { name: 'reporting' })).toBeInTheDocument(); // a level down, in Access
   });
 
   it("sends a key's own limits and its quota, and leaves blanks unset", async () => {
@@ -170,7 +205,7 @@ describe('API keys', () => {
     });
     renderAt('/api-keys');
     await userEvent.click(await screen.findByRole('button', { name: 'New API key' }));
-    const drawer = document.getElementById('drawer')!;
+    const drawer = await screen.findByRole('form', { name: 'New API key' }); // a screen of its own, not a drawer
     await userEvent.type(within(drawer).getByLabelText('Name'), 'metered');
     await userEvent.type(within(drawer).getByLabelText('Queries at once'), '2');
     await userEvent.type(within(drawer).getByLabelText('Rows per call'), '500');
@@ -193,7 +228,7 @@ describe('API keys', () => {
     });
     renderAt('/api-keys');
     await userEvent.click(await screen.findByRole('button', { name: 'New API key' }));
-    const drawer = document.getElementById('drawer')!;
+    const drawer = await screen.findByRole('form', { name: 'New API key' }); // a screen of its own, not a drawer
     await userEvent.type(within(drawer).getByLabelText('Name'), 'partner');
     const burst = within(drawer).getByLabelText('Burst');
     expect(burst).toBeDisabled(); // a burst shapes a rate limit: none without one
@@ -252,10 +287,13 @@ describe('API keys', () => {
     });
     renderAt('/api-keys');
     await userEvent.click(await screen.findByRole('button', { name: 'New API key' }));
-    const drawer = document.getElementById('drawer')!;
+    const drawer = await screen.findByRole('form', { name: 'New API key' }); // a screen of its own, not a drawer
     await userEvent.type(within(drawer).getByLabelText('Name'), 'k');
-    await waitFor(() => expect(within(drawer).getByLabelText('Create from')).toBeInTheDocument());
-    await userEvent.selectOptions(within(drawer).getByLabelText('Create from'), 'analyst');
+    await waitFor(() => expect(within(drawer).getByLabelText('Start from')).toBeInTheDocument());
+    await userEvent.selectOptions(within(drawer).getByLabelText('Start from'), 'analyst');
+    // the role's grants, shown in place of the fields it replaces
+    expect(await screen.findByRole('heading', { name: 'What role analyst grants' })).toBeInTheDocument();
+    expect(within(drawer).queryByLabelText('Rate limit')).toBeNull();
     await userEvent.click(within(drawer).getByRole('button', { name: 'Create key' }));
     await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true));
     expect(calls.find((c) => c.method === 'POST')!.body).toEqual({
@@ -481,8 +519,8 @@ describe('Roles', () => {
     expect(analyst).toHaveTextContent('100/minute');
     expect(analyst).toHaveTextContent('2');
     await userEvent.click(within(analyst).getByRole('button', { name: 'New key from this' }));
-    const drawer = document.getElementById('drawer')!;
-    await waitFor(() => expect(within(drawer).getByLabelText('Create from')).toHaveValue('analyst'));
+    const form = await screen.findByRole('form', { name: 'New API key' });
+    await waitFor(() => expect(within(form).getByLabelText('Start from')).toHaveValue('analyst'));
   });
 
   it('charts a role’s activity as the combined runs of the keys created from it', async () => {
