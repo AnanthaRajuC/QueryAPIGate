@@ -263,7 +263,7 @@ function Detail({ query, etag, lead }: { query: Query; etag: string | null; lead
       <div className="d-body">
         {tab === 'run' && <RunTab query={query} v={v} />}
         {tab === 'sql' && <SqlTab query={query} v={v} />}
-        {tab === 'history' && <HistoryTab v={v} runs={runs} />}
+        {tab === 'history' && <HistoryTab query={query} v={v} etag={etag} runs={runs} />}
         {tab === 'metrics' && <MetricsTab v={v} runs={runs} stats={stats.data} />}
         {tab === 'access' && (
           <AccessTab

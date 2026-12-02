@@ -183,6 +183,11 @@ def validate_definition(data):
     mcp = data.get('mcp', True)
     if not isinstance(mcp, bool):
         raise ApiError('mcp must be true or false', code='invalid_body')
+    # Whether run history keeps each run's parameter values (2026-12-02) - off unless asked, since a value may be
+    # personal data (DATA_PROTECTION.md). Stored only when on.
+    record_parameters = data.get('record_parameters') or False
+    if not isinstance(record_parameters, bool):
+        raise ApiError('record_parameters must be true or false', code='invalid_body')
     collection = NO_COLLECTION_GIVEN
     if 'collection' in data:
         collection = data['collection']
@@ -204,6 +209,7 @@ def validate_definition(data):
         **({'keyset': keys} if keys else {}),
         **({'mask': mask} if mask else {}),
         **({} if mcp else {'mcp': False}),
+        **({'record_parameters': True} if record_parameters else {}),
     }
     if query_type == 'mongo':
         # No 'query_type' field at all for a plain SQL query (query_type's own default) - every saved query

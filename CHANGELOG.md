@@ -62,6 +62,14 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ### Added
 
+- **A run's parameter values in its history, per saved query - off unless you switch it on.** `record_parameters` on
+  a version (in place with `PATCH .../versions/{n}`, audited as `set_record_parameters`; kept by a new version, a
+  configuration file and a bundle that leave it out) makes each run's history entry keep `parameters`, the values it
+  was bound with - text cut at 200 characters - for a REST, MCP or export run, successful or failed. Run history kept
+  no values before, and a value may be personal data, so it stays off by default and `DATA_PROTECTION.md` says when
+  it's on. A query that keeps them is served by Python rather than the data plane. In the Console, the History tab
+  has the switch, a **Parameters** column (`name=value` for each run) and finds runs by a value.
+
 - **Importing a collection over the API and in the Console.** `POST /api/v1/collections/import` takes the bundle
   `queryapigate collection export` writes, with the command line's choices - `on_conflict` (`fail`, `skip`,
   `new-version`), another `collection`, `dry_run` - and the same rules: the whole bundle is checked first, then every

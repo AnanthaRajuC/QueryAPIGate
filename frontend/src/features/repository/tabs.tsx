@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router';
 
 import { timedFetch } from '@/api/client';
 import type { ApiKeyEntry, RoleEntry } from '@/app/data';
-import { useConnections } from '@/app/data';
+import { useCan, useConnections } from '@/app/data';
 import { copyText, Empty, Field, Loading, useFeedback } from '@/app/feedback';
 import { preferredPageSize, readPrefs } from '@/app/prefs';
 import { CodeBox } from '@/components/CodeBox';
@@ -392,23 +392,88 @@ function ResultColumns({ query, v }: { query: Query; v: QueryVersion }) {
 
 // ---- History ----
 
-export function HistoryTab({ v, runs }: { v: QueryVersion; runs: HistoryEntry[] }) {
+/** A run's parameter values as `name=value`, in the order the run gave them - text quoted, so `""` and a value with
+ * spaces read as what they were. */
+function parameterPairs(parameters: Record<string, unknown> | undefined) {
+  return Object.entries(parameters ?? {}).map(([name, value]) => `${name}=${JSON.stringify(value)}`);
+}
+
+/** Whether run history keeps this version's parameter values - off unless switched on, since a value may be personal
+ * data (DATA_PROTECTION.md). Changed in place, like cache_ttl and mcp. */
+function RecordParameters({ query, v, etag }: { query: Query; v: QueryVersion; etag: string | null }) {
+  const can = useCan();
+  const { showError, toast } = useFeedback();
+  const actions = useQueryActions(query.name);
+  const toggle = (on: boolean) =>
+    actions.setRecordParameters.mutate(
+      { version: v.version, on, etag },
+      {
+        onSuccess: () => {
+          showError('');
+          toast(
+            on
+              ? `v${v.version}'s runs now keep their parameter values`
+              : `v${v.version}'s runs no longer keep their parameter values`,
+          );
+        },
+        onError: (e) => showError((e as Error).message),
+      },
+    );
+  return (
+    <label className="switch history-params-switch">
+      <input
+        id="history-record-parameters"
+        type="checkbox"
+        checked={v.record_parameters}
+        disabled={!can('queries.write') || actions.setRecordParameters.isPending}
+        onChange={(e) => toggle(e.target.checked)}
+      />
+      Keep each run’s parameter values
+      <span className="hint">
+        {' '}
+        — off by default: a value may be personal data. Runs from before it was on show none; erasing a
+        caller’s history erases them too.
+      </span>
+    </label>
+  );
+}
+
+export function HistoryTab({
+  query,
+  v,
+  etag,
+  runs,
+}: {
+  query: Query;
+  v: QueryVersion;
+  etag: string | null;
+  runs: HistoryEntry[];
+}) {
   const [status, setStatus] = useState('');
   const [q, setQ] = useState('');
   const [mcpOnly, setMcpOnly] = useState(false);
   const newest = useMemo(() => [...runs].reverse(), [runs]);
   if (!runs.length)
-    return <Empty title="No runs recorded">{`Runs of v${v.version} through /q/ appear here.`}</Empty>;
+    return (
+      <>
+        <RecordParameters query={query} v={v} etag={etag} />
+        <Empty title="No runs recorded">{`Runs of v${v.version} through /q/ appear here.`}</Empty>
+      </>
+    );
   const needle = q.trim().toLowerCase();
   const rows = newest.filter(
     (x) =>
       (!status || x.status === status) &&
       (!mcpOnly || x.transport === 'mcp') &&
       (!needle ||
-        [x.connection_name, x.key_name, x.request_id, x.error].join(' ').toLowerCase().includes(needle)),
+        [x.connection_name, x.key_name, x.request_id, x.error, ...parameterPairs(x.parameters)]
+          .join(' ')
+          .toLowerCase()
+          .includes(needle)),
   );
   return (
     <>
+      <RecordParameters query={query} v={v} etag={etag} />
       <div className="toolbar" style={{ margin: '0 0 10px' }}>
         <select value={status} aria-label="Filter by status" onChange={(e) => setStatus(e.target.value)}>
           <option value="">All statuses</option>
@@ -431,7 +496,7 @@ export function HistoryTab({ v, runs }: { v: QueryVersion; runs: HistoryEntry[] 
         <input
           className="search"
           type="search"
-          placeholder="Filter by connection, caller, request id, error…"
+          placeholder="Filter by connection, caller, parameter, request id, error…"
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
@@ -443,11 +508,13 @@ export function HistoryTab({ v, runs }: { v: QueryVersion; runs: HistoryEntry[] 
           <table className="grid">
             <thead>
               <tr>
-                {['', 'Executed at', 'Caller', 'Rows', 'Duration', 'Request ID', 'Error'].map((t, i) => (
-                  <th key={i} className={i === 3 || i === 4 ? 'num' : ''}>
-                    {t}
-                  </th>
-                ))}
+                {['', 'Executed at', 'Caller', 'Parameters', 'Rows', 'Duration', 'Request ID', 'Error'].map(
+                  (t, i) => (
+                    <th key={i} className={i === 4 || i === 5 ? 'num' : ''}>
+                      {t}
+                    </th>
+                  ),
+                )}
               </tr>
             </thead>
             <tbody>
@@ -467,6 +534,28 @@ export function HistoryTab({ v, runs }: { v: QueryVersion; runs: HistoryEntry[] 
                     <Time value={x.executed_at} fallback="" />
                   </td>
                   <td className="mono">{x.key_name ?? ''}</td>
+                  <td className="history-params">
+                    {x.parameters && Object.keys(x.parameters).length ? (
+                      <span className="tags">
+                        {parameterPairs(x.parameters).map((pair) => (
+                          <span key={pair} className="tag mono" title={pair}>
+                            {pair}
+                          </span>
+                        ))}
+                      </span>
+                    ) : (
+                      <span
+                        className="dim"
+                        title={
+                          v.record_parameters
+                            ? 'None given, or run before values were kept'
+                            : 'Not kept - switch on “Keep each run’s parameter values” above'
+                        }
+                      >
+                        —
+                      </span>
+                    )}
+                  </td>
                   <td className="mono num">
                     {x.rows === undefined || x.rows === null ? '—' : String(x.rows)}
                   </td>

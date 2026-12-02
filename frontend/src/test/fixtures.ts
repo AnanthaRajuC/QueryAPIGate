@@ -29,6 +29,7 @@ export function version(
     cache_ttl: null,
     mask: [],
     mcp: true,
+    record_parameters: false,
     max_concurrent: null,
     rate_limit: null,
     rate_limit_burst: null,

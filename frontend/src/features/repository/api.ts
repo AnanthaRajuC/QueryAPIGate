@@ -199,6 +199,16 @@ export function useQueryActions(name: string) {
         ),
       onSettled: settle,
     }),
+    setRecordParameters: useMutation({
+      mutationFn: async ({ version, on, etag }: { version: number; on: boolean; etag: string | null }) =>
+        unwrap(
+          await api.PATCH('/api/v1/queries/{name}/versions/{version}', {
+            params: { path: { name, version }, header: ifMatch(etag) },
+            body: { record_parameters: on },
+          }),
+        ),
+      onSettled: settle,
+    }),
     setMcp: useMutation({
       mutationFn: async ({ version, mcp, etag }: { version: number; mcp: boolean; etag: string | null }) =>
         unwrap(

@@ -196,6 +196,26 @@ def ensure_writer():
     _writer()._ensure_thread()
 
 
+MAX_RECORDED_TEXT = 200  # characters of a parameter value history keeps, when it keeps values at all
+MAX_RECORDED_ITEMS = 20  # items of a list value
+
+
+def recorded_parameters(saved, values):
+    """The parameter values a run's history entry keeps - only for a saved query whose version says so
+    (``record_parameters``, off unless set: a value may be personal data - DATA_PROTECTION.md) - each as it was bound,
+    long text cut at MAX_RECORDED_TEXT characters and a long list at MAX_RECORDED_ITEMS items. None otherwise."""
+    if not saved.get('record_parameters') or not values:
+        return None
+    kept = {}
+    for name, value in values.items():
+        if isinstance(value, str) and len(value) > MAX_RECORDED_TEXT:
+            value = value[:MAX_RECORDED_TEXT] + '…'
+        elif isinstance(value, (list, tuple)):
+            value = list(value[:MAX_RECORDED_ITEMS]) + (['…'] if len(value) > MAX_RECORDED_ITEMS else [])
+        kept[name] = value
+    return kept
+
+
 def record(name, version, entry, sample=True, live=True):
     """Queue one run of saved query ``name`` at ``version`` for its history and the event log. Never raises and never
     blocks on the database (except with a flush interval of 0). A run sampled out of history is still queued, as an

@@ -3037,3 +3037,23 @@ a.flow-node:focus-visible {
 .import-table tr.import-conflict td {
   color: var(--ink-3);
 }
+
+/* History: whether its runs keep parameter values, and each run's as name=value tags (tabs.tsx HistoryTab). */
+.history-params-switch {
+  margin: 0 0 10px;
+  flex-wrap: wrap;
+}
+.history-params {
+  max-width: 320px;
+}
+.history-params .tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.history-params .tag {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

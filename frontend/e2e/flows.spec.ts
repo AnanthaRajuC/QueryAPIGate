@@ -276,3 +276,21 @@ test('a collection: import a bundle - the preview, then the queries', async ({ p
   expect(kept.versions).toHaveLength(1); // left as it was
   await api(page, 'DELETE', '/api/v1/queries/e2e_film_count');
 });
+
+test("a query's History: keep its runs' parameter values, then see them", async ({ page }) => {
+  await openInSection(page, '/queries/example_film_search', 'API', /API Repository/);
+  await page.locator('#query-detail button[data-subtab="history"]').click();
+  const keep = page.getByLabel(/Keep each run’s parameter values/);
+  await expect(keep).not.toBeChecked(); // off by default
+  await keep.click();
+  await expect(keep).toBeChecked();
+  const run = await page.request.get('/q/example_film_search?text=space%20story', {
+    headers: { 'X-API-Key': ADMIN_KEY },
+  });
+  expect(run.status()).toBe(200);
+  await page.reload();
+  await page.locator('#query-detail button[data-subtab="history"]').click();
+  await expect(page.locator('td.history-params').first()).toHaveText('text="space story"');
+  await page.getByLabel(/Keep each run’s parameter values/).click(); // back off, as it was
+  await expect(page.getByLabel(/Keep each run’s parameter values/)).not.toBeChecked();
+});

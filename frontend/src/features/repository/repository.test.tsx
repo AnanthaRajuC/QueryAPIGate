@@ -286,6 +286,55 @@ describe('API Repository - detail and publishing', () => {
     expect(detail().querySelector('.d-body table')).toBeNull();
   });
 
+  it("shows each run's parameter values, and switches keeping them on in place", async () => {
+    const { calls } = fakeBackend({
+      ...baseRoutes(),
+      'GET /api/v1/queries/films/history': () => ({
+        items: [
+          {
+            query: 'films',
+            version: 2,
+            executed_at: '2026-10-03 09:00:00',
+            status: 'success',
+            rows: 1,
+            duration_ms: 4,
+            key_name: 'partner',
+            parameters: { film_id: 7, title: 'Alien' },
+          },
+          {
+            query: 'films',
+            version: 2,
+            executed_at: '2026-10-03 08:00:00',
+            status: 'success',
+            rows: 1,
+            duration_ms: 3,
+            key_name: 'partner',
+          },
+        ],
+        next_cursor: null,
+      }),
+      'PATCH /api/v1/queries/films/versions/2': () => ({ ...FILMS }),
+    });
+    renderAt('/queries/films');
+    await userEvent.click(within(await loadedDetail()).getByRole('tab', { name: /History/ }));
+    const table = within(detail()).getByRole('table');
+    expect(within(table).getByRole('columnheader', { name: 'Parameters' })).toBeInTheDocument();
+    const [kept, before] = within(table).getAllByRole('row').slice(1);
+    expect(kept).toHaveTextContent('film_id=7title="Alien"');
+    expect(within(before!).getByTitle(/Not kept/)).toHaveTextContent('—');
+    // the filter finds a run by a parameter value
+    await userEvent.type(within(detail()).getByRole('searchbox'), 'alien');
+    expect(within(detail()).getAllByRole('row')).toHaveLength(2);
+    // off by default; switching it on is a change in place, with the query's ETag
+    const keep = within(detail()).getByLabelText(/Keep each run’s parameter values/);
+    expect(keep).not.toBeChecked();
+    await userEvent.click(keep);
+    await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true));
+    const patch = calls.find((c) => c.method === 'PATCH')!;
+    expect(patch.body).toEqual({ record_parameters: true });
+    expect(patch.headers.get('If-Match')).toBe(ETAG);
+  });
+
   it('builds its stat strip and history from the version runs, and Metrics has the chart', async () => {
     fakeBackend(baseRoutes());
     renderAt('/queries/films');

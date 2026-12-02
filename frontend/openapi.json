@@ -2706,6 +2706,11 @@
             "nullable": true,
             "type": "string"
           },
+          "parameters": {
+            "additionalProperties": true,
+            "description": "A saved query's run, when its version keeps them (record_parameters): each parameter as it was bound, text cut at 200 characters and a list at 20 items. Absent otherwise.",
+            "type": "object"
+          },
           "params": {
             "description": "Ad-hoc only: the parameters' names - never their values.",
             "items": {
@@ -3728,6 +3733,10 @@
             "nullable": true,
             "type": "integer"
           },
+          "record_parameters": {
+            "description": "Whether run history keeps each run's parameter values (default false: a value may be personal data).",
+            "type": "boolean"
+          },
           "result_columns": {
             "description": "Its result columns and their types (ADR 0034, experimental): described when it was saved, by its first run, or by POST .../describe. Null until one of those has.",
             "nullable": true,
@@ -3887,6 +3896,7 @@
           "cache_ttl",
           "mask",
           "mcp",
+          "record_parameters",
           "created_at",
           "last_modified_at"
         ],
@@ -4029,6 +4039,11 @@
             "minimum": 1,
             "nullable": true,
             "type": "integer"
+          },
+          "record_parameters": {
+            "default": false,
+            "description": "Keep each run's parameter values in run history (default false: a value may be personal data). Toggle later with PATCH on the version.",
+            "type": "boolean"
           },
           "sql": {
             "description": "Required for query_type 'sql'.",
@@ -12340,6 +12355,9 @@
                     "nullable": true,
                     "type": "integer"
                   },
+                  "record_parameters": {
+                    "type": "boolean"
+                  },
                   "successor": {
                     "description": "What to use instead: a saved query's name, a path or a URL - sent as Link: <...>; rel=\"successor-version\". Needs deprecated.",
                     "nullable": true,
@@ -12428,7 +12446,7 @@
             "description": "Changed since read (If-Match)"
           }
         },
-        "summary": "Change a version's cache_ttl, its MCP exposure (mcp), the query's own limits or its lifecycle",
+        "summary": "Change a version's cache_ttl, its MCP exposure (mcp), whether history keeps parameter values (record_parameters), the query's own limits or its lifecycle",
         "tags": [
           "Management API v1"
         ]

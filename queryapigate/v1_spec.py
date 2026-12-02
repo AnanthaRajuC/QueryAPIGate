@@ -167,8 +167,8 @@ SCHEMAS = {
     'QueryVersion': {
         'type': 'object',
         'required': ['version', 'status', 'uuid', 'author', 'description', 'tags', 'query_type', 'sql', 'mongo',
-                     'connection_name', 'parameters', 'placeholders', 'cache_ttl', 'mask', 'mcp', 'created_at',
-                     'last_modified_at'],
+                     'connection_name', 'parameters', 'placeholders', 'cache_ttl', 'mask', 'mcp',
+                     'record_parameters', 'created_at', 'last_modified_at'],
         'properties': {
             'version': {'type': 'integer'},
             'status': {'type': 'string', 'enum': ['published', 'draft', 'previous'],
@@ -201,6 +201,9 @@ SCHEMAS = {
                      'description': 'Column-masking rules applied to this query\'s result for every caller (ADR 0005), '
                                     'unioned with any the caller\'s key has.'},
             'mcp': {'type': 'boolean', 'description': 'Whether this version is exposed as an MCP tool (default true).'},
+            'record_parameters': {'type': 'boolean',
+                                  'description': "Whether run history keeps each run's parameter values (default "
+                                                 'false: a value may be personal data).'},
             'keyset': _KEYSET,
             **_QUERY_LIMITS,
             **_LIFECYCLE,
@@ -282,6 +285,10 @@ SCHEMAS = {
             'mcp': {'type': 'boolean', 'default': True,
                     'description': 'Expose this query as an MCP tool (default true). Toggle later with PATCH on the '
                                    'version.'},
+            'record_parameters': {'type': 'boolean', 'default': False,
+                                  'description': "Keep each run's parameter values in run history (default false: a "
+                                                 'value may be personal data). Toggle later with PATCH on the '
+                                                 'version.'},
             'keyset': _KEYSET,
             **_QUERY_LIMITS,
             **_LIFECYCLE,
@@ -332,6 +339,10 @@ SCHEMAS = {
             'sql_sha256': {'type': 'string', 'description': "Ad-hoc only, with QUERYAPIGATE_HISTORY_ADHOC_SQL=hash."},
             'params': {'type': 'array', 'items': {'type': 'string'},
                        'description': "Ad-hoc only: the parameters' names - never their values."},
+            'parameters': {'type': 'object', 'additionalProperties': True,
+                           'description': "A saved query's run, when its version keeps them (record_parameters): "
+                                          'each parameter as it was bound, text cut at 200 characters and a list at '
+                                          '20 items. Absent otherwise.'},
             'executed_at': {'type': 'string'},
             'status': {'type': 'string', 'enum': ['success', 'error']},
             'connection_name': {'type': 'string'}, 'key_name': {'type': 'string', 'nullable': True},
@@ -1476,11 +1487,14 @@ PATHS = {
     },
     '/api/v1/queries/{name}/versions/{version}': {
         'get': _op('Get one version', {'200': _ok(_ref('QueryVersion'))}, parameters=[_NAME, _VERSION]),
-        'patch': _op("Change a version's cache_ttl, its MCP exposure (mcp), the query's own limits or its lifecycle",
+        'patch': _op("Change a version's cache_ttl, its MCP exposure (mcp), whether history keeps parameter values "
+                     "(record_parameters), the query's own limits or its lifecycle",
                      {'200': _QUERY, **_PRECONDITION},
                      parameters=[_NAME, _VERSION, _IF_MATCH],
                      body={'type': 'object', 'properties': {'cache_ttl': {'type': 'integer', 'nullable': True},
-                                                            'mcp': {'type': 'boolean'}, **_QUERY_LIMITS,
+                                                            'mcp': {'type': 'boolean'},
+                                                            'record_parameters': {'type': 'boolean'},
+                                                            **_QUERY_LIMITS,
                                                             **_LIFECYCLE}}),
         'delete': _op('Delete one version (publishing an older one if it was the published version)',
                       {'200': _QUERY, '204': {'description': 'Deleted the last version, and so the query'},
