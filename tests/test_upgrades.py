@@ -152,9 +152,11 @@ class StoreChecks(FixtureTestCase):
         runs = self.get(client, '/api/v1/history?query=films_by_rating')['items']
         self.assertEqual([(r['query'], r['version'], r['status'], r['kind']) for r in runs],
                          [('films_by_rating', 2, 'success', 'saved')])
-        # schema 22: an upgraded store counts the runs its history held (a run store's history isn't in this store)
+        # schema 22: an upgraded store counts the runs its history held - a run store's history isn't in this store,
+        # so one from before 0.55 starts at none; from 0.55 every run is counted in this store, run store or not
         stats = self.get(client, '/api/v1/queries/films_by_rating/stats')
-        self.assertEqual((stats['runs'], stats['errors']), (0, 0) if self.kind == '.runstore' else (1, 0))
+        counted = self.kind != '.runstore' or tuple(int(p) for p in version.split('.')) >= (0, 55)
+        self.assertEqual((stats['runs'], stats['errors']), (1, 0) if counted else (0, 0))
 
         key = self.get(client, '/api/v1/api-keys/reporting')
         self.assertEqual(key['connections'], ['films'])
