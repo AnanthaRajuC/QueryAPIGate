@@ -183,9 +183,14 @@ documentation. #99 workspaces only if asked for.
     details and `config promote` between environments (#107); rate-limit bursts, a saved query's own limits and a
     security posture page, from the comparison with Apigee; a cap on request bodies; and typed result columns,
     experimental (ADR 0034). Async jobs and webhooks are ADR 0035, proposed (#108). (0.54.0, 2026-12-02.)
-43. **1.0.0-rc1:** freeze; invite external users to upgrade real stores and report back. AWS against AWS graduates
+43. **0.55: Figures that count every run, and the Console's own ways in** - every saved-query run counted by the hour
+    (schema 22), so the API Repository's figures and Flow's last 24 hours no longer stop at history's 50 runs; Home's
+    tiles live, counting API calls and server-side errors; collection import over the API and in the API Repository,
+    previewed first; a run's parameter values in History, per query and off by default; New API key as a screen of
+    its own. Mobile sync's gaps listed as #109. (0.55.0, 2026-12-02.)
+44. **1.0.0-rc1:** freeze; invite external users to upgrade real stores and report back. AWS against AWS graduates
     `aws_secrets` whenever an account to test it in exists - it doesn't hold up the freeze.
-44. **1.0.0.**
+45. **1.0.0.**
 
 ## 1. Per-key API permissions
 

@@ -60,6 +60,16 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ## [Unreleased]
 
+## [0.55.0] - 2026-12-02
+
+Figures you can trust, and two ways in the Console that only the command line had. A saved query's runs are counted
+every time, so its Total runs, success rate and runs per day no longer stop at the 50 runs history keeps, nor read low
+under sampling; Home's tiles follow the server live, count API calls rather than the Console's own requests, and call
+an error a server-side failure. A collection bundle can be imported over the API and from the API Repository, with a
+preview first. A saved query can keep its runs' parameter values in history, shown in its History tab - off unless you
+switch it on, since a value may be personal data. New API key is a screen of its own. Nothing is breaking; the
+metadata store moves to schema 22 when the new version starts, counting the runs its history already holds.
+
 ### Added
 
 - **A run's parameter values in its history, per saved query - off unless you switch it on.** `record_parameters` on
@@ -4111,7 +4121,8 @@ First public release, restructured from the original single-file application.
 - JSON column order is preserved; Decimal, date and driver-specific number types serialise correctly.
 - Concurrent saves can no longer lose a version.
 
-[Unreleased]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.54.0...HEAD
+[Unreleased]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.55.0...HEAD
+[0.55.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.54.0...v0.55.0
 [0.54.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.53.0...v0.54.0
 [0.53.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.52.0...v0.53.0
 [0.52.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.51.0...v0.52.0
