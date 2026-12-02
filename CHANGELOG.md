@@ -60,6 +60,15 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-02
+
+What an API in production is expected to do: responses compressed, a readiness check, cursor pagination - served by the
+data plane too - `Idempotency-Key` on writes, deprecating and sunsetting a saved query, errors as RFC 9457 problem
+details on request, and promoting configuration from one server to another. Rate limits take bursts, a saved query has
+limits of its own, and a security posture page says what could be safer. Typed result columns arrive, experimental
+(ADR 0034). Nothing is breaking; the metadata store moves to schema 21 when the new version starts. One security fix:
+a request body of any size was read whole, so one caller with a key could take the process down (see *Security*).
+
 ### Added
 
 - **Typed result columns (experimental, ADR 0034).** A saved query's result columns and their types, known before it
@@ -71,19 +80,6 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   ran the query in the last 7 days, and the Console asks before publishing one. `column_types` declares what a describe
   can't type (MongoDB, SQLite expressions); `POST .../versions/{n}/describe` and `queryapigate describe` describe
   again. Tested against PostgreSQL, MySQL, MariaDB, ClickHouse, DuckDB, SQLite, H2 and Trino in CI.
-
-### Security
-
-- **A request of any size was read whole, so one caller with a key could take the process down.** Nothing capped a
-  request body except the CDC ingest endpoint's. A body is read and parsed in memory, about three times its size: on
-  0.53.0, a 1 GB body to `/execute_sql` took the process to 2.9 GB before it was refused for an unknown field. A few at
-  once would end a worker or a pod for running out of memory. Every endpoint now refuses a body over
-  `QUERYAPIGATE_MAX_REQUEST_BYTES` (32 MiB) with `413 payload_too_large`, before reading it when it states its
-  length. A query call - `/q/`, `/execute_sql`, `/execute_mongo` and the MCP server - is held to
-  `QUERYAPIGATE_MAX_QUERY_REQUEST_BYTES` (1 MiB). Without a key, a body was never read, and still isn't. Found
-  comparing QueryAPIGate with Apigee's threat protection.
-
-### Added
 
 - **Bursts on rate limits.** A bucket starts full, so a `1000/hour` key could spend all 1000 calls in its first
   second. `rate_limit_burst` on a key or role, and `QUERYAPIGATE_RATE_LIMIT_BURST` for the server-wide limit, cap how
@@ -161,8 +157,23 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 - **A saved query's `ETag` changes when its limits or its lifecycle do**, so an `If-Match` made before such a change
   is refused, as for any other edit.
 
+- **The Console's dependencies:** react-router 7.18.7, cross-spawn 7.1.2 and minimatch, for Dependabot's three
+  alerts and `npm audit`'s fourth. None reached what ships: the react-router advisories are in server rendering,
+  which the Console doesn't use, and cross-spawn and minimatch are build tooling, never in the bundle.
+
 - **CI:** the upgrade fixtures from 0.53.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.53.0.
+
+### Security
+
+- **A request of any size was read whole, so one caller with a key could take the process down.** Nothing capped a
+  request body except the CDC ingest endpoint's. A body is read and parsed in memory, about three times its size: on
+  0.53.0, a 1 GB body to `/execute_sql` took the process to 2.9 GB before it was refused for an unknown field. A few at
+  once would end a worker or a pod for running out of memory. Every endpoint now refuses a body over
+  `QUERYAPIGATE_MAX_REQUEST_BYTES` (32 MiB) with `413 payload_too_large`, before reading it when it states its
+  length. A query call - `/q/`, `/execute_sql`, `/execute_mongo` and the MCP server - is held to
+  `QUERYAPIGATE_MAX_QUERY_REQUEST_BYTES` (1 MiB). Without a key, a body was never read, and still isn't. Found
+  comparing QueryAPIGate with Apigee's threat protection.
 
 ## [0.53.0] - 2026-11-30
 
@@ -4040,7 +4051,8 @@ First public release, restructured from the original single-file application.
 - JSON column order is preserved; Decimal, date and driver-specific number types serialise correctly.
 - Concurrent saves can no longer lose a version.
 
-[Unreleased]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.53.0...HEAD
+[Unreleased]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.54.0...HEAD
+[0.54.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.53.0...v0.54.0
 [0.53.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.52.0...v0.53.0
 [0.52.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.51.0...v0.52.0
 [0.51.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.50.1...v0.51.0

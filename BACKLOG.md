@@ -178,9 +178,14 @@ documentation. #99 workspaces only if asked for.
     bugs the review found; MariaDB, Valkey and Dragonfly supported, five more stand-ins tested in CI; and the Console
     redesigned screen by screen - Home, Settings, the API Repository with a query's Flow and the API Catalog, the MCP
     server's Overview, Administrators. Workspaces' graduation, the one decision left, holds rc1. (0.53.0, 2026-11-30.)
-42. **1.0.0-rc1:** freeze; invite external users to upgrade real stores and report back. AWS against AWS graduates
+42. **0.54: What an API in production is expected to do** - compressed responses, `/ready`, cursor pagination (served
+    by the data plane too), `Idempotency-Key` on writes, deprecating and sunsetting a saved query, RFC 9457 problem
+    details and `config promote` between environments (#107); rate-limit bursts, a saved query's own limits and a
+    security posture page, from the comparison with Apigee; a cap on request bodies; and typed result columns,
+    experimental (ADR 0034). Async jobs and webhooks are ADR 0035, proposed (#108). (0.54.0, 2026-12-02.)
+43. **1.0.0-rc1:** freeze; invite external users to upgrade real stores and report back. AWS against AWS graduates
     `aws_secrets` whenever an account to test it in exists - it doesn't hold up the freeze.
-43. **1.0.0.**
+44. **1.0.0.**
 
 ## 1. Per-key API permissions
 
