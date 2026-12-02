@@ -42,21 +42,27 @@ test('an API key: create from explicit grants, use its secret once, revoke it', 
   allowStatus(401);
   await openInSection(page, '/api-keys', 'Access', /API keys/);
   await page.getByRole('button', { name: 'New API key' }).click();
-  const drawer = page.locator('#drawer');
-  await drawer.getByLabel('Name').fill('e2e-key');
-  await drawer.getByLabel('All connections').uncheck();
-  await drawer.getByRole('checkbox', { name: 'examples', exact: true }).check();
-  await drawer.getByLabel('Rate limit').fill('30/minute');
-  await drawer.getByRole('button', { name: 'Create key' }).click();
-  await expect(page.locator('#drawer-title')).toHaveText('API key created');
-  const secret = await drawer.getByLabel('Secret key').inputValue();
+  // a screen of its own (/api-keys/new), with a summary beside the form
+  await expect(page).toHaveURL(/\/console\/api-keys\/new$/);
+  const form = page.getByRole('form', { name: 'New API key' });
+  await form.getByLabel('Name').fill('e2e-key');
+  await form.getByLabel('All connections').uncheck();
+  await form.getByRole('checkbox', { name: 'examples', exact: true }).check();
+  await form.getByLabel('Rate limit').fill('30/minute');
+  await expect(form.locator('#newkey-summary')).toContainText('Connectionsexamples');
+  await form.getByRole('button', { name: 'Create key' }).click();
+  const created = page.getByRole('region', { name: 'API key created' });
+  await expect(created).toContainText('Created e2e-key');
+  const secret = await created.getByLabel('Secret key').inputValue();
   expect(secret).toMatch(/^sk_/);
   const run = await page.request.post('/execute_sql', {
     headers: { 'X-API-Key': secret },
     data: { sql: 'SELECT 1 AS one', connection_name: 'examples' },
   });
   expect(run.status()).toBe(200);
-  await drawer.getByRole('button', { name: 'Done' }).click();
+  await created.getByRole('button', { name: 'Done' }).click(); // to the key's own page
+  await expect(page).toHaveURL(/\/console\/api-keys\/e2e-key$/);
+  await openInSection(page, '/api-keys', 'Access', /API keys/);
   const row = page.locator('#apikeys-table tr[data-name="e2e-key"]');
   await expect(row).toContainText('conn: examples');
   await expect(row).toContainText('30/minute');
@@ -109,10 +115,12 @@ test('a role, and a key created from it', async ({ page }) => {
   await drawer.getByRole('button', { name: 'Create role' }).click();
   const row = page.locator('#roles-table tr[data-name="e2e-role"]');
   await row.getByRole('button', { name: 'New key from this' }).click();
-  await expect(drawer.getByLabel('Create from')).toHaveValue('e2e-role');
-  await drawer.getByLabel('Name').fill('e2e-from-role');
-  await drawer.getByRole('button', { name: 'Create key' }).click();
-  await drawer.getByRole('button', { name: 'Done' }).click();
+  const form = page.getByRole('form', { name: 'New API key' });
+  await expect(form.getByLabel('Start from')).toHaveValue('e2e-role');
+  await form.getByLabel('Name').fill('e2e-from-role');
+  await form.getByRole('button', { name: 'Create key' }).click();
+  await page.getByRole('button', { name: 'Done' }).click();
+  await openInSection(page, '/roles', 'Access', /Roles/);
   await expect(row.locator('td').nth(5)).toHaveText('1'); // keys created from it
   page.on('dialog', (dialog) => dialog.accept());
   await row.getByRole('button', { name: 'Delete' }).click();

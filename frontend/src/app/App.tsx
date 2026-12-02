@@ -29,6 +29,9 @@ const ApiKeysPage = lazy(() =>
 const ApiKeyDetailPage = lazy(() =>
   import('@/features/access/ApiKeyDetailPage').then((m) => ({ default: m.ApiKeyDetailPage })),
 );
+const NewApiKeyPage = lazy(() =>
+  import('@/features/access/NewApiKeyPage').then((m) => ({ default: m.NewApiKeyPage })),
+);
 
 const RolesPage = lazy(() => import('@/features/access/RolesPage').then((m) => ({ default: m.RolesPage })));
 
@@ -261,6 +264,14 @@ export function App() {
             element={
               <Suspense fallback={<Loading />}>
                 <ApiKeysPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="api-keys/new"
+            element={
+              <Suspense fallback={<Loading />}>
+                <NewApiKeyPage />
               </Suspense>
             }
           />

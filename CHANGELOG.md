@@ -71,6 +71,14 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ### Changed
 
+- **Console: New API key is a screen of its own (`/api-keys/new`), not a drawer.** The drawer had outgrown its width -
+  every grant a key can carry, one after another. The screen sets them out in sections - the key, what it can reach,
+  writes and tables, masking, limits, network - beside a summary of what the key will be able to do, kept up to date
+  as the form changes, with what's worth a second look (every connection, writes with any statement) and Create
+  under it. Starting from a role shows that role's grants in place of the fields they replace; Roles' **New key from
+  this** opens the screen with the role chosen. Once created, the secret is shown there, once, and **Done** opens the
+  new key. A long list of saved queries gets a filter, in the key and role drawers too. Editing a key stays in its
+  drawer, now for editing only.
 - **Console, Home: the Requests tile is now API calls** - `/q/`, `/execute_sql`, `/execute_mongo` and MCP tool calls
   since the server started. It counted every request the server answered: the Console's own pages and Management API
   calls, and its own poll of `/metrics` every 2 seconds, about a sixth of the figure in a quiet test.

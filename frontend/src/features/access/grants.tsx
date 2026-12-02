@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 
 import { useAllQueries, useCollections, useConnections, type RoleEntry } from '@/app/data';
 import { Field } from '@/app/feedback';
@@ -215,22 +215,31 @@ export function useGrantChoices() {
 
 const dimmed = (off: boolean) => (off ? { opacity: 0.4, pointerEvents: 'none' as const } : { opacity: 1 });
 
-/** The grant fields of the key form (prefix "k") and the role form (prefix "r"), in the classic order. */
-export function GrantFields({
-  prefix,
-  state,
-  onChange,
-}: {
+/** What a grant form's sections share: which form (prefix "k" for a key, "r" for a role), its state, and its setter. */
+interface SectionProps {
   prefix: 'k' | 'r';
   state: GrantState;
   onChange: (next: GrantState) => void;
-}) {
+}
+
+/** How many saved queries before their list gets a filter. */
+const FILTER_FROM = 9;
+
+/** What it can reach: connections, saved queries (each with its own write access) and collections. */
+export function ReachFields({ prefix, state, onChange }: SectionProps) {
   const { connectionNames, queryNames, collections } = useGrantChoices();
   const hints = HINTS[prefix];
+  const [filter, setFilter] = useState('');
   const set = (patch: Partial<GrantState>) => onChange({ ...state, ...patch });
   const toggle = (items: string[], item: string, on: boolean) =>
     on ? [...items, item] : items.filter((i) => i !== item);
   const collectionNames = Object.keys(collections ?? {}).sort();
+  const many = queryNames.length >= FILTER_FROM;
+  const needle = filter.trim().toLowerCase();
+  // a checked query stays in view whatever the filter: what's granted is never hidden
+  const shownQueries = needle
+    ? queryNames.filter((q) => q.toLowerCase().includes(needle) || q in state.queries)
+    : queryNames;
   return (
     <>
       <label className="switch">
@@ -271,10 +280,23 @@ export function GrantFields({
         All saved queries
       </label>
       <div className="field">
-        <label>Additional saved-query access</label>
+        <label htmlFor={many ? `${prefix}-query-filter` : undefined}>Additional saved-query access</label>
+        {many ? (
+          <input
+            id={`${prefix}-query-filter`}
+            type="search"
+            className="grant-filter"
+            value={filter}
+            placeholder={`Filter ${queryNames.length} saved queries…`}
+            autoComplete="off"
+            spellCheck={false}
+            disabled={state.allQueries}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+        ) : null}
         <div className="tags" style={dimmed(state.allQueries)}>
           {queryNames.length ? (
-            queryNames.map((q) => {
+            shownQueries.map((q) => {
               const checked = !state.allQueries && q in state.queries;
               return (
                 <label key={q} className="switch" style={{ fontWeight: 400 }}>
@@ -334,6 +356,16 @@ export function GrantFields({
           ad-hoc SQL. Moving a query into or out of a collection changes what this key can run.
         </span>
       </div>
+    </>
+  );
+}
+
+/** Writes, and the tables every statement is held to. */
+export function WriteFields({ prefix, state, onChange }: SectionProps) {
+  const hints = HINTS[prefix];
+  const set = (patch: Partial<GrantState>) => onChange({ ...state, ...patch });
+  return (
+    <>
       <label className="switch">
         <input
           id={`${prefix}-writes`}
@@ -363,46 +395,78 @@ export function GrantFields({
           onChange={(e) => set({ tables: e.target.value })}
         />
       </Field>
-      <MaskRulesField
-        id={`${prefix}-mask`}
-        rules={state.mask}
-        onChange={(mask) => set({ mask })}
-        who={prefix === 'k' ? 'this key' : 'a key created from this role'}
-      />
-      <div className="grant-limits">
-        <Field id={`${prefix}-rate-limit`} label="Rate limit" hint={hints.rateLimit}>
-          <input
-            id={`${prefix}-rate-limit`}
-            value={state.rateLimit}
-            placeholder="e.g. 100/minute"
-            autoComplete="off"
-            spellCheck={false}
-            onChange={(e) => set({ rateLimit: e.target.value })}
-          />
-        </Field>
-        <Field id={`${prefix}-rate-burst`} label="Burst" hint={BURST_HINT}>
-          <input
-            id={`${prefix}-rate-burst`}
-            type="number"
-            min={1}
-            step={1}
-            value={state.rateBurst}
-            disabled={!state.rateLimit.trim()}
-            placeholder={state.rateLimit.trim() ? 'whole limit' : 'needs a rate limit'}
-            onChange={(e) => set({ rateBurst: e.target.value })}
-          />
-        </Field>
-      </div>
-      <Field id={`${prefix}-allowed-ips`} label="Allowed IPs" hint={hints.ips}>
+    </>
+  );
+}
+
+/** Its column masking. */
+export function MaskFields({ prefix, state, onChange }: SectionProps) {
+  const set = (patch: Partial<GrantState>) => onChange({ ...state, ...patch });
+  return (
+    <MaskRulesField
+      id={`${prefix}-mask`}
+      rules={state.mask}
+      onChange={(mask) => set({ mask })}
+      who={prefix === 'k' ? 'this key' : 'a key created from this role'}
+    />
+  );
+}
+
+/** Its rate limit and burst. */
+export function RateFields({ prefix, state, onChange }: SectionProps) {
+  const hints = HINTS[prefix];
+  const set = (patch: Partial<GrantState>) => onChange({ ...state, ...patch });
+  return (
+    <div className="grant-limits">
+      <Field id={`${prefix}-rate-limit`} label="Rate limit" hint={hints.rateLimit}>
         <input
-          id={`${prefix}-allowed-ips`}
-          value={state.ips}
-          placeholder="e.g. 203.0.113.5, 10.0.0.0/8"
+          id={`${prefix}-rate-limit`}
+          value={state.rateLimit}
+          placeholder="e.g. 100/minute"
           autoComplete="off"
           spellCheck={false}
-          onChange={(e) => set({ ips: e.target.value })}
+          onChange={(e) => set({ rateLimit: e.target.value })}
         />
       </Field>
+      <Field id={`${prefix}-rate-burst`} label="Burst" hint={BURST_HINT}>
+        <input
+          id={`${prefix}-rate-burst`}
+          type="number"
+          min={1}
+          step={1}
+          value={state.rateBurst}
+          disabled={!state.rateLimit.trim()}
+          placeholder={state.rateLimit.trim() ? 'whole limit' : 'needs a rate limit'}
+          onChange={(e) => set({ rateBurst: e.target.value })}
+        />
+      </Field>
+    </div>
+  );
+}
+
+/** The addresses it may call from. */
+export function NetworkFields({ prefix, state, onChange }: SectionProps) {
+  const hints = HINTS[prefix];
+  const set = (patch: Partial<GrantState>) => onChange({ ...state, ...patch });
+  return (
+    <Field id={`${prefix}-allowed-ips`} label="Allowed IPs" hint={hints.ips}>
+      <input
+        id={`${prefix}-allowed-ips`}
+        value={state.ips}
+        placeholder="e.g. 203.0.113.5, 10.0.0.0/8"
+        autoComplete="off"
+        spellCheck={false}
+        onChange={(e) => set({ ips: e.target.value })}
+      />
+    </Field>
+  );
+}
+
+/** Its own limits per call (queries at once, time, rows) and its usage quota (ADR 0011). */
+export function CallerLimitFields({ prefix, state, onChange }: SectionProps) {
+  const set = (patch: Partial<GrantState>) => onChange({ ...state, ...patch });
+  return (
+    <>
       <div className="grant-limits">
         <Field
           id={`${prefix}-max-concurrent`}
@@ -484,6 +548,21 @@ export function GrantFields({
           </select>
         </Field>
       </div>
+    </>
+  );
+}
+
+/** The grant fields of the key form (prefix "k") and the role form (prefix "r"), in the classic order - every section
+ * above, one after another, as a drawer shows them. The New API key page lays them out section by section. */
+export function GrantFields(props: SectionProps) {
+  return (
+    <>
+      <ReachFields {...props} />
+      <WriteFields {...props} />
+      <MaskFields {...props} />
+      <RateFields {...props} />
+      <NetworkFields {...props} />
+      <CallerLimitFields {...props} />
     </>
   );
 }
