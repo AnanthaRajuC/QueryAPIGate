@@ -7,7 +7,7 @@ import { useAllQueries, useApiKeys, useConnections, useRoles } from '@/app/data'
 import { Loading, useFeedback } from '@/app/feedback';
 import { useMetricsSeries, usePoolPoll } from '@/app/metrics';
 import { StatTile } from '@/components/StatTile';
-import { metricGauge, metricSum } from '@/lib/metrics';
+import { apiCallCounts, metricGauge, metricSum } from '@/lib/metrics';
 import { alertTab, useAlertFeed } from '@/app/alerts';
 import { Time } from '@/components/Time';
 
@@ -102,15 +102,13 @@ export function HomePage() {
   });
   useLiveRuns();
 
-  const series = metrics.data ?? [];
-  const live = pool.data ?? series;
+  // Every tile from the 2-second poll once it has answered: the first read alone left them as they were when the page
+  // opened, until a reload.
+  const live = pool.data ?? metrics.data ?? [];
   const conns = connections.data ?? [];
-  const totalRequests = metricSum(series, 'queryapigate_requests_total');
-  const errorCount = metricSum(series, 'queryapigate_requests_total', (l) =>
-    ['4', '5'].includes((l.status || '')[0] ?? ''),
-  );
-  const errorRate = totalRequests ? (100 * errorCount) / totalRequests : 0;
-  const rejections = metricSum(series, 'queryapigate_rate_limit_rejections_total');
+  const calls = apiCallCounts(live);
+  const errorRate = calls.total ? (100 * calls.serverErrors) / calls.total : 0;
+  const rejections = metricSum(live, 'queryapigate_rate_limit_rejections_total');
 
   return (
     <>
@@ -165,9 +163,20 @@ export function HomePage() {
       <div id="home-stats">
         {/* what the gateway is doing now: live numbers, as tinted tiles that wrap rather than leave gaps */}
         <div className="stat-tiles home-tiles">
-          <StatTile label="Requests" value={totalRequests} />
-          <StatTile label="Error rate" value={errorRate.toFixed(1) + '%'} warn={errorRate >= 5} />
-          <StatTile label="Active queries" value={metricGauge(series, 'queryapigate_active_queries')} />
+          <StatTile
+            label="API calls"
+            value={calls.total}
+            live
+            title="Calls to /q/, /execute_sql, /execute_mongo and MCP tools since the server started - not the Console's own requests"
+          />
+          <StatTile
+            label="Error rate"
+            value={errorRate.toFixed(1) + '%'}
+            warn={errorRate >= 5}
+            live
+            title={`Calls that failed on the server's side (5xx): ${calls.serverErrors} of ${calls.total}. Refused for the caller's own mistake (4xx - a bad parameter, no key, a rate limit): ${calls.clientErrors}.`}
+          />
+          <StatTile label="Active queries" value={metricGauge(live, 'queryapigate_active_queries')} live />
           <div className="stat-tile">
             <div className="label">
               Pool connections
@@ -184,7 +193,7 @@ export function HomePage() {
               </span>
             </div>
           </div>
-          <StatTile label="Rate limit rejections" value={rejections} warn={rejections > 0} />
+          <StatTile label="Rate limit rejections" value={rejections} warn={rejections > 0} live />
         </div>
         {/* what is configured: counts, each a link to where it is managed */}
         <nav className="home-inventory" aria-label="Configured">

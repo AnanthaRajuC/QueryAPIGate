@@ -53,6 +53,7 @@ from . import (
     problem,
     quotas,
     ratelimit,
+    runcounts,
     runstore,
     schema,
     scope,
@@ -1467,6 +1468,7 @@ def dataplane_runs():
         if report.get('recorded'):  # in the run store already: written by the data plane itself (ADR 0029 §4)
             metrics.inc_history('recorded', int(report.get('kept') or 0))
             metrics.inc_history('sampled_out', int(report.get('sampled_out') or 0))
+            runcounts.add_reported(scope.current(), runs)  # counted here all the same (runcounts.py)
         else:
             history.record_reported(runs)
         if broadcaster.subscriber_count():  # the live feed's events, only when anyone is listening

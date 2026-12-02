@@ -29,14 +29,14 @@ import time
 
 from . import config
 
-SCHEMA_VERSION = 21  # 3: execution_history.status/key_name; 4: saved_queries.published_version;
+SCHEMA_VERSION = 22  # 3: execution_history.status/key_name; 4: saved_queries.published_version;
 #                    5: ad-hoc runs in execution_history (query_name/version nullable); 6: instances;
 #                    7: administrators and admin_tokens; 8: destinations, exports, server_secrets;
 #                    9: descriptions; 10: admin_sessions, sso_logins; 11: write_requests;
 #                    12: api_keys.previous_hash/previous_expires_at; 13: usage_counters;
 #                    14: audit_log.seq/prev_hash/hash, audit_chain, audit_delivery; 15: config_managed, config_applied;
 #                    16: events; 17: workspaces; 18: run_store, run_writer_leases; 19: cdc_sources;
-#                    20: query_result_columns; 21: idempotency_keys - see _upgrade()
+#                    20: query_result_columns; 21: idempotency_keys; 22: query_run_hours - see _upgrade()
 
 _local = threading.local()
 _savepoints = itertools.count(1)  # names for nested transactions' savepoints - see transaction()
@@ -116,6 +116,28 @@ CREATE TABLE IF NOT EXISTS query_result_columns (
 -- chart) distinguish a key being *absent* from being present-but-null, which a JSON blob preserves for
 -- free and per-column NULLs cannot. `executed_at` is pulled out as a real column since it's what every
 -- ordering/capping query needs.
+-- Every run of a saved query, counted by the hour (runcounts.py, schema 22): what a query's figures in the Console are
+-- read from - its total, success rate and runs per day - whatever history keeps of it (its newest runs per version, or
+-- a sample of them). Kept 400 days. No caller in it: counts only.
+CREATE TABLE IF NOT EXISTS query_run_hours (
+  workspace TEXT NOT NULL DEFAULT 'default',
+  query_name TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  hour TEXT NOT NULL,                       -- 'YYYY-MM-DD HH' in the server's time zone, as executed_at is
+  runs INTEGER NOT NULL DEFAULT 0,
+  errors INTEGER NOT NULL DEFAULT 0,
+  timed INTEGER NOT NULL DEFAULT 0,         -- runs with a duration, which duration_ms adds up
+  duration_ms REAL NOT NULL DEFAULT 0,
+  max_duration_ms REAL NOT NULL DEFAULT 0,
+  counted INTEGER NOT NULL DEFAULT 0,       -- successful runs with a row count, which rows_returned adds up
+  rows_returned INTEGER NOT NULL DEFAULT 0,
+  last_run TEXT NOT NULL,                   -- the hour's latest executed_at
+  PRIMARY KEY (workspace, query_name, version, hour),
+  FOREIGN KEY (workspace, query_name, version) REFERENCES saved_query_versions(workspace, query_name, version)
+    ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_query_run_hours_hour ON query_run_hours(hour);
+
 CREATE TABLE IF NOT EXISTS execution_history (
   query_name TEXT,   -- with version: the saved query that ran; both NULL for an ad-hoc run (/execute_sql, MCP's
   version INTEGER,   -- execute_sql), whose SQL and connection are in entry_json (schema 5)
@@ -454,6 +476,23 @@ CREATE TABLE IF NOT EXISTS query_result_columns (
 );
 -- Its foreign key to its version is added by _upgrade(): a store older than schema 17 has no versions.workspace yet,
 -- and PostgreSQL checks a foreign key's columns as it creates one.
+CREATE TABLE IF NOT EXISTS query_run_hours (
+  workspace TEXT COLLATE "C" NOT NULL DEFAULT 'default',
+  query_name TEXT COLLATE "C" NOT NULL,
+  version INTEGER NOT NULL,
+  hour TEXT COLLATE "C" NOT NULL,
+  runs BIGINT NOT NULL DEFAULT 0,
+  errors BIGINT NOT NULL DEFAULT 0,
+  timed BIGINT NOT NULL DEFAULT 0,
+  duration_ms DOUBLE PRECISION NOT NULL DEFAULT 0,
+  max_duration_ms DOUBLE PRECISION NOT NULL DEFAULT 0,
+  counted BIGINT NOT NULL DEFAULT 0,
+  rows_returned BIGINT NOT NULL DEFAULT 0,
+  last_run TEXT NOT NULL,
+  PRIMARY KEY (workspace, query_name, version, hour)
+);
+CREATE INDEX IF NOT EXISTS idx_query_run_hours_hour ON query_run_hours(hour);
+-- Its foreign key to its version is added by _upgrade(), as query_result_columns' is.
 
 -- `rowid` stands in for SQLite's implicit column of the same name: store.py breaks executed_at ties and trims
 -- the oldest runs by it, so the SQL that does so runs unchanged on both backends.
@@ -1001,7 +1040,10 @@ def _upgrade(conn, postgres):
     20: query_result_columns (ADR 0034) - a new table, made by CREATE TABLE IF NOT EXISTS; additive: a 0.53 process
         ignores it, and a version it saves is described at its first run on an upgraded one.
     21: idempotency_keys (idempotency.py) - a new table, made by CREATE TABLE IF NOT EXISTS; additive: a 0.53 process
-        ignores it, and runs a retried write again, as it always has."""
+        ignores it, and runs a retried write again, as it always has.
+    22: query_run_hours (runcounts.py) - a new table, made by CREATE TABLE IF NOT EXISTS, and seeded from the runs
+        history holds (_seed_run_hours()), so a query's figures don't start from nothing. Additive: a 0.54 process
+        doesn't count its runs there, so a query's counts miss them until every instance is upgraded."""
     if 'entry_json' not in _columns(conn, 'execution_history', postgres):
         _replace_placeholder_history(conn, postgres)
     if 'status' not in _columns(conn, 'execution_history', postgres):
@@ -1052,6 +1094,8 @@ def _upgrade(conn, postgres):
     _start_event_log(conn, postgres)
     if postgres:
         _link_result_columns(conn)
+        _link_run_hours(conn)
+    _seed_run_hours(conn, postgres)
 
 
 def _link_result_columns(conn):
@@ -1064,6 +1108,46 @@ def _link_result_columns(conn):
         conn.execute('ALTER TABLE query_result_columns ADD CONSTRAINT query_result_columns_version_fk FOREIGN KEY '
                      '(workspace, query_name, version) REFERENCES saved_query_versions(workspace, query_name, version) '
                      'ON DELETE CASCADE')
+
+
+def _link_run_hours(conn):
+    """Schema 22 on PostgreSQL: query_run_hours' foreign key to its version, as _link_result_columns() adds
+    query_result_columns'. Checks for itself, so it's safe to re-run."""
+    exists = conn.execute("SELECT 1 FROM pg_constraint WHERE conname = 'query_run_hours_version_fk' "
+                          "AND conrelid = 'query_run_hours'::regclass").fetchone()
+    if exists is None:
+        conn.execute('ALTER TABLE query_run_hours ADD CONSTRAINT query_run_hours_version_fk FOREIGN KEY '
+                     '(workspace, query_name, version) REFERENCES saved_query_versions(workspace, query_name, version) '
+                     'ON DELETE CASCADE')
+
+
+def _seed_run_hours(conn, postgres):
+    """Schema 22: count the saved-query runs history already holds into query_run_hours - once, as a store from before
+    it is upgraded - so a query's figures start from what history knew rather than from nothing. With a run store
+    (ADR 0029) history isn't in this store, and its counts start at the upgrade."""
+    row = conn.execute('SELECT version FROM schema_version').fetchone()
+    if row is None or row[0] >= 22:
+        return
+    if postgres:
+        number = ("(CASE WHEN jsonb_typeof(entry_json::jsonb->'{0}') = 'number' "
+                  "THEN (entry_json::jsonb->>'{0}')::double precision END)")
+    else:
+        number = ("(CASE WHEN json_type(entry_json, '$.{0}') IN ('integer', 'real') "
+                  "THEN json_extract(entry_json, '$.{0}') END)")
+    duration, rows = number.format('duration_ms'), number.format('rows')
+    hour = "substr(executed_at, 1, 10) || ' ' || substr(executed_at, 12, 2)"
+    success = "(status IS NULL OR status <> 'error')"
+    conn.execute(
+        'INSERT INTO query_run_hours (workspace, query_name, version, hour, runs, errors, timed, duration_ms, '
+        'max_duration_ms, counted, rows_returned, last_run) '
+        f'SELECT workspace, query_name, version, {hour}, COUNT(*), '
+        "SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END), "
+        f'COUNT({duration}), COALESCE(SUM({duration}), 0), COALESCE(MAX({duration}), 0), '
+        f'SUM(CASE WHEN {success} AND {rows} IS NOT NULL THEN 1 ELSE 0 END), '
+        f'COALESCE(SUM(CASE WHEN {success} THEN {rows} END), 0), MAX(executed_at) '
+        'FROM execution_history WHERE query_name IS NOT NULL '
+        f'GROUP BY workspace, query_name, version, {hour} '
+        'ON CONFLICT (workspace, query_name, version, hour) DO NOTHING')
 
 
 # Schema 17 (ADR 0023): the tables a workspace owns, each with the primary key it now has - (workspace, ...) - and the
@@ -1418,6 +1502,8 @@ _MIGRATED_TABLES = (
                               'fields_json'), 'query_name, version'),
     ('query_result_columns', ('workspace', 'query_name', 'version', 'columns_json', 'source', 'described_at', 'error'),
      'query_name, version'),
+    ('query_run_hours', ('workspace', 'query_name', 'version', 'hour', 'runs', 'errors', 'timed', 'duration_ms',
+                         'max_duration_ms', 'counted', 'rows_returned', 'last_run'), 'query_name, version, hour'),
     ('execution_history', ('workspace', 'query_name', 'version', 'executed_at', 'entry_json', 'status',
                            'key_name'), 'rowid'),
     ('api_keys', ('workspace', 'name', 'hash', 'active', 'expires_at', 'created_at', 'details_json', 'previous_hash',

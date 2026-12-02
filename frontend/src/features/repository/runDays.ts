@@ -1,9 +1,9 @@
-import type { HistoryEntry } from './api';
+import type { QueryStats } from './api';
 
-// Runs counted by day, for the stat strip's sparkline and the Metrics tab's chart (stats.tsx).
+// Runs by day, for the stat strip's sparkline and the Metrics tab's chart (stats.tsx): the server's counts of every
+// run per day (GET /api/v1/queries/{name}/stats), in its time zone - not the runs history happens to keep.
 
-/** A run's day, as the server wrote it (its timestamps are in the server's time zone). */
-const dayOf = (e: HistoryEntry) => String(e.executed_at || '').slice(0, 10);
+export type DayCount = QueryStats['days'][number];
 
 function addDays(day: string, n: number) {
   const d = new Date(day + 'T00:00:00Z');
@@ -11,32 +11,31 @@ function addDays(day: string, n: number) {
   return d.toISOString().slice(0, 10);
 }
 
-function countByDay(runs: HistoryEntry[]) {
+function countByDay(days: DayCount[]) {
   const counts: Record<string, number> = {};
-  runs.forEach((e) => {
-    const day = dayOf(e);
-    if (day) counts[day] = (counts[day] ?? 0) + 1;
+  days.forEach((d) => {
+    counts[d.date] = (counts[d.date] ?? 0) + d.runs;
   });
   return counts;
 }
 
-/** Daily request counts, zero-filled from the first to the last day recorded (ui.py dailyRequestCounts). */
-export function dailyCounts(runs: HistoryEntry[]) {
-  const counts = countByDay(runs);
-  const days = Object.keys(counts).sort();
-  if (!days.length) return [];
+/** Daily run counts, zero-filled from the first to the last day counted. */
+export function dailyCounts(days: DayCount[]) {
+  const counts = countByDay(days);
+  const dates = Object.keys(counts).sort();
+  if (!dates.length) return [];
   const out: { date: string; count: number }[] = [];
-  for (let day = days[0]!; day <= days[days.length - 1]!; day = addDays(day, 1)) {
+  for (let day = dates[0]!; day <= dates[dates.length - 1]!; day = addDays(day, 1)) {
     out.push({ date: day, count: counts[day] ?? 0 });
   }
   return out;
 }
 
-/** The last `n` days' counts, zero-filled, ending today in the server's time zone (or on the last run's day, when
+/** The last `n` days' counts, zero-filled, ending today in the server's time zone (or on the last day counted, when
  * that is later - a clock ahead of this computer's). */
-export function lastDays(runs: HistoryEntry[], today: string, n = 7) {
-  const counts = countByDay(runs);
-  const latest = runs.map(dayOf).reduce((a, d) => (d > a ? d : a), '');
+export function lastDays(days: DayCount[], today: string, n = 7) {
+  const counts = countByDay(days);
+  const latest = Object.keys(counts).reduce((a, d) => (d > a ? d : a), '');
   const end = latest > today ? latest : today;
   return Array.from({ length: n }, (_, i) => {
     const date = addDays(end, i - (n - 1));

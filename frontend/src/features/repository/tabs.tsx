@@ -14,6 +14,7 @@ import {
   useQueryActions,
   useQueryFlow,
   type HistoryEntry,
+  type QueryStats,
   type ParameterRule,
   type Query,
   type QueryVersion,
@@ -1358,8 +1359,16 @@ export function ConnectTab({
 
 /** The full requests-per-day chart, and runs by caller once there's more than one - the figures are in the strip
  * under the query's header (StatStrip). */
-export function MetricsTab({ v, runs }: { v: QueryVersion; runs: HistoryEntry[] }) {
-  if (!runs.length)
+export function MetricsTab({
+  v,
+  runs,
+  stats,
+}: {
+  v: QueryVersion;
+  runs: HistoryEntry[];
+  stats: QueryStats | undefined;
+}) {
+  if (!runs.length && !stats?.runs)
     return <Empty title="No runs recorded">{`Runs of v${v.version} through /q/ appear here.`}</Empty>;
   const byCaller: Record<string, number> = {};
   runs.forEach((x) => {
@@ -1370,11 +1379,16 @@ export function MetricsTab({ v, runs }: { v: QueryVersion; runs: HistoryEntry[] 
   const max = Math.max(...Object.values(byCaller));
   return (
     <>
-      <RequestsPerDay runs={runs} />
+      <RequestsPerDay stats={stats} />
       {callers.length > 1 && (
         <div className="metrics-charts">
           <div className="chart-card">
             <h3>Runs by caller</h3>
+            {stats && stats.runs > runs.length ? (
+              <p className="hint">
+                Of the {runs.length} runs history keeps, of {stats.runs.toLocaleString()} counted.
+              </p>
+            ) : null}
             {callers.map((c) => (
               <div className="bar-row" key={c}>
                 <span className="bl">{c}</span>

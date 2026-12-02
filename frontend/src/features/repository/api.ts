@@ -8,11 +8,13 @@ export type ParameterRule = Schemas['ParameterRule'];
 export type QueryVersionInput = Schemas['QueryVersionInput'];
 export type QueryCreateInput = Schemas['QueryCreateInput'];
 export type HistoryEntry = Schemas['HistoryEntry'];
+export type QueryStats = Schemas['QueryStats'];
 
 export const keys = {
   all: ['queries'] as const,
   detail: (name: string) => ['queries', 'detail', name] as const,
   history: (name: string, version: number) => ['queries', 'history', name, version] as const,
+  stats: (name: string, version?: number) => ['queries', 'stats', name, version ?? 'all'] as const,
 };
 
 /** A query with its ETag, so changes made from its screen are conditional (If-Match). */
@@ -39,6 +41,21 @@ export function useVersionHistory(name: string, version: number) {
       )
         .items.slice()
         .reverse(), // oldest first, as execution_history always was
+  });
+}
+
+/** A query's figures from every run counted (runcounts.py): one version's, or every version's without `version`.
+ * History keeps only each version's newest runs, or a sample of them - its runs are for the list, not for totals. */
+export function useQueryStats(name: string, version?: number) {
+  return useQuery({
+    queryKey: keys.stats(name, version),
+    queryFn: async () =>
+      unwrap(
+        await api.GET('/api/v1/queries/{name}/stats', {
+          params: { path: { name }, query: version === undefined ? {} : { version } },
+        }),
+      ),
+    retry: false,
   });
 }
 

@@ -1,14 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import type { HistoryEntry } from './api';
 import { dailyCounts, lastDays } from './runDays';
 
-const run = (executed_at: string) => ({ executed_at }) as HistoryEntry;
+const day = (date: string, runs: number) => ({ date, runs, errors: 0 });
 
 describe('runs by day', () => {
   it('counts the last seven days, zero-filled, ending today', () => {
-    const runs = [run('2026-11-21 23:59:00'), run('2026-11-25 10:00:00'), run('2026-11-25 11:00:00')];
-    expect(lastDays(runs, '2026-11-27')).toEqual([
+    expect(lastDays([day('2026-11-21', 1), day('2026-11-25', 2)], '2026-11-27')).toEqual([
       { date: '2026-11-21', count: 1 },
       { date: '2026-11-22', count: 0 },
       { date: '2026-11-23', count: 0 },
@@ -19,8 +17,12 @@ describe('runs by day', () => {
     ]);
   });
 
-  it('ends on the last run’s day when that is later than today here', () => {
-    const week = lastDays([run('2026-11-28 00:30:00')], '2026-11-27');
+  it('takes every run counted, not a page of them', () => {
+    expect(lastDays([day('2026-12-02', 120)], '2026-12-02')[6]).toEqual({ date: '2026-12-02', count: 120 });
+  });
+
+  it('ends on the last day counted when that is later than today here', () => {
+    const week = lastDays([day('2026-11-28', 1)], '2026-11-27');
     expect(week[6]).toEqual({ date: '2026-11-28', count: 1 });
     expect(week[0]!.date).toBe('2026-11-22');
   });
@@ -37,11 +39,11 @@ describe('runs by day', () => {
     ]);
   });
 
-  it('charts every day from the first run to the last', () => {
-    expect(dailyCounts([run('2026-11-29 10:00:00'), run('2026-12-01 10:00:00')])).toEqual([
+  it('charts every day from the first counted to the last', () => {
+    expect(dailyCounts([day('2026-11-29', 1), day('2026-12-01', 3)])).toEqual([
       { date: '2026-11-29', count: 1 },
       { date: '2026-11-30', count: 0 },
-      { date: '2026-12-01', count: 1 },
+      { date: '2026-12-01', count: 3 },
     ]);
   });
 });

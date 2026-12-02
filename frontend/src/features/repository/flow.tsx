@@ -8,7 +8,7 @@ import { setFlowFull, useFlowFull } from '@/lib/flowFull';
 import { parseOffset } from '@/lib/time';
 import { useExports } from '@/features/exports/shared';
 
-import { useQueryFlow } from './api';
+import { useQueryFlow, useQueryStats } from './api';
 import type { Reach } from './reach';
 
 // A query's Flow tab: everything this API touches, read left to right - who can call it, the ways in, what applies on
@@ -16,9 +16,10 @@ import type { Reach } from './reach';
 // and what it feeds. Laid out in fixed columns, not drawn: it is the configuration as it is, each box a link to the
 // screen that changes it. From what the Console already reads.
 //
-// Its live numbers are the last 24 hours of run history (GET /api/v1/history, this query, up to 1000 runs): runs on
-// each key, way in and destination they came through, and the API's own calls, errors and p95 duration. A cached
-// response isn't a run, so neither is counted - nor guessed.
+// Its live numbers are the last 24 hours: the API's runs and errors from the server's counts of every run (GET
+// /api/v1/queries/{name}/stats), and from run history (GET /api/v1/history, this query, up to 1000 runs) the runs on
+// each key, way in and destination they came through, and p95 duration - of the runs history keeps. A cached response
+// isn't a run, so neither is counted - nor guessed.
 
 type Query = Schemas['Query'];
 type Version = Query['versions'][number];
@@ -150,7 +151,12 @@ export function FlowTab({
     return () => document.removeEventListener('keydown', onKey);
   }, [full]);
   const flow = useQueryFlow(query.name, v.version, v.query_type === 'sql');
-  const counts = tally(live.data?.items ?? []);
+  const kept = tally(live.data?.items ?? []);
+  // Runs and errors from the server's counts of every run; per key, way in and destination, and p95, only history
+  // can say - and it keeps each version's newest runs, or a sample, so those may cover fewer (said under the bar).
+  const day = useQueryStats(query.name).data?.last_24_hours;
+  const counts = { ...kept, total: day?.runs ?? kept.total, errors: day?.errors ?? kept.errors };
+  const partial = counts.total > kept.total;
   const runs = (n: number | undefined) => (live.data ? plural(n ?? 0, 'run') : undefined);
 
   const published = query.published_version === v.version;
@@ -508,7 +514,11 @@ export function FlowTab({
                   {counts.p95 !== null && ` · p95 ${counts.p95} ms`}
                 </>
               ) : null}
-              {live.data?.next_cursor ? ' - the newest 1000 runs' : ''}
+              {partial ? (
+                <span className="dim flow-note">
+                  {`The numbers on each box, and p95, are from the ${plural(kept.total, 'run')} history keeps of them.`}
+                </span>
+              ) : null}
               {v.cache_ttl ? (
                 <span className="dim flow-note">
                   Responses served from its cache aren't runs, so aren't counted.
