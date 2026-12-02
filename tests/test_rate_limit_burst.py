@@ -86,7 +86,9 @@ class AppTestCase(unittest.TestCase):
 
 class GrantTests(AppTestCase):
     def test_a_key_with_a_burst_gets_that_many_at_once(self):
-        res = self.post('/api/v1/api-keys', {'name': 'k', 'connections': [], 'rate_limit': '600/minute',
+        # 6/minute refills one call in 10 s: never during the four calls, however slow the runner (600/minute refilled
+        # one every 0.1 s, and a slow PostgreSQL job let the fourth through)
+        res = self.post('/api/v1/api-keys', {'name': 'k', 'connections': [], 'rate_limit': '6/minute',
                                              'rate_limit_burst': 3})
         self.assertEqual(res.status_code, 201, res.get_data(as_text=True))
         headers = {'X-API-Key': res.get_json()['secret']}
@@ -155,7 +157,7 @@ class GrantTests(AppTestCase):
 
 class ServerWideTests(AppTestCase):
     def test_the_server_wide_burst_caps_a_clients_calls_at_once(self):
-        with mock.patch.dict(os.environ, {'QUERYAPIGATE_RATE_LIMIT': '600/minute',
+        with mock.patch.dict(os.environ, {'QUERYAPIGATE_RATE_LIMIT': '6/minute',  # no refill between the calls
                                           'QUERYAPIGATE_RATE_LIMIT_BURST': '2'}):
             client = create_app().test_client()
             self.assertEqual([client.get('/catalog', headers=ADMIN).status_code for _ in range(3)], [200, 200, 429])
@@ -189,15 +191,15 @@ class SharedTests(unittest.TestCase):
     def test_a_keys_burst_is_one_bucket_across_instances_named_by_it(self):
         a, b = create_app().test_client(), create_app().test_client()
         name = f'k-{uuid.uuid4().hex[:8]}'
-        secret = secret_of(create_key(a, headers=ADMIN, name=name, connections=[], rate_limit='600/minute',
-                                      rate_limit_burst=3))
+        secret = secret_of(create_key(a, headers=ADMIN, name=name, connections=[], rate_limit='6/minute',
+                                      rate_limit_burst=3))  # no refill between the calls
         headers = {'X-API-Key': secret}
         statuses = [(a, b)[i % 2].get('/catalog', headers=headers).status_code for i in range(4)]
         self.assertEqual(statuses, [200, 200, 200, 429])
-        bucket = f'qag:ratelimit:key:600/60b3:default~{name}'
+        bucket = f'qag:ratelimit:key:6/60b3:default~{name}'
         self.addCleanup(self.redis.delete, bucket)
         self.assertTrue(self.redis.exists(bucket))
-        self.assertFalse(self.redis.exists(f'qag:ratelimit:key:600/60:default~{name}'))
+        self.assertFalse(self.redis.exists(f'qag:ratelimit:key:6/60:default~{name}'))
 
     def test_the_script_counts_like_the_in_process_limiter_with_a_burst(self):
         shared = ratelimit.SharedRateLimiter(REDIS_URL, f'parity-{uuid.uuid4().hex}', RateLimiter())
