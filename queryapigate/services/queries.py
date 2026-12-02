@@ -86,6 +86,8 @@ def to_version(content, number, data):
         'max_affected_rows': data.get('max_affected_rows'),
         'mask': data.get('mask') or [],
         'mcp': data.get('mcp', True),
+        # whether run history keeps each run's parameter values - off unless asked (DATA_PROTECTION.md)
+        'record_parameters': bool(data.get('record_parameters')),
         'keyset': data.get('keyset'),  # cursor pagination's columns (keyset.py), or null
         # the query's own limits, for every caller (limits.QueryLimits) - null for none
         'max_concurrent': data.get('max_concurrent'),
@@ -155,8 +157,9 @@ def etag(content):
     identity and last change. Any edit through any route changes it, so If-Match catches edits made elsewhere."""
     state = {'published': store.read_published(content), 'collection': store.read_collection(content),
              'versions': [(n, v.get('uuid'), v.get('last_modified_at'), v.get('cache_ttl'),
-                           # changed in place too: a query's own limits and its lifecycle
-                           *(v.get(field) for field in (*QUERY_LIMIT_FIELDS, *LIFECYCLE_FIELDS)))
+                           # changed in place too: a query's own limits, its lifecycle, whether history keeps values
+                           *(v.get(field) for field in (*QUERY_LIMIT_FIELDS, *LIFECYCLE_FIELDS)),
+                           bool(v.get('record_parameters')))
                           for n, v in _versions(content)]}
     return '"' + hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest()[:32] + '"'
 
@@ -214,7 +217,8 @@ def _legacy_body(data, name, caller):
     unknown = sorted(set(data) - {'name', 'description', 'author', 'tags', 'query_type', 'sql', 'connection_name',
                                   'parameters', 'cache_ttl', 'columns', 'column_types', 'agent_writes',
                                   'max_affected_rows',
-                                  'mask', 'mcp', 'collection', 'publish', 'keyset', *QUERY_LIMIT_FIELDS,
+                                  'mask', 'mcp', 'record_parameters', 'collection', 'publish', 'keyset',
+                                  *QUERY_LIMIT_FIELDS,
                                   *LIFECYCLE_FIELDS,
                                   *_MONGO_FIELDS})
     if unknown:
@@ -227,7 +231,7 @@ def _legacy_body(data, name, caller):
             'column_descriptions': data.get('columns'), 'column_types': data.get('column_types'),
             'agent_writes': data.get('agent_writes'),
             'max_affected_rows': data.get('max_affected_rows'), 'mask': data.get('mask'), 'keyset': data.get('keyset'),
-            'mcp': data.get('mcp', True),
+            'mcp': data.get('mcp', True), 'record_parameters': data.get('record_parameters'),
             **{field: data.get(field) for field in (*QUERY_LIMIT_FIELDS, *LIFECYCLE_FIELDS)}}
     if body['query_type'] == 'sql':
         body['sql_query'] = data.get('sql')
@@ -288,7 +292,8 @@ def _base_version(content):
     return content.get(str(number)) or {} if number is not None else {}
 
 
-def add_version(name, data, caller, keep=('mcp', *QUERY_LIMIT_FIELDS, *LIFECYCLE_FIELDS), describe=True):
+def add_version(name, data, caller, keep=('mcp', 'record_parameters', *QUERY_LIMIT_FIELDS, *LIFECYCLE_FIELDS),
+                describe=True):
     """The next version of an existing query - a draft unless ``publish`` is true. Its collection is the query's,
     changed through update() rather than here.
 
@@ -297,7 +302,8 @@ def add_version(name, data, caller, keep=('mcp', *QUERY_LIMIT_FIELDS, *LIFECYCLE
     definition, so a new version that doesn't name it - the Console's editor never does - mustn't put a query an
     administrator took off MCP back on. Configuration as code keeps `mask` the same way. A query's own limits are kept
     too: a client saving new SQL mustn't lift the limits protecting the database behind it - null clears one. And its
-    lifecycle (lifecycle.py): a new version of a deprecated query is deprecated, unless it says otherwise."""
+    lifecycle (lifecycle.py): a new version of a deprecated query is deprecated, unless it says otherwise. And whether
+    run history keeps parameter values: a new version doesn't start keeping, or stop keeping, them unasked."""
     name, content = load(name)
     if isinstance(data, dict) and ('name' in data or 'collection' in data):
         raise ApiError("A new version can't change the query's name or collection - PATCH the query for its "

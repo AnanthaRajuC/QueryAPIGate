@@ -485,12 +485,12 @@ tag.
 | `DELETE /api/v1/queries/{name}` | Delete it and every version. |
 | `POST /api/v1/queries/{name}/versions` | Add a version: a draft unless `"publish": true`. The published version keeps serving. A body without `mcp` keeps the query's own - its published version's, or else its newest one's - since it's switched in place, below; `mask` is the body's, like every other field. |
 | `GET /api/v1/queries/{name}/versions/{n}` | One version. |
-| `PATCH /api/v1/queries/{name}/versions/{n}` | Change its `cache_ttl` or `mcp` (MCP-tool exposure) in place - not a new version. |
+| `PATCH /api/v1/queries/{name}/versions/{n}` | Change its `cache_ttl`, `mcp` (MCP-tool exposure) or `record_parameters` (whether run history keeps each run's parameter values, off by default; audited as `set_record_parameters`) in place - not a new version. A new version keeps the query's `record_parameters` unless it says otherwise. |
 | `DELETE /api/v1/queries/{name}/versions/{n}` | Delete one version; see [Drafts and publishing](#drafts-and-publishing) for what happens to the published one. |
 | `POST /api/v1/queries/{name}/publish` | `{"version": n}`: publish a draft, or an older version to roll back. |
 | `POST /api/v1/queries/{name}/unpublish` | Stop serving it; every version is kept. |
 | `GET /api/v1/queries/{name}/versions/{version}/flow` | The tables and joins the version's SQL touches, and the SQL formatted. `sources` lists the real tables it reads (no CTEs), each with the `schema` (or database) and `catalog` it's named with - `null` where the SQL leaves that to the connection. Best effort: a query that can't be analyzed (Mongo, an unsupported dialect, a parse failure) has an `error` and no tables. |
-| `GET /api/v1/queries/{name}/history` | Its runs, newest first. Paged with `limit` and `cursor` (`next_cursor` in the response); filters `version`, `status`, `key`, `since`, `until`. |
+| `GET /api/v1/queries/{name}/history` | Its runs, newest first. Paged with `limit` and `cursor` (`next_cursor` in the response); filters `version`, `status`, `key`, `since`, `until`. A run of a version with `record_parameters` on carries `parameters`, the values it was bound with (text cut at 200 characters); no run keeps them otherwise ([Data protection](DATA_PROTECTION.md)). |
 | `GET /api/v1/queries/{name}/stats` | Its figures from every run counted, by the hour: `runs`, `errors`, `avg_duration_ms`, `max_duration_ms`, `avg_rows` (per successful run), `last_run_at`, `days` (runs and errors per day, in the server's time zone), `last_24_hours`, and `since`, the first hour counted. `version` for one version; every version without it. History keeps each version's newest runs (`QUERYAPIGATE_HISTORY_LIMIT`, 50) or a sample of them (`QUERYAPIGATE_HISTORY_SAMPLE_RATE`), so totals are read here, not from it: every run is counted, sampled out or not, served by Python or a data plane. Kept 400 days; counting starts at the upgrade to 0.55, from the runs history held then. |
 | `POST /api/v1/queries/validate` | Check a definition without saving it. Returns every problem found, the parameters the SQL uses and the tables it reads. |
 
@@ -593,6 +593,7 @@ and those `workspaces`.
 | `GET /api/v1/collections` | Every collection by `name`, with its `queries` and the `keys` and `roles` whose grants reach it; `uncollected` lists the queries in none. File a query under one with `PATCH /api/v1/queries/{name}`. |
 | `PATCH /api/v1/collections/{name}` | Rename it: `{"name": "new"}`. Grants follow, and nobody's access narrows part-way. Into an existing collection only with `"merge": true` (409 `collection_exists` otherwise), which also finishes a rename that was interrupted. |
 | `GET /api/v1/collections/{name}/postman` | The collection as a Postman Collection v2.1 file. It holds no key. |
+| `POST /api/v1/collections/import` | A collection bundle - `{"bundle": {...}, "on_conflict": "fail", "collection": null, "dry_run": false}` - imported as `queryapigate collection import` does: checked whole, then all or nothing (409 `query_exists` on a conflict). The answer lists each query with what happens to it (`created`, `new_version`, `skipped`, `conflict`), the connections not defined here, and the keys and roles gaining access. `dry_run: true` answers that and writes nothing, reporting a conflict instead of refusing it. See [Exporting and importing a collection](#exporting-and-importing-a-collection). |
 | `GET /api/v1/examples` | Whether the [example APIs](EXAMPLES.md) are installed: `loaded`, or `partial` after an interrupted load, and what they are. |
 | `POST /api/v1/examples` | Install them, the example workspace and its members too (idempotent; completes an interrupted load). The example keys' secrets and the members' admin tokens are in the response, shown this once. 409 `examples_conflict`, changing nothing, if something that isn't an example holds one of their names. A server-wide owner's. |
 | `DELETE /api/v1/examples` | Remove exactly what is marked as an example, and the example workspace unless something of yours is in it (`workspace_kept`). `keys_still_granted` names other keys granted an example collection, whose grant now reaches nothing. A server-wide owner's. |
@@ -761,6 +762,20 @@ Each query is written atomically and audited as a `save_query` with `"source": "
 part-way, re-run with `--on-conflict skip` to finish. `--collection NAME` imports into a different collection
 than the bundle's. Like `queryapigate export`, it runs in-process against `QUERYAPIGATE_HOME` with the same reach
 as the admin key - no server needs to be running.
+
+**Over the API and in the Console.** `POST /api/v1/collections/import` takes the same bundle, with `on_conflict`,
+`collection` and `dry_run` as the command line's options (`queries.write`). With `"dry_run": true` it answers what
+would happen to each query - `created`, `new_version`, `skipped` or `conflict` - and reports a conflict rather than
+refusing it, so it can be shown first. Filing new queries in a collection that API keys or roles are granted gives
+them reach they don't have now, so that takes `access.write` (owners and admins), as moving a query in does; the
+answer's `gaining_access` names them. The audit log records an `import_collection` entry with the counts, beside each
+query's `save_query`. In the Console, **API Repository → Import collection** picks the file, shows that preview,
+asks what to do with queries that already exist, and imports.
+
+~~~sh
+curl -X POST localhost:5000/api/v1/collections/import -H "X-API-Key: $KEY" -H 'Content-Type: application/json' \
+  -d "{\"bundle\": $(cat reporting.json), \"on_conflict\": \"skip\", \"dry_run\": true}"
+~~~
 
 ## Configuration as code
 

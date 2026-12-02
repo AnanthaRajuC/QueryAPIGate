@@ -3370,3 +3370,48 @@ and the result reaches the user's app when it's ready.
 
 **Who it helps:** anyone with a query too slow for one request, and every system that wants to be told rather than
 poll. **Notes:** jobs first, then webhooks, each experimental; four decisions are listed at the end of the ADR.
+
+## 109. Mobile and offline sync: what a sync API for phones on weak networks needs
+
+**Status: gaps found 2026-12-02, not designed.** Checked against a mobile sync endpoint guide: a change feed, lookup by
+key, batched upserts and deletes, and domain actions, per resource, for field phones that retry everything. The read
+side is mostly covered - `keyset` cursors (#107), per-key and `?timeout` limits, stable error `code`s, `429` with
+`Retry-After`, a caller's own `X-Request-Id`, gzipped responses, `Idempotency-Key` - and a soft delete, a settle window
+(`last_modified_at < now() - 5 s`) and a parent's effective timestamp (`GREATEST` over its children) can be written in
+the query's SQL. These were left:
+
+- **Batched writes with one result per item.** Up to N items in one call, each run as its own transaction, answered
+  `200` with a result per item in request order - `ok` with the stored id and timestamp, or an error `code` naming the
+  field - so one bad item doesn't block the rest. Today a call runs one statement (several are `400`), so a phone
+  sends 50 calls, or one statement over a JSON parameter that succeeds or fails as a whole.
+- **List parameters.** A parameter type for a list of values with `min_items`/`max_items` and an item type, bound so
+  an index still serves it (`= ANY(:ids)` on PostgreSQL, an expanded `IN (...)` elsewhere). Today the types are
+  `int`, `float`, `str` and `bool`; 1-100 owner ids or 500 record UUIDs go in as a JSON string unpacked with
+  `JSON_TABLE` or `string_to_array`, which costs the index on MySQL.
+- **A cursor to resume from on the last page.** `X-Next-Cursor` is given only while more rows follow
+  (`result.has_more`), so a client that has read the whole feed has no cursor to send next time for what changed
+  since; it has to keep its own `since` parameters. Give the last row's cursor on every page, with `hasMore` said
+  separately (a header, or `Link rel="next"` only while more follow). **Changes what `X-Next-Cursor` means - decide
+  before rc1**; the data plane serves the same pages and must match.
+- **Gzipped request bodies.** Decompress `Content-Encoding: gzip` on POST bodies, with `QUERYAPIGATE_MAX_REQUEST_BYTES`
+  applied to the decompressed size (a gzip bomb), in Python and the data plane. Batches from phones on metered
+  networks are where it pays.
+- **A `page_size` over the maximum clamped, not refused.** Today it's `400 invalid_paging`; a sync client asking for
+  500 when the server allows 200 would rather get 200. **A behaviour change - decide before rc1** (or opt-in).
+- **Errors a query can name.** A way for a saved query to answer a business code (`ALREADY_HARVESTED`,
+  `LAND_LIMIT_EXCEEDED`) - for example a declared mapping from a database error or a `RAISE`/`SIGNAL` message to a
+  `code` - instead of the generic database-error answer.
+- **Partial results across owners.** When one owner's rows fail, return the others' with a `failed` list naming the
+  owners and a code, rather than failing the call. Probably a batch-read form of the first item rather than a feature
+  of its own.
+- **Uploads by reference.** A presigned, resumable upload to a connection's bucket, answering a storage key the
+  record then carries (`uuid`, `key`, `sha256`, `size_bytes`, `mime`); stored once per attachment UUID. Today files
+  are read-only (#75); uploads go to the bucket directly.
+
+**Not gaps:** custom paths like `/api/v1/<app>/<resource>/batch-upsert` are a reverse proxy's mapping onto `/q/<name>`
+([how-to 23](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/how-to/23-put-it-behind-a-reverse-proxy.md)); indexes and `EXPLAIN` are the DBA's.
+
+**Who it helps:** teams building mobile and offline-first apps on QueryAPIGate. **Notes:** list parameters, the
+last-page cursor and gzipped bodies are small; batched writes need an ADR - the envelope, per-item transactions, how
+`Idempotency-Key` and the data plane apply, MCP's equivalent. The last-page cursor and clamping are the two that
+change today's behaviour.

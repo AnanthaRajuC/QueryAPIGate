@@ -46,8 +46,8 @@ _VAR_UNSAFE_RE = re.compile(r'[^A-Z0-9]+')
 # The fields an object of each kind may carry in a file - the API's create fields, less what a file can't hold.
 _QUERY_FIELDS = frozenset({'name', 'description', 'author', 'tags', 'query_type', 'sql', 'connection_name',
                            'parameters', 'cache_ttl', 'columns', 'agent_writes', 'max_affected_rows', 'collection',
-                           'mask', 'mcp', 'mongo_collection', 'mongo_filter', 'mongo_projection', 'mongo_sort',
-                           'column_types', 'keyset', *query_service.QUERY_LIMIT_FIELDS,
+                           'mask', 'mcp', 'record_parameters', 'mongo_collection', 'mongo_filter', 'mongo_projection',
+                           'mongo_sort', 'column_types', 'keyset', *query_service.QUERY_LIMIT_FIELDS,
                            *query_service.LIFECYCLE_FIELDS})
 # What a saved query's definition is compared on - its v1 shape (query_service.to_version()), less what isn't its
 # definition (version, status, timestamps) and `author`, compared only when the file gives one - as `mask` and `mcp`
@@ -56,8 +56,10 @@ _QUERY_FIELDS = frozenset({'name', 'description', 'author', 'tags', 'query_type'
 # out never lifts the limits protecting a database (null clears one).
 _QUERY_COMPARED = ('description', 'tags', 'query_type', 'sql', 'mongo', 'connection_name', 'parameters', 'cache_ttl',
                    'columns', 'column_types', 'agent_writes', 'max_affected_rows', 'mask', 'mcp', 'keyset',
-                   *query_service.QUERY_LIMIT_FIELDS, *query_service.LIFECYCLE_FIELDS)
-_KEPT_UNLESS_GIVEN = ('mask', 'mcp', *query_service.QUERY_LIMIT_FIELDS, *query_service.LIFECYCLE_FIELDS)
+                   'record_parameters', *query_service.QUERY_LIMIT_FIELDS, *query_service.LIFECYCLE_FIELDS)
+# whether history keeps parameter values too: a file written before it existed never switches it off
+_KEPT_UNLESS_GIVEN = ('mask', 'mcp', 'record_parameters', *query_service.QUERY_LIMIT_FIELDS,
+                      *query_service.LIFECYCLE_FIELDS)
 _KEY_FIELDS = frozenset({'name', 'role', 'active', 'expires_at', 'secret_sha256', *access.GRANT_FIELDS})
 _ROLE_FIELDS = frozenset({'name', *access.GRANT_FIELDS, *access.ROLE_ONLY_FIELDS})
 
@@ -994,6 +996,8 @@ def _query_entry(name, content):
             entry[field] = shape[field]
     if shape['mcp'] is False:
         entry['mcp'] = False
+    if shape.get('record_parameters'):
+        entry['record_parameters'] = True
     return entry
 
 

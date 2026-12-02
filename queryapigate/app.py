@@ -818,9 +818,10 @@ def masked_entry(fired):
 def run_entry(connection_name):
     """The start of one run's history entry: when, where, by whom, through which front door."""
     trace_id = tracing.ids()[0]
+    recorded = g.get('recorded_parameters')  # a saved query that keeps its runs' parameter values (_run_saved())
     return {'executed_at': store.now(), 'connection_name': connection_name, 'request_id': g.get('request_id'),
             'key_name': caller_key_name(), 'transport': g.get('transport', 'rest'),
-            **({'trace_id': trace_id} if trace_id else {})}
+            **({'trace_id': trace_id} if trace_id else {}), **({'parameters': recorded} if recorded else {})}
 
 
 def _record_adhoc_and_broadcast(sql, params, entry, broadcaster=None):
@@ -1211,6 +1212,8 @@ def _run_saved(ref, body, url_params):
 
     used = set(sqltools.placeholder_names(saved['sql_query']))
     values = param_rules.resolve(saved.get('query_parameters'), raw, used=used)
+    # as the caller gave them - before an embedding turns a text parameter into its vector
+    g.recorded_parameters = history.recorded_parameters(saved, values)
     values = bind_embeddings(saved, values, connection_name)
     sql = sqltools.fill_placeholders(saved['sql_query'], values)
     # A saved query's own mask rules (ADR 0005) apply to every caller, unioned with any the caller's key has - the
@@ -1410,6 +1413,7 @@ def run_saved_mongo(saved, path, number, ref, connection_name, raw, output_forma
     read-only, same as the ad-hoc /execute_mongo."""
     used = set(mongotools.placeholder_names(saved.get('mongo_filter') or {}))
     values = param_rules.resolve(saved.get('query_parameters'), raw, used=used)
+    g.recorded_parameters = history.recorded_parameters(saved, values)
     filter_doc = mongotools.fill_placeholders(saved.get('mongo_filter') or {}, values)
     if get_stream_flag():
         return stream_mongo_response(saved['mongo_collection'], filter_doc, connection_name, None, timeout,

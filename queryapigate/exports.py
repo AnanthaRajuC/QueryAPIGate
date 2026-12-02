@@ -22,7 +22,7 @@ import time
 from datetime import date, datetime
 from decimal import Decimal
 
-from . import config, db, destinations, exporting, masking, mongodocs, mongotools, scope, store
+from . import config, db, destinations, exporting, history, masking, mongodocs, mongotools, scope, store
 from .errors import ApiError
 
 FIELDS = ('description', 'query', 'params', 'format', 'destination', 'path', 'incremental', 'skip_empty', 'timeout',
@@ -361,6 +361,9 @@ def _run(name, actor):
             if position is not None:
                 raw[incremental['parameter']] = position
         path, version, connection_name, sql, values = prepare(export['query'], raw)
+        recorded = history.recorded_parameters(store.load_versions(path).get(str(version)) or {}, values)
+        if recorded:
+            entry['parameters'] = recorded
         if incremental is not None and isinstance(sql, mongodocs.Find):  # the query became a find() since it was saved
             raise _invalid("A MongoDB query can't be exported incrementally yet - remove 'incremental' from this "
                            'export to export it whole (ADR 0022)')

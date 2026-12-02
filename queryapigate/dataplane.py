@@ -178,6 +178,8 @@ def build(record, permission, query_name, number, saved, connection_name, result
         return None
     if saved.get('deprecated'):  # its Deprecation and Sunset headers, and its 410, are Python's (lifecycle.py)
         return None
+    if saved.get('record_parameters'):  # its runs' parameter values go in history: Python writes those entries
+        return None
     keyset_plan = None
     if saved.get('keyset'):  # cursor pagination (keyset.py): served when its cursor values are ints or text
         keyset_plan = _keyset_plan(query_name, number, saved, prepared, dialect)

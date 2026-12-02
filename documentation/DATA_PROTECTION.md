@@ -13,10 +13,14 @@ QueryAPIGate sits between callers and databases. **The rows a query returns pass
 streamed or paged to the caller, after [column masking](API.md#column-masking), and written nowhere - with two
 exceptions you turn on: the [response cache](#the-response-cache-and-redis) and [exports](#where-data-is-sent).
 
-**Parameter values aren't kept either.** A saved query's parameters are bound, not written into the SQL; run history
-records which query ran and with which parameter *names*, never their values; traces never hold a value
-([ADR 0010](adr/0010-tracing-and-security-headers.md)); the access log leaves the query string out
-(`QUERYAPIGATE_ACCESS_LOG_QUERY`, below).
+**Parameter values aren't kept either, unless you ask for them per query.** A saved query's parameters are bound, not
+written into the SQL; run history records which query ran, never its values - except for a saved query whose version
+has `record_parameters` on (off by default; the **Keep each run's parameter values** switch on its History tab): then
+each run's entry keeps the values it was given, text cut at 200 characters, as long as the entry is kept, and the
+event log carries them with the run. Turn it on only for queries whose parameters aren't personal data, or that you
+need to debug and may keep. Erasing a caller (`DELETE /api/v1/history?caller=`) erases their runs with the values.
+Traces never hold a value ([ADR 0010](adr/0010-tracing-and-security-headers.md)); the access log leaves the query
+string out (`QUERYAPIGATE_ACCESS_LOG_QUERY`, below).
 
 ## Personal data it handles
 
@@ -40,7 +44,7 @@ role's capabilities allow ([Administrators and admin roles](API.md#administrator
 | `descriptions` | Descriptions of tables and columns, and who wrote each | Administrator's name | Until changed | `connections.read`; agents |
 | `query_result_columns` | Each saved query version's result columns and their types (ADR 0034): names and types, never values | - | Until the version is deleted | `queries.read`; callers of the query, in `/openapi.json`, MCP and `/catalog` |
 | `query_run_hours` | Each saved query version's runs counted by the hour: how many, how many failed, their durations and rows - what the Console's figures for a query are read from | - | 400 days, or until the version is deleted | `queries.read` |
-| `execution_history` | Each run: when, which query and version, the caller, the transport, rows, time, status, QueryAPIGate's error message; an ad-hoc run's parameter *names* and its SQL as `QUERYAPIGATE_HISTORY_ADHOC_SQL` says (`text`, `hash`, `none`) | Caller | The newest `QUERYAPIGATE_HISTORY_LIMIT` runs per version and `QUERYAPIGATE_HISTORY_ADHOC_LIMIT` ad-hoc runs - or `QUERYAPIGATE_HISTORY_RETENTION_DAYS` days; `QUERYAPIGATE_HISTORY_SAMPLE_RATE` keeps only a share | `observe` |
+| `execution_history` | Each run: when, which query and version, the caller, the transport, rows, time, status, QueryAPIGate's error message; an ad-hoc run's parameter *names* and its SQL as `QUERYAPIGATE_HISTORY_ADHOC_SQL` says (`text`, `hash`, `none`); a saved query's parameter *values* only when its version has `record_parameters` on | Caller; parameter values, when kept, may be personal | The newest `QUERYAPIGATE_HISTORY_LIMIT` runs per version and `QUERYAPIGATE_HISTORY_ADHOC_LIMIT` ad-hoc runs - or `QUERYAPIGATE_HISTORY_RETENTION_DAYS` days; `QUERYAPIGATE_HISTORY_SAMPLE_RATE` keeps only a share | `observe` |
 | `events` | The event log (ADR 0020): each run as `/events` sends it - the same fields as its `execution_history` entry, every run whatever the sample rate | Caller | `QUERYAPIGATE_EVENTS_RETENTION_HOURS` (24 by default) | Each key its own events, through `/events`; the admin key every one |
 | `usage_counters` | Calls and rows per caller per day and month (quotas, ADR 0011) | Caller | 400 days | `observe` |
 | `audit_log`, `audit_chain`, `audit_delivery` | Every administrative change: who, how they signed in, what changed (passwords only as "changed"); its hash chain; how far each SIEM output has got | Administrator's name | The newest `QUERYAPIGATE_AUDIT_LOG_LIMIT` entries - more while a SIEM output is behind | `observe` |

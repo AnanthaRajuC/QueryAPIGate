@@ -99,43 +99,60 @@ def _existing_collection(name):
     return True, store.read_collection(store.load_versions(path))
 
 
-def import_bundle(bundle, on_conflict='fail', collection_override=None, dry_run=False, example=False, audit=True):
-    """Import ``bundle``; returns ``{'collection', 'created', 'new_versions', 'skipped', 'missing_connections'}``
-    (names / connection names). Nothing is written if anything is wrong or, with ``on_conflict='fail'``,
-    anything already exists. ``new-version`` never moves a query out of a different collection - that would
-    silently change which keys can reach it - so that is a conflict too."""
+def plan(bundle, on_conflict='fail', collection_override=None):
+    """What importing ``bundle`` would do, query by query, without writing or refusing anything: ``(collection,
+    entries, missing_connections)``, each entry ``(name, fields, outcome, current_collection)`` with outcome one of
+    ``created``, ``new_version``, ``skipped`` or ``conflict`` - what the Console's preview shows before an import."""
     if on_conflict not in POLICIES:
-        raise ApiError(f"--on-conflict must be one of: {', '.join(POLICIES)}")
+        raise ApiError(f"on_conflict must be one of: {', '.join(POLICIES)}", code='invalid_body')
     collection, parsed = _parse(bundle, collection_override)
-    created, new_versions, skipped, blocked = [], [], [], []
+    entries = []
     for name, fields in parsed:
         exists, current = _existing_collection(name)
         if not exists:
-            created.append((name, fields))
+            outcome = 'created'
         elif on_conflict == 'skip':
-            skipped.append(name)
+            outcome = 'skipped'
         elif on_conflict == 'new-version' and current in (None, collection):
-            new_versions.append((name, fields))
-        elif on_conflict == 'new-version':
-            blocked.append(f"{name} (in collection '{current}')")
+            outcome = 'new_version'
         else:
-            blocked.append(name)
+            outcome = 'conflict'
+        entries.append((name, fields, outcome, current))
+    known = store.read_connections()
+    missing = sorted({f['connection_name'] for _, f, outcome, _ in entries
+                      if outcome in ('created', 'new_version') and f.get('connection_name')
+                      and f['connection_name'] not in known})
+    return collection, entries, missing
+
+
+def import_bundle(bundle, on_conflict='fail', collection_override=None, dry_run=False, example=False, audit=True,
+                  actor='cli', before_writing=None):
+    """Import ``bundle``; returns ``{'collection', 'created', 'new_versions', 'skipped', 'missing_connections'}``
+    (names / connection names). Nothing is written if anything is wrong or, with ``on_conflict='fail'``,
+    anything already exists. ``new-version`` never moves a query out of a different collection - that would
+    silently change which keys can reach it - so that is a conflict too. ``before_writing(collection, entries)``, when
+    given, is called once everything has been checked and before the first write - the API's access check."""
+    collection, entries, missing = plan(bundle, on_conflict, collection_override)
+    blocked = [name if current is None or on_conflict == 'fail' else f"{name} (in collection '{current}')"
+               for name, _, outcome, current in entries if outcome == 'conflict']
     if blocked:
         hint = ('use --on-conflict skip to leave existing queries alone, or new-version to add a version'
                 if on_conflict == 'fail' else 'move it out of that collection first, or use --on-conflict skip')
         raise ApiError(f"Nothing imported. Already exists: {', '.join(blocked)} - {hint}", 409, code='query_exists')
-    known = store.read_connections()
-    missing = sorted({f['connection_name'] for _, f in created + new_versions if f.get('connection_name')
-                      and f['connection_name'] not in known})
+    writes = [(name, fields) for name, fields, outcome, _ in entries if outcome in ('created', 'new_version')]
+    if before_writing is not None:
+        before_writing(collection, entries)
     if not dry_run:
-        for name, fields in created + new_versions:
+        for name, fields in writes:
             _, version = store.save_version(name, fields, collection, example=example)
             if audit:  # examples.load() records one summary entry instead of one per query
-                store.record_audit('cli', 'save_query', name,
+                store.record_audit(actor, 'save_query', name,
                                    {'version': version, 'connection_name': fields.get('connection_name'),
                                     'author': fields['author'], 'collection': collection, 'source': 'import'})
-    return {'collection': collection, 'created': [n for n, _ in created],
-            'new_versions': [n for n, _ in new_versions], 'skipped': skipped, 'missing_connections': missing}
+    return {'collection': collection,
+            'created': [n for n, _, outcome, _ in entries if outcome == 'created'],
+            'new_versions': [n for n, _, outcome, _ in entries if outcome == 'new_version'],
+            'skipped': [n for n, _, outcome, _ in entries if outcome == 'skipped'], 'missing_connections': missing}
 
 
 def summary_lines(result, dry_run):

@@ -70,7 +70,7 @@ OPERATIONS = {
     'v1.publish': 'queries.write', 'v1.unpublish': 'queries.write', 'v1.add_version': 'queries.write',
     'v1.update_version': 'queries.write', 'v1.describe_version': 'queries.write',
     'v1.delete_version': 'queries.write', 'v1.validate_query': 'queries.write',
-    'v1.rename_collection': 'queries.write',
+    'v1.rename_collection': 'queries.write', 'v1.import_collection': 'queries.write',
     'v1.list_connections': 'connections.read', 'v1.get_connection': 'connections.read',
     'v1.deleted_connections': 'connections.read', 'v1.connection_schema': 'connections.read',
     'v1.create_connection': 'connections.write', 'v1.update_connection': 'connections.write',

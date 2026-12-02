@@ -62,6 +62,24 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ### Added
 
+- **A run's parameter values in its history, per saved query - off unless you switch it on.** `record_parameters` on
+  a version (in place with `PATCH .../versions/{n}`, audited as `set_record_parameters`; kept by a new version, a
+  configuration file and a bundle that leave it out) makes each run's history entry keep `parameters`, the values it
+  was bound with - text cut at 200 characters - for a REST, MCP or export run, successful or failed. Run history kept
+  no values before, and a value may be personal data, so it stays off by default and `DATA_PROTECTION.md` says when
+  it's on. A query that keeps them is served by Python rather than the data plane. In the Console, the History tab
+  has the switch, a **Parameters** column (`name=value` for each run) and finds runs by a value.
+
+- **Importing a collection over the API and in the Console.** `POST /api/v1/collections/import` takes the bundle
+  `queryapigate collection export` writes, with the command line's choices - `on_conflict` (`fail`, `skip`,
+  `new-version`), another `collection`, `dry_run` - and the same rules: the whole bundle is checked first, then every
+  query is written or none. A dry run answers what would happen to each query (`created`, `new_version`, `skipped`,
+  `conflict`), the connections not defined here and the keys and roles that would gain access, reporting a conflict
+  rather than refusing it. Filing new queries in a collection that keys or roles are granted takes `access.write`, as
+  moving a query in does. Audited as `import_collection` beside each query's `save_query`. In the Console, **API
+  Repository → Import collection** picks the file, previews it, asks what to do with queries that already exist, and
+  imports. Before, the command line was the only way in.
+
 - **`GET /api/v1/queries/{name}/stats`: a saved query's figures from every run.** Runs, errors, average and slowest
   duration, rows per successful run, the last run, runs per day and the last 24 hours - for one version or all of
   them. Every saved-query run is counted by the hour (`query_run_hours`, schema 22), sampled out of history or not,

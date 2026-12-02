@@ -1068,6 +1068,109 @@
           }
         ]
       },
+      "CollectionImport": {
+        "description": "What an import does - or, with dry_run, would do - to each query in the bundle.",
+        "properties": {
+          "collection": {
+            "description": "The collection the queries are filed in.",
+            "type": "string"
+          },
+          "dry_run": {
+            "type": "boolean"
+          },
+          "gaining_access": {
+            "description": "Keys and roles granted the collection, which would reach queries they do not reach now. Any: the import takes access.write.",
+            "properties": {
+              "keys": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "roles": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "keys",
+              "roles"
+            ],
+            "type": "object"
+          },
+          "missing_connections": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "on_conflict": {
+            "enum": [
+              "fail",
+              "skip",
+              "new-version"
+            ],
+            "type": "string"
+          },
+          "queries": {
+            "items": {
+              "properties": {
+                "connection_missing": {
+                  "description": "Its connection is not defined here: it fails until it is.",
+                  "type": "boolean"
+                },
+                "connection_name": {
+                  "nullable": true,
+                  "type": "string"
+                },
+                "current_collection": {
+                  "description": "Where it's filed now, if it exists.",
+                  "nullable": true,
+                  "type": "string"
+                },
+                "description": {
+                  "nullable": true,
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "outcome": {
+                  "description": "conflict: it exists, and on_conflict leaves no way to import it - fail, or new-version over a query in another collection.",
+                  "enum": [
+                    "created",
+                    "new_version",
+                    "skipped",
+                    "conflict"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "outcome",
+                "current_collection",
+                "connection_name",
+                "description",
+                "connection_missing"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "collection",
+          "on_conflict",
+          "dry_run",
+          "queries",
+          "missing_connections",
+          "gaining_access"
+        ],
+        "type": "object"
+      },
       "CollectionList": {
         "properties": {
           "items": {
@@ -2603,6 +2706,11 @@
             "nullable": true,
             "type": "string"
           },
+          "parameters": {
+            "additionalProperties": true,
+            "description": "A saved query's run, when its version keeps them (record_parameters): each parameter as it was bound, text cut at 200 characters and a list at 20 items. Absent otherwise.",
+            "type": "object"
+          },
           "params": {
             "description": "Ad-hoc only: the parameters' names - never their values.",
             "items": {
@@ -3625,6 +3733,10 @@
             "nullable": true,
             "type": "integer"
           },
+          "record_parameters": {
+            "description": "Whether run history keeps each run's parameter values (default false: a value may be personal data).",
+            "type": "boolean"
+          },
           "result_columns": {
             "description": "Its result columns and their types (ADR 0034, experimental): described when it was saved, by its first run, or by POST .../describe. Null until one of those has.",
             "nullable": true,
@@ -3784,6 +3896,7 @@
           "cache_ttl",
           "mask",
           "mcp",
+          "record_parameters",
           "created_at",
           "last_modified_at"
         ],
@@ -3926,6 +4039,11 @@
             "minimum": 1,
             "nullable": true,
             "type": "integer"
+          },
+          "record_parameters": {
+            "default": false,
+            "description": "Keep each run's parameter values in run history (default false: a value may be personal data). Toggle later with PATCH on the version.",
+            "type": "boolean"
           },
           "sql": {
             "description": "Required for query_type 'sql'.",
@@ -7507,6 +7625,116 @@
           }
         },
         "summary": "Every collection with its queries and who reaches it, and the queries in none",
+        "tags": [
+          "Management API v1"
+        ]
+      }
+    },
+    "/api/v1/collections/import": {
+      "post": {
+        "operationId": "import_collection",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "bundle": {
+                    "additionalProperties": true,
+                    "description": "What `queryapigate collection export` writes (format queryapigate-collection, version 1 or 2).",
+                    "type": "object"
+                  },
+                  "collection": {
+                    "description": "File them here instead of the bundle's collection.",
+                    "nullable": true,
+                    "type": "string"
+                  },
+                  "dry_run": {
+                    "default": false,
+                    "type": "boolean"
+                  },
+                  "on_conflict": {
+                    "default": "fail",
+                    "description": "A query that already exists: stop the import, leave it as it is, or add a version to it.",
+                    "enum": [
+                      "fail",
+                      "skip",
+                      "new-version"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "bundle"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionImport"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not an administrator (admin_only), or not one whose role may (role_forbidden)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Already exists"
+          }
+        },
+        "summary": "Import a collection bundle - checked whole, then all or nothing; dry_run to preview",
         "tags": [
           "Management API v1"
         ]
@@ -12127,6 +12355,9 @@
                     "nullable": true,
                     "type": "integer"
                   },
+                  "record_parameters": {
+                    "type": "boolean"
+                  },
                   "successor": {
                     "description": "What to use instead: a saved query's name, a path or a URL - sent as Link: <...>; rel=\"successor-version\". Needs deprecated.",
                     "nullable": true,
@@ -12215,7 +12446,7 @@
             "description": "Changed since read (If-Match)"
           }
         },
-        "summary": "Change a version's cache_ttl, its MCP exposure (mcp), the query's own limits or its lifecycle",
+        "summary": "Change a version's cache_ttl, its MCP exposure (mcp), whether history keeps parameter values (record_parameters), the query's own limits or its lifecycle",
         "tags": [
           "Management API v1"
         ]

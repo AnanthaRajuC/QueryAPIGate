@@ -8,6 +8,7 @@ import { useFeedback } from '@/app/feedback';
 import { DEFAULT_WORKSPACE, getWorkspace } from '@/auth/workspace';
 
 import { NewCollectionForm, QueryForm } from './forms';
+import { ImportCollectionForm } from './ImportCollection';
 import { QueryDetail } from './QueryDetail';
 import { QueryList } from './QueryList';
 import { PanelLeftIcon } from '@/components/icons';
@@ -75,6 +76,21 @@ export function RepositoryPage() {
           }
         >
           New collection
+        </button>
+        <button
+          hidden={!can('queries.write')}
+          id="import-collection"
+          type="button"
+          className="btn"
+          onClick={() =>
+            openDrawer({
+              title: 'Import collection',
+              kicker: 'POST /api/v1/collections/import',
+              content: <ImportCollectionForm />,
+            })
+          }
+        >
+          Import collection
         </button>
         <button
           hidden={!can('queries.write')}

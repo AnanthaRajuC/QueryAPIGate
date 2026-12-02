@@ -247,12 +247,12 @@ def describe_version(name, version):
 def update_version(name, version):
     """A version's `cache_ttl` (null or 0 turns caching off), `mcp` (whether it's exposed as an MCP tool), the
     query's own limits (`max_concurrent`, `rate_limit`, `rate_limit_burst`; null clears one) and its lifecycle
-    (`deprecated`, `sunset`, `successor`; lifecycle.py) - what changes in place. Everything else changes by adding a
-    version."""
+    (`deprecated`, `sunset`, `successor`; lifecycle.py) and `record_parameters` (whether run history keeps each run's
+    parameter values) - what changes in place. Everything else changes by adding a version."""
     name, content = queries.load(name)
     _check_if_match(content)
     data = get_json_body()
-    in_place = ('cache_ttl', 'mcp', *queries.QUERY_LIMIT_FIELDS, *queries.LIFECYCLE_FIELDS)
+    in_place = ('cache_ttl', 'mcp', 'record_parameters', *queries.QUERY_LIMIT_FIELDS, *queries.LIFECYCLE_FIELDS)
     unknown = sorted(set(data) - set(in_place))
     if unknown:
         raise ApiError(f"Only {', '.join(in_place)} can be changed on a version (unknown: {', '.join(unknown)})",
@@ -270,6 +270,15 @@ def update_version(name, version):
             raise ApiError('mcp must be true or false', code='invalid_body')
         store.set_mcp(name, version, data['mcp'])
         store.record_audit(caller_key_name(), 'set_mcp', name, {'version': version, 'mcp': data['mcp']})
+    if 'record_parameters' in data:
+        if not isinstance(data['record_parameters'], bool):
+            raise ApiError('record_parameters must be true or false', code='invalid_body')
+        before = store.set_version_fields(name, version,
+                                          lambda fields: {'record_parameters': True if data['record_parameters']
+                                                          else None})
+        if bool(before.get('record_parameters')) != data['record_parameters']:
+            store.record_audit(caller_key_name(), 'set_record_parameters', name,
+                               {'version': version, 'record_parameters': data['record_parameters']})
     given = {field: data[field] for field in queries.QUERY_LIMIT_FIELDS if field in data}
     if given:
         from . import definitions
@@ -1216,6 +1225,14 @@ def list_collections():
     """Every collection with its queries and the keys and roles that reach it, and the queries in none. Move a query
     with PATCH /api/v1/queries/{name}."""
     return jsonify(collections.listing()), 200
+
+
+@bp.route('/collections/import', methods=['POST'])
+def import_collection():
+    """A collection bundle - `{"bundle": {...}, "on_conflict": "fail" | "skip" | "new-version", "collection": null,
+    "dry_run": false}` - imported as `queryapigate collection import` does: checked whole, then all or nothing.
+    `dry_run` answers what would happen to each query, conflicts included, writing nothing."""
+    return jsonify(collections.import_collection(get_json_body(), caller_key_name(), g.permission)), 200
 
 
 @bp.route('/collections/<name>', methods=['PATCH'])
