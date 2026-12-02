@@ -60,6 +60,11 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ## [Unreleased]
 
+### Changed
+
+- **CI:** the upgrade fixtures from 0.54.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
+  rolling-upgrade and Helm checks now start from 0.54.0.
+
 ## [0.54.0] - 2026-12-02
 
 What an API in production is expected to do: responses compressed, a readiness check, cursor pagination - served by the
