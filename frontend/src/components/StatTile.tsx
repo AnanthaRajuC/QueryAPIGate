@@ -5,15 +5,18 @@ export function StatTile({
   warn,
   id,
   live,
+  title,
 }: {
   label: string;
   value: string | number;
   warn?: boolean;
   id?: string;
   live?: boolean;
+  /** What the number counts, on hover. */
+  title?: string;
 }) {
   return (
-    <div className="stat-tile">
+    <div className="stat-tile" title={title}>
       <div className="label">
         {label}
         {live ? <span className="live-dot" title="Updates every 2s" /> : null}

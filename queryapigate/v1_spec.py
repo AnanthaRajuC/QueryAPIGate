@@ -570,6 +570,35 @@ SCHEMAS = {
                                'message': {'type': 'string'}}}},
         },
     },
+    'QueryStats': {
+        'type': 'object',
+        'required': ['query', 'version', 'runs', 'errors', 'avg_duration_ms', 'max_duration_ms', 'avg_rows', 'since',
+                     'last_run_at', 'days', 'last_24_hours', 'keep_days'],
+        'description': "A saved query's figures from every run counted, by the hour - not from history, which keeps "
+                       "each version's newest runs (QUERYAPIGATE_HISTORY_LIMIT) or a sample of them.",
+        'properties': {
+            'query': {'type': 'string'},
+            'version': {'type': 'integer', 'nullable': True, 'description': 'Null: every version together.'},
+            'runs': {'type': 'integer', 'description': 'Runs counted since `since`.'},
+            'errors': {'type': 'integer', 'description': 'Of those, the runs that failed.'},
+            'avg_duration_ms': {'type': 'number', 'nullable': True},
+            'max_duration_ms': {'type': 'number', 'nullable': True},
+            'avg_rows': {'type': 'number', 'nullable': True, 'description': 'Rows per successful run.'},
+            'since': {'type': 'string', 'nullable': True,
+                      'description': 'The first hour counted: when the query first ran, the upgrade to 0.55, or '
+                                     '`keep_days` ago.'},
+            'last_run_at': {'type': 'string', 'nullable': True},
+            'days': {'type': 'array', 'description': "Runs and errors per day, in the server's time zone - the days "
+                                                     'with runs, oldest first.',
+                     'items': {'type': 'object', 'required': ['date', 'runs', 'errors'],
+                               'properties': {'date': {'type': 'string', 'format': 'date'},
+                                              'runs': {'type': 'integer'}, 'errors': {'type': 'integer'}}}},
+            'last_24_hours': {'type': 'object', 'required': ['runs', 'errors'],
+                              'description': 'This hour and the 23 before it.',
+                              'properties': {'runs': {'type': 'integer'}, 'errors': {'type': 'integer'}}},
+            'keep_days': {'type': 'integer', 'description': 'How long counts are kept.'},
+        },
+    },
     'HistoryPage': {
         'type': 'object', 'required': ['items', 'next_cursor'],
         'properties': {'items': {'type': 'array', 'items': _ref('HistoryEntry')},
@@ -1445,6 +1474,13 @@ PATHS = {
             {'name': 'until', 'in': 'query', 'schema': {'type': 'string'}},
             {'name': 'limit', 'in': 'query', 'schema': {'type': 'integer', 'default': 50}},
             {'name': 'cursor', 'in': 'query', 'schema': {'type': 'string'}}]),
+    },
+    '/api/v1/queries/{name}/stats': {
+        'get': _op("This query's figures - runs, errors, durations, runs per day - from every run counted",
+                   {'200': _ok(_ref('QueryStats'))}, parameters=[
+            _NAME,
+            {'name': 'version', 'in': 'query', 'schema': {'type': 'integer'},
+             'description': 'One version; every version without it.'}]),
     },
     '/api/v1/history': {
         'get': _op('Every run - of a saved query, or ad-hoc SQL - newest first', {'200': _ok(_ref('HistoryPage'))},

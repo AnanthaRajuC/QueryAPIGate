@@ -30,6 +30,7 @@ from . import (
     exports,
     history,
     instances,
+    runcounts,
     schema,
     scope,
     sqlflow,
@@ -349,6 +350,15 @@ def query_history(name):
         key=args.get('key'), since=args.get('since'), until=args.get('until'),
         limit=50 if limit is None else limit, cursor=args.get('cursor'))
     return jsonify({'items': entries, 'next_cursor': next_cursor}), 200
+
+
+@bp.route('/queries/<name>/stats', methods=['GET'])
+def query_stats(name):
+    """This query's figures from every run counted (runcounts.py) - what the Console shows, where history keeps only
+    each version's newest runs, or a sample of them."""
+    name, _ = queries.load(name)
+    version = get_int(request.args.get('version'), 'version', 'invalid_filter')
+    return jsonify(runcounts.stats(scope.current(), name, version)), 200
 
 
 # --------------------------------------------------------------------------------------

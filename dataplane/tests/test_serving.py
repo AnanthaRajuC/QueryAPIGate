@@ -327,6 +327,27 @@ class ServingTests(unittest.TestCase):
         self.assertGreaterEqual(len(mine), 2)
         self.assertEqual({e['key_name'] for e in mine}, {'plain'})
 
+    def test_a_served_run_is_counted_as_python_counts_its_own(self):
+        """runcounts.py: the query's figures count every run, the data plane's as Python's."""
+        def counted():
+            status, _h, body = request(*self.python, 'GET', '/api/v1/queries/by_id/stats', self.admin)
+            self.assertEqual(status, 200, body)
+            return json.loads(body)['runs']
+
+        before = counted()
+        for _ in range(20):  # the runs of the tests before this one, still on their way from the data plane
+            time.sleep(0.5)
+            before, settled = counted(), before
+            if before == settled:
+                break
+        # four runs: two to warm the plan, the one the data plane serves itself, and Python's to compare with it
+        self.assertServedAsPython('/q/by_id?id=3', self.keys['plain'])
+        for _ in range(50):
+            if counted() >= before + 4:
+                break
+            time.sleep(0.1)
+        self.assertEqual(counted(), before + 4)
+
     def test_a_revoked_key_is_refused_at_once(self):
         self.assertServedAsPython('/q/by_id?id=1', self.keys['doomed'])
         status, _h, _b = request(*self.python, 'PATCH', '/api/v1/api-keys/doomed', self.admin, {'active': False})

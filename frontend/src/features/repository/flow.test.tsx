@@ -53,6 +53,21 @@ const run = (key: string, transport: string, duration: number, extra: Record<str
   ...extra,
 });
 
+const stats = (runs: number, errors: number) => ({
+  query: 'films',
+  version: null,
+  runs,
+  errors,
+  avg_duration_ms: 100,
+  max_duration_ms: 400,
+  avg_rows: 3,
+  since: '2026-10-01T00:00:00+00:00',
+  last_run_at: '2026-10-03T09:00:00+00:00',
+  days: [{ date: '2026-10-03', runs, errors }],
+  last_24_hours: { runs, errors },
+  keep_days: 400,
+});
+
 const routes = () => ({
   ...baseRoutes(),
   // the last 24 hours of films' runs: three over REST by partner (one failed), one over MCP, one export write
@@ -67,6 +82,8 @@ const routes = () => ({
     next_cursor: null,
   }),
   'GET /api/v1/queries/films': () => jsonResponse(PUBLISHED, 200, { ETag: '"e1"' }),
+  // every run counted: here, the same five history kept
+  'GET /api/v1/queries/films/stats': () => stats(5, 1),
   'GET /api/v1/usage/agents': () => ({
     since: '',
     until: '',
@@ -153,6 +170,24 @@ describe('a query’s Flow tab', () => {
     expect(self).toHaveTextContent('5 runs · 1 error · p95 400 ms');
     expect(self.querySelector('.flow-stat.warn')).not.toBeNull();
     expect(lane(flow, 'Reads · feeds').getByRole('link', { name: /archive/ })).toHaveTextContent('1 write');
+  });
+
+  it('takes its runs and errors from every run counted, and says when history kept fewer', async () => {
+    const { calls } = fakeBackend({ ...routes(), 'GET /api/v1/queries/films/stats': () => stats(120, 3) });
+    renderAt('/queries/films');
+    const flow = await openFlow();
+    const summary = await screen.findByText(/Last 24 hours, all versions/);
+    await waitFor(() => expect(summary).toHaveTextContent('120 runs · 3 errors (3%) · p95 400 ms'));
+    expect(summary).toHaveTextContent(
+      'The numbers on each box, and p95, are from the 5 runs history keeps of them.',
+    );
+    // every version's counts, beside the strip's own for the version shown
+    expect(
+      calls.some((c) => c.path === '/api/v1/queries/films/stats' && c.search.get('version') === null),
+    ).toBe(true);
+    const self = lane(flow, 'The API').getByText('films').closest('div')!;
+    expect(self).toHaveTextContent('120 runs · 3 errors · p95 400 ms');
+    expect(lane(flow, 'Who calls').getByRole('link', { name: /partner/ })).toHaveTextContent('3 runs');
   });
 
   it('draws roles first, a line to the users signed in with them, and a dashed one to keys made from them', async () => {

@@ -37,7 +37,7 @@ import threading
 import time
 from datetime import datetime, timedelta
 
-from . import config, db, metrics, runstore
+from . import config, db, metrics, runcounts, runstore
 from .errors import ApiError
 
 log = logging.getLogger('queryapigate')
@@ -151,6 +151,7 @@ class _Writer:
                 write(rows, target)
             from . import quotas
             quotas.write()  # usage quotas' counts ride on the same batch (quotas.py)
+            runcounts.write()  # and every saved-query run's, by the hour (runcounts.py)
         finally:
             with self.cond:
                 self.written += len(batch)
@@ -160,6 +161,10 @@ class _Writer:
         if time.monotonic() - self.last_sweep < _SWEEP_INTERVAL:
             return
         self.last_sweep = time.monotonic()
+        try:
+            runcounts.sweep()  # in this store whatever keeps history
+        except (OSError, *db.Error):
+            log.warning('Could not delete old run counts; the next sweep retries', exc_info=True)
         if runstore.enabled():
             return  # its tables' TTLs keep retention (runstore.py)
         from . import events
@@ -208,6 +213,8 @@ def record(name, version, entry, sample=True, live=True):
         write([row], target)
     else:
         _writer().add(target, row)
+    if name is not None:  # counted whether history keeps it or not (runcounts.py)
+        runcounts.add_entry(row[8], name, version, entry, target)
 
 
 def record_event(columns, workspace):
@@ -242,6 +249,7 @@ def record_reported(runs):
         write(rows, target)
     else:
         _writer().add_many(target, rows)
+    runcounts.add_reported(workspace, runs, target)
 
 
 def record_adhoc(entry, sql, params=None, sample=True):

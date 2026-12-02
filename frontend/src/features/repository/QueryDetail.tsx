@@ -5,7 +5,14 @@ import { ApiError } from '@/api/client';
 import { useApiKeys, useCan, useRoles } from '@/app/data';
 import { Empty, Loading, useFeedback } from '@/app/feedback';
 
-import { useQueryActions, useQueryDetail, useVersionHistory, type Query, type QueryVersion } from './api';
+import {
+  useQueryActions,
+  useQueryDetail,
+  useQueryStats,
+  useVersionHistory,
+  type Query,
+  type QueryVersion,
+} from './api';
 import { MoveForm, QueryForm } from './forms';
 import { queryReach } from './reach';
 import {
@@ -116,6 +123,7 @@ function Detail({ query, etag, lead }: { query: Query; etag: string | null; lead
   const isLatest = v.version === latest.version;
   const history = useVersionHistory(query.name, v.version);
   const runs = history.data ?? [];
+  const stats = useQueryStats(query.name, v.version);
   const keys = useApiKeys();
   const roles = useRoles();
   const reach = queryReach(
@@ -238,7 +246,7 @@ function Detail({ query, etag, lead }: { query: Query; etag: string | null; lead
             </div>
           ) : null}
         </dl>
-        <StatStrip runs={runs} />
+        <StatStrip stats={stats.data} />
         <div className="subtabs" role="tablist" aria-label={query.name}>
           {tabButton('run', 'Run')}
           {tabButton('sql', 'SQL')}
@@ -256,7 +264,7 @@ function Detail({ query, etag, lead }: { query: Query; etag: string | null; lead
         {tab === 'run' && <RunTab query={query} v={v} />}
         {tab === 'sql' && <SqlTab query={query} v={v} />}
         {tab === 'history' && <HistoryTab v={v} runs={runs} />}
-        {tab === 'metrics' && <MetricsTab v={v} runs={runs} />}
+        {tab === 'metrics' && <MetricsTab v={v} runs={runs} stats={stats.data} />}
         {tab === 'access' && (
           <AccessTab
             query={query}

@@ -3294,6 +3294,108 @@
         ],
         "type": "object"
       },
+      "QueryStats": {
+        "description": "A saved query's figures from every run counted, by the hour - not from history, which keeps each version's newest runs (QUERYAPIGATE_HISTORY_LIMIT) or a sample of them.",
+        "properties": {
+          "avg_duration_ms": {
+            "nullable": true,
+            "type": "number"
+          },
+          "avg_rows": {
+            "description": "Rows per successful run.",
+            "nullable": true,
+            "type": "number"
+          },
+          "days": {
+            "description": "Runs and errors per day, in the server's time zone - the days with runs, oldest first.",
+            "items": {
+              "properties": {
+                "date": {
+                  "format": "date",
+                  "type": "string"
+                },
+                "errors": {
+                  "type": "integer"
+                },
+                "runs": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "date",
+                "runs",
+                "errors"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "errors": {
+            "description": "Of those, the runs that failed.",
+            "type": "integer"
+          },
+          "keep_days": {
+            "description": "How long counts are kept.",
+            "type": "integer"
+          },
+          "last_24_hours": {
+            "description": "This hour and the 23 before it.",
+            "properties": {
+              "errors": {
+                "type": "integer"
+              },
+              "runs": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "runs",
+              "errors"
+            ],
+            "type": "object"
+          },
+          "last_run_at": {
+            "nullable": true,
+            "type": "string"
+          },
+          "max_duration_ms": {
+            "nullable": true,
+            "type": "number"
+          },
+          "query": {
+            "type": "string"
+          },
+          "runs": {
+            "description": "Runs counted since `since`.",
+            "type": "integer"
+          },
+          "since": {
+            "description": "The first hour counted: when the query first ran, the upgrade to 0.55, or `keep_days` ago.",
+            "nullable": true,
+            "type": "string"
+          },
+          "version": {
+            "description": "Null: every version together.",
+            "nullable": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "query",
+          "version",
+          "runs",
+          "errors",
+          "avg_duration_ms",
+          "max_duration_ms",
+          "avg_rows",
+          "since",
+          "last_run_at",
+          "days",
+          "last_24_hours",
+          "keep_days"
+        ],
+        "type": "object"
+      },
       "QuerySummary": {
         "properties": {
           "cache_ttl": {
@@ -11485,6 +11587,85 @@
           }
         },
         "summary": "Publish a version - a draft, or an older version to roll back",
+        "tags": [
+          "Management API v1"
+        ]
+      }
+    },
+    "/api/v1/queries/{name}/stats": {
+      "get": {
+        "operationId": "query_stats",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "One version; every version without it.",
+            "in": "query",
+            "name": "version",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryStats"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not an administrator (admin_only), or not one whose role may (role_forbidden)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not found"
+          }
+        },
+        "summary": "This query's figures - runs, errors, durations, runs per day - from every run counted",
         "tags": [
           "Management API v1"
         ]

@@ -20,13 +20,20 @@ const run = (query: string, executed_at: string, duration_ms: number | null, sta
   duration_ms,
 });
 
+// Ten API calls - one a server error, one a caller's mistake - beside the Console's own requests, which the tiles leave
+// out (lib/metrics.ts isApiCall())
+const metricsText = (apiCalls = 8) =>
+  `queryapigate_requests_total{method="GET",endpoint="api.run_named_query",status="200",key="a"} ${apiCalls}\n` +
+  'queryapigate_requests_total{method="GET",endpoint="api.run_named_query",status="400",key="a"} 1\n' +
+  'queryapigate_requests_total{method="POST",endpoint="api.execute_sql_endpoint",status="500",key="a"} 1\n' +
+  'queryapigate_requests_total{method="GET",endpoint="api.console_page",status="200",key="-"} 30\n' +
+  'queryapigate_requests_total{method="GET",endpoint="api.metrics_endpoint",status="404",key="-"} 12\n' +
+  'queryapigate_requests_total{method="MCP",endpoint="mcp.http",status="200",key="-"} 5\n' +
+  'queryapigate_pool_active_connections 2\n';
+
 const routes = () => ({
   ...baseRoutes(),
-  'GET /metrics': () =>
-    new Response(
-      'queryapigate_requests_total{status="200"} 9\nqueryapigate_requests_total{status="500"} 1\n' +
-        'queryapigate_pool_active_connections 2\n',
-    ),
+  'GET /metrics': () => new Response(metricsText()),
   'GET /api/v1/api-keys': () => ({
     items: [apiKey('old', { expires_at: '2000-01-01', expired: true })],
   }),
@@ -80,7 +87,7 @@ describe('Home', () => {
     fakeBackend(routes());
     renderAt('/');
     expect(await screen.findByRole('heading', { name: 'Home' })).toBeInTheDocument();
-    await waitFor(() => expect(document.getElementById('home-stats')).toHaveTextContent('Requests10'));
+    await waitFor(() => expect(document.getElementById('home-stats')).toHaveTextContent('API calls10'));
     expect(document.getElementById('home-stats')).toHaveTextContent('Error rate10.0%');
     expect(document.getElementById('home-pool-active')).toHaveTextContent('2');
     expect(
@@ -174,16 +181,46 @@ describe('Home', () => {
     );
   });
 
+  it('follows the 2-second poll in every tile, and counts only API calls, failures being the server-side ones', async () => {
+    let polls = 0;
+    fakeBackend({ ...routes(), 'GET /metrics': () => new Response(metricsText(8 + 10 * polls++)) });
+    renderAt('/');
+    const stats = await waitFor(() => {
+      const el = document.getElementById('home-stats');
+      if (!el?.textContent?.includes('API calls10')) throw new Error('not yet');
+      return el;
+    });
+    const tile = (label: string) =>
+      [...stats.querySelectorAll<HTMLElement>('.stat-tile')].find((t) =>
+        t.querySelector('.label')?.textContent?.startsWith(label),
+      )!;
+    // a caller's 400 isn't the server failing, nor are the Console's own requests, nor MCP's transport
+    expect(tile('Error rate')).toHaveAttribute(
+      'title',
+      expect.stringContaining("Calls that failed on the server's side (5xx): 1 of"),
+    );
+    expect(tile('Error rate').title).toContain(
+      "Refused for the caller's own mistake (4xx - a bad parameter, no key, a rate limit): 1.",
+    );
+    const first = Number(tile('API calls').querySelector('.value')!.textContent);
+    await waitFor(
+      () => expect(Number(tile('API calls').querySelector('.value')!.textContent)).toBeGreaterThan(first),
+      {
+        timeout: 4500,
+      },
+    );
+  }, 8000);
+
   it('has five live tiles - the pool as one, active and idle - and links to what is configured, with counts', async () => {
     fakeBackend(routes());
     renderAt('/');
     const stats = await waitFor(() => {
       const el = document.getElementById('home-stats');
-      if (!el?.textContent?.includes('Requests10')) throw new Error('not yet');
+      if (!el?.textContent?.includes('API calls10')) throw new Error('not yet');
       return el;
     });
     expect([...stats.querySelectorAll('.stat-tile .label')].map((l) => l.textContent)).toEqual([
-      'Requests',
+      'API calls',
       'Error rate',
       'Active queries',
       'Pool connections',

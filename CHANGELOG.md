@@ -60,10 +60,39 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ## [Unreleased]
 
+### Added
+
+- **`GET /api/v1/queries/{name}/stats`: a saved query's figures from every run.** Runs, errors, average and slowest
+  duration, rows per successful run, the last run, runs per day and the last 24 hours - for one version or all of
+  them. Every saved-query run is counted by the hour (`query_run_hours`, schema 22), sampled out of history or not,
+  served by Python or a data plane, whether history is in the metadata store or a run store: added in memory and
+  written with history's batches, one row per query, version and hour. Kept 400 days. An upgraded store's counts
+  start from the runs its history holds.
+
 ### Changed
+
+- **Console, Home: the Requests tile is now API calls** - `/q/`, `/execute_sql`, `/execute_mongo` and MCP tool calls
+  since the server started. It counted every request the server answered: the Console's own pages and Management API
+  calls, and its own poll of `/metrics` every 2 seconds, about a sixth of the figure in a quiet test.
+- **Console, Home: Error rate is the API calls that failed on the server's side (5xx).** A caller's own mistake - a
+  bad parameter, no key, a rate limit (4xx) - counted as an error, so twenty mistyped calls turned the tile amber while
+  the query itself never failed. The 4xx count is in the tile's tooltip.
 
 - **CI:** the upgrade fixtures from 0.54.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.54.0.
+
+### Fixed
+
+- **Console, Home: the tiles never changed until the page was reloaded.** API calls, Error rate, Active queries and
+  Rate limit rejections were read once, when Home first opened, and kept for the session - leaving for another screen
+  and coming back didn't refresh them. Each now follows the 2-second poll the Pool connections tile already had.
+- **Console, API Repository: a query's figures stopped at 50 runs.** Total runs, Success, Avg duration, Slowest run,
+  Avg rows, the 7-day sparkline, the Metrics tab's runs per day and the Flow tab's last 24 hours were counted from run
+  history, which keeps each version's newest 50 runs (`QUERYAPIGATE_HISTORY_LIMIT`): 120 runs showed as 50, all of
+  them today. With `QUERYAPIGATE_HISTORY_SAMPLE_RATE` below 1, history keeps every failure but only some successes, so
+  the success rate read too low - at 0.1, 1% of runs failing showed as about 9%. They're now read from
+  `GET /api/v1/queries/{name}/stats`. What only history can tell - runs by caller, by way in and destination, p95 -
+  still comes from it, and says so when it holds fewer runs than were counted.
 
 ## [0.54.0] - 2026-12-02
 

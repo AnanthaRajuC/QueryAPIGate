@@ -100,6 +100,21 @@ export function baseRoutes(): Record<string, (call: { search: URLSearchParams })
       ],
       next_cursor: null,
     }),
+    // Every run counted (runcounts.py) - what the strip, the chart and Flow's totals read
+    'GET /api/v1/queries/*/stats': () => ({
+      query: 'films',
+      version: 2,
+      runs: 1,
+      errors: 0,
+      avg_duration_ms: 4,
+      max_duration_ms: 4,
+      avg_rows: 1,
+      since: '2026-10-03T09:00:00+00:00',
+      last_run_at: '2026-10-03T09:00:00+00:00',
+      days: [{ date: '2026-10-03', runs: 1, errors: 0 }],
+      last_24_hours: { runs: 0, errors: 0 },
+      keep_days: 400,
+    }),
     'GET /api/v1/queries/*/versions/*/flow': () => ({
       tables: ['film'],
       sources: [{ catalog: null, schema: null, table: 'film' }],
