@@ -113,9 +113,12 @@ def _check_if_match(content):
                        code='precondition_failed')
 
 
-def _detail_response(name, status=200):
+def _detail_response(name, status=200, plan_check=None):
     name, content = queries.load(name)
-    response = jsonify(queries.to_detail(name, content))
+    detail = queries.to_detail(name, content)
+    if plan_check is not None:  # a version just published, its plan checked (plancheck.at_publish())
+        detail['plan_check'] = plan_check
+    response = jsonify(detail)
     response.headers['ETag'] = queries.etag(content)
     return response, status
 
@@ -146,8 +149,8 @@ def list_queries():
 @bp.route('/queries', methods=['POST'])
 def create_query():
     data = get_json_body()
-    queries.create(data, caller_key_name())
-    return _detail_response(data['name'], 201)
+    number = queries.create(data, caller_key_name())
+    return _detail_response(data['name'], 201, _checked_if_published(data['name'], number, data))
 
 
 @bp.route('/queries/validate', methods=['POST'])
@@ -197,8 +200,9 @@ def delete_query(name):
 def add_version(name):
     name, content = queries.load(name)
     _check_if_match(content)
-    queries.add_version(name, get_json_body(), caller_key_name())
-    return _detail_response(name, 201)
+    data = get_json_body()
+    number = queries.add_version(name, data, caller_key_name())
+    return _detail_response(name, 201, _checked_if_published(name, number, data))
 
 
 @bp.route('/queries/<name>/versions/<int:version>', methods=['GET'])
@@ -352,7 +356,17 @@ def publish(name):
     _check_if_match(content)
     data = get_json_body()
     queries.publish(name, data.get('version'), caller_key_name())
-    return _detail_response(name)
+    return _detail_response(name, plan_check=_checked_if_published(name, data['version'], {'publish': True}))
+
+
+def _checked_if_published(name, number, body):
+    """The plan check of version ``number`` when ``body`` published it (plancheck.at_publish()), else None."""
+    from . import plancheck
+    if body.get('publish') is not True:
+        return None
+    _name, content = queries.load(name)
+    data = content.get(str(number))
+    return plancheck.at_publish(name, number, data) if isinstance(data, dict) else None
 
 
 @bp.route('/queries/<name>/unpublish', methods=['POST'])

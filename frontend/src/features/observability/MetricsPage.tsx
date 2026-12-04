@@ -205,6 +205,12 @@ export function MetricsPage() {
             label="Rate limit rejections"
             value={metricGauge(series, 'queryapigate_rate_limit_rejections_total')}
           />
+          <StatTile
+            label="Query share refusals"
+            value={metricSum(series, 'queryapigate_query_share_refused_total')}
+            id="metrics-share-refused"
+            title="Calls refused with 503 query_share: a slow saved query already held its share of the threads (QUERYAPIGATE_QUERY_SHARE)"
+          />
           <StatTile label="Rows returned" value={metricSum(series, 'queryapigate_rows_returned_total')} />
         </div>
         <div className="metrics-charts">

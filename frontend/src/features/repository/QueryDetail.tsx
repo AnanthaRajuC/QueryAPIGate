@@ -6,6 +6,7 @@ import { useApiKeys, useCan, useRoles } from '@/app/data';
 import { Empty, Loading, useFeedback } from '@/app/feedback';
 
 import {
+  planNote,
   useQueryActions,
   useQueryDetail,
   useQueryStats,
@@ -327,12 +328,12 @@ function HeadActions({ query, v, etag }: { query: Query; v: QueryVersion; etag: 
     actions.publish.mutate(
       { version: v.version, etag },
       {
-        onSuccess: () => {
+        onSuccess: (published) => {
           showError('');
           toast(
-            v.status === 'draft'
+            (v.status === 'draft'
               ? `Published v${v.version} at ${query.endpoint}`
-              : `Rolled back to v${v.version}`,
+              : `Rolled back to v${v.version}`) + planNote(published.plan_check),
           );
         },
         onError: report,

@@ -100,9 +100,10 @@ FEATURES: dict[str, dict[str, Any]] = {
     },
     'query_plan_checks': {
         'name': 'Query plan checks',
-        'why': "new in 0.56: which plans are findings, their kinds and messages, the sample values a check binds, and "
-               "the route's shape may change before it graduates",
+        'why': "new in 0.56: which plans are findings, their kinds and messages, the sample values a check binds, the "
+               "route's shape, and the checks a publish or an import answers with may change before it graduates",
         'operations': (('post', '/api/v1/queries/{name}/versions/{version}/plan'),),
+        'settings': ('QUERYAPIGATE_PLAN_CHECK_ON_PUBLISH',),
         'docs': ('documentation/API.md', 'Query plan checks'),
     },
     'query_generation': {

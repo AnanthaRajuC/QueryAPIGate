@@ -224,6 +224,44 @@ describe('API Repository - detail and publishing', () => {
     expect(await screen.findByText('Published v2 at /q/films')).toBeInTheDocument(); // the classic toast
   });
 
+  it('says when publishing found a plan to look at, and shows it on the SQL tab without asking', async () => {
+    const { calls } = fakeBackend({
+      ...baseRoutes(),
+      'POST /api/v1/queries/films/publish': () => ({
+        ...FILMS,
+        published_version: 2,
+        plan_check: {
+          query: 'films',
+          version: 2,
+          dialect: 'mysql',
+          checked_at: '2026-12-04 10:00:00',
+          rows: 10000,
+          values: {},
+          error: null,
+          plan: null,
+          findings: [{ kind: 'full_scan', table: 'film', rows: 50000, message: 'reads film whole' }],
+        },
+      }),
+    });
+    renderAt('/queries/films');
+    await userEvent.click(await screen.findByRole('button', { name: 'Publish v2' }));
+    expect(
+      await screen.findByText(
+        'Published v2 at /q/films - its plan has 1 finding: see Query plan on the SQL tab',
+      ),
+    ).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('tab', { name: 'SQL' }));
+    const section = await waitFor(() => {
+      const el = document.getElementById('plan-check');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(await within(section).findByText('reads film whole')).toBeInTheDocument();
+    expect(within(section).getByText(/^Checked when it was published: MySQL's EXPLAIN/)).toBeInTheDocument();
+    expect(within(section).getByRole('button', { name: 'Check again' })).toBeInTheDocument();
+    expect(calls.some((c) => c.path.endsWith('/plan'))).toBe(false); // the publish's own check, not asked again
+  });
+
   it('reports a change refused because someone changed the query first, in the error banner', async () => {
     fakeBackend({
       ...baseRoutes(),

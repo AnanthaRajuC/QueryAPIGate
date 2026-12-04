@@ -253,6 +253,91 @@ class EndpointTests(unittest.TestCase):
                 self.cli('--rows', '0')
 
 
+class AtPublishTests(unittest.TestCase):
+    """A version is checked when it's published (production-test gap 4: the plans were there to see, but nobody
+    asked). Here SQLite stands in for a checked type, and _mysql() for its EXPLAIN."""
+    FOUND = {'kind': 'full_scan', 'table': 'film', 'rows': 50_000, 'message': 'reads film whole'}
+
+    def setUp(self):
+        EndpointTests.setUp(self)  # its films on SQLite
+        for patcher in (mock.patch.object(plancheck, 'DIALECTS', ('sqlite',)),
+                        mock.patch.object(plancheck, '_mysql', return_value=([{'table': 'film'}], [self.FOUND]))):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def create(self, name, sql='SELECT id FROM film WHERE title = :title', **fields):
+        res = self.client.post('/api/v1/queries', headers=ADMIN, json={
+            'name': name, 'sql': sql, 'connection_name': 'films', 'description': 'x', **fields})
+        self.assertEqual(res.status_code, 201, res.get_data(as_text=True))
+        return res.get_json()
+
+    def test_publishing_answers_with_the_check(self):
+        with self.assertLogs('queryapigate', 'WARNING') as logs:
+            body = self.create('films', publish=True)
+        check = body['plan_check']
+        self.assertEqual((check['query'], check['version'], check['findings'], check['error']),
+                         ('films', 1, [self.FOUND], None))
+        self.assertEqual(check['values'], {'title': '1'})
+        self.assertIn("Saved query 'films' v1, just published, has a plan to look at: full_scan on film",
+                      '\n'.join(logs.output))
+        # a new version published, and an older one published again: each checked
+        res = self.client.post('/api/v1/queries/films/versions', headers=ADMIN, json={
+            'sql': 'SELECT id FROM film', 'connection_name': 'films', 'description': 'x', 'publish': True})
+        self.assertEqual(res.status_code, 201, res.get_data(as_text=True))
+        self.assertEqual(res.get_json()['plan_check']['version'], 2)
+        res = self.client.post('/api/v1/queries/films/publish', headers=ADMIN, json={'version': 1})
+        self.assertEqual((res.status_code, res.get_json()['plan_check']['version']), (200, 1))
+
+    def test_a_draft_is_not_checked(self):
+        self.assertNotIn('plan_check', self.create('films'))
+        res = self.client.post('/api/v1/queries/films/versions', headers=ADMIN, json={
+            'sql': 'SELECT id FROM film', 'description': 'x'})
+        self.assertNotIn('plan_check', res.get_json())
+        self.assertNotIn('plan_check', self.client.get('/api/v1/queries/films', headers=ADMIN).get_json())
+
+    def test_what_isnt_checked_is_published_without_one(self):
+        with mock.patch.object(plancheck, 'DIALECTS', ('postgres', 'mysql')):  # SQLite, as it is
+            self.assertNotIn('plan_check', self.create('films', publish=True))
+        self.assertNotIn('plan_check', self.create('wipe', sql='DELETE FROM film', publish=True))
+        with mock.patch.dict(os.environ, {'QUERYAPIGATE_PLAN_CHECK_ON_PUBLISH': 'off'}):
+            self.assertNotIn('plan_check', self.create('off', publish=True))
+
+    def test_a_check_that_breaks_never_fails_the_publish(self):
+        with mock.patch.object(plancheck, 'check', side_effect=RuntimeError('boom')), \
+                self.assertLogs('queryapigate', 'WARNING') as logs:
+            body = self.create('films', publish=True)
+        self.assertNotIn('plan_check', body)
+        self.assertEqual(body['published_version'], 1)
+        self.assertIn("Could not check the plan of saved query 'films' v1", '\n'.join(logs.output))
+        with mock.patch.object(plancheck, '_mysql', side_effect=ApiError('An error occurred', 500, detail='gone')):
+            check = self.create('other', publish=True)['plan_check']
+        self.assertEqual((check['error'], check['findings']), ('An error occurred: gone', []))
+
+    def test_a_collection_import_checks_what_it_publishes(self):
+        bundle = {'format': 'queryapigate-collection', 'format_version': 2, 'collection': 'reports',
+                  'queries': [{'name': name, 'sql': 'SELECT id FROM film', 'description': 'd',
+                               'connection_name': 'films'} for name in ('daily', 'weekly')]}
+        dry = self.client.post('/api/v1/collections/import', headers=ADMIN, json={'bundle': bundle, 'dry_run': True})
+        self.assertNotIn('plan_checks', dry.get_json())
+        res = self.client.post('/api/v1/collections/import', headers=ADMIN, json={'bundle': bundle})
+        self.assertEqual(res.status_code, 200, res.get_data(as_text=True))
+        body = res.get_json()
+        self.assertEqual([(c['query'], c['version'], c['findings']) for c in body['plan_checks']],
+                         [('daily', 1, [self.FOUND]), ('weekly', 1, [self.FOUND])])
+        self.assertTrue(body['plan_checks_complete'])
+
+    def test_an_import_stops_checking_when_its_time_runs_out(self):
+        self.create('a', publish=True)
+        self.create('b', publish=True)
+        checks, complete = plancheck.for_import(['a', 'b'], budget=0)
+        self.assertEqual((checks, complete), ([], False))
+        lines = plancheck.summary_lines(*plancheck.for_import(['a', 'b', 'nope'], say=False))
+        self.assertEqual(lines, ['Plan check (experimental): 2 of 2 checked queries have a plan to look at',
+                                 '  a v1: full_scan - reads film whole', '  b v1: full_scan - reads film whole'])
+        self.assertEqual(plancheck.summary_lines([], False), [
+            'Plan check: time ran out - `queryapigate check-plans` checks the rest'])
+
+
 @unittest.skipUnless(TEST_DATABASE_URL, 'set QUERYAPIGATE_TEST_DATABASE_URL to run')
 class PostgresEndpointTests(unittest.TestCase):
     """The route end to end on a real PostgreSQL: a table of 20,000 rows, in a schema of its own."""
@@ -315,6 +400,16 @@ class PostgresEndpointTests(unittest.TestCase):
         # a bigger threshold: 20,000 rows isn't big
         self.assertEqual(self.check('by_customer_2', f'SELECT id FROM {orders} WHERE customer = :customer',
                                     {'customer': {'type': 'str'}}, rows=50_000)['findings'], [])
+
+    def test_publishing_checks_it(self):
+        res = self.client.post('/api/v1/queries', headers=ADMIN, json={
+            'name': 'by_customer', 'sql': f'SELECT id FROM {self.SCHEMA}.orders WHERE customer = :customer',
+            'parameters': {'customer': {'type': 'str'}}, 'connection_name': 'pg', 'description': 'x',
+            'publish': True})
+        self.assertEqual(res.status_code, 201, res.get_data(as_text=True))
+        check = res.get_json()['plan_check']
+        self.assertEqual([(f['kind'], f['table']) for f in check['findings']],
+                         [('full_scan', f'{self.SCHEMA}.orders')])
 
     def test_a_missing_table_is_the_checks_error(self):
         body = self.check('missing', f'SELECT * FROM {self.SCHEMA}.nope')

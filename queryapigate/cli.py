@@ -374,6 +374,11 @@ def _collection_import(args):
                                   dry_run=args.dry_run)
     for line in bundle.summary_lines(result, args.dry_run):
         print(line)
+    if not args.dry_run:
+        from . import plancheck
+        for line in plancheck.summary_lines(*plancheck.for_import(result['created'] + result['new_versions'],
+                                                                  say=False)):
+            print(line)
     return 0
 
 

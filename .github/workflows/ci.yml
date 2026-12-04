@@ -480,10 +480,11 @@ jobs:
             python "$test" -v 2>&1 | tee -a /tmp/dataplane.log || exit 1
           done
           ! grep -E "skipped '" /tmp/dataplane.log
-      - name: Rate limits counted in Valkey, Dragonfly and Garnet, as in Redis
+      - name: Rate limits counted, and cached answers kept, in Valkey, Dragonfly and Garnet, as in Redis
         run: |
           for url in redis://127.0.0.1:6380/0 redis://127.0.0.1:6381/0 redis://127.0.0.1:6382/0; do
             QUERYAPIGATE_DATAPLANE_TEST_REDIS_URL=$url python dataplane/tests/test_rate_limits.py -v || exit 1
+            QUERYAPIGATE_DATAPLANE_TEST_REDIS_URL=$url python dataplane/tests/test_cache.py -v || exit 1
           done
 
   compatible-servers:

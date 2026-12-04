@@ -107,6 +107,10 @@ pub fn accepts_gzip(headers: &HeaderMap) -> bool {
 
 /// `body` gzipped at compression.LEVEL, when it is worth it: None for a body under MIN_COMPRESSED.
 fn gzipped(body: &str) -> Option<Vec<u8>> {
+    gzip_bytes(body.as_bytes())
+}
+
+fn gzip_bytes(body: &[u8]) -> Option<Vec<u8>> {
     if body.len() < MIN_COMPRESSED {
         return None;
     }
@@ -114,7 +118,7 @@ fn gzipped(body: &str) -> Option<Vec<u8>> {
         Vec::with_capacity(body.len() / 4),
         Compression::new(COMPRESSION_LEVEL),
     );
-    encoder.write_all(body.as_bytes()).ok()?;
+    encoder.write_all(body).ok()?;
     encoder.finish().ok()
 }
 
@@ -181,6 +185,110 @@ pub fn next_page(
         headers.append(header::LINK, link);
     }
     response
+}
+
+/// app._client_cache_control(): only the caller's own client may keep a cached query's answer.
+fn private_for(ttl: u64) -> HeaderValue {
+    HeaderValue::from_str(&format!("private, max-age={ttl}")).expect("digits")
+}
+
+/// The headers app.cache_store() and app.cache_lookup() add to a cached query's answer: its ETag (a hash of the body),
+/// how long the caller may keep it, and whether it came from the cache.
+fn cache_headers(headers: &mut HeaderMap, etag: &str, ttl: u64, hit: bool) {
+    headers.insert(
+        header::ETAG,
+        HeaderValue::from_str(&format!("\"{etag}\"")).expect("hex"),
+    );
+    headers.insert(header::CACHE_CONTROL, private_for(ttl));
+    headers.insert(
+        HeaderName::from_static("x-cache"),
+        HeaderValue::from_static(if hit { "HIT" } else { "MISS" }),
+    );
+}
+
+/// A page just run for a cached query, as app.cache_store() sends it: `X-Cache: MISS`.
+pub fn cache_miss(mut response: Response<Body>, etag: &str, ttl: u64) -> Response<Body> {
+    cache_headers(response.headers_mut(), etag, ttl, false);
+    response
+}
+
+/// An answer from the cache, as app.cache_lookup() makes one: the entry's body and type, its own headers replayed, and
+/// `X-Cache: HIT` - gzipped as page() gzips one. None for an entry whose headers no response can carry.
+pub fn cache_hit(
+    entry: &crate::cache::Entry,
+    ttl: u64,
+    request_id: &str,
+    gzip: bool,
+) -> Option<Response<Body>> {
+    let content_type = HeaderValue::from_str(&entry.content_type).ok()?;
+    let mut replayed = Vec::with_capacity(entry.headers.len());
+    for (name, value) in &entry.headers {
+        replayed.push((
+            HeaderName::from_bytes(name.as_bytes()).ok()?,
+            HeaderValue::from_str(value).ok()?,
+        ));
+    }
+    let packed = if gzip { gzip_bytes(&entry.body) } else { None };
+    let compressed = packed.is_some();
+    let mut response = with_headers(StatusCode::OK, String::new(), request_id);
+    *response.body_mut() = Full::new(Bytes::from(packed.unwrap_or_else(|| entry.body.clone())))
+        .map_err(|never| match never {})
+        .boxed();
+    let headers = response.headers_mut();
+    headers.insert(header::CONTENT_TYPE, content_type);
+    if compressed {
+        headers.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+    }
+    for (name, value) in replayed {
+        headers.insert(name, value); // response.headers[name] = value: one of each
+    }
+    cache_headers(headers, &entry.etag, ttl, true);
+    Some(response)
+}
+
+/// The 304 app.cache_lookup() answers a client that has the entry already (If-None-Match): no body, and what a
+/// bodiless text/html response gets on its way out - no Content-Type (Werkzeug drops it from a 304), and none of the
+/// security headers secheaders.apply() gives only other types.
+pub fn not_modified(etag: &str, ttl: u64, request_id: &str) -> Response<Body> {
+    let mut response = Response::new(
+        Full::new(Bytes::new())
+            .map_err(|never| match never {})
+            .boxed(),
+    );
+    *response.status_mut() = StatusCode::NOT_MODIFIED;
+    let headers = response.headers_mut();
+    cache_headers(headers, etag, ttl, true);
+    headers.insert(
+        HeaderName::from_static("x-request-id"),
+        HeaderValue::from_str(request_id).expect("checked"),
+    );
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    response
+}
+
+/// compression.etag_matches() of the request's If-None-Match (its lines joined, as the WSGI server joins them): `*`,
+/// or one of a list, its weak `W/` form included. None for a value that isn't visible ASCII - Python's to read.
+pub fn etag_matches(headers: &HeaderMap, etag: &str) -> Option<bool> {
+    let mut lines = Vec::new();
+    for value in headers.get_all(header::IF_NONE_MATCH) {
+        lines.push(value.to_str().ok()?);
+    }
+    let text = lines.join(",");
+    if text.is_empty() {
+        return Some(false);
+    }
+    if text.trim() == "*" {
+        return Some(true);
+    }
+    Some(
+        text.split(',')
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .any(|candidate| candidate.strip_prefix("W/").unwrap_or(candidate) == etag),
+    )
 }
 
 /// secheaders.apply()'s Strict-Transport-Security, given QUERYAPIGATE_HSTS_MAX_AGE for a call that arrived over HTTPS.

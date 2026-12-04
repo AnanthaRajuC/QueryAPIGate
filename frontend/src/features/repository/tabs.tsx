@@ -11,10 +11,10 @@ import { readResult, Results, type ResultData } from '@/components/Results';
 import { formatSql, PARSEABLE_DIALECTS, shQuote } from '@/lib/sql';
 
 import {
+  usePlanCheck,
   useQueryActions,
   useQueryFlow,
   type HistoryEntry,
-  type QueryPlanCheck,
   type QueryStats,
   type ParameterRule,
   type Query,
@@ -329,21 +329,24 @@ const PLAN_KINDS: Record<string, string> = {
   temporary_table: 'Temporary table',
 };
 
-/** The version's plan, checked on demand (experimental): EXPLAIN - never run - and where it reads or sorts a big
- * table. A finding is a warning; nothing is saved or blocked. */
+/** The version's plan, checked (experimental): EXPLAIN - never run - and where it reads or sorts a big table. On
+ * demand, or shown from the publish or import that checked it. A finding is a warning; nothing is saved or blocked. */
+const PLAN_SOURCE = {
+  request: 'Checked',
+  publish: 'Checked when it was published',
+  import: 'Checked when it was imported',
+};
+
 function PlanCheck({ query, v }: { query: Query; v: QueryVersion }) {
   const { showError } = useFeedback();
   const actions = useQueryActions(query.name);
-  const [check, setCheck] = useState<QueryPlanCheck | null>(null);
+  const check = usePlanCheck(query.name, v.version);
   const [showPlan, setShowPlan] = useState(false);
   const run = () =>
     actions.checkPlan.mutate(
       { version: v.version },
       {
-        onSuccess: (result) => {
-          showError('');
-          setCheck(result);
-        },
+        onSuccess: () => showError(''),
         onError: (e) => showError((e as Error).message),
       },
     );
@@ -365,12 +368,12 @@ function PlanCheck({ query, v }: { query: Query; v: QueryVersion }) {
         </button>
         <span className="dim">
           {check && !check.error
-            ? `Checked ${check.dialect === 'postgres' ? 'PostgreSQL' : 'MySQL'}'s EXPLAIN` +
+            ? `${PLAN_SOURCE[check.source]}: ${check.dialect === 'postgres' ? 'PostgreSQL' : 'MySQL'}'s EXPLAIN` +
               (values.length
                 ? `, with ${values.map(([k, val]) => `${k}=${JSON.stringify(val)}`).join(', ')}`
                 : '') +
               '.'
-            : 'EXPLAIN, not run: where the plan reads or sorts a big table. A warning, never a block.'}
+            : 'EXPLAIN, not run: where the plan reads or sorts a big table - checked when a version is published, or here. A warning, never a block.'}
         </span>
       </div>
       {check?.error ? (

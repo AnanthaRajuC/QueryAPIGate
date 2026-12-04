@@ -78,11 +78,12 @@ documented way to Level 3; it isn't done yet.
 - Set `QUERYAPIGATE_RATE_LIMIT` on anything reachable beyond a trusted network; it also throttles API key guessing.
 - Behind a reverse proxy, set `QUERYAPIGATE_TRUST_PROXY` to the number of proxies so limits apply per real client - and
   leave it at `0` when clients connect directly, otherwise they can forge `X-Forwarded-For` to evade the limit.
-- With the Rust data plane and Redis, give the data plane its own Redis user that may only count limits:
-  `+evalsha +script|load +time +hmget +hset +expire +zremrangebyscore +zcard +zadd +zrem` on `~qag:ratelimit:*` and
-  `~qag:running:*`
+- With the Rust data plane and Redis, give the data plane its own Redis user that may only count limits and keep cached
+  answers: `+evalsha +script|load +time +hmget +hset +expire +zremrangebyscore +zcard +zadd +zrem +hgetall +multi
+  +exec` on `~qag:ratelimit:*`, `~qag:running:*`, `~qag:cache:*` and `~qag:cache-generations`
   ([guide 64](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/how-to/64-try-the-rust-data-plane.md)). Anyone
-  who can write those keys can reset a caller's budget or a query's concurrency slots.
+  who can write those keys can reset a caller's budget or a query's concurrency slots, or plant a cached answer that
+  callers of that query are then served.
 - Only enable `QUERYAPIGATE_CORS_ORIGINS` for sites you control, and never `*` without an API key.
 - Keep the query time limit (`QUERYAPIGATE_QUERY_TIMEOUT`, 30 seconds by default) and `QUERYAPIGATE_MAX_PAGE_SIZE` so one
   expensive request cannot monopolise the service; setting the timeout to `0` removes that protection.

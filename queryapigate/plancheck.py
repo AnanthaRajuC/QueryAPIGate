@@ -12,12 +12,23 @@ check never stops a query being saved, published or called.
 
 PostgreSQL (EXPLAIN (FORMAT JSON, VERBOSE); a table's size from pg_class.reltuples) and MySQL and MariaDB (EXPLAIN,
 one row per table) - the other connection types answer that they aren't checked.
+
+A version is checked when it's published through the API (at_publish()), and a collection import checks what it
+publishes (for_import()): the load test's problems were all there to see before the first call, but nobody asked.
+Its findings come back in the answer and are logged; nothing is stored, and nothing is refused.
+QUERYAPIGATE_PLAN_CHECK_ON_PUBLISH=off turns it off.
 """
+import logging
+import time
+
 from . import config, store
 from .errors import ApiError
 
+log = logging.getLogger('queryapigate')
+
 ROWS = 10_000  # a table at least this big, read whole, is a finding
 TIMEOUT = 10.0  # seconds: EXPLAIN plans, it doesn't run
+IMPORT_BUDGET = 30.0  # seconds an import's checks may take together: the rest are left to `queryapigate check-plans`
 FIRST_PAGE = 11  # a call's first page, 10 rows, and the one more that says whether there's another
 DIALECTS = ('postgres', 'mysql')
 _SAMPLES = {'integer': 1, 'number': 1.0, 'string': 'x', 'boolean': True, None: '1'}
@@ -83,6 +94,82 @@ def check(data, rows=ROWS):
     except Exception as failure:  # noqa: BLE001 - the database's own error: the check's answer, never a 500
         out['error'] = str(failure).splitlines()[0][:500] if str(failure) else type(failure).__name__
     return out
+
+
+def at_publish(name, version, data, say=True):
+    """The check of a version just published, as POST .../plan answers it - or None when there's nothing to check:
+    QUERYAPIGATE_PLAN_CHECK_ON_PUBLISH is off, or it isn't a statement that reads on a PostgreSQL or MySQL
+    connection. Never raises: publishing is done, and a check is a warning. Findings are logged, unless ``say`` is
+    false (the CLI prints them)."""
+    if not config.plan_check_on_publish() or not _checkable(data):
+        return None
+    try:
+        result = check(data)
+    except ApiError:  # a statement that writes
+        return None
+    except Exception:  # noqa: BLE001 - the version is published either way
+        log.warning("Could not check the plan of saved query '%s' v%s", name, version, exc_info=True)
+        return None
+    if result['findings'] and say:
+        found = '; '.join(f"{finding['kind']} on {finding['table'] or 'a table'}" for finding in result['findings'])
+        log.warning("Saved query '%s' v%s, just published, has a plan to look at: %s - see Check plan on its SQL tab, "
+                    'or POST /api/v1/queries/%s/versions/%s/plan', name, version, found, name, version)
+    return {'query': name, 'version': version, **result}
+
+
+def for_import(names, budget=IMPORT_BUDGET, say=True):
+    """The checks of the published versions of ``names`` (a collection import's), in order, until ``budget`` seconds
+    have passed: (checks, whether every one was checked)."""
+    started = time.monotonic()
+    checks = []
+    for name in names:
+        if time.monotonic() - started >= budget:
+            return checks, False
+        _content, number, data = _published(name)
+        if data is None:
+            continue
+        found = at_publish(name, number, data, say)
+        if found is not None:
+            checks.append(found)
+    return checks, True
+
+
+def summary_lines(checks, complete):
+    """What `queryapigate collection import` prints of an import's checks: a line per finding, or that none were."""
+    lines = []
+    for entry in checks:
+        head = f"  {entry['query']} v{entry['version']}"
+        if entry['error']:
+            lines.append(f"{head}: plan not checked - {entry['error']}")
+        for finding in entry['findings']:
+            lines.append(f"{head}: {finding['kind']} - {finding['message']}")
+    if lines:
+        lines.insert(0, f'Plan check (experimental): {sum(bool(e["findings"]) for e in checks)} of {len(checks)} '
+                        'checked queries have a plan to look at')
+    elif checks:
+        lines.append(f'Plan check (experimental): nothing reads or sorts a big table in the {len(checks)} checked')
+    if not complete:
+        lines.append('Plan check: time ran out - `queryapigate check-plans` checks the rest')
+    return lines
+
+
+def _published(name):
+    if not store.saved_query_exists(name):  # deleted since
+        return None, None, None
+    content = store.load_versions(name, with_history=False)
+    number = store.read_published(content)
+    return content, number, content.get(str(number)) if number is not None else None
+
+
+def _checkable(data):
+    """Whether ``data`` is SQL on a connection whose plans are checked - without a round trip to the database."""
+    if data.get('query_type') == 'mongo' or not isinstance(data.get('sql_query'), str):
+        return False
+    try:
+        details = store.get_connection(data.get('connection_name')) if data.get('connection_name') else None
+    except ApiError:
+        return False
+    return details is not None and details.get('db') in DIALECTS
 
 
 def _run(sql, connection_name, values):

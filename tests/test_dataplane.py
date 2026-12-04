@@ -297,8 +297,8 @@ class WhyNoPlanTests(PlanTestCase):
                 self.assertEqual(res.status_code, 201, res.get_data(as_text=True))
                 before = self.kept().get((name, reason), 0)
                 self.assertIsNone(self.call(f'/q/{name}?id=1', self.plain)[1])
-                if setting != 'cache_ttl':  # a cached query never asks: Python answers it from its cache
-                    self.assertEqual(self.kept().get((name, reason), 0) - before, 1)
+                # a cached query's miss, without Redis: its cache is this process's memory (ADR 0036)
+                self.assertEqual(self.kept().get((name, reason), 0) - before, 1)
 
     def test_libpq_tls_settings_from_outside_the_connection_keep_its_calls(self):
         # Python's libpq reads them, and the data plane - maybe in another container - can't know them
@@ -326,6 +326,45 @@ class WhyNoPlanTests(PlanTestCase):
                                                 'shown': '30/minute'})
         with mock.patch.dict(os.environ, {'QUERYAPIGATE_REDIS_URL': 'redis://127.0.0.1:1/0'}):
             self.assertIsNone(self.call('/q/by_id?id=1', self.plain)[1]['query_limits'])
+
+    def test_with_redis_a_cached_query_s_plan_says_how_its_entries_are_keyed(self):
+        # without Redis, a cached query's hit is a hit, whoever asks: its cache is this process's
+        save = {'connection_name': 'pg', 'description': 'local', 'cache_ttl': 60, 'query_parameters': {'id': 'int'},
+                'sql_query': 'SELECT id, email, name FROM customers WHERE id = :id'}
+        self.assertEqual(save_query(self.client, headers=ADMIN, body={'filename': 'local', **save}).status_code, 201)
+        self.assertEqual([self.call('/q/local?id=1', self.plain)[0].headers['X-Cache'] for _ in range(2)],
+                         ['MISS', 'HIT'])
+        # ADR 0036: the data plane reads and writes Python's entries, so it keys them as cache.ResponseCache.key() does
+        from queryapigate import cache
+        res = save_query(self.client, headers=ADMIN, body={
+            'filename': 'cached', 'connection_name': 'pg', 'description': 'cached', 'cache_ttl': 60,
+            'sql_query': 'SELECT id, email, name FROM customers WHERE id = :id', 'query_parameters': {'id': 'int'}})
+        self.assertEqual(res.status_code, 201, res.get_data(as_text=True))
+        with mock.patch.dict(os.environ, {'QUERYAPIGATE_REDIS_URL': 'redis://127.0.0.1:1/0'}):
+            res, plan = self.call('/q/cached?id=1&page_size=5', self.plain)
+            self.assertEqual(res.headers['X-Cache'], 'MISS')
+            self.assertEqual(plan['cache'], {
+                'ttl': 60, 'fields': [],
+                'key': {'name': 'cached', 'version': 1, 'connection': 'pg', 'format': 'json', 'mask': None,
+                        'workspace': 'default'},
+                'meta': {'name': 'cached', 'version': 1, 'connection': 'pg', 'format': 'json',
+                         'workspace': 'default'}})
+            # the call's own parts added, the key of the entry Python stored for it
+            key = cache.ResponseCache.key(**plan['cache']['key'], values={'id': 1}, page=1, page_size=5, cursor=None)
+            stored = [entry['key'] for entry in self.client.get('/api/v1/cache/entries', headers=ADMIN)
+                      .get_json()['items']]
+            self.assertIn(key, stored)
+            # the data plane asking for one is run, not answered from the cache - only a run makes a plan
+            res, plan = self.call('/q/cached?id=1&page_size=5', self.plain)
+            self.assertEqual(res.headers['X-Cache'], 'MISS')
+            self.assertIsNotNone(plan)
+            # and any other call is a hit
+            res, plan = self.call('/q/cached?id=1&page_size=5', self.plain, secret=None)
+            self.assertEqual((res.headers['X-Cache'], plan), ('HIT', None))
+        # masked: its rules are part of the key, so a caller with others never shares an entry
+        with mock.patch.dict(os.environ, {'QUERYAPIGATE_REDIS_URL': 'redis://127.0.0.1:1/0'}):
+            plan = self.call('/q/cached?id=2', self.masked)[1]
+        self.assertIsNotNone(plan['cache']['key']['mask'])
 
     def test_none_for_a_call_that_gets_its_plan(self):
         before = self.kept()
@@ -665,6 +704,28 @@ class RunReportTests(PlanTestCase):
         self.assertEqual(len(alerts._refusals[('query', ('default', 'by_id'))]), 3)
         after = int(re.search(r'queryapigate_rate_limit_rejections_total (\d+)', metrics.render()).group(1))
         self.assertEqual(after - rejections, 1)  # its rate limit's refusal only, as Python counts its own
+
+    def test_its_answers_from_the_cache_are_counted_as_python_s_own(self):
+        # ADR 0036: a hit is no run - counted in the cache's hits, the requests and the data plane's served calls; a
+        # miss is a run, and counted in the cache's misses too
+        def counts():
+            text = self.client.get('/metrics', headers=ADMIN).get_data(as_text=True)
+            found = []
+            for name in ('queryapigate_cache_hits_total', 'queryapigate_cache_misses_total',
+                         'queryapigate_requests_total{method="GET",endpoint="api.run_named_query",status="304",'
+                         'key="plain"}',
+                         'queryapigate_dataplane_served_total{connection="pg"}'):
+                match = re.search(re.escape(name) + r' (\d+)', text)
+                found.append(int(match.group(1)) if match else 0)
+            return found
+        before = counts()
+        res = self.client.post('/internal/dataplane/runs', headers=OWN, json={
+            'runs': [{**self.RUN, 'cache': 'miss'}], 'cache_hits': [
+                {'connection': 'pg', 'key': 'plain', 'method': 'GET', 'http_status': 200, 'seconds': [0.001, 0.002]},
+                {'connection': 'pg', 'key': 'plain', 'method': 'GET', 'http_status': 304, 'seconds': [0.001]}]})
+        self.assertEqual(res.status_code, 204)
+        self.assertEqual([after - was for after, was in zip(counts(), before, strict=True)], [3, 1, 1, 4])
+        self.assertEqual(self.history(), [self.ENTRY])  # the miss's run, and no other
 
     def test_runs_it_dropped_are_counted_as_history_s_own(self):
         from queryapigate import metrics
