@@ -188,9 +188,13 @@ documentation. #99 workspaces only if asked for.
     tiles live, counting API calls and server-side errors; collection import over the API and in the API Repository,
     previewed first; a run's parameter values in History, per query and off by default; New API key as a screen of
     its own. Mobile sync's gaps listed as #109. (0.55.0, 2026-12-02.)
-44. **1.0.0-rc1:** freeze; invite external users to upgrade real stores and report back. AWS against AWS graduates
+44. **0.56: What a production copy found** - the data plane serves Spring Boot schemas (`BIT` columns, `pattern`
+    parameters), a query's own limits through Redis, `${VAR}` passwords and TLS connections, and says why when it
+    doesn't; list parameters for `IN (:ids)`, query plan checks and generated queries, experimental; how-to 69 moves a
+    Spring Data repository. (0.56.0, 2026-12-04.)
+45. **1.0.0-rc1:** freeze; invite external users to upgrade real stores and report back. AWS against AWS graduates
     `aws_secrets` whenever an account to test it in exists - it doesn't hold up the freeze.
-45. **1.0.0.**
+46. **1.0.0.**
 
 ## 1. Per-key API permissions
 
