@@ -466,6 +466,25 @@ def connection_schema(name):
     return jsonify(result if database else descriptions.annotate(result, name)), 200
 
 
+@bp.route('/connections/<name>/generate-queries', methods=['POST'])
+def generate_queries(name):
+    """A table's read queries, generated (experimental): its list and its lookups by each index, as a configuration
+    file's queries - nothing is saved. {"tables": [...], "names": "column" | "camel", "prefix", "collection",
+    "schema"}."""
+    from . import querygen
+    connections.load(name)
+    body = get_json_body()
+    unknown = set(body) - {'tables', 'names', 'collection', 'schema', 'prefix'}
+    if unknown:
+        raise ApiError(f"Unknown field(s): {', '.join(sorted(unknown))}", code='unknown_field')
+    for field in ('names', 'collection', 'schema', 'prefix'):
+        if body.get(field) is not None and not isinstance(body[field], str):
+            raise ApiError(f'{field} must be a string', code='invalid_body')
+    return jsonify(querygen.generate(name, body.get('tables'), body.get('names') or 'column',
+                                     body.get('collection') or None, body.get('schema') or None,
+                                     body.get('prefix') or '')), 200
+
+
 @bp.route('/connections/<name>/descriptions', methods=['GET'])
 def list_descriptions(name):
     return jsonify(description_service.list_for(name)), 200

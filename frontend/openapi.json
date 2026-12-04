@@ -2510,6 +2510,29 @@
         ],
         "type": "object"
       },
+      "GeneratedQueries": {
+        "properties": {
+          "notes": {
+            "description": "What wasn't made and why: an index on a column that can't be a parameter, a table with no key to page by.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "queries": {
+            "description": "A configuration file's queries: save each with POST /api/v1/queries, or apply them as a file.",
+            "items": {
+              "$ref": "#/components/schemas/QueryCreateInput"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "queries",
+          "notes"
+        ],
+        "type": "object"
+      },
       "Grants": {
         "properties": {
           "allow_writes": {
@@ -9278,6 +9301,125 @@
         "tags": [
           "Management API v1"
         ]
+      }
+    },
+    "/api/v1/connections/{name}/generate-queries": {
+      "post": {
+        "description": "**Experimental** - may change in any minor release, noted in the changelog.",
+        "operationId": "generate_queries",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "collection": {
+                    "nullable": true,
+                    "type": "string"
+                  },
+                  "names": {
+                    "default": "column",
+                    "description": "camel: each column under its camelCase name (created_at AS \"createdAt\"), and each parameter, as a JPA entity had them.",
+                    "enum": [
+                      "column",
+                      "camel"
+                    ],
+                    "type": "string"
+                  },
+                  "prefix": {
+                    "description": "Before each query's name: asset_ gives asset_orders_list.",
+                    "nullable": true,
+                    "type": "string"
+                  },
+                  "schema": {
+                    "description": "The tables' schema (PostgreSQL) or database (MySQL); else the connection's search path or database.",
+                    "nullable": true,
+                    "type": "string"
+                  },
+                  "tables": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 100,
+                    "minItems": 1,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "tables"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeneratedQueries"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not an administrator (admin_only), or not one whose role may (role_forbidden)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not found"
+          }
+        },
+        "summary": "Generate tables' read queries (experimental): each table's list and its lookups by each index, with named columns and typed parameters - nothing is saved",
+        "tags": [
+          "Management API v1"
+        ],
+        "x-experimental": true
       }
     },
     "/api/v1/connections/{name}/schema": {

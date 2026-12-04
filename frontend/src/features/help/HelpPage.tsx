@@ -441,6 +441,12 @@ const DOCS = [
     path: 'how-to/68-generate-a-typed-client.md',
     group: 'How-to guides',
   },
+  {
+    id: 'howto-69',
+    title: 'Move a Spring Data repository',
+    path: 'how-to/69-move-a-spring-data-repository.md',
+    group: 'How-to guides',
+  },
 ];
 
 type Doc = (typeof DOCS)[number];

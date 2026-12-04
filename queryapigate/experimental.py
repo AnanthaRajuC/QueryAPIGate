@@ -105,6 +105,13 @@ FEATURES: dict[str, dict[str, Any]] = {
         'operations': (('post', '/api/v1/queries/{name}/versions/{version}/plan'),),
         'docs': ('documentation/API.md', 'Query plan checks'),
     },
+    'query_generation': {
+        'name': 'Generated queries',
+        'why': 'new in 0.56: which queries a table gets, their names, and how columns and parameters are typed may '
+               'change before it graduates',
+        'operations': (('post', '/api/v1/connections/{name}/generate-queries'),),
+        'docs': ('documentation/API.md', 'Generated queries'),
+    },
 }
 
 DB_TYPES = frozenset(t for f in FEATURES.values() for t in f.get('db_types', ()))

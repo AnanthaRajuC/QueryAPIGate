@@ -73,6 +73,7 @@ OPERATIONS = {
     'v1.rename_collection': 'queries.write', 'v1.import_collection': 'queries.write',
     'v1.list_connections': 'connections.read', 'v1.get_connection': 'connections.read',
     'v1.deleted_connections': 'connections.read', 'v1.connection_schema': 'connections.read',
+    'v1.generate_queries': 'connections.read',
     'v1.create_connection': 'connections.write', 'v1.update_connection': 'connections.write',
     'v1.delete_connection': 'connections.write', 'v1.test_connection': 'connections.write',
     'v1.connection_databases': 'connections.write',

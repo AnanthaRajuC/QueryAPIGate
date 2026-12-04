@@ -38,6 +38,9 @@ guide covers one scenario end to end, and every command and response in it was r
 12. [**Export a Postman collection for a set of APIs**](12-export-a-postman-collection.md).
 68. [**Generate a typed client from your saved queries**](68-generate-a-typed-client.md) - typed result columns
     (experimental): each query's rows as TypeScript types, from your own `/openapi.json`.
+69. [**Move a Spring Data repository onto saved queries**](69-move-a-spring-data-repository.md) (experimental) - a
+    table's list and lookups by each index generated as a configuration file, list parameters for `findAllById`, and
+    plans checked before anyone calls them.
 
 ## Security and access control
 

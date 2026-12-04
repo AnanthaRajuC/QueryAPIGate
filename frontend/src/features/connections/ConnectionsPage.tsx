@@ -14,6 +14,11 @@ import { ActivitySpark } from '@/features/access/KeyActivity';
 import { useConnectionActivity } from '@/features/access/activity';
 import { PageTitle } from '@/components/PageTitle';
 
+import { GenerateQueriesForm } from './GenerateQueries';
+
+/** The connection types queries are generated from (querygen.DIALECTS). */
+const GENERATES_FROM = ['postgres', 'mysql', 'sqlite'];
+
 // The classic Connections screen (ui.py #tab-connections, renderConnections, openConnectionForm,
 // openDeleteConnectionForm): All / Active / Inactive / Deleted, a filter, the table with each connection's live
 // usage, and the New / Edit / Delete drawers - on /api/v1/connections.
@@ -265,6 +270,22 @@ export function ConnectionsPage() {
                         onClick={() => navigate('/designer', { state: { select: c.name } })}
                       >
                         Query
+                      </button>
+                      <button
+                        hidden={!can('queries.write') || !GENERATES_FROM.includes(c.db)}
+                        type="button"
+                        className="btn sm ghost"
+                        disabled={!c.active}
+                        title={`Generate read queries from ${c.name}'s tables`}
+                        onClick={() =>
+                          openDrawer({
+                            title: 'Generate queries',
+                            kicker: c.name,
+                            content: <GenerateQueriesForm name={c.name} />,
+                          })
+                        }
+                      >
+                        Generate
                       </button>
                       <button
                         hidden={!can('connections.write')}

@@ -33,7 +33,7 @@ callout in its documentation, `x-experimental: true` on its operations in `/open
 its rows in the Console's Settings, and a warning in the log at startup while one is in use. Today: H2, JDBC and Trino
 connections, workspaces, secrets and credentials from AWS (`${aws-sm:...}`, `aws-rds-iam`), semantic search (embed parameters), the Rust data plane in front of /q/
 (`QUERYAPIGATE_DATAPLANE_SECRET`), live queries (`QUERYAPIGATE_LIVE_QUERIES`), typed result columns (ADR 0034), list
-parameters, and query plan checks. The list is `queryapigate/experimental.py`.
+parameters, query plan checks, and generated queries. The list is `queryapigate/experimental.py`.
 
 **Graduating.** A feature leaves that list - and comes under the promise - when it's tested for real in CI against
 what it works with; has had a security review, if it guards access or data; hasn't changed shape for a release, with
@@ -83,6 +83,16 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   PostgreSQL, MySQL and MariaDB; a warning only, run on request - nothing is saved, blocked or run on a schedule. Needs
   `queries.write`; a MongoDB query, one that writes or one with no connection is a `400 not_checked`. `queryapigate
   check-plans` checks every published query at once, `--fail-on-findings` making it a CI gate.
+- **Generated queries (experimental): a table's read queries from its keys and indexes -
+  `queryapigate generate-queries`, `POST /api/v1/connections/{name}/generate-queries`, and Generate on a connection's
+  row in the Console.** In the load test 49 JPA repository methods became SQL by hand: column lists, bit casts,
+  parameter types. Most were a table's list and its lookups by a key, which the table already describes. For each
+  table: `<table>_list`, every column named and paged by a cursor on the primary key, and `<table>_by_<columns>` for
+  each index, its parameters typed from the columns (`max_length` from a `VARCHAR`, an enum's values, a `pattern` and
+  an `example` for decimals, dates, timestamps and UUIDs, booleans from `BIT(1)`). `--names camel` serves each column
+  under its camelCase name, as an entity's JSON had it. Only indexed lookups are made, so each one's plan is clean.
+  The result is a configuration file's `queries` - read and changed, then `config diff` and `config apply` - or, in
+  the Console, drafts. PostgreSQL, MySQL, MariaDB and SQLite. How-to 69 moves a Spring Data repository end to end.
 
 ### Changed
 

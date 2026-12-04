@@ -398,6 +398,23 @@ def _config_command(action):
     return run
 
 
+def _write_text(text, path):
+    """`text` to stdout, or to the file `path` - whole or not at all."""
+    if path is None:
+        sys.stdout.write(text)
+        return
+    out_dir = os.path.dirname(path) or '.'
+    tmp_path = os.path.join(out_dir, f'.{os.path.basename(path)}.part')
+    try:
+        with open(tmp_path, 'w') as f:
+            f.write(text)
+        os.replace(tmp_path, path)  # a failed run never leaves a partial file at the destination
+    finally:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+    print(f'Wrote the configuration to {path}', file=sys.stderr)
+
+
 def _read_config_file(path):
     if path == '-':
         return configcode.load(sys.stdin.read())
@@ -413,20 +430,7 @@ def _config_export(args):
         doc, variables, skipped = exported['document'], exported['variables'], exported['skipped']
     else:
         doc, variables, skipped = configcode.export(kinds, examples=args.examples)
-    text = configcode.dump(doc, variables)
-    if args.out is None:
-        sys.stdout.write(text)
-    else:
-        out_dir = os.path.dirname(args.out) or '.'
-        tmp_path = os.path.join(out_dir, f'.{os.path.basename(args.out)}.part')
-        try:
-            with open(tmp_path, 'w') as f:
-                f.write(text)
-            os.replace(tmp_path, args.out)  # a failed run never leaves a partial file at the destination
-        finally:
-            if os.path.exists(tmp_path):
-                os.remove(tmp_path)
-        print(f'Wrote the configuration to {args.out}', file=sys.stderr)
+    _write_text(configcode.dump(doc, variables), args.out)
     for variable in variables:
         print(f"Set {variable['name']} where the server runs: {variable['for']}'s password, stored "
               f"{variable['stored']} here", file=sys.stderr)
@@ -855,6 +859,30 @@ def _describe(args):
     return 1 if failed or (args.names and len(done) < len(set(args.names))) else 0
 
 
+def _generate_queries(args):
+    """`queryapigate generate-queries CONNECTION TABLE ... [--names camel]` (experimental): each table's list and its
+    lookups by each index, as a configuration file - to read, change, then `config diff` and `config apply`."""
+    from . import querygen
+    if not _settings_ok('generate-queries'):
+        return 2
+    try:
+        result = querygen.generate(args.connection, args.tables, args.names, args.collection, args.schema,
+                                    args.prefix)
+    except ApiError as error:
+        print(f'queryapigate generate-queries: {error.message}', file=sys.stderr)
+        return 1
+    doc = {'format': configcode.FORMAT, 'format_version': configcode.FORMAT_VERSION, 'queries': result['queries']}
+    lines = [f"# Generated from {', '.join(args.tables)} on {args.connection} - read it, change what the API should "
+             'not show, then: queryapigate config diff FILE; queryapigate config apply FILE']
+    lines += [f'# Note: {note}' for note in result['notes']]
+    _write_text('\n'.join(lines) + '\n' + configcode.dump(doc), args.out)
+    for note in result['notes']:
+        print(f'Note: {note}', file=sys.stderr)
+    print(f"{len(result['queries'])} quer{'y' if len(result['queries']) == 1 else 'ies'} from "
+          f"{len(set(args.tables))} table(s).", file=sys.stderr)
+    return 0
+
+
 def _positive_int(text):
     """argparse type: a whole number of at least 1."""
     if not text.isdigit() or int(text) < 1:
@@ -1219,6 +1247,23 @@ def build_parser():
     describe_parser.add_argument('--all', action='store_true', help='describe every published query again')
     describe_parser.set_defaults(func=_describe)
 
+    generate_parser = commands.add_parser(
+        'generate-queries', help="experimental: generate tables' read queries - each one's list and its lookups by "
+                                 'each index, columns named and parameters typed - as a configuration file for '
+                                 'config diff and config apply')
+    generate_parser.add_argument('connection', help='the connection the tables are on')
+    generate_parser.add_argument('tables', nargs='+', metavar='TABLE', help='the tables (one or more)')
+    generate_parser.add_argument('--names', choices=('column', 'camel'), default='column',
+                                 help='camel: columns and parameters under their camelCase names, as a JPA entity had '
+                                      'them (created_at AS "createdAt")')
+    generate_parser.add_argument('--prefix', default='', help="before each query's name: asset_ gives "
+                                                               'asset_orders_list')
+    generate_parser.add_argument('--collection', help='the collection the queries go in')
+    generate_parser.add_argument('--schema', help="the tables' schema (PostgreSQL) or database (MySQL), if not the "
+                                                  "connection's")
+    generate_parser.add_argument('--out', help='write to this file instead of stdout')
+    generate_parser.set_defaults(func=_generate_queries)
+
     check_plans_parser = commands.add_parser(
         'check-plans', help='experimental: EXPLAIN published saved queries (PostgreSQL, MySQL, MariaDB) and list where '
                             'a plan reads or sorts a big table - nothing is run or saved')
@@ -1260,12 +1305,12 @@ def build_parser():
 
     for sub in (serve, init, export, collection_export, collection_import, examples_load, examples_unload,
                 examples_status, admins_create, admins_token, admins_list, exports_run, exports_list, rekey_parser,
-                audit_verify, describe_parser, check_plans_parser):
+                audit_verify, describe_parser, check_plans_parser, generate_parser):
         sub.add_argument('--home', help='folder holding queryapigate.db '
                                         '(default: $QUERYAPIGATE_HOME or the current directory)')
     # What a workspace owns (ADR 0023): these act in one. `config diff` and `config apply` take theirs from the file.
     for sub in (export, collection_export, collection_import, config_export, examples_load, examples_unload,
-                examples_status, exports_run, exports_list, describe_parser, check_plans_parser):
+                examples_status, exports_run, exports_list, describe_parser, check_plans_parser, generate_parser):
         sub.add_argument('--workspace', metavar='NAME',
                          help='experimental, with workspaces: the workspace whose queries, connections, keys and '
                               'exports this acts on (default: default)')

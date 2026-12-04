@@ -976,6 +976,17 @@ SCHEMAS = {
                 'read_only': {'type': 'boolean'},
             }}}},
     },
+    'GeneratedQueries': {
+        'type': 'object', 'required': ['queries', 'notes'],
+        'properties': {
+            'queries': {'type': 'array', 'items': _ref('QueryCreateInput'),
+                        'description': "A configuration file's queries: save each with POST /api/v1/queries, or "
+                                       'apply them as a file.'},
+            'notes': {'type': 'array', 'items': {'type': 'string'},
+                      'description': "What wasn't made and why: an index on a column that can't be a parameter, a "
+                                     'table with no key to page by.'},
+        },
+    },
     'QueryPlanCheck': {
         'type': 'object',
         'required': ['query', 'version', 'dialect', 'checked_at', 'rows', 'values', 'findings', 'plan', 'error'],
@@ -1988,6 +1999,22 @@ PATHS = {
         'get': _op("A connection's tables and columns", {'200': _ok(_ref('Schema'))}, parameters=[
             _NAME, {'name': 'database', 'in': 'query', 'required': False, 'schema': {'type': 'string'},
                     'description': "Another database on the same server than the connection's own."}]),
+    },
+    '/api/v1/connections/{name}/generate-queries': {
+        'post': _op("Generate tables' read queries (experimental): each table's list and its lookups by each index, "
+                    'with named columns and typed parameters - nothing is saved',
+                    {'200': _ok(_ref('GeneratedQueries'))}, parameters=[_NAME],
+                    body={'type': 'object', 'required': ['tables'], 'properties': {
+                        'tables': {'type': 'array', 'items': {'type': 'string'}, 'minItems': 1, 'maxItems': 100},
+                        'names': {'type': 'string', 'enum': ['column', 'camel'], 'default': 'column',
+                                  'description': "camel: each column under its camelCase name (created_at AS "
+                                                 '"createdAt"), and each parameter, as a JPA entity had them.'},
+                        'prefix': {'type': 'string', 'nullable': True,
+                                   'description': "Before each query's name: asset_ gives asset_orders_list."},
+                        'collection': _NULLABLE_STRING,
+                        'schema': {'type': 'string', 'nullable': True,
+                                   'description': "The tables' schema (PostgreSQL) or database (MySQL); else the "
+                                                  "connection's search path or database."}}}),
     },
     '/api/v1/connections/{name}/descriptions': {
         'get': _op("What a connection's tables and columns mean", {'200': _ok(_ref('DescriptionList'))},

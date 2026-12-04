@@ -2909,6 +2909,72 @@ writes, or one with no connection is a `400 not_checked`. A plan the database ca
 syntax error - is the check's `error`, with the database's message, not an error response. The route needs
 `queries.write`.
 
+## Generated queries
+
+> **Experimental**: new in 0.56 (a production test's 49 repository methods, written by hand); which queries a table
+> gets, their names, and how columns and parameters are typed may change before it graduates.
+
+Most of an application's data access is a table's list and its lookups by a key - a Spring Data repository's
+`findAll`, `findById`, `findByOwnerId`. The table already says what they are: its columns, its primary key, its
+indexes. **Generating** writes those queries from it, as a [configuration file](#configuration-as-code)'s `queries` -
+nothing is saved until you choose:
+
+~~~bash
+queryapigate generate-queries shop orders customers --names camel --out generated.yaml
+queryapigate config diff generated.yaml
+queryapigate config apply generated.yaml
+~~~
+
+~~~bash
+curl -X POST -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+  -d '{"tables": ["orders"], "names": "camel"}' http://localhost:8000/api/v1/connections/shop/generate-queries
+~~~
+
+~~~json
+{"queries": [
+  {"name": "orders_list", "connection_name": "shop", "description": "Every row of public.orders, a page at a time",
+   "sql": "SELECT \"id\", \"customer_id\" AS \"customerId\", \"created_at\" AS \"createdAt\" FROM \"public\".\"orders\"",
+   "keyset": ["\"id\""]},
+  {"name": "orders_by_customer_id", "connection_name": "shop",
+   "description": "The rows of public.orders by customer_id (index orders_customer_id_idx)",
+   "sql": "SELECT ... FROM \"public\".\"orders\" WHERE \"customer_id\" = :customerId",
+   "parameters": {"customerId": {"type": "int", "description": "public.orders.customer_id (integer)"}},
+   "keyset": ["\"id\""]}],
+ "notes": ["public.orders: no lookup by meta (index orders_meta_idx) - meta can't be a parameter (jsonb)"]}
+~~~
+
+For each table:
+
+- **`<table>_list`** - every column named (never `*`: a column added later doesn't change the API), paged by a cursor
+  on the primary key ([`keyset`](#cursor-pagination)), else on a unique index whose columns are never null. A table
+  with neither pages by offset, in no fixed order, and a note says so.
+- **`<table>_by_<columns>`** - one per index: the primary key, each unique index, then the others, each of the
+  index's columns an equality parameter. A unique lookup returns one row; the others page by the primary key too. Only
+  indexes make lookups, so each reads its index - a [plan check](#query-plan-checks) finds nothing to say. An index on
+  an expression, a partial index, or one on a column that can't be a parameter (JSON, binary, an array) is left out,
+  the last with a note.
+
+Each parameter is typed from its column: an integer (`min: 0` when unsigned), a float, a boolean (PostgreSQL's
+`boolean`, MySQL's `BIT(1)` and `TINYINT(1)`), text with its length as `max_length`, an enum column's values as
+`enum`, and a decimal, date, timestamp or UUID as text with a `pattern` - a bad value is a 400, not a database error -
+and an `example` a plan check can bind.
+
+| Field | Default | What it does |
+| --- | --- | --- |
+| `tables` | - | 1 to 100 table names, on the connection |
+| `names` | `column` | `camel`: each column under its camelCase name (`created_at AS "createdAt"`) and each parameter, as a JPA entity's JSON had them |
+| `prefix` | - | Before each query's name: `asset_` gives `asset_orders_list` - for two databases with the same table names |
+| `collection` | - | The collection the queries go in |
+| `schema` | the connection's | The tables' schema (PostgreSQL) or database (MySQL) |
+
+MySQL's `BIT(1)` and `TINYINT(1)` booleans are served as `1` and `0` - MySQL has no boolean type - and each such
+column's description says so. PostgreSQL, MySQL, MariaDB and SQLite; another connection type is a `400
+unsupported_operation`, a table that isn't there a `404 table_not_found`. The route needs `connections.read` - it
+reads the catalogue, as the schema browser does; saving what it made needs `queries.write`. The Console's
+**Connections** → **Generate** picks tables, shows the queries and saves the ones chosen as drafts, or downloads them
+as a file. [How-to 69](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/how-to/69-move-a-spring-data-repository.md)
+moves a repository end to end.
+
 ## Client SDKs
 
 `/openapi.json` is a complete, valid OpenAPI 3.0 document (checked in CI against the official validator), so a typed
@@ -3033,6 +3099,7 @@ An error with no more specific code gets the one for its status: `invalid_reques
 | `version_not_found` | 404 | No such version - or a draft, to a key that can't see drafts |
 | `not_published` | 404 | The query has no published version |
 | `connection_not_found` | 404 | No such connection |
+| `table_not_found` | 404 | `POST /api/v1/connections/{name}/generate-queries` (experimental): no such table on the connection |
 | `cdc_source_not_found` | 404 | `POST /ingest/cdc/<source>` (experimental): no such CDC source, or the request isn't signed with its secret - the two aren't told apart |
 | `cdc_source_exists` | 409 | `POST /api/v1/cdc-sources` (experimental): a CDC source has that name here, or `QUERYAPIGATE_CDC_SOURCES` has one it would hide |
 | `cdc_source_managed` | 409 | The CDC source comes from `QUERYAPIGATE_CDC_SOURCES`: change it there |
