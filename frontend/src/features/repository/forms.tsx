@@ -12,6 +12,7 @@ import { SqlEditor, type SqlEditorHandle } from '@/components/SqlEditor';
 import { sqlParams } from '@/lib/sql';
 
 import {
+  planNote,
   useQueryActions,
   useSaveQuery,
   type Query,
@@ -207,7 +208,9 @@ export function QueryForm({
             showError('');
             closeDrawer();
             const version = saved.latest_version;
-            toast(`Saved ${saved.name} v${version}${publish ? '' : ' as a draft'}`);
+            toast(
+              `Saved ${saved.name} v${version}${publish ? '' : ' as a draft'}${planNote(saved.plan_check)}`,
+            );
             navigate(`/queries/${encodeURIComponent(saved.name)}`);
           },
           onError: (e) => reportError(showError, e),

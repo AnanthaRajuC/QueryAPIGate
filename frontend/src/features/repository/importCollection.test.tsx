@@ -105,6 +105,46 @@ describe('Import collection', () => {
     expect(await screen.findByText('Imported into field-reports: 1 new query')).toBeInTheDocument();
   });
 
+  it('says which imported queries have a plan to look at', async () => {
+    const check = (query: string, findings: unknown[]) => ({
+      query,
+      version: 1,
+      dialect: 'mysql',
+      checked_at: '2026-12-04 10:00:00',
+      rows: 10000,
+      values: {},
+      error: null,
+      plan: null,
+      findings,
+    });
+    fakeBackend({
+      ...baseRoutes(),
+      'POST /api/v1/collections/import': (call: Call) =>
+        (call.body as Body).dry_run
+          ? answer(call)
+          : {
+              ...answer(call),
+              plan_checks: [
+                check('daily', [
+                  { kind: 'full_scan', table: 'facts', rows: 90000, message: 'reads facts whole' },
+                ]),
+              ],
+              plan_checks_complete: false,
+            },
+    });
+    const form = await openImport();
+    await userEvent.upload(within(form).getByLabelText('Bundle file'), file(JSON.stringify(BUNDLE)));
+    await waitFor(() => expect(within(form).getByRole('button', { name: 'Import 1 query' })).toBeEnabled());
+    expect(document.getElementById('import-plan-note')).toHaveTextContent('has its plan checked');
+    await userEvent.click(within(form).getByRole('button', { name: 'Import 1 query' }));
+    expect(
+      await screen.findByText(
+        'Imported into field-reports: 1 new query - 1 plan to look at (Query plan on the SQL tab): daily' +
+          ' - some plans were not checked: queryapigate check-plans',
+      ),
+    ).toBeInTheDocument();
+  });
+
   it('files them under another collection when asked', async () => {
     const { calls } = fakeBackend({ ...baseRoutes(), 'POST /api/v1/collections/import': answer });
     const form = await openImport();

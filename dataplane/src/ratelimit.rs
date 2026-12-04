@@ -213,6 +213,16 @@ impl Limiter {
         }
     }
 
+    /// The connection, for the response cache (cache.rs) - None when Redis failed a moment ago, so isn't asked now.
+    pub fn redis(&self) -> Option<ConnectionManager> {
+        (!self.resting()).then(|| self.connection.clone())
+    }
+
+    /// A command the response cache sent failed: Redis is left alone for a while, as after a count that failed.
+    pub fn failed(&self, why: &str) {
+        self.failure(why);
+    }
+
     /// Whether Redis failed a moment ago, so isn't asked now.
     fn resting(&self) -> bool {
         self.failed
@@ -278,7 +288,8 @@ impl Limiter {
         {
             failed.1 = Some(now);
             eprintln!(
-                "queryapigate-dataplane: rate-limited calls are forwarded to Python for {}s - Redis failed: {why}",
+                "queryapigate-dataplane: calls that need Redis (rate limits, query limits, cached queries) are \
+                 forwarded to Python for {}s - Redis failed: {why}",
                 RETRY_AFTER_FAILURE.as_secs()
             );
         }

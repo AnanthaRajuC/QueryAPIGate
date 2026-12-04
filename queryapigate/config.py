@@ -29,6 +29,7 @@ DEFAULT_THREADS = 8  # request threads in the Docker image's one gunicorn worker
 MAX_THREADS = 256
 DEFAULT_POOL_IDLE_TIMEOUT = 300.0  # seconds
 DEFAULT_SLOW_QUERY_THRESHOLD = 1.0  # seconds
+DEFAULT_QUERY_SHARE = 0.5  # of a process's request threads, or a data plane's pool, one saved query may hold (ADR 0036)
 DEFAULT_ALERT_ERROR_RATE = 20  # percent of a saved query's recent runs failing before it is an alert (alerts.py)
 DEFAULT_ALERT_KEY_UNUSED_DAYS = 90  # days an API key may go unused before it is an alert
 DEFAULT_MCP_PORT = 5001  # distinct from QUERYAPIGATE_PORT so `queryapigate mcp` and `serve` can run together
@@ -245,11 +246,38 @@ def threads():
     return int(raw) if raw.isdigit() and 1 <= int(raw) <= MAX_THREADS else DEFAULT_THREADS
 
 
+def _share(raw):
+    """QUERYAPIGATE_QUERY_SHARE's value, or None when it isn't one: unset is the default."""
+    raw = raw.strip()
+    if not raw:
+        return DEFAULT_QUERY_SHARE
+    try:
+        value = float(raw) if '_' not in raw else None  # 0.2_5: Python's float() reads it, the data plane wouldn't
+    except ValueError:
+        return None
+    return value if value is not None and 0 < value <= 1 else None  # NaN too
+
+
+def query_share():
+    """How much of this process's request threads one saved query may hold while its runs are slow
+    (QUERYAPIGATE_QUERY_SHARE, default 0.5, ADR 0036) - the data plane reads the same setting for its pool. 1 turns it
+    off. A value check_settings() refuses falls back to the default here."""
+    value = _share(os.environ.get('QUERYAPIGATE_QUERY_SHARE', ''))
+    return DEFAULT_QUERY_SHARE if value is None else value
+
+
 def bind():
     """QUERYAPIGATE_BIND: the address the Docker image's gunicorn listens on (gunicorn_conf.py) - the image sets
     0.0.0.0:5000, and behind the Rust data plane, which then takes that port, 127.0.0.1:5001 (ADR 0030). None when
     unset: gunicorn's own default, or its --bind."""
     return os.environ.get('QUERYAPIGATE_BIND', '').strip() or None
+
+
+def plan_check_on_publish():
+    """QUERYAPIGATE_PLAN_CHECK_ON_PUBLISH: a SQL query's plan is checked when a version is published through the API
+    or a collection import (plancheck.at_publish(), experimental) - on by default; off for a deployment whose databases
+    shouldn't see an EXPLAIN it didn't ask for."""
+    return os.environ.get('QUERYAPIGATE_PLAN_CHECK_ON_PUBLISH', '').strip().lower() not in ('0', 'false', 'no', 'off')
 
 
 def access_log():
@@ -412,7 +440,7 @@ def port_setting(name, default):
 # seconds, TRUST_PROXY=true trusted no proxy, LOG_REQUESTS=disabled logged every request. The functions that read them
 # still fall back - gunicorn and the data plane read some before the app says what's wrong - but the server won't start.
 CHECKED_FLAGS = ('QUERYAPIGATE_ALLOW_WRITES', 'QUERYAPIGATE_AUDIT_OTLP', 'QUERYAPIGATE_DEBUG', 'QUERYAPIGATE_JSON_LOGS',
-                 'QUERYAPIGATE_LIVE_QUERIES', 'QUERYAPIGATE_LOG_REQUESTS')
+                 'QUERYAPIGATE_LIVE_QUERIES', 'QUERYAPIGATE_LOG_REQUESTS', 'QUERYAPIGATE_PLAN_CHECK_ON_PUBLISH')
 
 
 def _whole(raw, low):
@@ -541,6 +569,8 @@ def check_settings():
     raw = os.environ.get('QUERYAPIGATE_THREADS', '').strip()
     if raw and (not raw.isdigit() or not 1 <= int(raw) <= MAX_THREADS):
         raise ValueError(f'QUERYAPIGATE_THREADS must be a whole number from 1 to {MAX_THREADS}')
+    if _share(os.environ.get('QUERYAPIGATE_QUERY_SHARE', '')) is None:
+        raise ValueError('QUERYAPIGATE_QUERY_SHARE must be a number above 0 and at most 1 (1 turns the share off)')
     raw = os.environ.get('QUERYAPIGATE_ACCESS_LOG', '').strip().lower()
     if raw not in _FLAG_WORDS:
         raise ValueError(f"QUERYAPIGATE_ACCESS_LOG must be on or off (or 1/0, true/false, yes/no), not '{raw}'")
@@ -1693,11 +1723,17 @@ def describe_settings():
             row('Compression', 'Responses of 1 KiB or more gzipped for clients that accept it. off: left to a proxy.',
                 'QUERYAPIGATE_COMPRESSION', compression()),
             row('Slow query threshold', 'Queries slower than this are logged as warnings. 0 disables it.',
-                'QUERYAPIGATE_SLOW_QUERY_THRESHOLD', _seconds(slow) or 'off')]},
+                'QUERYAPIGATE_SLOW_QUERY_THRESHOLD', _seconds(slow) or 'off'),
+            row('Plan check on publish', "A SQL query's plan is checked (EXPLAIN, never run) when a version is "
+                'published or imported, and the answer says what reads or sorts a big table. A warning only.',
+                'QUERYAPIGATE_PLAN_CHECK_ON_PUBLISH', 'on' if plan_check_on_publish() else 'off')]},
         {'id': 'pool', 'area': 'performance', 'title': 'Threads & connection pool',
          'description': 'Requests served at once, and idle connections kept open per distinct connection.', 'rows': [
             row('Threads', "Requests one server process serves at once - the Docker image's gunicorn. Read at "
                 'startup.', 'QUERYAPIGATE_THREADS', str(threads())),
+            row('Query share', "How much of the threads, and of the data plane's pool, one saved query may hold at "
+                'once: a slow query over its share is refused with 503 here, and waits in the data plane. 1 turns it '
+                'off.', 'QUERYAPIGATE_QUERY_SHARE', f'{query_share():g}'),
             row('Listen address', "Where the Docker image's gunicorn listens: 127.0.0.1:5001 behind the data plane, "
                 'which takes the public port. Read at startup.', 'QUERYAPIGATE_BIND', bind() or "gunicorn's own"),
             row('Pool size', 'Idle connections kept per connection - by default, one per thread. 0 disables pooling.',

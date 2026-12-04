@@ -177,7 +177,7 @@ KEPT_REASONS = {
     'tls_defaults': "libpq would read TLS settings for its connection from this server's environment (PGSSL*) or "
                     '~/.postgresql/, which the data plane does not read',
     'connection_override': 'it was run on another connection than its own',
-    'cache_ttl': 'it has a cache_ttl',
+    'cache_ttl': 'it has a cache_ttl, and no Redis holds the response cache',
     'query_limits': 'it has its own max_concurrent or rate_limit, and no Redis holds their counts',
     'deprecated': 'it is deprecated',
     'record_parameters': 'it records its parameter values in history (record_parameters)',
@@ -223,9 +223,11 @@ def _kept(query_name, number, reason):
     return None
 
 
-def build(record, permission, query_name, number, saved, connection_name, result, effective_allow_writes):
+def build(record, permission, query_name, number, saved, connection_name, result, effective_allow_writes,
+          cached=None):
     """The plan for a `/q/` call that just succeeded, or None when the data plane must keep forwarding it - and why,
-    through _kept()."""
+    through _kept(). `cached`: a query with a cache_ttl, what its entries are keyed and described by (app.py) - served
+    only from Redis, where the data plane reads and writes the same entries (ADR 0036)."""
     prepared = getattr(result, 'prepared', None)
     if prepared is None:
         return None
@@ -244,7 +246,7 @@ def build(record, permission, query_name, number, saved, connection_name, result
         return _kept(query_name, number, 'tls_defaults')
     if connection_name != saved.get('connection_name'):
         return _kept(query_name, number, 'connection_override')
-    if saved.get('cache_ttl'):
+    if saved.get('cache_ttl') and (cached is None or config.redis_url() is None):  # in this process's memory
         return _kept(query_name, number, 'cache_ttl')
     from . import limits
     own = limits.for_query(query_name, saved)
@@ -299,7 +301,9 @@ def build(record, permission, query_name, number, saved, connection_name, result
                 'budget': own.budget, 'max_concurrent': own.max_concurrent,
                 'rate_limit': list(own.rate_limit) if own.rate_limit else None,
                 'rate_limit_burst': own.rate_limit_burst, 'shown': config.format_rate_limit(own.rate_limit)},
-            **({'keyset': keyset_plan} if keyset_plan is not None else {})}
+            **({'keyset': keyset_plan} if keyset_plan is not None else {}),
+            # its cache_ttl (ADR 0036): answered from Python's entries in Redis, and a miss stored there for both
+            **({'cache': cached} if cached is not None else {})}
 
 
 # A cursor's values the data plane binds and writes as Python does: ints and text - the kinds whose values arrive as

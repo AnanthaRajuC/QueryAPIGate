@@ -1145,9 +1145,9 @@ def _run_saved(ref, body, url_params, url_lists=None):
     if not connection_name:
         raise ApiError('Connection name is missing', code='connection_required')
     query_name = store.query_name(path)
-    # The query's own limits, for every caller (limits.QueryLimits): handed to the engine for this run alone, never to
-    # a schema lookup on the way, and not spent by a cached answer
-    g.query_limits = limits.for_query(query_name, saved)
+    # The query's own limits, for every caller (limits.QueryLimits), and its share of the threads: handed to the engine
+    # for this run alone, never to a schema lookup on the way, and not spent by a cached answer
+    g.query_limits = limits.of_query(query_name, saved)
     # On its way out (lifecycle.py): said in every answer's headers (decorate()), and from its sunset a 410
     on_its_way_out = lifecycle.of(saved)
     if on_its_way_out is not None:
@@ -1280,6 +1280,11 @@ def _run_saved(ref, body, url_params, url_lists=None):
             cached, generations = cache_lookup(cache_key, ttl, fields)
             if g.get('transport') == 'live':
                 cached = None  # a live re-run happens because the data changed: it refreshes the entry instead
+            elif (g.get('dataplane_record') is not None and config.redis_url() is not None
+                  and output_format == 'json' and dataplane.eligible_caller(g.permission)):
+                # The data plane asks for this query's plan, and only a run makes one (ADR 0036): run it, refreshing
+                # the entry. It asks once, then serves the hits itself, from the same entries in Redis
+                cached = None
             tracing.set_attributes(query_span, queryapigate__cache='hit' if cached is not None else 'miss')
             if cached is not None:
                 return cached
@@ -1321,10 +1326,17 @@ def _run_saved(ref, body, url_params, url_lists=None):
                                          **masked_entry(result.masked)})
     if cache_key is not None:
         response = cache_store(cache_key, response, ttl, cache_meta, generations)
-    elif (g.get('dataplane_record') is not None and g.get('transport', 'rest') == 'rest' and not ttl
-          and output_format == 'json'):  # the one format the data plane renders
+    if (g.get('dataplane_record') is not None and g.get('transport', 'rest') == 'rest'
+            and (not ttl or cache_key is not None) and output_format == 'json'):  # the one format it renders
+        # A cached query's plan says what its entries are keyed and described by, but for each call's own values,
+        # page and cursor - which the data plane adds (ADR 0036)
+        cached = None if cache_key is None else {
+            'ttl': ttl, 'fields': list(fields),
+            'key': {'name': ref, 'version': number, 'connection': connection_name, 'format': output_format,
+                    'mask': masking.fingerprint(effective_mask), 'workspace': scope.current()},
+            'meta': {name: value for name, value in cache_meta.items() if name != 'page'}}
         plan = dataplane.build(g.dataplane_record, g.permission, query_name, number, saved, connection_name, result,
-                               config.allow_writes() and effective_allow_writes)
+                               config.allow_writes() and effective_allow_writes, cached=cached)
         if plan is not None:
             response.headers[dataplane.PLAN_HEADER] = dataplane.encode(plan)
     return response
@@ -1469,7 +1481,11 @@ def dataplane_runs():
     a batch is queued at once (history.record_reported()) and counted once per set of labels.
 
     `rate_limited`: the calls it refused itself with a 429 (ADR 0032) - by bucket, caller and method, one duration
-    each - counted as gate()'s own refusals are: in the rejections, the alerts and the request counters. Not runs."""
+    each - counted as gate()'s own refusals are: in the rejections, the alerts and the request counters. Not runs.
+
+    `cache_hits`: the calls it answered from the response cache in Redis (ADR 0036) - by connection, key, method and
+    status (200, or 304), one duration each - counted as after_request() counts its own hits. Not runs either; a run
+    with `"cache": "miss"` was a miss it stored there."""
     report = request.get_json(silent=True) or {}
     runs = report.get('runs') or []
     for refused in report.get('rate_limited') or []:
@@ -1488,8 +1504,15 @@ def dataplane_runs():
                 broadcaster.publish(events.run_payload(run['query'], run['version'], json.loads(run['entry'])),
                                     run['key'], scope.current())
         served = {}
+        for hit in report.get('cache_hits') or []:
+            metrics.inc_cache_hit(len(hit['seconds']))
+            served[hit['connection']] = served.get(hit['connection'], 0) + len(hit['seconds'])
+            metrics.observe_requests(hit['method'], 'api.run_named_query', str(hit['http_status']), hit['seconds'],
+                                     hit['key'] or '-')
         for run in runs:
             served[run['connection']] = served.get(run['connection'], 0) + 1
+            if run.get('cache') == 'miss':
+                metrics.inc_cache_miss()
             if run.get('code') in ('query_rate_limited', 'query_busy'):  # refused by the query's own limits
                 from . import alerts
                 if run['code'] == 'query_rate_limited':

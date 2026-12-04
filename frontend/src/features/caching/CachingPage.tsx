@@ -96,6 +96,11 @@ export function CachingPage() {
           <StatTile label="Hits" value={hits} />
           <StatTile label="Misses" value={misses} />
         </div>
+        <p className="hint" id="caching-dataplane">
+          {backend === 'in-process'
+            ? 'In-process, each server keeps its own entries, and a Rust data plane in front sends cached queries to Python. With Redis, every instance shares them and the data plane answers hits itself.'
+            : 'Shared through Redis: every instance reads the same entries, and a Rust data plane in front answers hits itself, without asking Python - its hits are counted here too, so hits can far outnumber runs.'}
+        </p>
         <p className="sub-h" style={{ marginTop: 14 }}>
           Saved queries with cache_ttl set
         </p>

@@ -49,9 +49,9 @@ query once, and it is both:
 
 Both go through one governed core: the same keys and grants, column masking, rate limits and audit log. An agent's
 call is checked exactly like an app's, and the limits live in the gateway, where no prompt can talk its way around
-them. It queries PostgreSQL, MySQL, SQLite, DuckDB, ClickHouse and MongoDB, and Parquet, CSV and JSON files on disk,
-S3, GCS or the web through DuckDB - with no controller, repository layer, pagination, auth or serialization code to
-write.
+them. It queries PostgreSQL, MySQL and MariaDB, SQLite, DuckDB, ClickHouse and MongoDB - Trino, H2 and JDBC too,
+experimentally - and Parquet, CSV and JSON files on disk, S3, GCS or the web through DuckDB, with no controller,
+repository layer, pagination, auth or serialization code to write. An optional Rust data plane serves the hot path.
 
 Write SQL. Configure the query. Apply access controls. Get an API - and an MCP tool.
 
@@ -125,35 +125,53 @@ safely". Use cases, how it compares to PostgREST, Hasura and others, and the thi
 ## Features
 
 - **[Saved, versioned queries as endpoints](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/API.md#save-a-query)** - `GET /q/<name>`, typed and
-  injection-safe parameters, drafts and publishing, run history.
+  injection-safe parameters (lists for `IN (:ids)` too), drafts and publishing, deprecation and sunset, run history.
+- **[What an API in production does](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/API.md#cursor-pagination)** - cursor pagination, gzip,
+  `Idempotency-Key` on writes, a readiness check, RFC 9457 problem details on request, and
+  [response caching](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/API.md#response-caching) shared through Redis.
 - **[A governed MCP server for AI agents](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/MCP.md)** - saved queries as self-describing tools,
   read-only ad-hoc SQL, masking-aware schema discovery, OAuth sign-in, and write tools that wait for a person's
   approval - the same grants, masking and audit as every other caller.
 - **[Scoped API keys, roles and collections](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/API.md#authentication-and-permissions)** - per
-  connection, per query or per collection; expiry, IP allow-lists, rate limits, quotas, table allow-lists.
+  connection, per query or per collection; expiry, IP allow-lists, rate limits with bursts, quotas, table allow-lists.
+- **[Limits that protect the database](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/API.md#a-saved-querys-own-limits)** - a saved query's own
+  `max_concurrent` and `rate_limit` across every caller, and every query's share of the connections and threads, so one
+  slow query can't stall the rest.
 - **[Named administrators and SSO](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/API.md#administrators-and-admin-roles)** - admin roles and
   tokens, Console sign-in through your identity provider, signed-in users' JWTs.
 - **[Workspaces](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/API.md#workspaces)** (experimental) - several teams on one server,
   each running its own connections, queries and keys, and administering nothing of another's.
 - **[Column masking](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/API.md#column-masking)** - hash, mask or drop what a caller mustn't see, traced
   through the SQL to the source column.
-- **[Eight database types, and files](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/DATABASE_CONNECTION_CONFIGURATION.md#support-matrix)** -
-  PostgreSQL, MySQL, SQLite, DuckDB, ClickHouse and MongoDB; H2 and JDBC; Parquet, CSV and JSON on S3, GCS, R2 or disk.
+- **[Databases, lakehouses and files](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/DATABASE_CONNECTION_CONFIGURATION.md#support-matrix)** -
+  PostgreSQL, MySQL and MariaDB, SQLite, DuckDB, ClickHouse and MongoDB, with YugabyteDB, PgBouncer and FerretDB tested
+  as what they stand in for; Trino for Iceberg, Delta and Hive tables, H2 and JDBC (experimental); Parquet, CSV and JSON
+  on S3, GCS, R2 or disk.
+- **[A Rust data plane](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/DEPLOYMENT.md#a-rust-data-plane-in-front-of-q)** (experimental) - in the
+  image and the Helm chart, in front of `/q/`: serves saved-query reads, cached ones included, at 3-9 times Python's
+  calls a second per core, under the same keys, limits and history, and hands Python everything else.
 - **[Eight output formats, and streaming](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/API.md#streaming-exports)** - JSON, NDJSON, XML, YAML, CSV,
   TSV, Excel and Parquet; whole results streamed from the database cursor.
 - **[Exports to object storage](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/API.md#exports-to-object-storage)** - scheduled, incremental, to
   S3, GCS, R2 or a folder.
 - **[Live events](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/API.md#live-events-server-sent-events)** - every run as it happens, per key, with
-  resume.
+  resume; and [live queries](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/API.md#live-queries) (experimental), a result pushed again when the data
+  behind it changes, through QueryAPIGate or reported by Debezium.
 - **[A tamper-evident audit log](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/API.md#audit-log)** - a signed hash chain, streamed to your SIEM.
 - **[Observability](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/API.md#observability)** - Prometheus metrics, OpenTelemetry tracing, alerts that
-  clear themselves, a Grafana dashboard.
+  clear themselves, a Grafana dashboard, a [security posture](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/API.md#security-posture) page, and a
+  [ClickHouse run store](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/DEPLOYMENT.md#a-clickhouse-run-store) for billions of runs.
+- **[Query plan checks](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/API.md#query-plan-checks)** and
+  **[generated queries](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/API.md#generated-queries)** (experimental) - a full scan found when a query is
+  published, not under load; a table's list and lookups written from its indexes - the way to
+  [move a Spring Data repository](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/how-to/69-move-a-spring-data-repository.md).
 - **[Configuration as code](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/API.md#configuration-as-code)** and
-  **[secrets from files and Vault](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/API.md#secrets-from-files-and-secrets-managers)**.
+  **[secrets from files, Vault, OpenBao and AWS](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/API.md#secrets-from-files-and-secrets-managers)**.
 - **[OpenAPI and Postman](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/API.md#interactive-documentation)** - every saved query a typed endpoint in
-  `/openapi.json` and `/docs`.
-- **[Docker, Helm and several instances](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/DEPLOYMENT.md)** - one PostgreSQL store, Redis for shared
-  limits; [signed releases with SLSA provenance](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/SECURITY.md#verify-a-release).
+  `/openapi.json` and `/docs`, its rows typed too ([typed result columns](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/API.md#typed-result-columns),
+  experimental) - enough to [generate a typed client](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/how-to/68-generate-a-typed-client.md).
+- **[Docker, Helm and several instances](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/DEPLOYMENT.md)** - one PostgreSQL store, Redis (or Valkey,
+  Dragonfly, Garnet) for shared limits and the cache; [signed releases with SLSA provenance](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/SECURITY.md#verify-a-release).
 
 Every feature in detail: [features](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/FEATURES.md). Every setting:
 [configuration](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/CONFIGURATION.md).
@@ -161,9 +179,12 @@ Every feature in detail: [features](https://github.com/AnanthaRajuC/QueryAPIGate
 ## Install
 
 ~~~bash
-pip install "queryapigate[postgres]"         # pick the drivers you need: mysql, postgres, clickhouse, h2, duckdb
-# or everything:                        pip install "queryapigate[all]"
+pip install "queryapigate[postgres]"         # pick the drivers you need: mysql, postgres, clickhouse, duckdb, mongo, trino, h2
+# or every driver:                      pip install "queryapigate[all]"
 ~~~
+
+What a deployment turns on has an extra of its own: `redis` (shared limits and cache), `mcp` (the MCP server), `otel`
+(tracing), `aws` (Secrets Manager and RDS IAM), `server` (gunicorn).
 
 SQLite needs no extra driver. H2 and generic JDBC connections (`queryapigate[h2]`) also need a Java runtime; H2's own
 driver jar is bundled, a JDBC connection to another vendor brings its own. DuckDB (`queryapigate[duckdb]`) needs no
@@ -174,10 +195,11 @@ From a clone: `pip install -e ".[dev]"`. Or use Docker - see [below](#try-it-wit
 
 ## Quick start
 
-Fastest: `queryapigate examples load && queryapigate serve` installs four worked [example APIs](documentation/EXAMPLES.md)
-(reporting, dashboard, export, partner) you can try, and `queryapigate examples unload` removes them again. Loading
-them creates a real API key per scenario, which also means the server now requires a key for every request - set
-`QUERYAPIGATE_API_KEY` yourself first so you have an admin key on hand for ad-hoc SQL too:
+Fastest: `queryapigate examples load && queryapigate serve` installs worked [example APIs](documentation/EXAMPLES.md) -
+reporting, dashboard, export and partner, a role spanning two of them, and an example team's own workspace - and
+`queryapigate examples unload` removes them again. Loading them creates a real API key per scenario, which also means
+the server now requires a key for every request - set `QUERYAPIGATE_API_KEY` yourself first so you have an admin key
+on hand for ad-hoc SQL too:
 
 ~~~bash
 QUERYAPIGATE_API_KEY=demo-key queryapigate examples load    # also prints one scoped key per scenario - store them now
@@ -223,11 +245,14 @@ Rules: `type` (`int`, `float`, `str`, `bool`, and experimental `list` for `IN (:
 [the API reference](documentation/API.md#parameter-rules).
 
 `POST /api/v1/queries/film_by_id/versions` adds version 2 - a draft until published (`"publish": true`, or
-`POST .../publish`); `DELETE /api/v1/queries/film_by_id/versions/1` removes one version.
+`POST .../publish`); `DELETE /api/v1/queries/film_by_id/versions/1` removes one version. Publishing a query on
+PostgreSQL or MySQL also checks its plan, and the answer says if it reads a big table whole
+([query plan checks](documentation/API.md#query-plan-checks), experimental).
 
 Add `"cache_ttl": 60` to cache a response for that many seconds (`X-Cache: HIT`/`MISS`, `ETag`, `Cache-Control`) -
-opt-in, and never used for a query that writes. See
-[Response caching](documentation/API.md#response-caching).
+opt-in, and never used for a query that writes. With Redis the cache is shared by every instance, and the Rust data
+plane answers its hits itself. See [Response caching](documentation/API.md#response-caching). `"keyset": ["film_id"]`
+pages by a cursor instead of an offset ([cursor pagination](documentation/API.md#cursor-pagination)).
 
 ## Giving it to an AI agent
 
@@ -271,6 +296,8 @@ curl -H 'X-API-Key: demo-key' 'http://127.0.0.1:5000/q/films_by_rating?rating=PG
 Open <http://127.0.0.1:5000/docs>, paste `demo-key` into the box at the top, and both saved queries are there as
 endpoints; `docker compose down -v` cleans up.
 
+The image also carries the Rust data plane, off unless you start it
+([try the Rust data plane](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/how-to/64-try-the-rust-data-plane.md)).
 The image tags, volumes and a real deployment - TLS, secrets, backups, Prometheus and Grafana, several instances,
 Kubernetes: [deployment](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/DEPLOYMENT.md).
 

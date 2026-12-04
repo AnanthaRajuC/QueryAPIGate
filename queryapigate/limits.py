@@ -16,7 +16,14 @@ A saved query can carry limits of its own (QueryLimits, 2026-12-01): `max_concur
 (with its `rate_limit_burst`) on its runs, across every caller - administrators too - to protect the database behind it
 whoever calls. They're counted only where app.run_saved() hands them to the engine, so a cached answer, or a schema
 lookup made on the way, never spends them; and they're checked before the caller's own slot is taken.
+
+And every saved query has a share of this process's request threads (QUERYAPIGATE_QUERY_SHARE, default half, ADR
+0036): a slow query - one of its runs here has passed SLOW, now or in the last SLOW_FOR - may hold at most that many
+threads at once. Its further calls are refused at once with 503 query_share, so the other queries keep the rest: a
+call that waited would hold a thread waiting. A fast query is never refused, however many threads it holds. The data
+plane's share of its pool (serve.rs) is the same setting; it waits instead, which costs it nothing.
 """
+import logging
 import secrets
 import threading
 import time
@@ -25,6 +32,10 @@ from dataclasses import dataclass
 from . import config, ratelimit
 from .errors import ApiError
 
+log = logging.getLogger('queryapigate')
+
+SLOW = 1.0  # seconds: a run this long makes its query slow, and held to its share of the threads
+SLOW_FOR = 60.0  # seconds a query stays slow after such a run ends
 LEASE_MARGIN = 30.0  # seconds a slot outlives its query's time limit, for a process that dies holding it
 LEASE_WITHOUT_TIMEOUT = 3600.0  # a query with no time limit: renewed while it streams
 RENEW_EVERY = 30.0
@@ -229,6 +240,103 @@ class _Slots:
         self.release()
 
 
+def share_of(threads, share):
+    """How many of ``threads`` one saved query may hold while it's slow: at least one, and None - no share - when it's
+    all of them (as serve.rs's share_of())."""
+    held = max(1, int(threads * share))
+    return None if held >= threads else held
+
+
+class _Shares:
+    """Every saved query's runs in this process, for its share of the request threads (ADR 0036)."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._running = {}  # budget -> {token: started}
+        self._slow_until = {}  # budget -> monotonic time it stops being slow
+        self._said = set()  # budgets whose share has been logged
+
+    def take(self, budget, held):
+        """A token for one run of the query ``budget``, or None when it's slow and already runs ``held`` at once."""
+        now = time.monotonic()
+        token = secrets.token_hex(8)
+        with self._lock:
+            running = self._running.setdefault(budget, {})
+            if len(running) >= held and (self._slow_until.get(budget, 0.0) > now
+                                         or any(now - started >= SLOW for started in running.values())):
+                first = budget not in self._said
+                self._said.add(budget)
+                token = None
+            else:
+                running[token] = now
+                first = False
+        if first:
+            log.warning("Saved query '%s' is slow and holds its share of this process's request threads (%d of %d, "
+                        'QUERYAPIGATE_QUERY_SHARE): its further calls are refused with 503 until one of its runs '
+                        'ends. Said once per query.', budget.split('~', 1)[-1], held, config.threads())
+        return token
+
+    def give_back(self, budget, token):
+        now = time.monotonic()
+        with self._lock:
+            running = self._running.get(budget, {})
+            started = running.pop(token, now)
+            if now - started >= SLOW:
+                self._slow_until[budget] = now + SLOW_FOR
+            if not running:
+                self._running.pop(budget, None)
+                if self._slow_until.get(budget, 0.0) <= now:
+                    self._slow_until.pop(budget, None)
+
+    def clear(self):
+        with self._lock:
+            self._running.clear()
+            self._slow_until.clear()
+            self._said.clear()
+
+
+_shares = _Shares()
+
+
+class _Share:
+    """One run's place in its query's share of the threads - given back exactly once."""
+
+    def __init__(self, budget, token):
+        self._budget, self._token = budget, token
+        self._released = False
+
+    def renew(self):
+        pass
+
+    def release(self):
+        if not self._released:
+            self._released = True
+            _shares.give_back(self._budget, self._token)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.release()
+
+
+def _take_share(query):
+    """query's place in its share of this process's request threads, or None when there is no share - 503
+    query_share when it's slow and holds it all."""
+    held = share_of(config.threads(), config.query_share())
+    if held is None:
+        return None
+    token = _shares.take(query.budget, held)
+    if token is None:
+        from . import alerts, metrics
+        metrics.inc_query_share_refused(query.name)
+        alerts.note_rate_limited('share', tuple(query.budget.split('~', 1)))
+        raise ApiError(f"The saved query '{query.name}' is slow right now and already runs {held} calls at once here, "
+                       "its share of this server's request threads - retry when one finishes", 503,
+                       code='query_share', retry_after=1)
+    return _Share(query.budget, token)
+
+
 class _NoSlot:
     def renew(self):
         pass
@@ -277,6 +385,16 @@ def for_query(name, saved):
     return QueryLimits(name, f'{scope.current()}~{name}', maximum, rate, burst)
 
 
+def of_query(name, saved):
+    """for_query(), or a QueryLimits with none of its own: every saved query's run counts in its share of the
+    threads."""
+    own = for_query(name, saved)
+    if own is not None:
+        return own
+    from . import scope
+    return QueryLimits(name, f'{scope.current()}~{name}', None, None, None)
+
+
 def _check_query_rate(query):
     """Count one run against the query's own rate_limit: 429 query_rate_limited when it's spent. Counted in the app's
     query limiter - in Redis when QUERYAPIGATE_REDIS_URL is set, so one budget across instances."""
@@ -302,11 +420,16 @@ def acquire(query_timeout=None, query=None):
     """A slot in the caller's max_concurrent for one query - or 429 too_many_concurrent when they're all taken. A
     caller without max_concurrent gets NO_SLOT, which costs nothing. Use as a context manager, or release() it.
 
-    ``query``, a saved query's QueryLimits: its rate_limit is counted first (429 query_rate_limited), then, after the
-    caller's slot, a slot in its own max_concurrent (429 query_busy) - held and released with the caller's."""
-    if query is not None:
-        _check_query_rate(query)
+    ``query``, a saved query's QueryLimits: its rate_limit is counted first (429 query_rate_limited), then its share of
+    this process's threads (503 query_share), then, after the caller's slot, a slot in its own max_concurrent (429
+    query_busy) - all held and released with the caller's."""
     slots = []
+    if query is not None:
+        if query.rate_limit is not None:  # most queries have none: skip the request lookups it costs
+            _check_query_rate(query)
+        share = _take_share(query)
+        if share is not None:
+            slots.append(share)
     lease = (query_timeout or LEASE_WITHOUT_TIMEOUT) + LEASE_MARGIN
     permission = caller()
     maximum = getattr(permission, 'max_concurrent', None)
@@ -315,6 +438,8 @@ def acquire(query_timeout=None, query=None):
         token = secrets.token_hex(8)
         name = ratelimit.budget_name(permission)
         if not store.acquire(name, maximum, token, lease):
+            for slot in slots:
+                slot.release()
             raise ApiError(f'This caller already has {maximum} queries running, its max_concurrent - retry when one '
                            'finishes', 429, code='too_many_concurrent', retry_after=1, max_concurrent=maximum)
         slots.append(Slot(name, token, lease, store))

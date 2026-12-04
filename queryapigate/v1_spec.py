@@ -259,6 +259,11 @@ SCHEMAS = {
                     'properties': {**_LIFECYCLE, 'callers': {
                         'type': 'array', 'items': {'type': 'string'},
                         'description': 'The callers that ran it in the last 7 days.'}}},
+                'plan_check': {'allOf': [_ref('QueryPlanCheck')],
+                               'description': 'Only in the answer that published a version (experimental): its plan, '
+                                              'checked as POST .../plan does. Absent when it was not checked - '
+                                              'QUERYAPIGATE_PLAN_CHECK_ON_PUBLISH is off, or it is not SQL that '
+                                              'reads on PostgreSQL or MySQL. A warning: the version is published.'},
             },
         }],
     },
@@ -1092,6 +1097,13 @@ SCHEMAS = {
                                            'description': 'Its connection is not defined here: it fails until it '
                                                           'is.'}}}},
             'missing_connections': {'type': 'array', 'items': {'type': 'string'}},
+            'plan_checks': {'type': 'array', 'items': _ref('QueryPlanCheck'),
+                            'description': 'Not with dry_run (experimental): the plans of the versions it '
+                                           'published, checked as POST .../plan does - those on PostgreSQL and MySQL '
+                                           'that read, for 30 seconds at most.'},
+            'plan_checks_complete': {'type': 'boolean',
+                                     'description': 'False when the 30 seconds ran out before every plan was '
+                                                    'checked: `queryapigate check-plans` checks the rest.'},
             'gaining_access': {'type': 'object', 'required': ['keys', 'roles'],
                                'description': 'Keys and roles granted the collection, which would reach queries '
                                               'they do not reach now. Any: the import takes access.write.',

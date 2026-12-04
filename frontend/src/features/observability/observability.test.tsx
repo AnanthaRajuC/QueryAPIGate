@@ -23,6 +23,8 @@ queryapigate_queries_total{connection="lite",dialect="sqlite",status="success",k
 queryapigate_queries_total{connection="lite",dialect="sqlite",status="error",key="admin"} 1
 queryapigate_query_duration_seconds_sum{connection="lite",dialect="sqlite"} 0.5
 queryapigate_query_duration_seconds_count{connection="lite",dialect="sqlite"} 10
+queryapigate_query_share_refused_total{query="films"} 3
+queryapigate_query_share_refused_total{query="rentals"} 2
 `;
 
 const metricsRoutes = () => ({
@@ -48,6 +50,7 @@ describe('Metrics', () => {
     expect(tiles).toHaveTextContent('Error rate10.0%');
     expect(within(tiles as HTMLElement).getByText('10.0%')).toHaveClass('warn');
     expect(document.getElementById('metrics-pool-active')).toHaveTextContent('3');
+    expect(document.getElementById('metrics-share-refused')).toHaveTextContent('5');
     expect(screen.getByText('Requests by status')).toBeInTheDocument();
     const row = screen.getByRole('row', { name: /^lite/ });
     expect(row).toHaveTextContent('lite10150 ms120');

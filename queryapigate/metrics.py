@@ -33,6 +33,7 @@ _history_runs: dict[tuple, int] = {}  # (outcome,) -> runs: recorded / sampled_o
 _events_late = 0                        # events the run store acknowledged after its settle window (ADR 0029)
 _dataplane_served: dict[tuple, int] = {}  # (connection,) -> saved-query calls a data plane served itself (ADR 0028)
 _dataplane_kept: dict[tuple, int] = {}    # (query, reason) -> calls a data plane asked a plan for and got none
+_query_share_refused: dict[tuple, int] = {}  # (query,) -> calls refused while the query held its share (ADR 0036)
 
 
 def _bucket_index(elapsed):
@@ -128,6 +129,13 @@ def inc_dataplane_kept(query_name, reason):
         _dataplane_kept[(query_name, reason)] = _dataplane_kept.get((query_name, reason), 0) + 1
 
 
+def inc_query_share_refused(query_name):
+    """A call refused with 503 query_share: its saved query was slow and held its share of the request threads."""
+    query_name = _in_workspace(query_name)
+    with _lock:
+        _query_share_refused[(query_name,)] = _query_share_refused.get((query_name,), 0) + 1
+
+
 def observe_query(connection_name, dialect, status, elapsed, key='-'):
     observe_queries(connection_name, dialect, status, (elapsed,), key)
 
@@ -213,10 +221,10 @@ def inc_rate_limit_fallback():
         _rate_limit_fallbacks += 1
 
 
-def inc_cache_hit():
+def inc_cache_hit(count=1):
     global _cache_hits
     with _lock:
-        _cache_hits += 1
+        _cache_hits += count
 
 
 def inc_history(outcome, count=1):
@@ -236,10 +244,10 @@ def history_counts():
         return {outcome: count for (outcome,), count in _history_runs.items()}
 
 
-def inc_cache_miss():
+def inc_cache_miss(count=1):
     global _cache_misses
     with _lock:
-        _cache_misses += 1
+        _cache_misses += count
 
 
 def summary_for_key(name):
@@ -328,6 +336,7 @@ def render(cache=None):
         events_late = _events_late
         dataplane_served = dict(_dataplane_served)
         dataplane_kept = dict(_dataplane_kept)
+        query_share_refused = dict(_query_share_refused)
 
     lines = []
     _render_counter(lines, 'queryapigate_requests_total', 'Total HTTP requests.',
@@ -369,6 +378,11 @@ def render(cache=None):
                         'Saved-query calls a data plane asked a plan for that stay with this server, by query and '
                         'why (dataplane.KEPT_REASONS; logged once per query version).', ('query', 'reason'),
                         dataplane_kept)
+
+    if query_share_refused:  # only once a slow query has held its share (limits.py, ADR 0036)
+        _render_counter(lines, 'queryapigate_query_share_refused_total',
+                        'Saved-query calls refused with 503 query_share: the query was slow and held its share of '
+                        'the request threads (QUERYAPIGATE_QUERY_SHARE).', ('query',), query_share_refused)
 
     lines.append('# HELP queryapigate_active_queries SQL queries currently executing (paged or mid-stream).')
     lines.append('# TYPE queryapigate_active_queries gauge')

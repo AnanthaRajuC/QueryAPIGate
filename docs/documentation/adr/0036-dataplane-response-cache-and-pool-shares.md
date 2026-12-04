@@ -1,0 +1,1 @@
+--8<-- "documentation/adr/0036-dataplane-response-cache-and-pool-shares.md"
