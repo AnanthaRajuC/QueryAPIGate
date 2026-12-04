@@ -388,7 +388,7 @@ def write(rows, target=None):
         saved = _newest(saved, config.history_limit(), lambda row: row[:3], lambda row: row[3])
         adhoc = _newest(adhoc, config.history_adhoc_limit(), lambda row: row[0], lambda row: row[1])
     target = target or db.current_target()
-    if target[0] == 'sqlite':
+    if target[0] == 'sqlite' and not has_nul(found, adhoc, saved):
         try:
             _write_sqlite(target, found, adhoc, saved, touched)
         except (OSError, *db.Error):
@@ -410,9 +410,10 @@ def write(rows, target=None):
                     'INSERT INTO execution_history (workspace, query_name, version, executed_at, entry_json, status, '
                     'key_name) SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM saved_query_versions '
                     'WHERE workspace = ? AND query_name = ? AND version = ?)', saved)
-            # Wakes `queryapigate events` (events.py) in every instance. Sent inside the transaction, so
-            # Postgres delivers it only once these rows are committed and visible to a listener's query.
-            conn.execute(f'NOTIFY {NOTIFY_CHANNEL}')
+            if target[0] == 'postgres':
+                # Wakes `queryapigate events` (events.py) in every instance. Sent inside the transaction, so
+                # Postgres delivers it only once these rows are committed and visible to a listener's query.
+                conn.execute(f'NOTIFY {NOTIFY_CHANNEL}')
     except (OSError, *db.Error):
         log.warning('Could not record %d history entries', len(rows), exc_info=True)
         metrics.inc_history('failed', len(rows))
@@ -468,6 +469,13 @@ _SQLITE_BATCH = (
     END""",
 )
 _sqlite_ready = threading.local()  # .conn: the connection _SQLITE_BATCH was created on, by this thread
+
+
+def has_nul(*batches):
+    """Whether a string in these batches of rows holds a NUL. SQLite 3.34's json_extract() (RHEL 9's) ends a string
+    at one, where 3.45's doesn't, so such a batch is written as separate statements, which bind each value whole:
+    slower under load, and rare. Every other string and integer comes back from JSON exactly on both."""
+    return any(isinstance(value, str) and '\x00' in value for batch in batches for row in batch for value in row)
 
 
 def _write_sqlite(target, found, adhoc, saved, touched):

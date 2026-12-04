@@ -303,6 +303,16 @@ class SqliteBatchTests(HistoryTestCase):
         self.assertEqual(self.stored(), 0)
         self.assertEqual(db.connection().execute('SELECT COUNT(*) FROM events').fetchone()[0], 0)
 
+    def test_a_batch_with_a_nul_is_written_as_separate_statements_and_still_trimmed(self):
+        self.written(self.rows(1))
+        statements = self.written(self.rows(51, key_name='k\x00z'))  # json_extract() ends it at the NUL on SQLite 3.34
+        self.assertNotIn('INSERT INTO qag_history_batch (events, runs, touched, saved_limit, adhoc_limit)', statements)
+        self.assertEqual(self.stored(), 50)
+        conn = db.connection()
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM execution_history WHERE key_name = 'k' || char(0) || 'z'")
+                         .fetchone()[0], 50)
+        self.assertEqual(conn.execute('SELECT COUNT(*) FROM events').fetchone()[0], 52)
+
     def test_text_and_numbers_come_back_exactly(self):
         odd = 'k\x00ö😀"\\\'%'
         history.write(self.rows(1, key_name=odd, status=odd, note=odd), db.current_target())

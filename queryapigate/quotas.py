@@ -242,10 +242,11 @@ _ADD = ('ON CONFLICT (workspace, caller, period) DO UPDATE SET '
 
 def _write(target, counted, stamp):
     cutoff = (datetime.now() - timedelta(days=KEEP_DAYS)).strftime(_TIME)
-    if target[0] == 'sqlite':
+    from .history import has_nul
+    if target[0] == 'sqlite' and not has_nul(counted):
         # Each its own statement outside a transaction, as history.write()'s batch (history._SQLITE_BATCH says why):
         # SQLite's write lock is held only inside one sqlite3_step(), never across a wait for the GIL. Calls and rows
-        # are integers, which JSON carries exactly.
+        # are integers, which JSON carries exactly, and so are names without a NUL (history.has_nul()).
         conn = db.connection(target)
         conn.execute('INSERT INTO usage_counters (workspace, caller, period, calls, rows, updated_at) '
                      "SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'), "

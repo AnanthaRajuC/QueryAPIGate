@@ -186,6 +186,15 @@ class StoreTests(QuotaTestCase):
         row = db.connection().execute('SELECT calls, rows FROM usage_counters').fetchone()
         self.assertEqual((row[0], row[1]), (2, 7))
 
+    def test_a_caller_with_a_nul_is_counted_whole_on_any_sqlite(self):
+        # SQLite 3.34's json_extract() ends the caller at its NUL
+        quotas._counter.add('default', 'k\x00z', quotas.period('day')[0], 2, 7)
+        quotas.write()
+        quotas._counter.add('default', 'k\x00z', quotas.period('day')[0], 1, 1)
+        quotas.write()
+        row = db.connection().execute('SELECT caller, calls, rows FROM usage_counters').fetchone()
+        self.assertEqual(tuple(row), ('k\x00z', 3, 8))
+
 
 class ImmediateWriteTests(QuotaTestCase):
     env = {'QUERYAPIGATE_HISTORY_FLUSH_INTERVAL': '0'}

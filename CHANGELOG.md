@@ -104,7 +104,8 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   dropped their batch with "Could not record N history entries".
   - **A SQLite batch is now one statement, outside a transaction.** It inserts into a per-connection TEMP view, whose
     trigger writes the events and runs and trims the versions they touched. SQLite takes the lock, writes, commits and
-    lets go inside one step, which Python runs without the GIL.
+    lets go inside one step, which Python runs without the GIL. A batch with a NUL in any of its text is still written
+    as separate statements: SQLite 3.34's JSON (RHEL 9's) ends a string at a NUL.
   - **The batch's run counts and quota counts are one statement each, outside a transaction.** Run counts are staged
     in a TEMP table, which takes no lock on the store, because SQLite's JSON can change the last bit of a `REAL` such as
     `duration_ms`. Writing quota counts no longer clears the metadata cache either.
