@@ -67,17 +67,27 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   process stored serves both. Its hits, misses and 304s are Python's, header for header, and count in `/metrics` as
   Python's do. Measured on a laptop: 26,867 hits a second through the data plane, against 873 on Python alone. Without
   Redis the query stays with Python, and Python's log says why.
-- **A saved query's share of the data plane's pool** (`QUERYAPIGATE_DATAPLANE_QUERY_SHARE`, default `0.5`). One query
-  may hold at most that much of a connection's pool at once; its further calls wait for one of its own connections,
-  so a slow query can't take every connection the others need. `1` turns it off.
+- **A saved query's share of the data plane's pool and of Python's threads** (`QUERYAPIGATE_QUERY_SHARE`, default
+  `0.5`). In the data plane, one query may hold at most that much of a connection's pool at once; its further calls
+  wait for one of its own connections, so a slow query can't take every connection the others need. In Python, a
+  slow query - one of its runs took a second or more, now or in the last minute - may hold at most that much of a
+  process's request threads; its further calls are refused at once with `503 query_share` (`Retry-After: 1`), counted
+  in `queryapigate_query_share_refused_total`. A fast query is never refused. `1` turns both off.
+- **Plans are checked when a version is published** (experimental, the load test's gap 4). The answer that publishes
+  a SQL version on PostgreSQL or MySQL - `POST /api/v1/queries` or `.../versions` with `"publish": true`, or
+  `POST .../publish` - carries its plan check as `plan_check`, and a collection import, over the API or the command
+  line, checks what it published (`plan_checks`, 30 seconds at most). The Console says so in its toast and shows the
+  findings on the version's SQL tab. In the load test every slow query was a plan nobody had asked about. A warning
+  only, nothing stored; `QUERYAPIGATE_PLAN_CHECK_ON_PUBLISH=off` turns it off.
 
 ### Changed
 
 - **The data plane's Redis user needs the cache's keys and commands** to serve cached queries: `~qag:cache:*`,
   `~qag:cache-generations` and `+hgetall +multi +exec` (SECURITY.md, guide 64). Without them, those calls go to
   Python.
-- **A query over its share now waits in the data plane.** Before, one query could hold the whole pool; set
-  `QUERYAPIGATE_DATAPLANE_QUERY_SHARE=1` for that.
+- **A query over its share now waits in the data plane, and a slow one is refused in Python** (`503
+  query_share`). Before, one query could hold the whole pool, or every thread; set `QUERYAPIGATE_QUERY_SHARE=1` for
+  that.
 - **Python runs a cached query's call when the data plane asks for its plan,** instead of answering it from the
   cache: only a run makes a plan. It refreshes the entry, and happens about once a minute per key.
 - **CI:** the upgrade fixtures from 0.56.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the

@@ -1114,6 +1114,17 @@
             ],
             "type": "string"
           },
+          "plan_checks": {
+            "description": "Not with dry_run (experimental): the plans of the versions it published, checked as POST .../plan does - those on PostgreSQL and MySQL that read, for 30 seconds at most.",
+            "items": {
+              "$ref": "#/components/schemas/QueryPlanCheck"
+            },
+            "type": "array"
+          },
+          "plan_checks_complete": {
+            "description": "False when the 30 seconds ran out before every plan was checked: `queryapigate check-plans` checks the rest.",
+            "type": "boolean"
+          },
           "queries": {
             "items": {
               "properties": {
@@ -3310,6 +3321,14 @@
                   }
                 },
                 "type": "object"
+              },
+              "plan_check": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/QueryPlanCheck"
+                  }
+                ],
+                "description": "Only in the answer that published a version (experimental): its plan, checked as POST .../plan does. Absent when it was not checked - QUERYAPIGATE_PLAN_CHECK_ON_PUBLISH is off, or it is not SQL that reads on PostgreSQL or MySQL. A warning: the version is published."
               },
               "versions": {
                 "items": {

@@ -6,6 +6,8 @@ import { ApiError, api, unwrap, type Schemas } from '@/api/client';
 import { useCan } from '@/app/data';
 import { Field, FormActions, useFeedback } from '@/app/feedback';
 
+import { rememberPlanCheck } from './api';
+
 // Import collection (POST /api/v1/collections/import): a bundle written by `queryapigate collection export` - pick the
 // file, see what would happen to each query (a dry run, asked again whenever the file, the collection or the choice
 // for existing queries changes), and import. The server checks the whole bundle first and writes every query or none,
@@ -92,10 +94,20 @@ export function ImportCollectionForm() {
       void client.invalidateQueries({ queryKey: ['collections'] });
       const created = done.queries.filter((q) => q.outcome === 'created');
       const versions = done.queries.filter((q) => q.outcome === 'new_version');
+      // what it published, its plans checked (experimental): each shown on its query's SQL tab
+      const checks = done.plan_checks ?? [];
+      checks.forEach((check) => rememberPlanCheck(client, check));
+      const flagged = checks.filter((check) => check.findings.length).map((check) => check.query);
       closeDrawer();
       toast(
         `Imported into ${done.collection}: ${plural(created.length, 'new query', 'new queries')}` +
-          (versions.length ? `, ${plural(versions.length, 'new version')}` : ''),
+          (versions.length ? `, ${plural(versions.length, 'new version')}` : '') +
+          (flagged.length
+            ? ` - ${plural(flagged.length, 'plan')} to look at (Query plan on the SQL tab): ${names(flagged)}`
+            : '') +
+          (done.plan_checks_complete === false
+            ? ' - some plans were not checked: queryapigate check-plans'
+            : ''),
       );
       const first = created[0] ?? versions[0];
       if (first) navigate(`/queries/${encodeURIComponent(first.name)}`);

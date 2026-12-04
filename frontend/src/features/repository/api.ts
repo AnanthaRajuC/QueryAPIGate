@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 
 import { api, unwrap, unwrapEmpty, unwrapWithEtag, type Schemas } from '@/api/client';
 
@@ -16,6 +16,32 @@ export const keys = {
   history: (name: string, version: number) => ['queries', 'history', name, version] as const,
   stats: (name: string, version?: number) => ['queries', 'stats', name, version ?? 'all'] as const,
 };
+
+/** A version's plan check, as Check plan, a publish or an import last answered it in this session - nothing stores one
+ * on the server. Its own key, outside `queries`, so a refetch after a change doesn't drop it. */
+export const planKey = (name: string, version: number) => ['plan-check', name, version] as const;
+
+export function usePlanCheck(name: string, version: number) {
+  return (
+    useQuery<QueryPlanCheck | null>({
+      queryKey: planKey(name, version),
+      queryFn: () => null,
+      enabled: false,
+      staleTime: Infinity,
+      gcTime: Infinity,
+    }).data ?? null
+  );
+}
+
+export function rememberPlanCheck(client: QueryClient, check: QueryPlanCheck | undefined) {
+  if (check) client.setQueryData(planKey(check.query, check.version), check);
+}
+
+/** What a toast adds when a publish's check found something: '' when it didn't, or wasn't checked. */
+export function planNote(check: QueryPlanCheck | undefined) {
+  const n = check?.findings.length ?? 0;
+  return n ? ` - its plan has ${n} finding${n === 1 ? '' : 's'}: see Query plan on the SQL tab` : '';
+}
 
 /** A query with its ETag, so changes made from its screen are conditional (If-Match). */
 export function useQueryDetail(name: string | undefined) {
@@ -97,6 +123,7 @@ export function useQueryActions(name: string) {
             body: { version },
           }),
         ),
+      onSuccess: (query) => rememberPlanCheck(client, query.plan_check),
       onSettled: settle,
     }),
     unpublish: useMutation({
@@ -170,6 +197,7 @@ export function useQueryActions(name: string) {
             params: { path: { name, version } },
           }),
         ),
+      onSuccess: (check) => rememberPlanCheck(client, check),
     }),
     /** The query's own limits, for every caller - changed in place, as cache_ttl is; null clears one */
     setLimits: useMutation({
@@ -248,6 +276,7 @@ export function useSaveQuery() {
         }),
       );
     },
+    onSuccess: (query) => rememberPlanCheck(client, query.plan_check),
     onSettled: () => {
       client.invalidateQueries({ queryKey: keys.all });
       client.invalidateQueries({ queryKey: ['collections'] });

@@ -77,7 +77,7 @@ Python's scripts, so a key or a query has one budget whichever process takes its
 Python's, header for header (`query_rate_limited` and `query_busy` for a query's own), and they count in `/metrics` and
 the rate-limit alerts as Python's do. A query's `max_concurrent` also caps how many of the data plane's connections it
 can hold at once: a slow query capped at 2 leaves the rest of the pool to the others. Without Redis or a cap, each
-query may hold half of a connection's pool at most (`QUERYAPIGATE_DATAPLANE_QUERY_SHARE`, below), so a slow one's
+query may hold half of a connection's pool at most (`QUERYAPIGATE_QUERY_SHARE`, below), so a slow one's
 calls wait for each other, not every other query's.
 
 It serves saved queries with a `cache_ttl` from Python's own response cache in Redis
@@ -196,7 +196,7 @@ why once: in the image, both come from one build.
 | `QUERYAPIGATE_DATAPLANE_UPSTREAM` | `http://127.0.0.1:5001` | The Python server |
 | `QUERYAPIGATE_DATAPLANE_THREADS` | the CPUs it may use | Tokio worker threads; a container's CPU limit counts |
 | `QUERYAPIGATE_DATAPLANE_POOL_SIZE` | 16 | Connections per database it serves from, on top of Python's pool |
-| `QUERYAPIGATE_DATAPLANE_QUERY_SHARE` | 0.5 | How much of that pool one saved query may hold at once: its further calls wait for one of its own connections, so a slow query can't starve the rest. `1` turns it off |
+| `QUERYAPIGATE_QUERY_SHARE` | 0.5 | How much of that pool one saved query may hold at once: its further calls wait for one of its own connections, so a slow query can't starve the rest. `1` turns it off |
 | `QUERYAPIGATE_DATAPLANE_SERVED_HEADER` | off | `on`: a call it answers itself carries `X-QAG-Served-By: dataplane`. Off, its answers are Python's to the byte |
 | `QUERYAPIGATE_BIND` | `0.0.0.0:5000` in the image | Where the image's gunicorn listens: `127.0.0.1:5001` behind the data plane |
 

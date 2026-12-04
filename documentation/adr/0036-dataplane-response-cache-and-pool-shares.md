@@ -1,7 +1,7 @@
-# ADR 0036: The data plane serves cached queries from Python's cache in Redis, and gives each query a share of its pool
+# ADR 0036: The data plane serves cached queries from Python's cache in Redis, and each query gets a share of the pool and the threads
 
 - **Status:** Accepted (2026-12-04): built and measured. Through the data plane, a cached query's hits ran at 26,867
-  calls a second, against 873 on Python alone, and its uncached calls cost nothing more (section 6).
+  calls a second, against 873 on Python alone, and its uncached calls cost nothing more (section 7).
 - **Date:** 2026-12-04
 - **Backlog:** the production test's gap 5 (2026-12-04): "one slow query hurts the rest, and the protections cost the
   fast path". [ADR 0032](0032-dataplane-rate-limits.md)'s amendment moved a query's own `max_concurrent` and
@@ -91,7 +91,7 @@ alone for 5 seconds, as for the rate limits, and the warning now names all three
 
 ### 5. A query's share of the pool
 
-`QUERYAPIGATE_DATAPLANE_QUERY_SHARE` (default `0.5`) is how much of a connection's pool one saved query may hold at
+`QUERYAPIGATE_QUERY_SHARE` (default `0.5`) is how much of a connection's pool one saved query may hold at
 once in a data plane process: at least one connection.
 
 - **Over its share,** a call waits for one of its own query's connections, not for any of the pool's. A slow query's
@@ -103,11 +103,28 @@ once in a data plane process: at least one connection.
 - **`1` turns it off.** With a one-connection pool there is nothing to share.
 
 It is per process, needs no Redis, and has nothing to configure per query. A query's own `max_concurrent` (ADR 0032)
-is the cap across every process. Tested in `dataplane/tests/test_pool_share.py`: with a pool of 4, a slow query's
+is the cap across every process.
+
+### 6. A query's share of Python's threads
+
+Python had the same problem with threads, not connections: in runs 5 and 6 a few 20-30 s calls of one query held
+its 8 threads, and every other query's p50 rose to 40-280 ms. Many calls go to Python anyway: those the data plane
+can't serve, and every call without a data plane. So the same setting gives each saved query a share of a process's
+request threads (`QUERYAPIGATE_THREADS`), with two differences, both because a thread that waits is a thread held:
+
+- **Over its share, a call is refused at once:** `503 query_share`, `Retry-After: 1`. Waiting would hold the very
+  thread the share keeps for the other queries.
+- **Only a slow query is held to it.** A query is slow while one of its runs here has taken a second or more, and
+  for a minute after one did. Otherwise a fast, hot query - the common case, and every benchmark - would see 503s
+  whenever its calls filled more than half the threads, where before they only queued. A fast query is never refused.
+
+It counts what `max_concurrent` counts: a run that reaches the database (REST, a stream, an MCP tool), not a cached
+answer. A refusal is logged once per query and counted in `queryapigate_query_share_refused_total{query}`. Tested in
+`tests/test_query_share.py`. Tested in `dataplane/tests/test_pool_share.py`: with a pool of 4, a slow query's
 four calls run two at a time, and another query is answered beside them at once. With the share off, that answer
 waits 0.7 seconds.
 
-### 6. Measured
+### 7. Measured
 
 Measured on the same laptop, Python and the data plane from this branch on the test harness's gunicorn (one worker,
 four threads), PostgreSQL 16 and Redis 7 in Docker, oha with 32 connections for 15 s a cell. This is indicative: it
@@ -130,8 +147,10 @@ three rounds on each build overlap: the pool share costs nothing measurable.
   +exec` beside the commands it had (SECURITY.md, guide 64). Without them a cached query's calls go to Python.
 - **Whoever can write those keys can plant an answer** that a cached query's callers are then served. That was true
   of Python's user already; the data plane's user now holds the same power.
-- **A slow query holds half the pool at most by default.** A deployment whose one hot query needs every connection
-  at once sets the share to `1`.
+- **A slow query holds half the pool, and half of Python's threads, at most by default.** A deployment whose one hot
+  query needs every connection at once sets the share to `1`.
+- **A slow query's calls can now get `503 query_share` from Python** where before they queued behind each other and
+  every other query. That is new to a client; a client that retries on 503 with `Retry-After` handles it.
 
 ## Alternatives considered
 
@@ -142,7 +161,11 @@ three rounds on each build overlap: the pool share costs nothing measurable.
   traced through the result's columns. Making those without running is a second path to keep in step; one run each
   time a plan is needed is cheap.
 - **Refusing a call over its share with a 429.** The caller did nothing wrong: its query is slow. Waiting, then going
-  to Python, is what the pool already does.
+  to Python, is what the pool already does. In Python, where waiting costs a thread, the refusal is a 503: the server,
+  not the caller, is out of room.
+- **Holding every query to its share in Python, slow or not.** Simpler, and stricter while a query turns slow - it
+  could take every thread in its first second. But a single hot API on Python alone would
+  see 503s whenever its calls filled more than half the threads.
 - **A share per query, set on the query.** That is `max_concurrent`, which exists. The share is the default that
   needs no setting.
 

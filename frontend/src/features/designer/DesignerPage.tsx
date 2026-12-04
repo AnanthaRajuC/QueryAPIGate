@@ -12,7 +12,12 @@ import { SchemaField, useSchema } from '@/components/SchemaBrowser';
 import { SqlEditor, type SqlEditorHandle } from '@/components/SqlEditor';
 import { MaskRulesField } from '@/features/access/MaskRules';
 import { maskPayload } from '@/features/access/maskRules';
-import { useSaveQuery, type QueryCreateInput, type QueryVersionInput } from '@/features/repository/api';
+import {
+  planNote,
+  useSaveQuery,
+  type QueryCreateInput,
+  type QueryVersionInput,
+} from '@/features/repository/api';
 import { Impact } from '@/features/repository/forms';
 import { shQuote, sqlParams } from '@/lib/sql';
 
@@ -930,7 +935,9 @@ function SaveAsApi({
       {
         onSuccess: (saved) => {
           showError('');
-          toast(`Saved ${saved.name} v${saved.latest_version}${publish ? '' : ' as a draft'}`);
+          toast(
+            `Saved ${saved.name} v${saved.latest_version}${publish ? '' : ' as a draft'}${planNote(saved.plan_check)}`,
+          );
           onSaved(saved.name);
         },
         onError: (e) => showError((e as Error).message),

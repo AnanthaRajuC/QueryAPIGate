@@ -1145,9 +1145,9 @@ def _run_saved(ref, body, url_params, url_lists=None):
     if not connection_name:
         raise ApiError('Connection name is missing', code='connection_required')
     query_name = store.query_name(path)
-    # The query's own limits, for every caller (limits.QueryLimits): handed to the engine for this run alone, never to
-    # a schema lookup on the way, and not spent by a cached answer
-    g.query_limits = limits.for_query(query_name, saved)
+    # The query's own limits, for every caller (limits.QueryLimits), and its share of the threads: handed to the engine
+    # for this run alone, never to a schema lookup on the way, and not spent by a cached answer
+    g.query_limits = limits.of_query(query_name, saved)
     # On its way out (lifecycle.py): said in every answer's headers (decorate()), and from its sunset a 410
     on_its_way_out = lifecycle.of(saved)
     if on_its_way_out is not None:

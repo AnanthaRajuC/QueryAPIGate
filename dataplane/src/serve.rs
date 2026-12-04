@@ -59,7 +59,7 @@ const SERVED_BY_HEADER: &str = "x-qag-served-by";
 
 /// limits.LEASE_MARGIN, LEASE_WITHOUT_TIMEOUT: how long a query's slot outlives its time limit, or lasts without one
 const LEASE_MARGIN: f64 = 30.0;
-/// QUERYAPIGATE_DATAPLANE_QUERY_SHARE's default: one saved query may hold half a connection's pool
+/// QUERYAPIGATE_QUERY_SHARE's default: one saved query may hold half a connection's pool
 const QUERY_SHARE: f64 = 0.5;
 /// How long a call waits for one of its query's share of the pool before Python takes it: as long as it would wait
 /// for any of the pool's connections (db::CONNECT_TIMEOUT, sqlx's acquire_timeout)
@@ -114,7 +114,7 @@ pub struct Settings {
     pub sql_text_logged: bool,
     pub slow_query: Option<f64>,
     pub pool_size: u32,
-    /// QUERYAPIGATE_DATAPLANE_QUERY_SHARE: how much of a connection's pool one saved query may hold at once (ADR
+    /// QUERYAPIGATE_QUERY_SHARE: how much of a connection's pool one saved query may hold at once (ADR
     /// 0036) - its further calls wait for one of its own connections, not for every query's
     pub query_share: f64,
     pub flush_every: Duration,
@@ -257,7 +257,7 @@ impl Settings {
             pool_size: get("QUERYAPIGATE_DATAPLANE_POOL_SIZE")
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(16),
-            query_share: get("QUERYAPIGATE_DATAPLANE_QUERY_SHARE")
+            query_share: get("QUERYAPIGATE_QUERY_SHARE")
                 .and_then(|v| v.trim().parse::<f64>().ok())
                 .filter(|v| *v > 0.0 && *v <= 1.0) // NaN too
                 .unwrap_or(QUERY_SHARE),
@@ -825,7 +825,7 @@ impl App {
             format!("share {connection} {query}"),
             format!(
                 "Saved query '{query}' holds its share of connection '{connection}' in the data plane ({share} of \
-                 its {} connections, QUERYAPIGATE_DATAPLANE_QUERY_SHARE): its further calls wait for one of those, \
+                 its {} connections, QUERYAPIGATE_QUERY_SHARE): its further calls wait for one of those, \
                  and other queries' calls don't",
                 self.settings.pool_size
             ),
@@ -2529,7 +2529,7 @@ mod tests {
     fn a_query_s_share_of_the_pool() {
         let settings = |share: Option<&str>| {
             Settings::from(|name| match name {
-                "QUERYAPIGATE_DATAPLANE_QUERY_SHARE" => share.map(str::to_string),
+                "QUERYAPIGATE_QUERY_SHARE" => share.map(str::to_string),
                 _ => None,
             })
             .query_share

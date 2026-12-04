@@ -1557,7 +1557,17 @@ and so does a configuration file - neither lifts a limit by leaving it out. What
 database: REST, a stream, an MCP tool, a live query's re-run. A **cached answer doesn't**, so `cache_ttl` and a rate
 limit work together - the limit caps how often the database is asked. Neither do ad-hoc SQL on the same tables, nor a
 scheduled export, which isn't a call. With `QUERYAPIGATE_REDIS_URL` they're counted in Redis, one budget across
-instances. A query with limits of its own is always served by Python, never the data plane, so every run is counted.
+instances. Without Redis, a query with limits of its own is served by Python, never the data plane, so every run is
+counted in one place; with it, the data plane counts them in the same buckets.
+
+**Every saved query also has a share of a server process's request threads** (`QUERYAPIGATE_QUERY_SHARE`, default
+`0.5`), with nothing to set on the query. While a query is slow - one of its runs has taken a second or more, now or in
+the last minute - it may hold at most that share of the threads at once. Its further calls are refused at once with
+`503 query_share` and `Retry-After: 1`, so the other queries keep the rest of the threads: waiting would hold a thread
+too. A fast query is never refused, however many threads it holds. It is per process, needs no Redis, and counts what
+`max_concurrent` counts: runs that reach the database. `/metrics` counts the refusals per query
+(`queryapigate_query_share_refused_total`), and the server logs the first one per query. The data plane gives each query
+the same share of its pool, and waits instead, which costs it nothing.
 Refusals feed the `query_limited` alert. In the Console: the query's **Limits** tab.
 
 ### Usage quotas
@@ -2889,9 +2899,16 @@ curl -X POST -H "X-API-Key: $KEY" "http://localhost:8000/api/v1/queries/orders_b
   values used are in `values`. Give a parameter an `example` close to what callers send for the plan they get.
 - **Nothing is run.** `EXPLAIN` plans the statement and returns; it doesn't read the rows. It runs read-only, within
   the server's query timeout and at most 10 seconds.
-- **A finding is a warning.** A check never stops a query being saved, published or called, and nothing runs it
-  unasked: it's the Console's **Check plan** on a version's SQL tab, this route, or `queryapigate check-plans` for
-  every published query at once (`--json` for a script, `--fail-on-findings` to make it a CI gate).
+- **A finding is a warning.** A check never stops a query being saved, published or called. It's the Console's
+  **Check plan** on a version's SQL tab, this route, or `queryapigate check-plans` for every published query at once
+  (`--json` for a script, `--fail-on-findings` to make it a CI gate).
+- **Publishing checks it too.** The answer that publishes a version - `POST /api/v1/queries` or `.../versions` with
+  `"publish": true`, or `POST .../publish` - carries its check as `plan_check`, the same object, and the server logs a
+  warning when it has findings. A collection import (`POST /api/v1/collections/import`, and `queryapigate collection
+  import`) checks what it published, for 30 seconds at most: `plan_checks`, and `plan_checks_complete` false when time
+  ran out. Nothing is stored, and only a statement that reads on PostgreSQL or MySQL is checked; a draft isn't, and
+  neither is configuration as code, which a server applies at start. `QUERYAPIGATE_PLAN_CHECK_ON_PUBLISH=off` turns
+  it off.
 - **Big** is `rows` (default 10000, `?rows=` to change it): a table the planner thinks has at least that many rows.
   The planner's numbers are estimates from the table's statistics; a table never analyzed counts as big on PostgreSQL.
 
@@ -3156,6 +3173,7 @@ An error with no more specific code gets the one for its status: `invalid_reques
 | `not_described` | - | Never answered: why a version couldn't be described, kept in its `result_columns.error` |
 | `result_shape_changed` | 500 | An export's value doesn't fit its column's described type: the query's result has changed shape - describe it again |
 | `query_busy` | 429 | The saved query already has its own `max_concurrent` runs in progress, across every caller; retry when one finishes (`Retry-After: 1`) |
+| `query_share` | 503 | The saved query is slow right now and already holds its share of this server process's request threads (`QUERYAPIGATE_QUERY_SHARE`); retry when one of its runs finishes (`Retry-After: 1`) |
 | `query_failed` | 500 | The database rejected the query (`detail` has why, where shown) |
 | `driver_missing` | 500 | The database driver isn't installed on the server, or is too old (DuckDB before 1.2) |
 | `connection_misconfigured` | 400, 500 | The connection's settings are incomplete (no database file, a missing environment variable, JDBC fields) |

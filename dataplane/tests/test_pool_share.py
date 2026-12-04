@@ -1,4 +1,4 @@
-"""A saved query's share of a connection's pool in the data plane (QUERYAPIGATE_DATAPLANE_QUERY_SHARE, ADR 0036).
+"""A saved query's share of a connection's pool in the data plane (QUERYAPIGATE_QUERY_SHARE, ADR 0036).
 
 The production test (2026-12-04) saw a few slow scans hold all 16 of the data plane's connections to one database, so
 every other query waited behind them. With a share, a slow query's calls wait for each other: here a pool of 4 and the
@@ -39,7 +39,7 @@ class PoolShareTests(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.pair = Pair(Path(cls.tmp.name), {'QUERYAPIGATE_API_KEY': ADMIN},
                         dataplane_env={'QUERYAPIGATE_DATAPLANE_POOL_SIZE': '4',
-                                       **({'QUERYAPIGATE_DATAPLANE_QUERY_SHARE': cls.share} if cls.share else {})})
+                                       **({'QUERYAPIGATE_QUERY_SHARE': cls.share} if cls.share else {})})
         status, _h, body = cls.api('POST', '/api/v1/connections', {'name': 'shop', 'db': 'postgres', **settings,
                                                                     'active': True})
         assert status == 201, body
@@ -106,7 +106,7 @@ class PoolShareTests(unittest.TestCase):
 
 
 class WithoutAShareTests(PoolShareTests):
-    """QUERYAPIGATE_DATAPLANE_QUERY_SHARE=1: the whole pool, as before - the slow query's calls all run at once."""
+    """QUERYAPIGATE_QUERY_SHARE=1: the whole pool, as before - the slow query's calls all run at once."""
 
     share = '1'
 

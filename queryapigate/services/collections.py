@@ -108,6 +108,8 @@ def import_collection(data, actor, permission=None):
 
     done = bundle.import_bundle(data['bundle'], on_conflict, override or None, actor=actor,
                                 before_writing=check_access)
+    from .. import plancheck  # what it published, its plans checked: the load test's import had them all to see
+    result['plan_checks'], result['plan_checks_complete'] = plancheck.for_import(done['created'] + done['new_versions'])
     store.record_audit(actor, 'import_collection', collection,
                        {'created': len(done['created']), 'new_versions': len(done['new_versions']),
                         'skipped': len(done['skipped']), 'on_conflict': on_conflict,
