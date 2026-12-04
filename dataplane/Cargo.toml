@@ -23,9 +23,12 @@ percent-encoding = "2.3.2"
 redis = { version = "1.7.1", default-features = false, features = ["tokio-rustls-comp", "connection-manager", "script"] }
 regex = { version = "1.13.2", default-features = false, features = ["std", "perf"] }
 rust_decimal = "1.43.0"
+# The bridge's TLS to PostgreSQL (src/tls.rs): the versions sqlx already brings
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order", "arbitrary_precision"] }
 sha2 = "0.11.1"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "sqlite", "postgres", "mysql", "chrono", "rust_decimal"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "signal", "time"] }
 tokio-postgres = { version = "0.7.18", default-features = false, features = ["runtime"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }

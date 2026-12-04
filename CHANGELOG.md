@@ -80,18 +80,39 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   `QUERYAPIGATE_ENCRYPTION_KEY` than Python's forwarded every call and logged nothing, and which queries it served had
   to be worked out from the rules. Now:
   - at startup it logs how many active PostgreSQL and MySQL connections it can serve, and why not each of the others
-    (a password it can't decrypt, a `${VAR}` it can't read, TLS settings, a credentials source); the same at the first
+    (a password it can't decrypt, a `${VAR}` it can't read, TLS settings it can't follow, a credentials source); the
+    same at the first
     call for a connection added later, and for one it can't open;
   - Python logs once per query version why a call the data plane asked about gets no plan (`it has a cache_ttl`, its
     caller, a text placeholder, `record_parameters`...), and `/metrics` gains
     `queryapigate_dataplane_served_total{connection}` and `queryapigate_dataplane_kept_total{query,reason}`;
   - `QUERYAPIGATE_DATAPLANE_SERVED_HEADER=on` marks the calls it answers itself with `X-QAG-Served-By: dataplane`
     (off by default, so its answers stay Python's to the byte).
+- **Data plane (experimental): a saved query's own `max_concurrent` and `rate_limit` are counted in it, with Redis.**
+  A query with either was always forwarded, so the cap meant to protect a database was the setting that kept its
+  calls slow; in the load test a few scans held all 16 of the data plane's connections. With `QUERYAPIGATE_REDIS_URL`
+  the data plane now counts them in Python's own bucket and slots, refuses with Python's `query_rate_limited` and
+  `query_busy` 429s, and reports them for the `query_limited` alert. A query's `max_concurrent` so also caps how many
+  of the data plane's connections it holds. Its Redis user needs `~qag:running:*` and `+zremrangebyscore +zcard +zadd
+  +zrem` as well ([ADR 0032](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/adr/0032-dataplane-rate-limits.md),
+  amendment). Without Redis they stay Python's, and say so.
 - **Data plane (experimental): a connection's `${VAR}` references are read, not forwarded.** A password, host or any
   field given as `${VAR}` - how containers usually get secrets - is read from the data plane's own environment under
   the rules Python applies (`QUERYAPIGATE_SECRET_ENV_VARS`, never the server's own settings or cloud credentials).
   Before, only literal and `enc:` passwords were served. A provider's reference (`${file:...}`, `${vault:...}`) still
   goes to Python.
+- **Data plane (experimental): a connection's TLS settings are followed, not forwarded.** A connection with any of
+  them went to Python, and one without them was opened in plain text even where Python's driver used TLS. Now the
+  data plane uses TLS exactly when libpq or mysql-connector would, and verifies what they verify: PostgreSQL's
+  `sslmode` from `disable` to `verify-full`, `sslrootcert` (trusted alone, never the public roots), `sslcrl` and a
+  client certificate; MySQL's default TLS, `ssl_disabled`, `ssl_ca` and a client certificate. A verified PostgreSQL
+  connection goes through a private Unix socket to a rustls client that trusts its root certificate only, measured
+  within noise of sqlx's own TLS. Forwarded still: `sslmode=allow`, `sslrootcert=system`, MySQL's
+  `ssl_verify_cert`/`ssl_verify_identity`, and any connection libpq would take TLS settings for from `PGSSL*`
+  variables or `~/.postgresql/` (Python keeps those calls too, with the reason `tls_defaults`: the two may run in
+  different containers). Tested end to end against both drivers on PostgreSQL 16 with its own CA, MySQL 8.4 and
+  MariaDB 11.4; CI starts a TLS PostgreSQL for it. The data plane gains `rustls` and `tokio-rustls` as direct
+  dependencies (versions sqlx already used).
 
 - **CI:** the upgrade fixtures from 0.55.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.55.0.

@@ -23,15 +23,17 @@ Saved queries with `{name}` text placeholders never get a plan: their values are
 can change from one call to the next.
 
 With Redis (QUERYAPIGATE_REDIS_URL), a key's rate limit and the server-wide QUERYAPIGATE_RATE_LIMIT are counted by the
-data plane too, in the same buckets (ADR 0032): the plan carries the key's limit, and the data plane counts a call
-only once it is going to serve it. A call it forwards after counting says so (X-QAG-Rate-Counted), and is not counted
-again here. Its refusals reach /metrics and the alerts with its runs report.
+data plane too, in the same buckets (ADR 0032), and so are a saved query's own rate_limit and max_concurrent, in its
+bucket and slots (limits.py): the plan carries the limits, and the data plane counts a call only once it is going to
+serve it. A call it forwards after counting says so (X-QAG-Rate-Counted), and is not counted again here. Its refusals
+reach /metrics and the alerts with its runs report.
 """
 import base64
 import hmac
 import ipaddress
 import json
 import logging
+import os
 
 from . import __version__, config, runners, sqltools
 
@@ -102,14 +104,15 @@ def eligible_caller(permission):
 
 
 def counted(value):
-    """X-QAG-Rate-Counted (`client=<limit>,<remaining>; key=<limit>,<remaining>`, either or both) as
-    {'client' | 'key': (limit, remaining)}: the buckets the data plane counted this call in before forwarding it, and
-    what they said. {} for a value of any other shape."""
+    """X-QAG-Rate-Counted (`client=<limit>,<remaining>; key=<limit>,<remaining>; query=<limit>,<remaining>`, any of
+    them) as {'client' | 'key' | 'query': (limit, remaining)}: the buckets the data plane counted this call in before
+    forwarding it, and what they said - `query` the saved query's own rate limit (limits._check_query_rate()). {} for
+    a value of any other shape."""
     found = {}
     for part in (value or '').split(';'):
         bucket, _, numbers = part.strip().partition('=')
         limit, _, remaining = numbers.partition(',')
-        if bucket not in ('client', 'key') or bucket in found or not (limit.isascii() and limit.isdigit()
+        if bucket not in ('client', 'key', 'query') or bucket in found or not (limit.isascii() and limit.isdigit()
                                                                       and remaining.isascii() and remaining.isdigit()):
             return {}
         found[bucket] = (int(limit), int(remaining))
@@ -171,9 +174,11 @@ KEPT_REASONS = {
               'workspace, a key with a quota or max_concurrent, or a rate limit without Redis)',
     'rows': 'its key, query or connection changed while it ran',
     'dialect': 'its connection is not PostgreSQL or MySQL',
+    'tls_defaults': "libpq would read TLS settings for its connection from this server's environment (PGSSL*) or "
+                    '~/.postgresql/, which the data plane does not read',
     'connection_override': 'it was run on another connection than its own',
     'cache_ttl': 'it has a cache_ttl',
-    'query_limits': "it has its own max_concurrent or rate_limit",
+    'query_limits': 'it has its own max_concurrent or rate_limit, and no Redis holds their counts',
     'deprecated': 'it is deprecated',
     'record_parameters': 'it records its parameter values in history (record_parameters)',
     'keyset': "its keyset columns aren't ints or text, or the caller has masking",
@@ -184,6 +189,27 @@ KEPT_REASONS = {
     'masking': "its masking schema isn't cached",
 }
 _kept_seen: set = set()
+
+# What libpq reads TLS settings from besides a connection's own (runners.POSTGRES_TLS): the environment, and the files
+# in ~/.postgresql/ it takes for a setting left out. The data plane may run where they differ - another container -
+# and reads only the connection's own, so a connection they would change stays with Python (dataplane/src/tls.rs
+# declines the same, where it runs).
+LIBPQ_TLS_ENV = ('PGSSLMODE', 'PGREQUIRESSL', 'PGSSLROOTCERT', 'PGSSLCERT', 'PGSSLKEY', 'PGSSLCRL', 'PGSSLCRLDIR',
+                 'PGSSLCERTMODE', 'PGSSLNEGOTIATION', 'PGSSLSNI', 'PGSSLMINPROTOCOLVERSION', 'PGSERVICE',
+                 'PGSERVICEFILE')
+_LIBPQ_TLS_FILES = (('sslrootcert', 'root.crt'), ('sslcrl', 'root.crl'), ('sslcert', 'postgresql.crt'),
+                    ('sslkey', 'postgresql.key'))
+
+
+def libpq_tls_defaults(details):
+    """Whether libpq would take any of a PostgreSQL connection's TLS settings from outside its details."""
+    if details.get('sslmode') == 'disable':
+        return False
+    if any(os.environ.get(name) is not None for name in LIBPQ_TLS_ENV):
+        return True
+    home = os.path.join(os.path.expanduser('~'), '.postgresql')
+    return any(details.get(key) in (None, '') and os.path.exists(os.path.join(home, name))
+               for key, name in _LIBPQ_TLS_FILES)
 
 
 def _kept(query_name, number, reason):
@@ -214,11 +240,15 @@ def build(record, permission, query_name, number, saved, connection_name, result
     dialect = details['db']
     if dialect not in DIALECTS:
         return _kept(query_name, number, 'dialect')
+    if dialect == 'postgres' and libpq_tls_defaults(details):
+        return _kept(query_name, number, 'tls_defaults')
     if connection_name != saved.get('connection_name'):
         return _kept(query_name, number, 'connection_override')
     if saved.get('cache_ttl'):
         return _kept(query_name, number, 'cache_ttl')
-    if saved.get('max_concurrent') or saved.get('rate_limit'):  # the query's own limits: Python counts every call
+    from . import limits
+    own = limits.for_query(query_name, saved)
+    if own is not None and config.redis_url() is None:  # each process would count its own: Python counts them all
         return _kept(query_name, number, 'query_limits')
     if saved.get('deprecated'):  # its Deprecation and Sunset headers, and its 410, are Python's (lifecycle.py)
         return _kept(query_name, number, 'deprecated')
@@ -263,6 +293,12 @@ def build(record, permission, query_name, number, saved, connection_name, result
             # the declared parameters params.resolve() enforces: those the SQL uses, found as app.run_saved() finds them
             'used': sorted(sqltools.placeholder_names(saved['sql_query'])),
             'sql': prepared['sql'],  # as validated: what engine.execute_sql() logs and hashes
+            # the query's own limits (limits.QueryLimits), counted by the data plane in Redis, in Python's buckets and
+            # slots: its rate limit, then a slot in its max_concurrent (limits.acquire())
+            'query_limits': None if own is None else {
+                'budget': own.budget, 'max_concurrent': own.max_concurrent,
+                'rate_limit': list(own.rate_limit) if own.rate_limit else None,
+                'rate_limit_burst': own.rate_limit_burst, 'shown': config.format_rate_limit(own.rate_limit)},
             **({'keyset': keyset_plan} if keyset_plan is not None else {})}
 
 

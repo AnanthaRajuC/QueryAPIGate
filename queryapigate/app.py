@@ -1482,6 +1482,11 @@ def dataplane_runs():
         served = {}
         for run in runs:
             served[run['connection']] = served.get(run['connection'], 0) + 1
+            if run.get('code') in ('query_rate_limited', 'query_busy'):  # refused by the query's own limits
+                from . import alerts
+                if run['code'] == 'query_rate_limited':
+                    metrics.inc_rate_limit_rejection()  # as limits._check_query_rate() counts its own
+                alerts.note_rate_limited('query', (scope.current(), run['query']))
         for connection, count in served.items():
             metrics.inc_dataplane_served(connection, count)
         labelled = {}

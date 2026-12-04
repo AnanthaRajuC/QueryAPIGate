@@ -247,6 +247,31 @@ It's Accepted when:
 - **The workspace fix is a behaviour change on its own.** Two workspaces' same-named keys stop sharing a budget, and
   every bucket starts full once on upgrade.
 
+## Amendment (2026-12-04): a saved query's own limits
+
+A saved query's own `rate_limit` and `max_concurrent` (limits.QueryLimits, 2026-12-01) kept every call to it with
+Python. A load test on a production copy showed why that matters: a few scans held all 16 of the data plane's
+connections to one database, and the cap that would have stopped them was the one setting that sent the query back to
+Python. They're now counted the way this ADR counts a key's limit:
+
+- **The plan carries them, only with Redis:** the query's budget (`<workspace>~<name>`), its `max_concurrent`, its
+  `rate_limit` with its burst, and the limit as its refusal names it. Without Redis the query stays Python's, logged
+  once (`it has its own max_concurrent or rate_limit, and no Redis holds their counts`).
+- **The data plane counts them where `limits.acquire()` does:** after the `Executing on` line, the rate limit in
+  Python's `qag:ratelimit:query:` bucket, then a slot in Python's `qag:running:query:<budget>` sorted set with
+  Python's own script (`limits._ACQUIRE`, compared byte for byte in a test), leased for the call's time limit plus
+  30 s and given back with `ZREM` once its rows are read.
+- **A refusal is a run, as in Python:** `query_rate_limited` or `query_busy`, with Python's 429 body and Retry-After,
+  recorded in history as an error. Python counts it from the runs report in the rejections counter (rate limits only,
+  as it counts its own) and the `query_limited` alert.
+- **A call forwarded after its query's bucket was counted** (Redis failed for the slot, or the database failed) says
+  so with `query=<limit>,<remaining>` in `X-QAG-Rate-Counted`, and Python doesn't count that bucket again. A slot is
+  always given back before forwarding: Python takes its own.
+
+The data plane's Redis user needs `~qag:running:*` and `+zremrangebyscore +zcard +zadd +zrem` as well. Tested in
+`dataplane/tests/test_rate_limits.py` (`QueryLimitTests`): the same answers through both paths, one budget and one set
+of slots across them, and a forwarded call counted once.
+
 ## Alternatives considered
 
 - **Buckets in the data plane's memory, without Redis.** Each pod would have two budgets, Python's and the data

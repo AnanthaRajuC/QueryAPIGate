@@ -7,6 +7,7 @@ import re
 import sqlite3
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from queryapigate import __version__, apikeys, create_app, dataplane, db, runners, runstore, schema, sqltools
@@ -299,6 +300,33 @@ class WhyNoPlanTests(PlanTestCase):
                 if setting != 'cache_ttl':  # a cached query never asks: Python answers it from its cache
                     self.assertEqual(self.kept().get((name, reason), 0) - before, 1)
 
+    def test_libpq_tls_settings_from_outside_the_connection_keep_its_calls(self):
+        # Python's libpq reads them, and the data plane - maybe in another container - can't know them
+        self.assertIsNotNone(self.call('/q/by_id?id=1', self.plain)[1])
+        with tempfile.TemporaryDirectory() as home:
+            Path(home, '.postgresql').mkdir()
+            Path(home, '.postgresql', 'root.crt').write_text('a CA')
+            for env in ({'PGSSLROOTCERT': '/etc/ca.pem'}, {'PGSSLMODE': 'verify-full'}, {'HOME': home}):
+                with self.subTest(env), mock.patch.dict(os.environ, env):
+                    before = self.kept().get(('by_id', 'tls_defaults'), 0)
+                    self.assertIsNone(self.call('/q/by_id?id=1', self.plain)[1])
+                    self.assertEqual(self.kept().get(('by_id', 'tls_defaults'), 0) - before, 1)
+
+    def test_with_redis_a_query_s_own_limits_travel_in_its_plan(self):
+        res = save_query(self.client, headers=ADMIN, body={
+            'filename': 'guarded', 'connection_name': 'pg', 'description': 'guarded', 'max_concurrent': 2,
+            'rate_limit': '30/minute', 'rate_limit_burst': 5,
+            'sql_query': 'SELECT id, email, name FROM customers WHERE id = :id', 'query_parameters': {'id': 'int'}})
+        self.assertEqual(res.status_code, 201, res.get_data(as_text=True))
+        self.assertIsNone(self.call('/q/guarded?id=1', self.plain)[1])  # without Redis: Python counts them
+        with mock.patch.dict(os.environ, {'QUERYAPIGATE_REDIS_URL': 'redis://127.0.0.1:1/0'}):
+            plan = self.call('/q/guarded?id=1', self.plain)[1]
+        self.assertEqual(plan['query_limits'], {'budget': 'default~guarded', 'max_concurrent': 2,
+                                                'rate_limit': [30, 60], 'rate_limit_burst': 5,
+                                                'shown': '30/minute'})
+        with mock.patch.dict(os.environ, {'QUERYAPIGATE_REDIS_URL': 'redis://127.0.0.1:1/0'}):
+            self.assertIsNone(self.call('/q/by_id?id=1', self.plain)[1]['query_limits'])
+
     def test_none_for_a_call_that_gets_its_plan(self):
         before = self.kept()
         self.assertIsNotNone(self.call('/q/by_id?id=1', self.plain)[1])
@@ -534,6 +562,21 @@ class CountedByTheDataPlaneTests(PlanTestCase):
         res = self.get(self.plain, 'key=100,42')
         self.assertNotIn('X-RateLimit-Key-Limit', res.headers)
 
+    def test_a_query_s_own_bucket_counted_by_the_data_plane_is_not_counted_again(self):
+        self.assertEqual(dataplane.counted('key=100,4; query=1,0'), {'key': (100, 4), 'query': (1, 0)})
+        res = save_query(self.client, headers=ADMIN, body={
+            'filename': 'once', 'connection_name': 'pg', 'description': 'once', 'rate_limit': '1/minute',
+            'sql_query': 'SELECT id, email, name FROM customers WHERE id = :id', 'query_parameters': {'id': 'int'}})
+        self.assertEqual(res.status_code, 201, res.get_data(as_text=True))
+        headers = {'X-API-Key': self.plain, dataplane.SECRET_HEADER: SECRET, **PAIRED}
+        # Counted in its bucket by the data plane, every time: Python lets each through, its own bucket untouched
+        for _ in range(3):
+            res = self.client.get('/q/once?id=1', headers={**headers, dataplane.COUNTED_HEADER: 'query=1,0'})
+            self.assertEqual(res.status_code, 200)
+        # Not counted there: Python counts it - the first of its 1/minute, then a refusal
+        statuses = [self.client.get('/q/once?id=1', headers=headers).status_code for _ in range(2)]
+        self.assertEqual(statuses, [200, 429])
+
 
 class RunReportTests(PlanTestCase):
     """The data plane reports the runs it served (POST /internal/dataplane/runs): each recorded as run_saved() records
@@ -610,6 +653,18 @@ class RunReportTests(PlanTestCase):
         before = served()
         self.client.post('/internal/dataplane/runs', json={'runs': [self.RUN, self.RUN]}, headers=OWN)
         self.assertEqual(served() - before, 2)
+
+    def test_a_run_its_query_s_own_limits_refused_is_an_alert_s_and_a_rejection(self):
+        from queryapigate import alerts, metrics
+        refused = [{**self.RUN, 'status': 'error', 'http_status': 429, 'code': code,
+                    'entry': json.dumps({**self.ENTRY, 'status': 'error', 'code': code})}
+                   for code in ('query_rate_limited', 'query_busy', 'query_busy')]
+        rejections = int(re.search(r'queryapigate_rate_limit_rejections_total (\d+)', metrics.render()).group(1))
+        res = self.client.post('/internal/dataplane/runs', json={'runs': refused}, headers=OWN)
+        self.assertEqual(res.status_code, 204)
+        self.assertEqual(len(alerts._refusals[('query', ('default', 'by_id'))]), 3)
+        after = int(re.search(r'queryapigate_rate_limit_rejections_total (\d+)', metrics.render()).group(1))
+        self.assertEqual(after - rejections, 1)  # its rate limit's refusal only, as Python counts its own
 
     def test_runs_it_dropped_are_counted_as_history_s_own(self):
         from queryapigate import metrics

@@ -489,6 +489,16 @@ only when started: nothing changes for a deployment that doesn't. It isn't in th
   and otherwise only what its `QUERYAPIGATE_SECRET_ENV_VARS` lists (nothing, unset). Its environment holds the same
   secrets as Python's, so that list should match Python's. A provider's reference (`${file:...}`) is never read by the
   data plane: those connections are forwarded.
+- **A connection's TLS is never weaker in the data plane than in Python.** It opens TLS when libpq or mysql-connector
+  would, and verifies what they verify: a PostgreSQL certificate's chain against the connection's `sslrootcert` only
+  (sqlx's own TLS trusts the public roots too, so a verifying connection goes instead through a private Unix socket,
+  in a directory only the data plane's user can open, to a rustls client that trusts that file alone), its name for
+  `verify-full`, and its CRL. libpq also reads TLS settings from its environment (`PGSSL*`) and `~/.postgresql/`,
+  which may differ between Python's container and the data plane's - a root certificate Python verifies with and the
+  data plane can't see - so a connection either side's would touch is forwarded. Settings it can't follow exactly
+  (`allow`, `sslrootcert=system`, MySQL's `ssl_verify_cert`) are forwarded too. Tested end to end against both
+  drivers: a wrong CA, a wrong name, `prefer`'s fallback, client certificates (`dataplane/tests/test_tls.py`). Unlike
+  libpq it doesn't refuse a client key file others can read; Python, which must have connected first, does.
 - **Behind it, gunicorn trusts no client's forwarding headers.** Every request reaches gunicorn over loopback, and
   gunicorn trusts loopback by default to set the scheme (`X-Forwarded-Proto`, `-Ssl`, `-Protocol`) and `SCRIPT_NAME`
   from headers. A client's own were passed on, so it could make Python send HSTS over plain HTTP, turn a call into a
@@ -849,7 +859,8 @@ instance in a short burst. `max_concurrent` and the rate limit are what bound a 
 A saved query can also carry limits of its own - `max_concurrent`, `rate_limit` and its burst - counted across every
 caller, administrators too, so a heavy query can be protected whoever calls it rather than through every key that can
 reach it. They're counted only for the run that reaches the database, never for a cached answer or a schema lookup on
-the way, and a query with them is never planned for the data plane, so Python counts every call. They're kept by a new
+the way. With Redis the data plane counts them in the same bucket and slots, by the same scripts; without it a query
+with them is never planned for the data plane, so Python counts every call. They're kept by a new
 version or a configuration file that leaves them out: lifting one takes an explicit `null`, which is audited
 (`set_query_limits`).
 

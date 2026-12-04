@@ -9,36 +9,23 @@
 //! each PostgreSQL message with `RESET ALL`, so the next message is parsed with nothing a query left behind.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{Map, Value as Json};
-use sqlx::mysql::{MySqlConnectOptions, MySqlPool, MySqlPoolOptions};
-use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
+use sqlx::mysql::{MySqlConnectOptions, MySqlPool, MySqlPoolOptions, MySqlSslMode};
+use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions, PgSslMode};
 use sqlx::{Column, Executor, Row, TypeInfo, ValueRef};
 
 use crate::params::{Param, Supplied};
 use crate::pyfmt;
+use crate::tls::{MyMode, PgMode, PgTls};
 
 /// config.CONNECT_TIMEOUT
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-/// A connection's TLS settings (runners.POSTGRES_TLS, MYSQL_TLS): the prototype leaves connections with any to Python.
-const TLS_KEYS: [&str; 12] = [
-    "sslmode",
-    "sslrootcert",
-    "sslcert",
-    "sslkey",
-    "sslcrl",
-    "ssl_ca",
-    "ssl_cert",
-    "ssl_key",
-    "ssl_verify_cert",
-    "ssl_verify_identity",
-    "ssl_disabled",
-    "auth_plugin",
-];
 /// runners._MYSQL_TIMEOUT_ERRNOS: MySQL's MAX_EXECUTION_TIME, MariaDB's max_statement_time.
 const MYSQL_TIMEOUT_ERRNOS: [&str; 2] = ["3024", "1969"];
 
@@ -65,9 +52,17 @@ pub struct Target {
     pub dialect: Dialect,
     pub host: String,
     pub port: u16,
+    /// How it's secured, read as Python's driver reads its settings (tls.rs)
+    pub tls: Tls,
     pub user: String,
     pub password: Option<String>,
     pub database: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Tls {
+    Postgres(crate::tls::PgTls),
+    Mysql(crate::tls::MyTls),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -179,8 +174,8 @@ pub struct Secrets<'a> {
 
 /// A stored connection's details (`connections.details_json`) as the runner connects with them (runners._connect_args):
 /// every value's `${VAR}` references resolved, then the password decrypted (store.get_connection()). Err(why) for any
-/// the prototype leaves to Python: a provider's reference, a credential source, TLS settings, a password it can't
-/// decrypt.
+/// the prototype leaves to Python: a provider's reference, a credential source, TLS settings it can't follow as libpq
+/// or mysql-connector does, a password it can't decrypt.
 pub fn target(dialect: &str, details: &str, secrets: &Secrets) -> Result<Target, String> {
     let dialect = match dialect {
         "postgres" => Dialect::Postgres,
@@ -191,11 +186,6 @@ pub fn target(dialect: &str, details: &str, secrets: &Secrets) -> Result<Target,
         serde_json::from_str(details).map_err(|_| "its details aren't a JSON object")?;
     if details.contains_key("credentials") {
         return Err("it takes its credentials from a source (credentials), read by Python".into());
-    }
-    if let Some(key) = TLS_KEYS.iter().find(|key| details.contains_key(**key)) {
-        return Err(format!(
-            "it has TLS settings ({key}), which the data plane doesn't apply yet"
-        ));
     }
     for value in details.values_mut() {
         if let Json::String(text) = value
@@ -211,6 +201,22 @@ pub fn target(dialect: &str, details: &str, secrets: &Secrets) -> Result<Target,
             Some(Json::String(text)) => Ok(Some(text.clone())),
             Some(_) => Err(format!("its {key} isn't text")),
         }
+    };
+    let tls = match dialect {
+        Dialect::Postgres => {
+            let disabled = details.get("sslmode").and_then(Json::as_str) == Some("disable");
+            if let Some(name) = crate::tls::LIBPQ_TLS_ENV
+                .iter()
+                .find(|name| !disabled && (secrets.env)(name).is_some())
+            {
+                return Err(format!(
+                    "{name} is set where the data plane runs; it reads only the connection's own TLS settings"
+                ));
+            }
+            let home = (secrets.env)("HOME").map(PathBuf::from);
+            Tls::Postgres(crate::tls::postgres(&details, home.as_deref())?)
+        }
+        Dialect::Mysql => Tls::Mysql(crate::tls::mysql(&details)?),
     };
     let host = text("host")?.ok_or("it has no host")?;
     // without one libpq and mysql-connector each pick their own default
@@ -244,6 +250,7 @@ pub fn target(dialect: &str, details: &str, secrets: &Secrets) -> Result<Target,
         dialect,
         host,
         port,
+        tls,
         user,
         password,
         database: text("database")?,
@@ -447,8 +454,16 @@ pub struct Defaults {
 }
 
 pub enum Pool {
-    Postgres { pool: PgPool, defaults: Defaults },
-    Mysql { pool: MySqlPool, mariadb: bool },
+    Postgres {
+        pool: PgPool,
+        defaults: Defaults,
+        /// Where its connections are made, when its certificate is verified (tls::Bridge): kept as long as the pool
+        _bridge: Option<crate::tls::Bridge>,
+    },
+    Mysql {
+        pool: MySqlPool,
+        mariadb: bool,
+    },
 }
 
 /// How long a connection whose pool couldn't be opened is left to Python before trying again.
@@ -500,12 +515,36 @@ pub async fn open(target: &Target, size: u32) -> Result<Pool, Failure> {
     let failed = |error: sqlx::Error| Failure::Database(error.to_string());
     match target.dialect {
         Dialect::Postgres => {
-            let defaults = postgres_defaults(target).await?;
+            let Tls::Postgres(tls) = &target.tls else {
+                unreachable!("a PostgreSQL target has PostgreSQL's TLS")
+            };
+            let bridge = match tls.bridged() {
+                true => Some(
+                    crate::tls::Bridge::open(&target.host, target.port, tls, CONNECT_TIMEOUT)
+                        .map_err(|why| Failure::Unusable(format!("its TLS: {why}")))?,
+                ),
+                false => None,
+            };
+            let defaults = postgres_defaults(target, tls, bridge.as_ref()).await?;
             let mut options = PgConnectOptions::new()
-                .host(&target.host)
                 .port(target.port)
                 .username(&target.user)
                 .extra_float_digits(None);
+            options = match &bridge {
+                // The bridge does the TLS
+                Some(bridge) => options.socket(&bridge.dir).ssl_mode(PgSslMode::Disable),
+                None => {
+                    let options = options.host(&target.host).ssl_mode(match tls.mode {
+                        PgMode::Disable => PgSslMode::Disable,
+                        PgMode::Prefer => PgSslMode::Prefer,
+                        PgMode::Require => PgSslMode::Require,
+                    });
+                    match &tls.client {
+                        Some((cert, key)) => options.ssl_client_cert(cert).ssl_client_key(key),
+                        None => options,
+                    }
+                }
+            };
             if let Some(password) = &target.password {
                 options = options.password(password);
             }
@@ -519,7 +558,11 @@ pub async fn open(target: &Target, size: u32) -> Result<Pool, Failure> {
                 .connect_with(options)
                 .await
                 .map_err(failed)?;
-            Ok(Pool::Postgres { pool, defaults })
+            Ok(Pool::Postgres {
+                pool,
+                defaults,
+                _bridge: bridge,
+            })
         }
         Dialect::Mysql => {
             let mut options = MySqlConnectOptions::new()
@@ -530,6 +573,17 @@ pub async fn open(target: &Target, size: u32) -> Result<Pool, Failure> {
                 .pipes_as_concat(false)
                 .no_engine_substitution(false)
                 .timezone(None);
+            let Tls::Mysql(tls) = &target.tls else {
+                unreachable!("a MySQL target has MySQL's TLS")
+            };
+            options = options.ssl_mode(match tls.mode {
+                MyMode::Disabled => MySqlSslMode::Disabled,
+                MyMode::Preferred => MySqlSslMode::Preferred,
+                MyMode::Required => MySqlSslMode::Required,
+            });
+            if let Some((cert, key)) = &tls.client {
+                options = options.ssl_client_cert(cert).ssl_client_key(key);
+            }
             if let Some(password) = &target.password {
                 options = options.password(password);
             }
@@ -580,10 +634,27 @@ pub async fn open(target: &Target, size: u32) -> Result<Pool, Failure> {
     }
 }
 
-async fn postgres_defaults(target: &Target) -> Result<Defaults, Failure> {
+/// The session's TimeZone and DateStyle as the server's defaults set them - read on a connection of its own, as sqlx
+/// sets both at startup. Made as the pool's are: through `bridge` when there is one, and otherwise through a bridge
+/// of its own when TLS may be used (tokio_postgres has no TLS here), which carries it unverified, as sqlx would.
+async fn postgres_defaults(
+    target: &Target,
+    tls: &PgTls,
+    bridge: Option<&crate::tls::Bridge>,
+) -> Result<Defaults, Failure> {
+    let own = match (bridge, tls.mode) {
+        (Some(_), _) | (None, PgMode::Disable) => None,
+        (None, _) => Some(
+            crate::tls::Bridge::open(&target.host, target.port, tls, CONNECT_TIMEOUT)
+                .map_err(|why| Failure::Unusable(format!("its TLS: {why}")))?,
+        ),
+    };
     let mut config = tokio_postgres::Config::new();
+    match bridge.or(own.as_ref()) {
+        Some(bridge) => config.host_path(&bridge.dir),
+        None => config.host(&target.host),
+    };
     config
-        .host(&target.host)
         .port(target.port)
         .user(&target.user)
         .connect_timeout(CONNECT_TIMEOUT);
@@ -593,15 +664,10 @@ async fn postgres_defaults(target: &Target) -> Result<Defaults, Failure> {
     if let Some(database) = &target.database {
         config.dbname(database);
     }
-    // Without TLS: a server that requires it is left to Python for now
     let (client, connection) = config
         .connect(tokio_postgres::NoTls)
         .await
-        .map_err(|error| {
-            Failure::Unusable(format!(
-                "it could not be opened without TLS, as the data plane opens it: {error}"
-            ))
-        })?;
+        .map_err(|error| Failure::Database(error.to_string()))?;
     let driver = tokio::spawn(connection);
     let show = |name: &'static str| {
         let client = &client;
@@ -723,7 +789,7 @@ pub async fn run(
     search_path: Option<&str>,
 ) -> Result<Output, Failure> {
     let mut output = match pool {
-        Pool::Postgres { pool, defaults } => {
+        Pool::Postgres { pool, defaults, .. } => {
             let sql = build(statement, values, Dialect::Postgres, limit, offset, None)
                 .ok_or(Failure::Unsent)?;
             // ...and RESET ALL after it, in the same transaction: the next message is parsed with nothing set
@@ -926,7 +992,10 @@ mod tests {
                 r#"{"host": "h", "user": "u", "password": "${DB_PASSWORD}"}"#,
                 "QUERYAPIGATE_SECRET_ENV_VARS is unset",
             ),
-            (r#"{"host": "h", "user": "u", "sslmode": "require"}"#, "TLS"),
+            (
+                r#"{"host": "h", "user": "u", "sslmode": "verify-full"}"#,
+                "root certificate",
+            ),
             (
                 r#"{"host": "h", "user": "u", "credentials": {"source": "vault-database"}}"#,
                 "credentials",

@@ -56,6 +56,12 @@ const UNMASKED_PLAN_TTL: Duration = Duration::from_secs(3600);
 /// On a call answered here, with QUERYAPIGATE_DATAPLANE_SERVED_HEADER on
 const SERVED_BY_HEADER: &str = "x-qag-served-by";
 
+/// limits.LEASE_MARGIN, LEASE_WITHOUT_TIMEOUT: how long a query's slot outlives its time limit, or lasts without one
+const LEASE_MARGIN: f64 = 30.0;
+const LEASE_WITHOUT_TIMEOUT: f64 = 3600.0;
+/// definitions.MAX_QUERY_CONCURRENT
+const MAX_QUERY_CONCURRENT: u64 = 1000;
+
 /// The most reasons App::note logs: past it, it stops.
 const NOTED_MAX: usize = 1000;
 
@@ -342,6 +348,21 @@ struct Plan {
     /// Cursor pagination (keyset.py): `statement` is the query wrapped in its keyset's order; this, after a cursor
     #[serde(default)]
     keyset: Option<KeysetPlan>,
+    /// The saved query's own limits (limits.QueryLimits), for every caller: counted here, in Redis
+    #[serde(default)]
+    query_limits: Option<QueryLimitsPlan>,
+}
+
+/// A saved query's own max_concurrent and rate_limit, as limits.for_query() reads them.
+#[derive(Debug, Deserialize)]
+struct QueryLimitsPlan {
+    /// What they're counted under: `<workspace>~<query>`
+    budget: String,
+    max_concurrent: Option<u64>,
+    rate_limit: Option<(u64, u64)>,
+    rate_limit_burst: Option<u64>,
+    /// The rate limit as its refusal names it (config.format_rate_limit())
+    shown: Option<String>,
 }
 
 struct Ready {
@@ -351,6 +372,8 @@ struct Ready {
     used: BTreeSet<String>,
     rate_limit: Option<Limit>,
     query_timeout: Option<pyfmt::Seconds>,
+    /// The saved query's own rate limit, from its plan
+    query_rate: Option<Limit>,
 }
 
 enum Held {
@@ -387,12 +410,14 @@ use Outcome::{Forward, Served};
 struct Counted {
     client: Option<(u64, i64)>,
     key: Option<(u64, i64)>,
+    /// The saved query's own rate limit's bucket (limits._check_query_rate())
+    query: Option<(u64, i64)>,
 }
 
 impl Counted {
     /// The call forwarded: saying what it was counted in, if anything.
     fn forward(self) -> Outcome {
-        if self.client.is_none() && self.key.is_none() {
+        if self.client.is_none() && self.key.is_none() && self.query.is_none() {
             Forward(None)
         } else {
             Outcome::Recounted(self)
@@ -401,12 +426,16 @@ impl Counted {
 
     /// X-QAG-Rate-Counted: `client=<limit>,<remaining>; key=<limit>,<remaining>`, dataplane.counted()'s reading.
     fn header(&self) -> hyper::header::HeaderValue {
-        let parts: Vec<String> = [("client", self.client), ("key", self.key)]
-            .into_iter()
-            .filter_map(|(bucket, counted)| {
-                counted.map(|(limit, remaining)| format!("{bucket}={limit},{remaining}"))
-            })
-            .collect();
+        let parts: Vec<String> = [
+            ("client", self.client),
+            ("key", self.key),
+            ("query", self.query),
+        ]
+        .into_iter()
+        .filter_map(|(bucket, counted)| {
+            counted.map(|(limit, remaining)| format!("{bucket}={limit},{remaining}"))
+        })
+        .collect();
         hyper::header::HeaderValue::from_str(&parts.join("; ")).expect("digits")
     }
 
@@ -637,6 +666,28 @@ impl App {
         if plan.max_rows.is_some_and(|rows| rows < 1) {
             return false;
         }
+        // A query's own limits: only as Python could have stored them (definitions.py), under its own budget
+        let query_rate = match &plan.query_limits {
+            None => None,
+            Some(own) => {
+                if own.budget != format!("default~{}", plan.query.name)
+                    || own
+                        .max_concurrent
+                        .is_some_and(|m| !(1..=MAX_QUERY_CONCURRENT).contains(&m))
+                    || (own.max_concurrent.is_none() && own.rate_limit.is_none())
+                    || own.rate_limit.is_some() != own.shown.is_some()
+                {
+                    return false;
+                }
+                match own.rate_limit {
+                    None => None,
+                    Some(pair) => match Limit::from_plan(pair, own.rate_limit_burst) {
+                        Some(limit) => Some(limit),
+                        None => return false,
+                    },
+                }
+            }
+        };
         let used = plan.used.iter().cloned().collect();
         let ready = Arc::new(Ready {
             plan,
@@ -645,6 +696,7 @@ impl App {
             used,
             rate_limit,
             query_timeout,
+            query_rate,
         });
         let mut plans = self.plans.lock().expect("plans");
         if plans.len() >= MAX_PLANS {
@@ -894,7 +946,7 @@ impl App {
             return Forward(Some(capture));
         }
         // A limited key's budget is Redis's: without a connection to it here, Python's to count
-        if ready.rate_limit.is_some() && self.limiter.is_none() {
+        if (ready.rate_limit.is_some() || plan.query_limits.is_some()) && self.limiter.is_none() {
             return Forward(None);
         }
 
@@ -1095,27 +1147,7 @@ impl App {
             );
         }
 
-        // The query
-        let query_started = Instant::now();
-        let output = db::run(
-            &pool,
-            statement,
-            &values,
-            limit,
-            offset,
-            timeout.map(|t| t.value),
-            plan.search_path.as_deref(),
-        )
-        .await;
-        let query_seconds = query_started.elapsed().as_secs_f64();
-        self.slow(
-            &request_id,
-            &caller.name,
-            &connection_name,
-            &dialect_name,
-            query_seconds,
-            &plan.sql,
-        );
+        // The run's history entry, as app.run_entry() starts it
         let entry = |fields: Json| {
             let mut entry = Map::new();
             entry.insert("executed_at".into(), json!(executed_at));
@@ -1128,6 +1160,100 @@ impl App {
             }
             Json::Object(entry)
         };
+        // The saved query's own limits, as limits.acquire() takes them: its rate limit counted, then a slot in its
+        // max_concurrent, held until its rows are read
+        let query_started = Instant::now();
+        let mut slot: Option<(String, String)> = None;
+        if let (Some(own), Some(limiter)) = (&plan.query_limits, &self.limiter) {
+            let mut refused = None;
+            if let Some(rate) = ready.query_rate {
+                let Some(verdict) = limiter.hit("query", rate, &own.budget).await else {
+                    return counted.forward(); // Redis failed: Python counts it
+                };
+                counted.query = Some((rate.count, verdict.remaining));
+                if !verdict.allowed {
+                    let shown = own.shown.as_deref().unwrap_or_default();
+                    refused = Some((
+                        format!(
+                            "The saved query '{name}' runs at most {shown} across all callers - retry after {}s",
+                            verdict.retry_after
+                        ),
+                        "query_rate_limited",
+                        verdict.retry_after,
+                        None,
+                    ));
+                }
+            }
+            if let (None, Some(maximum)) = (&refused, own.max_concurrent) {
+                let mut random = [0u8; 8];
+                getrandom::fill(&mut random).expect("the system's random source");
+                let token = hex::encode(random);
+                let lease =
+                    timeout.map(|t| t.value).unwrap_or(LEASE_WITHOUT_TIMEOUT) + LEASE_MARGIN;
+                let held = format!("query:{}", own.budget);
+                match limiter.acquire(&held, maximum, &token, lease).await {
+                    None => return counted.forward(),
+                    Some(true) => slot = Some((held, token)),
+                    Some(false) => {
+                        refused = Some((
+                            format!(
+                                "The saved query '{name}' already has {maximum} runs in progress, its \
+                                 max_concurrent - retry when one finishes"
+                            ),
+                            "query_busy",
+                            1,
+                            Some(maximum),
+                        ));
+                    }
+                }
+            }
+            if let Some((message, code, retry_after, maximum)) = refused {
+                let response =
+                    respond::query_refused(&message, code, retry_after, maximum, &request_id);
+                let response =
+                    respond::rate_limits(respond::hsts(response, hsts), counted.headers());
+                let entry = entry(json!({"status": "error", "error": message, "code": code}));
+                self.finish(
+                    parts,
+                    &request_id,
+                    &caller.name,
+                    plan,
+                    entry,
+                    &dialect_name,
+                    query_started.elapsed().as_secs_f64(),
+                    0.0,
+                    429,
+                    started,
+                    &response,
+                    peer,
+                );
+                return Served(response);
+            }
+        }
+
+        // The query
+        let output = db::run(
+            &pool,
+            statement,
+            &values,
+            limit,
+            offset,
+            timeout.map(|t| t.value),
+            plan.search_path.as_deref(),
+        )
+        .await;
+        if let (Some((held, token)), Some(limiter)) = (&slot, &self.limiter) {
+            limiter.release(held, token).await;
+        }
+        let query_seconds = query_started.elapsed().as_secs_f64();
+        self.slow(
+            &request_id,
+            &caller.name,
+            &connection_name,
+            &dialect_name,
+            query_seconds,
+            &plan.sql,
+        );
         let output = match output {
             Ok(output) => output,
             Err(Failure::Timeout) => {

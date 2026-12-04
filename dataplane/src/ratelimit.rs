@@ -42,8 +42,24 @@ end
 return {allowed, math.floor(tokens), retry}
 "#;
 
+/// limits._ACQUIRE, byte for byte: a slot in a saved query's own max_concurrent - a sorted set of slot tokens scored
+/// by when each lease ends, as Python takes one (a test compares it with Python's).
+pub const ACQUIRE: &str = r#"
+local t = redis.call('TIME')
+local now = tonumber(t[1]) + tonumber(t[2]) / 1000000
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
+if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[1]) then
+  return 0
+end
+redis.call('ZADD', KEYS[1], now + tonumber(ARGV[3]), ARGV[2])
+redis.call('EXPIRE', KEYS[1], math.ceil(tonumber(ARGV[3])) + 60)
+return 1
+"#;
+
 /// ratelimit._PREFIX
 const PREFIX: &str = "qag:ratelimit:";
+/// limits._PREFIX: where running queries' slots are
+const RUNNING_PREFIX: &str = "qag:running:";
 /// SharedRateLimiter.RETRY_AFTER_FAILURE: an outage costs one timeout every few seconds, not one per call
 const RETRY_AFTER_FAILURE: Duration = Duration::from_secs(5);
 /// redis.Redis.from_url(url, socket_timeout=0.5, socket_connect_timeout=0.5)
@@ -139,6 +155,7 @@ pub struct Verdict {
 pub struct Limiter {
     connection: ConnectionManager,
     script: redis::Script,
+    acquire: redis::Script,
     /// After a failure, until when Redis isn't tried; when one was last logged
     failed: Mutex<(Option<Instant>, Option<Instant>)>,
 }
@@ -156,6 +173,7 @@ impl Limiter {
         Ok(Limiter {
             connection,
             script: redis::Script::new(TOKEN_BUCKET),
+            acquire: redis::Script::new(ACQUIRE),
             failed: Mutex::new((None, None)),
         })
     }
@@ -163,13 +181,7 @@ impl Limiter {
     /// One call counted against `client`'s bucket in `scope` (`client` or `key`), as SharedRateLimiter.hit() counts
     /// it - or None when Redis didn't answer, or failed a moment ago: the call is then Python's to count.
     pub async fn hit(&self, scope: &str, limit: Limit, client: &str) -> Option<Verdict> {
-        if self
-            .failed
-            .lock()
-            .expect("failed")
-            .0
-            .is_some_and(|until| Instant::now() < until)
-        {
+        if self.resting() {
             return None;
         }
         // ratelimit.bucket_key(). `{period:g}`: Python writes 60, not 60.0 - the periods are whole numbers of seconds
@@ -198,6 +210,61 @@ impl Limiter {
             }),
             Ok(Err(error)) => self.failure(&error.to_string()),
             Err(_) => self.failure("it did not answer in time"),
+        }
+    }
+
+    /// Whether Redis failed a moment ago, so isn't asked now.
+    fn resting(&self) -> bool {
+        self.failed
+            .lock()
+            .expect("failed")
+            .0
+            .is_some_and(|until| Instant::now() < until)
+    }
+
+    /// A slot in `name`'s running queries (limits._Shared.acquire(): `query:<workspace>~<query>` for a saved query's
+    /// own max_concurrent), held by `token` for `lease` seconds unless released: Some(false) when all `maximum` are
+    /// taken, None when Redis didn't answer - the call is then Python's to count.
+    pub async fn acquire(&self, name: &str, maximum: u64, token: &str, lease: f64) -> Option<bool> {
+        if self.resting() {
+            return None;
+        }
+        let mut invocation = self.acquire.prepare_invoke();
+        invocation
+            .key(format!("{RUNNING_PREFIX}{name}"))
+            .arg(maximum)
+            .arg(token)
+            .arg(lease);
+        let mut connection = self.connection.clone();
+        let taken =
+            tokio::time::timeout(2 * TIMEOUT, invocation.invoke_async::<i64>(&mut connection))
+                .await;
+        match taken {
+            Ok(Ok(taken)) => Some(taken == 1),
+            Ok(Err(error)) => self.failure(&error.to_string()).map(|_| false),
+            Err(_) => self.failure("it did not answer in time").map(|_| false),
+        }
+    }
+
+    /// The slot `token` holds, given back (limits._Shared.release()); if Redis fails, its lease frees it.
+    pub async fn release(&self, name: &str, token: &str) {
+        let mut connection = self.connection.clone();
+        let released = tokio::time::timeout(
+            2 * TIMEOUT,
+            redis::cmd("ZREM")
+                .arg(format!("{RUNNING_PREFIX}{name}"))
+                .arg(token)
+                .query_async::<i64>(&mut connection),
+        )
+        .await;
+        match released {
+            Ok(Ok(_)) => {}
+            Ok(Err(error)) => {
+                self.failure(&error.to_string());
+            }
+            Err(_) => {
+                self.failure("it did not answer in time");
+            }
         }
     }
 
@@ -233,6 +300,19 @@ mod tests {
         let start = python.find(opening).unwrap() + opening.len();
         let end = start + python[start..].find("\"\"\"").unwrap();
         assert_eq!(&python[start..end], TOKEN_BUCKET);
+    }
+
+    #[test]
+    fn the_slot_script_is_pythons() {
+        let python = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../queryapigate/limits.py"),
+        )
+        .unwrap();
+        let opening = "_ACQUIRE = \"\"\"";
+        let start = python.find(opening).unwrap() + opening.len();
+        let end = start + python[start..].find("\"\"\"").unwrap();
+        assert_eq!(&python[start..end], ACQUIRE);
+        assert!(python.contains("_PREFIX = 'qag:running:'"));
     }
 
     #[test]

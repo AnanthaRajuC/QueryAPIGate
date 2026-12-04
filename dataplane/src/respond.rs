@@ -243,6 +243,36 @@ pub fn too_many(
     rate_limits(response, counted)
 }
 
+/// limits.acquire()'s refusals by a saved query's own limits, as handle_api_error() answers them: `query_rate_limited`
+/// (its rate_limit) or `query_busy` (its max_concurrent, which the body names), with Retry-After.
+pub fn query_refused(
+    message: &str,
+    code: &str,
+    retry_after: i64,
+    max_concurrent: Option<u64>,
+    request_id: &str,
+) -> Response<Body> {
+    let mut body = String::from("{\"error\":");
+    json_string(message, &mut body);
+    body.push_str(",\"code\":");
+    json_string(code, &mut body);
+    body.push_str(",\"retry_after\":");
+    body.push_str(&retry_after.to_string());
+    if let Some(maximum) = max_concurrent {
+        body.push_str(",\"max_concurrent\":");
+        body.push_str(&maximum.to_string());
+    }
+    body.push_str(",\"request_id\":");
+    json_string(request_id, &mut body);
+    body.push_str("}\n");
+    let mut response = with_headers(StatusCode::TOO_MANY_REQUESTS, body, request_id);
+    response.headers_mut().insert(
+        header::RETRY_AFTER,
+        HeaderValue::from_str(&retry_after.to_string()).expect("digits"),
+    );
+    response
+}
+
 /// runners._timed_out(), as handle_api_error() answers it: error_body()'s keys in its order.
 pub fn timed_out(timeout: pyfmt::Seconds, request_id: &str) -> (Response<Body>, String) {
     let message = format!(

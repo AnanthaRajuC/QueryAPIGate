@@ -22,10 +22,12 @@ when all of these hold, and forwards it to Python, unchanged, when any doesn't:
   only with Redis (below). Its own `query_timeout` and `max_rows` are applied as Python applies them. Administrators,
   signed-in users, MCP and other workspaces always go to Python;
 - on a **PostgreSQL or MySQL** connection, for a read-only saved query with bound parameters (no `{name}` text
-  placeholders, no `embed` parameters, no response cache and no limits of its own). The connection's password may be
+  placeholders, no `embed` parameters, no response cache, and its own `max_concurrent` or `rate_limit` only with Redis,
+  below). The connection's password may be
   stored encrypted, which needs the same `QUERYAPIGATE_ENCRYPTION_KEY` as Python's, or as a `${VAR}` reference, read
   from the data plane's own environment under its own `QUERYAPIGATE_SECRET_ENV_VARS`, as Python reads it. A connection
-  with TLS settings, a credentials source or a provider's reference (`${file:...}`, `${vault:...}`) stays with Python;
+  with a credentials source or a provider's reference (`${file:...}`, `${vault:...}`) stays with Python. Its TLS
+  settings are followed as Python's driver follows them (below);
 - behind trusted proxies (`QUERYAPIGATE_TRUST_PROXY`), with `X-Forwarded-For` and `X-Forwarded-Proto` it reads exactly
   as Python does: one line each, no quotes or empty items, `http` or `https`. A proxy's ordinary headers are;
 - and Python has answered the **same call with the same key once already**. That first call gives the data plane its
@@ -38,6 +40,29 @@ value is printable ASCII. A value it doesn't match, or another pattern or value,
 before. MySQL and MariaDB `BIT(n)` columns, the `bit(1)` booleans JPA and Hibernate map among them, are served as
 the integers Python returns (`1`, `0`), so they need no `CAST`.
 
+A connection's **TLS settings** are followed as libpq and mysql-connector follow them, so the data plane opens a
+connection over TLS exactly when Python does, and checks what Python checks:
+
+- **PostgreSQL:** `sslmode` `disable`, `prefer` (the default: TLS when the server offers it, and a plain connection
+  if it doesn't or the handshake fails), `require`, `verify-ca` and `verify-full`; `sslrootcert` (which makes
+  `require` and `prefer` verify the chain too, as in libpq), `sslcrl`, and a client certificate in `sslcert` and
+  `sslkey`. A certificate is verified against `sslrootcert` only, never the public roots. Left to Python:
+  `sslmode=allow`, `sslrootcert=system`, a verifying mode with no root certificate, and any connection that libpq
+  would take TLS settings for from elsewhere - a `PGSSL*` variable (or `PGSERVICE`) in either side's environment, or a
+  file in `~/.postgresql/` (`root.crt`, `root.crl`, `postgresql.crt`, `postgresql.key`) standing in for a setting the
+  connection leaves out. The two may run in different containers, so only the connection's own settings are trusted
+  to mean the same on both sides: set them on the connection.
+- **MySQL and MariaDB:** TLS when the server offers it, unverified, as mysql-connector does by default;
+  `ssl_disabled`; `ssl_ca` (which makes TLS required, though, as in mysql-connector, it verifies nothing alone), and a
+  client certificate in `ssl_cert` and `ssl_key`. A connection with `ssl_verify_cert` or `ssl_verify_identity` stays
+  with Python for now.
+
+The certificate and key files are read from the data plane's own filesystem, at the paths the connection gives, so
+mount them where Python's are. The data plane also needs a writable temporary directory (`TMPDIR`, else `/tmp`) for
+the private sockets its PostgreSQL TLS goes through; the Helm chart mounts one. A client certificate must be X.509 v3 (rustls refuses v1, which `openssl x509 -req`
+makes without `-extfile`); a connection with one is reported as one the data plane can't open, and stays with
+Python.
+
 Everything else - the Console, the Management API, writes, MCP, `/events`, `/metrics` - passes through to Python as if
 the data plane weren't there. Every run the data plane serves is still recorded in run history, the event log and
 `/metrics`.
@@ -45,21 +70,23 @@ the data plane weren't there. Every run the data plane serves is still recorded 
 ### Rate limits, with Redis
 
 With `QUERYAPIGATE_REDIS_URL` set, the data plane serves keys with a `rate_limit` and servers with
-`QUERYAPIGATE_RATE_LIMIT` too ([ADR 0032](../documentation/adr/0032-dataplane-rate-limits.md)). It counts them in
-Python's own buckets in Redis, with Python's script, so a key has one budget whichever process takes its call, across
-every pod. Its 429s are Python's, header for header, and they count in `/metrics` and the rate-limit alerts as
-Python's do.
+`QUERYAPIGATE_RATE_LIMIT` too ([ADR 0032](../documentation/adr/0032-dataplane-rate-limits.md)), and saved queries with
+their own `rate_limit` or `max_concurrent`. It counts them in Python's own buckets and concurrency slots in Redis, with
+Python's scripts, so a key or a query has one budget whichever process takes its call, across every pod. Its 429s are
+Python's, header for header (`query_rate_limited` and `query_busy` for a query's own), and they count in `/metrics` and
+the rate-limit alerts as Python's do. A query's `max_concurrent` also caps how many of the data plane's connections it
+can hold at once: a slow query capped at 2 leaves the rest of the pool to the others.
 
 - **Without Redis, limited calls stay Python's.** Each process would otherwise count its own budget.
 - **If Redis fails,** the data plane forwards limited calls to Python for 5 seconds at a time. Python counts them
   in Redis, or in its own memory with its *Rate limits are counted per instance* alert. A limit is never lifted.
 - **It reads `redis://`, `rediss://` and `unix://` URLs without a query string or fragment.** For any other, limited
   calls stay Python's. It verifies a `rediss://` server's certificate and host name against the system's CAs.
-- **Its Redis user can be one that only counts rate limits:** the script, and the commands the script runs, on
-  `qag:ratelimit:*`. For example:
-  `ACL SETUSER dataplane on >secret ~qag:ratelimit:* +evalsha +script|load +time +hmget +hset +expire`, and `+select`
-  if the URL names a database other than 0. Python's user needs more: it also keeps the response cache, quotas and
-  concurrency slots there.
+- **Its Redis user can be one that only counts limits:** the scripts, and the commands they run, on
+  `qag:ratelimit:*` and `qag:running:*`. For example:
+  `ACL SETUSER dataplane on >secret ~qag:ratelimit:* ~qag:running:* +evalsha +script|load +time +hmget +hset +expire
+  +zremrangebyscore +zcard +zadd +zrem`, and `+select` if the URL names a database other than 0. Python's user needs
+  more: it also keeps the response cache and quotas there.
 - **Each limit counted is one Redis round trip a call:** about 50 µs on loopback, measured, plus the network's own
   round trip to Redis. A limited key still served 4.4 times Python's calls a second per core
   ([measured](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/benchmarks/results/dataplane-rate-limits-2026-11-01/README.md)).
@@ -137,7 +164,8 @@ If a call you expect to be served keeps going to Python, the logs say why, once 
 
 - **The data plane's**, at startup: how many of the active PostgreSQL and MySQL connections it can serve, and why not
   for each of the others - `Connection 'shop' is left to Python: its password can't be decrypted with the data plane's
-  QUERYAPIGATE_ENCRYPTION_KEY`, a `${VAR}` that isn't set or allowed in its environment, TLS settings. The same, at
+  QUERYAPIGATE_ENCRYPTION_KEY`, a `${VAR}` that isn't set or allowed in its environment, TLS settings it can't follow
+  as Python does. The same, at
   the first call, for a connection added later, and for one it can't open (a wrong password, a host it can't reach).
 - **Python's**, at the first call it keeps: `Saved query 'orders' (version 3) is served by Python, not the data plane:
   it has a cache_ttl`, or its caller, a text placeholder, `record_parameters`, and so on.
