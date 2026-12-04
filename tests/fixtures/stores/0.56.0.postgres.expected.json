@@ -1,0 +1,13 @@
+{
+  "created": {
+    "connection": true,
+    "key": true,
+    "query v1": true,
+    "query v2": true,
+    "role": true,
+    "run": true
+  },
+  "data_db_path": "/tmp/qag-fixture-0.56.0-9tjq_eg3/data.db",
+  "skipped": [],
+  "version": "0.56.0"
+}
