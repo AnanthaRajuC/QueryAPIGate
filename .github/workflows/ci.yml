@@ -468,6 +468,11 @@ jobs:
           ready='import psycopg2, redis; psycopg2.connect("host=127.0.0.1 port=6432 user=postgres password=pw").close(); redis.Redis(port=6382).ping()'
           for i in $(seq 30); do python -c "$ready" 2> /dev/null && break; sleep 1; done
           python -c "$ready"
+      - name: Start a PostgreSQL with TLS, its CA and a client certificate made here (test_tls.py)
+        run: |
+          dataplane/tests/start_tls_postgres.sh "$RUNNER_TEMP/tls" 5433 pgtls
+          echo "QUERYAPIGATE_DATAPLANE_TEST_POSTGRES_TLS=127.0.0.1:5433:postgres:pw:postgres" >> "$GITHUB_ENV"
+          echo "QUERYAPIGATE_DATAPLANE_TEST_TLS_DIR=$RUNNER_TEMP/tls" >> "$GITHUB_ENV"
       - name: The data plane's tests, and the differential gate - none may skip
         run: |
           set -o pipefail  # each file's own result, not tee's

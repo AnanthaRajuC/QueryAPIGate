@@ -53,6 +53,18 @@ use crate::store::{Rows, Store, Value};
 const USE_RECORD_INTERVAL: Duration = Duration::from_secs(60);
 /// An unmasked plan depends on no schema; it is still let go of after this long.
 const UNMASKED_PLAN_TTL: Duration = Duration::from_secs(3600);
+/// On a call answered here, with QUERYAPIGATE_DATAPLANE_SERVED_HEADER on
+const SERVED_BY_HEADER: &str = "x-qag-served-by";
+
+/// limits.LEASE_MARGIN, LEASE_WITHOUT_TIMEOUT: how long a query's slot outlives its time limit, or lasts without one
+const LEASE_MARGIN: f64 = 30.0;
+const LEASE_WITHOUT_TIMEOUT: f64 = 3600.0;
+/// definitions.MAX_QUERY_CONCURRENT
+const MAX_QUERY_CONCURRENT: u64 = 1000;
+
+/// The most reasons App::note logs: past it, it stops.
+const NOTED_MAX: usize = 1000;
+
 /// How long a plan the data plane couldn't apply (a type it doesn't render, a connection it doesn't open) is left
 /// to Python before it is tried again.
 const PYTHON_ONLY_TTL: Duration = Duration::from_secs(300);
@@ -84,6 +96,8 @@ pub struct Settings {
     pub hsts_max_age: Option<u64>,
     pub admin_key: Option<String>,
     pub secret_keys: Vec<String>,
+    /// QUERYAPIGATE_SECRET_ENV_VARS: what a connection's `${VAR}` may read here, as in Python (secretrefs.py)
+    pub secret_env_vars: Vec<String>,
     pub mask_key: Option<Vec<u8>>,
     pub query_timeout: Option<f64>,
     pub max_page_size: i64,
@@ -100,6 +114,9 @@ pub struct Settings {
     /// QUERYAPIGATE_COMPRESSION: a page is gzipped for a client that accepts it, unless it is `off` (compression.py;
     /// any other value stopped Python at startup)
     pub compress: bool,
+    /// QUERYAPIGATE_DATAPLANE_SERVED_HEADER: a call answered here says so (`X-QAG-Served-By: dataplane`) - off by
+    /// default, so an answer stays Python's to the byte, and the deployment unannounced
+    pub served_header: bool,
 }
 
 fn off(value: Option<String>) -> bool {
@@ -212,6 +229,7 @@ impl Settings {
                 .map(|k| k.trim().to_string())
                 .filter(|k| !k.is_empty())
                 .collect(),
+            secret_env_vars: db::secret_env_vars(&get),
             mask_key: get("QUERYAPIGATE_MASK_KEY")
                 .map(|k| k.trim().as_bytes().to_vec())
                 .filter(|k| !k.is_empty()),
@@ -241,6 +259,12 @@ impl Settings {
                 .unwrap_or(Duration::ZERO),
             compress: get("QUERYAPIGATE_COMPRESSION")
                 .is_none_or(|v| !v.trim().eq_ignore_ascii_case("off")),
+            served_header: get("QUERYAPIGATE_DATAPLANE_SERVED_HEADER").is_some_and(|v| {
+                matches!(
+                    v.trim().to_ascii_lowercase().as_str(),
+                    "1" | "true" | "yes" | "on"
+                )
+            }),
         }
     }
 }
@@ -324,6 +348,21 @@ struct Plan {
     /// Cursor pagination (keyset.py): `statement` is the query wrapped in its keyset's order; this, after a cursor
     #[serde(default)]
     keyset: Option<KeysetPlan>,
+    /// The saved query's own limits (limits.QueryLimits), for every caller: counted here, in Redis
+    #[serde(default)]
+    query_limits: Option<QueryLimitsPlan>,
+}
+
+/// A saved query's own max_concurrent and rate_limit, as limits.for_query() reads them.
+#[derive(Debug, Deserialize)]
+struct QueryLimitsPlan {
+    /// What they're counted under: `<workspace>~<query>`
+    budget: String,
+    max_concurrent: Option<u64>,
+    rate_limit: Option<(u64, u64)>,
+    rate_limit_burst: Option<u64>,
+    /// The rate limit as its refusal names it (config.format_rate_limit())
+    shown: Option<String>,
 }
 
 struct Ready {
@@ -333,6 +372,8 @@ struct Ready {
     used: BTreeSet<String>,
     rate_limit: Option<Limit>,
     query_timeout: Option<pyfmt::Seconds>,
+    /// The saved query's own rate limit, from its plan
+    query_rate: Option<Limit>,
 }
 
 enum Held {
@@ -369,12 +410,14 @@ use Outcome::{Forward, Served};
 struct Counted {
     client: Option<(u64, i64)>,
     key: Option<(u64, i64)>,
+    /// The saved query's own rate limit's bucket (limits._check_query_rate())
+    query: Option<(u64, i64)>,
 }
 
 impl Counted {
     /// The call forwarded: saying what it was counted in, if anything.
     fn forward(self) -> Outcome {
-        if self.client.is_none() && self.key.is_none() {
+        if self.client.is_none() && self.key.is_none() && self.query.is_none() {
             Forward(None)
         } else {
             Outcome::Recounted(self)
@@ -383,12 +426,16 @@ impl Counted {
 
     /// X-QAG-Rate-Counted: `client=<limit>,<remaining>; key=<limit>,<remaining>`, dataplane.counted()'s reading.
     fn header(&self) -> hyper::header::HeaderValue {
-        let parts: Vec<String> = [("client", self.client), ("key", self.key)]
-            .into_iter()
-            .filter_map(|(bucket, counted)| {
-                counted.map(|(limit, remaining)| format!("{bucket}={limit},{remaining}"))
-            })
-            .collect();
+        let parts: Vec<String> = [
+            ("client", self.client),
+            ("key", self.key),
+            ("query", self.query),
+        ]
+        .into_iter()
+        .filter_map(|(bucket, counted)| {
+            counted.map(|(limit, remaining)| format!("{bucket}={limit},{remaining}"))
+        })
+        .collect();
         hyper::header::HeaderValue::from_str(&parts.join("; ")).expect("digits")
     }
 
@@ -446,6 +493,8 @@ pub struct App {
     rows: Mutex<HashMap<(char, String), Reused>>,
     /// With a run store (ADR 0029): where its runs are written, by this process, before Python is told of them
     run_store: Option<Arc<RunStore>>,
+    /// Why a connection or a saved query is left to Python, each said once in the log (App::note)
+    noted: Mutex<std::collections::HashSet<String>>,
 }
 
 impl App {
@@ -487,6 +536,7 @@ impl App {
             in_flight: Arc::new(Semaphore::new(REPORTS_IN_FLIGHT)),
             rows: Mutex::new(HashMap::new()),
             run_store: run_store.map(Arc::new),
+            noted: Mutex::new(std::collections::HashSet::new()),
         });
         tokio::spawn(report(app.clone(), queue));
         if app.run_store.is_some() {
@@ -518,7 +568,15 @@ impl App {
         };
         let outcome = self.serve(&parts, &body, peer.ip(), started).await;
         match outcome {
-            Served(response) => response,
+            Served(mut response) => {
+                if self.settings.served_header {
+                    response.headers_mut().insert(
+                        SERVED_BY_HEADER,
+                        hyper::header::HeaderValue::from_static("dataplane"),
+                    );
+                }
+                response
+            }
             Outcome::Recounted(counted) => {
                 let full = Full::new(body).map_err(|never| match never {}).boxed();
                 forward::relay(
@@ -608,6 +666,28 @@ impl App {
         if plan.max_rows.is_some_and(|rows| rows < 1) {
             return false;
         }
+        // A query's own limits: only as Python could have stored them (definitions.py), under its own budget
+        let query_rate = match &plan.query_limits {
+            None => None,
+            Some(own) => {
+                if own.budget != format!("default~{}", plan.query.name)
+                    || own
+                        .max_concurrent
+                        .is_some_and(|m| !(1..=MAX_QUERY_CONCURRENT).contains(&m))
+                    || (own.max_concurrent.is_none() && own.rate_limit.is_none())
+                    || own.rate_limit.is_some() != own.shown.is_some()
+                {
+                    return false;
+                }
+                match own.rate_limit {
+                    None => None,
+                    Some(pair) => match Limit::from_plan(pair, own.rate_limit_burst) {
+                        Some(limit) => Some(limit),
+                        None => return false,
+                    },
+                }
+            }
+        };
         let used = plan.used.iter().cloned().collect();
         let ready = Arc::new(Ready {
             plan,
@@ -616,6 +696,7 @@ impl App {
             used,
             rate_limit,
             query_timeout,
+            query_rate,
         });
         let mut plans = self.plans.lock().expect("plans");
         if plans.len() >= MAX_PLANS {
@@ -623,6 +704,64 @@ impl App {
         }
         plans.insert(capture.digests, Held::Plan(ready, Instant::now() + ttl));
         true
+    }
+
+    /// At startup: the default workspace's active PostgreSQL and MySQL connections this can't serve, and why - a
+    /// password it can't decrypt (another QUERYAPIGATE_ENCRYPTION_KEY), a `${VAR}` it may not read or that isn't set
+    /// here, TLS settings - each logged once, as a call through it would. Without this, a data plane set up wrong
+    /// forwards every call and says nothing. Nothing is opened: a database that is down is found by the first call.
+    pub async fn check_connections(&self) {
+        let Some(store) = &self.store else { return };
+        let rows = match store.connections("default").await {
+            Ok(rows) => rows,
+            Err(error) => {
+                eprintln!(
+                    "queryapigate-dataplane: couldn't list the connections to check them: {error}"
+                );
+                return;
+            }
+        };
+        let (mut servable, mut checked) = (0, 0);
+        for i in 0..rows.rows.len() {
+            let text = |column: &str| rows.get(i, column).and_then(Value::text).unwrap_or("");
+            let (name, dialect) = (text("name"), text("db"));
+            if !matches!(dialect, "postgres" | "mysql")
+                || rows.get(i, "active").and_then(Value::int) != Some(1)
+            {
+                continue;
+            }
+            checked += 1;
+            let env = |name: &str| std::env::var(name).ok();
+            let secrets = db::Secrets {
+                keys: &self.settings.secret_keys,
+                env_vars: &self.settings.secret_env_vars,
+                env: &env,
+            };
+            match db::target(dialect, text("details_json"), &secrets) {
+                Ok(_) => servable += 1,
+                Err(why) => self.note(
+                    "WARNING",
+                    format!("connection {name}: {why}"),
+                    format!("Connection '{name}' is left to Python: {why}"),
+                ),
+            }
+        }
+        eprintln!(
+            "queryapigate-dataplane: {servable} of {checked} active PostgreSQL and MySQL connections can be served here"
+        );
+    }
+
+    /// Log `message` the first time `what` happens in this process: why a connection or a saved query is left to
+    /// Python, which would otherwise go unsaid (each call it forwards is answered as before). At most NOTED_MAX
+    /// kinds, so a stream of new reasons can't grow it without end.
+    fn note(&self, level: &str, what: String, message: String) {
+        {
+            let mut noted = self.noted.lock().expect("noted");
+            if noted.len() >= NOTED_MAX || !noted.insert(what) {
+                return;
+            }
+        }
+        self.logger.line(level, "-", "-", &message, Map::new());
     }
 
     fn python_only(&self, digests: &Digests) {
@@ -807,7 +946,7 @@ impl App {
             return Forward(Some(capture));
         }
         // A limited key's budget is Redis's: without a connection to it here, Python's to count
-        if ready.rate_limit.is_some() && self.limiter.is_none() {
+        if (ready.rate_limit.is_some() || plan.query_limits.is_some()) && self.limiter.is_none() {
             return Forward(None);
         }
 
@@ -827,6 +966,25 @@ impl App {
             }
             if request.cursor.is_some() {
                 supplied.to_mut().remove("cursor");
+            }
+        }
+        // A list parameter takes every value its name has in the query string (app._run_saved()), not the first
+        if let Some(Json::Object(specs)) = declared {
+            for (name, spec) in specs {
+                if params::is_list(spec)
+                    && supplied.contains_key(name)
+                    && !request.from_body.contains(name)
+                {
+                    let query = parts.uri.query().unwrap_or("");
+                    let all: Vec<String> = form_urlencoded::parse(query.as_bytes())
+                        .filter(|(given, _)| given == name)
+                        .map(|(_, value)| value.into_owned())
+                        .collect();
+                    supplied.to_mut().insert(
+                        name.clone(),
+                        params::from_url_all(all.iter().map(String::as_str)),
+                    );
+                }
             }
         }
         let Ok(mut values) = params::resolve(declared, &supplied, &ready.used) else {
@@ -854,9 +1012,26 @@ impl App {
             .get(0, "details_json")
             .and_then(Value::text)
             .unwrap_or("");
-        let Some(target) = db::target(&dialect_name, details, &self.settings.secret_keys) else {
-            self.python_only(&digests);
-            return Forward(None);
+        let found = {
+            let env = |name: &str| std::env::var(name).ok();
+            let secrets = db::Secrets {
+                keys: &self.settings.secret_keys,
+                env_vars: &self.settings.secret_env_vars,
+                env: &env,
+            };
+            db::target(&dialect_name, details, &secrets)
+        };
+        let target = match found {
+            Ok(target) => target,
+            Err(why) => {
+                self.note(
+                    "WARNING",
+                    format!("connection {connection_name}: {why}"),
+                    format!("Connection '{connection_name}' is left to Python: {why}"),
+                );
+                self.python_only(&digests);
+                return Forward(None);
+            }
         };
         let pool = match self
             .pools
@@ -866,6 +1041,26 @@ impl App {
             Ok(pool) => pool,
             Err(Failure::Decline) => {
                 self.python_only(&digests);
+                return Forward(None);
+            }
+            Err(Failure::Unusable(why)) => {
+                self.note(
+                    "WARNING",
+                    format!("connection {connection_name}: {why}"),
+                    format!("Connection '{connection_name}' is left to Python: {why}"),
+                );
+                self.python_only(&digests);
+                return Forward(None);
+            }
+            Err(Failure::Database(why)) => {
+                self.note(
+                    "WARNING",
+                    format!("connection {connection_name} unopened: {why}"),
+                    format!(
+                        "Connection '{connection_name}' could not be opened by the data plane - its calls go to \
+                         Python, trying again in 30 s: {why}"
+                    ),
+                );
                 return Forward(None);
             }
             Err(_) => return Forward(None),
@@ -971,27 +1166,7 @@ impl App {
             );
         }
 
-        // The query
-        let query_started = Instant::now();
-        let output = db::run(
-            &pool,
-            statement,
-            &values,
-            limit,
-            offset,
-            timeout.map(|t| t.value),
-            plan.search_path.as_deref(),
-        )
-        .await;
-        let query_seconds = query_started.elapsed().as_secs_f64();
-        self.slow(
-            &request_id,
-            &caller.name,
-            &connection_name,
-            &dialect_name,
-            query_seconds,
-            &plan.sql,
-        );
+        // The run's history entry, as app.run_entry() starts it
         let entry = |fields: Json| {
             let mut entry = Map::new();
             entry.insert("executed_at".into(), json!(executed_at));
@@ -1004,6 +1179,100 @@ impl App {
             }
             Json::Object(entry)
         };
+        // The saved query's own limits, as limits.acquire() takes them: its rate limit counted, then a slot in its
+        // max_concurrent, held until its rows are read
+        let query_started = Instant::now();
+        let mut slot: Option<(String, String)> = None;
+        if let (Some(own), Some(limiter)) = (&plan.query_limits, &self.limiter) {
+            let mut refused = None;
+            if let Some(rate) = ready.query_rate {
+                let Some(verdict) = limiter.hit("query", rate, &own.budget).await else {
+                    return counted.forward(); // Redis failed: Python counts it
+                };
+                counted.query = Some((rate.count, verdict.remaining));
+                if !verdict.allowed {
+                    let shown = own.shown.as_deref().unwrap_or_default();
+                    refused = Some((
+                        format!(
+                            "The saved query '{name}' runs at most {shown} across all callers - retry after {}s",
+                            verdict.retry_after
+                        ),
+                        "query_rate_limited",
+                        verdict.retry_after,
+                        None,
+                    ));
+                }
+            }
+            if let (None, Some(maximum)) = (&refused, own.max_concurrent) {
+                let mut random = [0u8; 8];
+                getrandom::fill(&mut random).expect("the system's random source");
+                let token = hex::encode(random);
+                let lease =
+                    timeout.map(|t| t.value).unwrap_or(LEASE_WITHOUT_TIMEOUT) + LEASE_MARGIN;
+                let held = format!("query:{}", own.budget);
+                match limiter.acquire(&held, maximum, &token, lease).await {
+                    None => return counted.forward(),
+                    Some(true) => slot = Some((held, token)),
+                    Some(false) => {
+                        refused = Some((
+                            format!(
+                                "The saved query '{name}' already has {maximum} runs in progress, its \
+                                 max_concurrent - retry when one finishes"
+                            ),
+                            "query_busy",
+                            1,
+                            Some(maximum),
+                        ));
+                    }
+                }
+            }
+            if let Some((message, code, retry_after, maximum)) = refused {
+                let response =
+                    respond::query_refused(&message, code, retry_after, maximum, &request_id);
+                let response =
+                    respond::rate_limits(respond::hsts(response, hsts), counted.headers());
+                let entry = entry(json!({"status": "error", "error": message, "code": code}));
+                self.finish(
+                    parts,
+                    &request_id,
+                    &caller.name,
+                    plan,
+                    entry,
+                    &dialect_name,
+                    query_started.elapsed().as_secs_f64(),
+                    0.0,
+                    429,
+                    started,
+                    &response,
+                    peer,
+                );
+                return Served(response);
+            }
+        }
+
+        // The query
+        let output = db::run(
+            &pool,
+            statement,
+            &values,
+            limit,
+            offset,
+            timeout.map(|t| t.value),
+            plan.search_path.as_deref(),
+        )
+        .await;
+        if let (Some((held, token)), Some(limiter)) = (&slot, &self.limiter) {
+            limiter.release(held, token).await;
+        }
+        let query_seconds = query_started.elapsed().as_secs_f64();
+        self.slow(
+            &request_id,
+            &caller.name,
+            &connection_name,
+            &dialect_name,
+            query_seconds,
+            &plan.sql,
+        );
         let output = match output {
             Ok(output) => output,
             Err(Failure::Timeout) => {
@@ -1029,7 +1298,7 @@ impl App {
                 );
                 return Served(response);
             }
-            Err(Failure::Decline) => {
+            Err(Failure::Decline | Failure::Unusable(_)) => {
                 self.python_only(&digests);
                 return counted.forward();
             }
@@ -1048,6 +1317,20 @@ impl App {
             .map(|(a, m)| (a.as_slice(), m.columns));
         let Ok(body) = render::body(ready.dialect, &output, rows, actions, mask_key.as_deref())
         else {
+            let types: Vec<String> = output
+                .columns
+                .iter()
+                .map(|(column, kind)| format!("{column} {kind}"))
+                .collect();
+            self.note(
+                "INFO",
+                format!("query {name} v{version} unrendered"),
+                format!(
+                    "Saved query '{name}' (version {version}) is left to Python for a while: the data plane \
+                     doesn't render one of its result's columns as Python does ({})",
+                    types.join(", ")
+                ),
+            );
             self.python_only(&digests);
             return counted.forward();
         };
@@ -1597,6 +1880,8 @@ struct Call {
     page_given: bool,
     /// The body's params or placeholders name `cursor`: a keyset plan leaves that to Python
     body_cursor: bool,
+    /// The names the body's params or placeholders give a value, over the query string's
+    from_body: Vec<String>,
 }
 
 impl Call {
@@ -1731,7 +2016,7 @@ impl Call {
                 params.insert(name.clone(), params::from_url(value));
             }
         }
-        let mut body_cursor = false;
+        let (mut body_cursor, mut from_body) = (false, Vec::new());
         for field in ["params", "placeholders"] {
             match object.get(field) {
                 None | Some(Json::Null) => {}
@@ -1739,6 +2024,7 @@ impl Call {
                     body_cursor |= given.contains_key("cursor");
                     for (name, value) in given {
                         params.insert(name.clone(), params::from_json(value));
+                        from_body.push(name.clone());
                     }
                 }
                 Some(_) => return None,
@@ -1754,6 +2040,7 @@ impl Call {
             cursor,
             page_given,
             body_cursor,
+            from_body,
         })
     }
 }
@@ -1796,6 +2083,13 @@ mod tests {
         assert!(!settings.log_requests && settings.access_log);
         assert_eq!(settings.max_page_size, 1);
         assert!(settings.forward_everything.is_none());
+        assert!(!settings.served_header);
+        assert!(
+            Settings::from(
+                |name| (name == "QUERYAPIGATE_DATAPLANE_SERVED_HEADER").then(|| " On ".into())
+            )
+            .served_header
+        );
         assert_eq!(Settings::from(|_| None).query_timeout, Some(30.0));
         let limited =
             Settings::from(|name| (name == "QUERYAPIGATE_RATE_LIMIT").then(|| "10/minute".into()));

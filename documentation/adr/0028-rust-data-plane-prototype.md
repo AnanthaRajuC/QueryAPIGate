@@ -159,8 +159,8 @@ Each of these matches what Python does today, and the differential test checks e
 | Workspace paths; tracing (`OTEL_EXPORTER_OTLP_ENDPOINT` set) | Default workspace and no tracing in the prototype |
 | Any server with `QUERYAPIGATE_TRUST_PROXY` above 0 | Reading `X-Forwarded-For` as ProxyFix does comes later |
 | Requests with `Origin` or `Authorization`, several `X-API-Key`s, `?version=`, `?connection_name=`, `?stream=` | Python's rules for each |
-| Connections with a `${...}` reference, a credential source or TLS settings; a PostgreSQL server that requires TLS | Encrypted passwords (Fernet) are served; the rest come later |
-| Types and values the renderer doesn't reproduce: PostgreSQL arrays, an interval with years or months, MySQL `BIT` | Forwarded once the query has run, and that plan left to Python for five minutes. *`hash` on `bytea` was here until 0.49: Python hashed the memoryview's address, not its value; it now hashes the value, and so does the data plane* |
+| Connections with a `${...}` reference, a credential source or TLS settings; a PostgreSQL server that requires TLS | Encrypted passwords (Fernet) are served; the rest come later. *Since 0.56: `${VAR}` references are read under Python's rules, and TLS settings are followed as libpq and mysql-connector follow them (`dataplane/src/tls.rs`); provider references, credential sources and MySQL certificate verification are still forwarded* |
+| Types and values the renderer doesn't reproduce: PostgreSQL arrays, an interval with years or months, MySQL `BIT` (*served since 0.56*) | Forwarded once the query has run, and that plan left to Python for five minutes. *`hash` on `bytea` was here until 0.49: Python hashed the memoryview's address, not its value; it now hashes the value, and so does the data plane* |
 | A key's first call each minute | So Python records its `last_used_at` |
 | Any call whose query fails in the database | Python runs it again and answers as it does; a timeout is the exception, answered here with Python's 504 |
 

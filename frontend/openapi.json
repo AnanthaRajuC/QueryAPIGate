@@ -2510,6 +2510,29 @@
         ],
         "type": "object"
       },
+      "GeneratedQueries": {
+        "properties": {
+          "notes": {
+            "description": "What wasn't made and why: an index on a column that can't be a parameter, a table with no key to page by.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "queries": {
+            "description": "A configuration file's queries: save each with POST /api/v1/queries, or apply them as a file.",
+            "items": {
+              "$ref": "#/components/schemas/QueryCreateInput"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "queries",
+          "notes"
+        ],
+        "type": "object"
+      },
       "Grants": {
         "properties": {
           "allow_writes": {
@@ -3062,14 +3085,31 @@
             "description": "Bound from the signed-in caller's token claim.",
             "type": "string"
           },
+          "items": {
+            "description": "A list's item type. Present only for a list.",
+            "enum": [
+              "integer",
+              "number",
+              "string"
+            ],
+            "type": "string"
+          },
           "max": {
             "type": "number"
+          },
+          "max_items": {
+            "description": "Present only for a list.",
+            "type": "integer"
           },
           "max_length": {
             "type": "integer"
           },
           "min": {
             "type": "number"
+          },
+          "min_items": {
+            "description": "Present only for a list.",
+            "type": "integer"
           },
           "min_length": {
             "type": "integer"
@@ -3081,11 +3121,13 @@
             "type": "boolean"
           },
           "type": {
+            "description": "array: a list (experimental), for IN (:name) - its value rules apply to each item.",
             "enum": [
               "integer",
               "number",
               "string",
               "boolean",
+              "array",
               null
             ],
             "nullable": true,
@@ -3399,6 +3441,90 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "QueryPlanCheck": {
+        "properties": {
+          "checked_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "dialect": {
+            "description": "The connection's type: postgres or mysql are checked.",
+            "type": "string"
+          },
+          "error": {
+            "description": "Why the plan couldn't be read: the database's own error, or a connection type that isn't checked.",
+            "nullable": true,
+            "type": "string"
+          },
+          "findings": {
+            "items": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "full_scan",
+                    "full_index_scan",
+                    "index_unused",
+                    "big_sort",
+                    "temporary_table"
+                  ],
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "rows": {
+                  "description": "The planner's estimate; null when the table was never analyzed.",
+                  "nullable": true,
+                  "type": "integer"
+                },
+                "table": {
+                  "nullable": true,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "table",
+                "rows",
+                "message"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "plan": {
+            "description": "The database's own EXPLAIN: PostgreSQL's JSON plan, or MySQL's and MariaDB's rows, one per table.",
+            "nullable": true
+          },
+          "query": {
+            "type": "string"
+          },
+          "rows": {
+            "description": "A table at least this big, read whole or sorted, is a finding.",
+            "type": "integer"
+          },
+          "values": {
+            "additionalProperties": true,
+            "description": "What each parameter was bound to: its default, else its example, else its first enum value, else a value of its type.",
+            "type": "object"
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "query",
+          "version",
+          "dialect",
+          "checked_at",
+          "rows",
+          "values",
+          "findings",
+          "plan",
+          "error"
         ],
         "type": "object"
       },
@@ -9177,6 +9303,125 @@
         ]
       }
     },
+    "/api/v1/connections/{name}/generate-queries": {
+      "post": {
+        "description": "**Experimental** - may change in any minor release, noted in the changelog.",
+        "operationId": "generate_queries",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "collection": {
+                    "nullable": true,
+                    "type": "string"
+                  },
+                  "names": {
+                    "default": "column",
+                    "description": "camel: each column under its camelCase name (created_at AS \"createdAt\"), and each parameter, as a JPA entity had them.",
+                    "enum": [
+                      "column",
+                      "camel"
+                    ],
+                    "type": "string"
+                  },
+                  "prefix": {
+                    "description": "Before each query's name: asset_ gives asset_orders_list.",
+                    "nullable": true,
+                    "type": "string"
+                  },
+                  "schema": {
+                    "description": "The tables' schema (PostgreSQL) or database (MySQL); else the connection's search path or database.",
+                    "nullable": true,
+                    "type": "string"
+                  },
+                  "tables": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 100,
+                    "minItems": 1,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "tables"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeneratedQueries"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not an administrator (admin_only), or not one whose role may (role_forbidden)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not found"
+          }
+        },
+        "summary": "Generate tables' read queries (experimental): each table's list and its lookups by each index, with named columns and typed parameters - nothing is saved",
+        "tags": [
+          "Management API v1"
+        ],
+        "x-experimental": true
+      }
+    },
     "/api/v1/connections/{name}/schema": {
       "get": {
         "operationId": "v1_connection_schema",
@@ -12618,6 +12863,97 @@
         "tags": [
           "Management API v1"
         ]
+      }
+    },
+    "/api/v1/queries/{name}/versions/{version}/plan": {
+      "post": {
+        "description": "**Experimental** - may change in any minor release, noted in the changelog.",
+        "operationId": "check_plan",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "A table at least this big is a finding.",
+            "in": "query",
+            "name": "rows",
+            "schema": {
+              "default": 10000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryPlanCheck"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not an administrator (admin_only), or not one whose role may (role_forbidden)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not found"
+          }
+        },
+        "summary": "Check a version's query plan (experimental): EXPLAIN, never run, for reading a big table whole, sorting one, or an index left unused - warnings only, nothing is blocked",
+        "tags": [
+          "Management API v1"
+        ],
+        "x-experimental": true
       }
     },
     "/api/v1/roles": {

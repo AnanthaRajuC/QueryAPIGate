@@ -20,7 +20,11 @@ DEFAULT_BASE_URL = 'http://127.0.0.1:5000'
 
 def example_value(spec):
     """A value valid under ``spec`` (a params.read_definition() result), as the text a query string carries, or
-    '' when none can be generated (a ``pattern``)."""
+    '' when none can be generated (a ``pattern``). A list's: one item - repeat the key in the query string for more."""
+    if spec['type'] == 'array':
+        item = {**spec, 'type': spec['items'], 'has_default': bool(spec['default'])}
+        item['default'] = spec['default'][0] if spec['default'] else None
+        return example_value(item)
     if spec['has_default']:
         value = spec['default']
     elif spec['enum']:
@@ -43,7 +47,9 @@ def example_value(spec):
 
 def _rules_text(spec):
     rules = []
-    if spec['type']:
+    if spec['type'] == 'array':
+        rules.append(f"list of {spec['items']} - repeat {spec['min_items']} to {spec['max_items']} times")
+    elif spec['type']:
         rules.append(spec['type'])
     if spec['enum']:
         rules.append('one of ' + ', '.join(map(str, spec['enum'])))

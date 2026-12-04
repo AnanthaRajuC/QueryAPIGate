@@ -68,6 +68,15 @@ MASKED = {  # value -> each action applied to it
     'mysql': ["'jane@example.com'", "'x'", "''", "5", "BINARY 'ab'", "NULL", "CAST(-12.50 AS DECIMAL(10,2))",
               "CAST(0.0000001 AS DECIMAL(10,7))"],
 }
+# MySQL's and MariaDB's BIT(n), from a table as no expression has the type: JPA and Hibernate map a boolean to bit(1).
+# The driver gives the unsigned integer of its big-endian bytes.
+BITS = ["DROP TABLE IF EXISTS render_bits",
+        "CREATE TABLE render_bits (id int PRIMARY KEY, b1 bit(1), b8 bit(8), b12 bit(12), b64 bit(64))",
+        "INSERT INTO render_bits VALUES (1, b'1', b'10000001', b'111111111111', 0xFFFFFFFFFFFFFFFF), "
+        "(2, b'0', b'0', b'0', b'0'), (3, NULL, NULL, NULL, NULL), (4, 1, 1, 256, 9223372036854775808)"]
+BIT_CASES = ([(f'SELECT {c} AS v FROM render_bits ORDER BY id', None) for c in ('b1', 'b8', 'b12', 'b64')]
+             + [('SELECT b1 AS v FROM render_bits ORDER BY id', [action]) for action in masking.ACTIONS]
+             + [('SELECT id, b1 AS active, b64 FROM render_bits ORDER BY id', None)])
 SHAPES = {  # several columns: names repeated, as ResultSetDTO._unique() names them
     'postgres': ["1 AS a, 2 AS a, 3 AS a_2", "1 AS \"x y\", 'é' AS \"é\"", "1 AS a, 2 AS b"],
     'mysql': ["1 AS a, 2 AS a, 3 AS a_2", "1 AS `x y`"],
@@ -111,6 +120,13 @@ def main():
         cases += [(f'SELECT {e} AS v', [action]) for e in MASKED[dialect] for action in masking.ACTIONS]
         cases += [(f'SELECT {s}', None) for s in SHAPES[dialect]]
         cases += [(f'SELECT {MASKED[dialect][0]} AS e, 7 AS n', ['drop', None])]
+        if dialect == 'mysql':
+            import mysql.connector
+            conn = mysql.connector.connect(**settings, autocommit=True)
+            for statement in BITS:
+                conn.cursor().execute(statement)
+            conn.close()
+            cases += BIT_CASES
         results = rust_rows(dialect, settings, [sql for sql, _ in cases])
         for (sql, actions), rust in zip(cases, results, strict=True):
             vectors.append({'dialect': dialect, 'sql': sql, 'actions': actions, 'columns': rust.get('columns'),

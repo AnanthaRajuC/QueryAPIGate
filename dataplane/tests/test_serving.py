@@ -40,23 +40,27 @@ def _nullable_as_json_schema(schema):
     return schema
 
 
+def seed_customers():
+    import psycopg2
+    conn = psycopg2.connect(host=POSTGRES['host'], port=POSTGRES['port'], user=POSTGRES['user'],
+                            password=POSTGRES['password'], dbname=POSTGRES['database'])
+    conn.autocommit = True
+    with conn.cursor() as cursor:
+        cursor.execute('DROP TABLE IF EXISTS dp_customers')
+        cursor.execute('CREATE TABLE dp_customers (id int PRIMARY KEY, email text, name text, balance numeric, '
+                       'born date)')
+        cursor.executemany('INSERT INTO dp_customers VALUES (%s, %s, %s, %s, %s)', [
+            (i, f'user{i}@example.com', "O'Brien" if i == 3 else f'Name {i}', f'{i}.50', f'1990-01-{i:02d}')
+            for i in range(1, 26)])
+    conn.close()
+
+
 @unittest.skipIf(binary() is None, 'build the data plane first')
 @unittest.skipIf(POSTGRES is None, 'set QUERYAPIGATE_DATAPLANE_TEST_POSTGRES')
 class ServingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        import psycopg2
-        conn = psycopg2.connect(host=POSTGRES['host'], port=POSTGRES['port'], user=POSTGRES['user'],
-                                password=POSTGRES['password'], dbname=POSTGRES['database'])
-        conn.autocommit = True
-        with conn.cursor() as cursor:
-            cursor.execute('DROP TABLE IF EXISTS dp_customers')
-            cursor.execute('CREATE TABLE dp_customers (id int PRIMARY KEY, email text, name text, balance numeric, '
-                           'born date)')
-            cursor.executemany('INSERT INTO dp_customers VALUES (%s, %s, %s, %s, %s)', [
-                (i, f'user{i}@example.com', "O'Brien" if i == 3 else f'Name {i}', f'{i}.50', f'1990-01-{i:02d}')
-                for i in range(1, 26)])
-        conn.close()
+        seed_customers()
         cls.tmp = tempfile.TemporaryDirectory()
         cls.pair = Pair(Path(cls.tmp.name), {'QUERYAPIGATE_API_KEY': ADMIN, 'QUERYAPIGATE_MASK_KEY': 'serving-mask'})
         cls.python = ('127.0.0.1', cls.pair.python_port)
@@ -369,6 +373,77 @@ class ServingTests(unittest.TestCase):
                                     {'X-API-Key': self.keys['plain'], 'X-Request-Id': 'r', **headers})
                 self.assertEqual(forwarded[0], direct[0])
         self.assertEqual(self.served(), before)
+
+
+@unittest.skipIf(binary() is None, 'build the data plane first')
+@unittest.skipIf(POSTGRES is None, 'set QUERYAPIGATE_DATAPLANE_TEST_POSTGRES')
+class SecretsTests(unittest.TestCase):
+    """A connection's `${VAR}` password is read by the data plane as Python reads it, and a connection it can't use -
+    here, a password encrypted with a key it doesn't have - is forwarded and said so in its log, once (the production
+    test, 2026-12-04: a wrong key had it forward every call, silently)."""
+
+    @classmethod
+    def setUpClass(cls):
+        from cryptography.fernet import Fernet
+        seed_customers()
+        cls.tmp = tempfile.TemporaryDirectory()
+        env = {'QUERYAPIGATE_API_KEY': ADMIN, 'QUERYAPIGATE_ENCRYPTION_KEY': Fernet.generate_key().decode(),
+               'QUERYAPIGATE_SECRET_ENV_VARS': 'DP_TEST_*', 'DP_TEST_PASSWORD': POSTGRES['password']}
+        cls.pair = Pair(Path(cls.tmp.name), env, dataplane_env={
+            'QUERYAPIGATE_ENCRYPTION_KEY': Fernet.generate_key().decode(),  # not Python's
+            'QUERYAPIGATE_DATAPLANE_SERVED_HEADER': 'on'})
+        cls.python = ('127.0.0.1', cls.pair.python_port)
+        admin = {'X-API-Key': ADMIN}
+        for name, password in (('by_reference', '${DP_TEST_PASSWORD}'), ('encrypted', POSTGRES['password'])):
+            status, _h, body = request(*cls.python, 'POST', '/api/v1/connections', admin, {
+                'name': name, 'db': 'postgres', 'host': POSTGRES['host'], 'port': POSTGRES['port'],
+                'user': POSTGRES['user'], 'password': password, 'database': POSTGRES['database'], 'active': True})
+            assert status == 201, body
+            status, _h, body = request(*cls.python, 'POST', '/api/v1/queries', admin, {
+                'name': f'{name}_by_id', 'connection_name': name, 'description': name, 'publish': True,
+                'sql': 'SELECT id, email FROM dp_customers WHERE id = :id', 'parameters': {'id': 'int'}})
+            assert status == 201, body
+        status, _h, body = request(*cls.python, 'POST', '/api/v1/api-keys', admin,
+                                   {'name': 'plain', 'connections': ['by_reference', 'encrypted']})
+        assert status == 201, body
+        cls.key = json.loads(body)['secret']
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.pair.stop()
+        cls.tmp.cleanup()
+
+    def log(self):
+        self.pair.dataplane_log.flush()
+        return (self.pair.home / 'dataplane.log').read_text()
+
+    def calls(self, path):
+        """Three calls through the data plane - the first records the key's use, the second brings the plan - and
+        the last one's answer, with Python's to the same call."""
+        for request_id in ('warm-1', 'warm-2', 'same-id'):
+            through = request('127.0.0.1', self.pair.port, 'GET', path, {'X-API-Key': self.key,
+                                                                         'X-Request-Id': request_id})
+        direct = request(*self.python, 'GET', path, {'X-API-Key': self.key, 'X-Request-Id': 'same-id'})
+        return through, direct
+
+    def test_a_password_by_reference_is_read_here_and_the_call_served(self):
+        before = self.log().count('Executing on by_reference')
+        (status, headers, payload), direct = self.calls('/q/by_reference_by_id?id=3')
+        self.assertEqual((status, payload), (direct[0], direct[2]))
+        self.assertEqual(self.log().count('Executing on by_reference'), before + 1)
+        self.assertEqual(headers.get('x-qag-served-by'), ['dataplane'])  # QUERYAPIGATE_DATAPLANE_SERVED_HEADER
+        self.assertNotIn('x-qag-served-by', direct[1])
+
+    def test_one_it_can_t_decrypt_is_forwarded_and_said_once(self):
+        for _ in range(2):
+            (status, headers, payload), direct = self.calls('/q/encrypted_by_id?id=3')
+            self.assertEqual((status, payload), (direct[0], direct[2]))
+            self.assertNotIn('x-qag-served-by', headers)
+        log = self.log()
+        self.assertNotIn('Executing on encrypted', log)
+        said = [line for line in log.splitlines() if "Connection 'encrypted' is left to Python" in line]
+        self.assertEqual(len(said), 1, log)
+        self.assertIn("its password can't be decrypted with the data plane's QUERYAPIGATE_ENCRYPTION_KEY", said[0])
 
 
 if __name__ == '__main__':

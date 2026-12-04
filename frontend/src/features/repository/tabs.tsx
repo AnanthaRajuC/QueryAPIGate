@@ -14,6 +14,7 @@ import {
   useQueryActions,
   useQueryFlow,
   type HistoryEntry,
+  type QueryPlanCheck,
   type QueryStats,
   type ParameterRule,
   type Query,
@@ -36,10 +37,22 @@ const preferredFormat = () => readPrefs().format;
 /** A parameter's declared shape as the classic tables show it: type, constraints (key=value) and description. */
 function declared(rule: ParameterRule | undefined) {
   if (!rule) return { type: '', constraints: '', description: '' };
-  const { type, description, required, ...rest } = rule;
+  const { type, description, required, items, ...rest } = rule;
   const parts = Object.entries(rest).map(([k, v]) => `${k}=${JSON.stringify(v)}`);
   if (required === false && !('default' in rest)) parts.unshift('required=false');
-  return { type: type ?? '', constraints: parts.join('  '), description: description ?? '' };
+  // A list (experimental): typed in the form comma-separated, sent as the name repeated
+  if (type === 'array') parts.unshift('comma-separated');
+  return {
+    type: type === 'array' ? `list of ${items ?? ''}` : (type ?? ''),
+    constraints: parts.join('  '),
+    description: description ?? '',
+  };
+}
+
+/** A parameter's query-string pairs: a list's comma-separated items each its own, `?ids=1&ids=2`. */
+function queryPairs(name: string, value: string, rule: ParameterRule | undefined) {
+  const items = rule?.type === 'array' ? value.split(',').map((item) => item.trim()) : [value];
+  return items.map((item) => `${encodeURIComponent(name)}=${encodeURIComponent(item)}`);
 }
 
 /** Parameters callers supply - every placeholder except those bound from the caller's token (from_claim). */
@@ -68,9 +81,7 @@ export function RunTab({ query, v }: { query: Query; v: QueryVersion }) {
   const url = `q/${encodeURIComponent(query.name)}`;
 
   async function run(page: number, pageSize = size) {
-    const qs = params
-      .filter((p) => values[p])
-      .map((p) => `${encodeURIComponent(p)}=${encodeURIComponent(values[p]!)}`);
+    const qs = params.filter((p) => values[p]).flatMap((p) => queryPairs(p, values[p]!, v.parameters[p]));
     qs.push(`format=${format}`, `page=${page}`, `page_size=${pageSize}`);
     if (version) qs.push(`version=${version}`);
     if (connection) qs.push(`connection_name=${encodeURIComponent(connection)}`);
@@ -304,8 +315,108 @@ export function SqlTab({ query, v }: { query: Query; v: QueryVersion }) {
       <pre className="code" hidden={!raw}>
         {JSON.stringify(v, null, 2)}
       </pre>
+      {v.query_type === 'sql' ? <PlanCheck key={v.version} query={query} v={v} /> : null}
       <FlowPanel query={query} v={v} reach={null} />
     </>
+  );
+}
+
+const PLAN_KINDS: Record<string, string> = {
+  full_scan: 'Full scan',
+  full_index_scan: 'Full index scan',
+  index_unused: 'Index unused',
+  big_sort: 'Big sort',
+  temporary_table: 'Temporary table',
+};
+
+/** The version's plan, checked on demand (experimental): EXPLAIN - never run - and where it reads or sorts a big
+ * table. A finding is a warning; nothing is saved or blocked. */
+function PlanCheck({ query, v }: { query: Query; v: QueryVersion }) {
+  const { showError } = useFeedback();
+  const actions = useQueryActions(query.name);
+  const [check, setCheck] = useState<QueryPlanCheck | null>(null);
+  const [showPlan, setShowPlan] = useState(false);
+  const run = () =>
+    actions.checkPlan.mutate(
+      { version: v.version },
+      {
+        onSuccess: (result) => {
+          showError('');
+          setCheck(result);
+        },
+        onError: (e) => showError((e as Error).message),
+      },
+    );
+  const values = Object.entries(check?.values ?? {});
+  return (
+    <section id="plan-check">
+      <p className="sub-h" style={{ marginTop: 14 }}>
+        Query plan <span className="tag-chip">experimental</span>
+      </p>
+      <div className="toolbar" style={{ margin: 0 }}>
+        <button
+          type="button"
+          id="check-plan"
+          className="btn sm ghost"
+          disabled={actions.checkPlan.isPending}
+          onClick={run}
+        >
+          {check ? 'Check again' : 'Check plan'}
+        </button>
+        <span className="dim">
+          {check && !check.error
+            ? `Checked ${check.dialect === 'postgres' ? 'PostgreSQL' : 'MySQL'}'s EXPLAIN` +
+              (values.length
+                ? `, with ${values.map(([k, val]) => `${k}=${JSON.stringify(val)}`).join(', ')}`
+                : '') +
+              '.'
+            : 'EXPLAIN, not run: where the plan reads or sorts a big table. A warning, never a block.'}
+        </span>
+      </div>
+      {check?.error ? (
+        <div className="hint" id="plan-error">
+          Not checked: {check.error}
+        </div>
+      ) : check && !check.findings.length ? (
+        <div className="hint" id="plan-clean">
+          Nothing reads or sorts a table of {check.rows.toLocaleString()} rows or more.
+        </div>
+      ) : check ? (
+        <div className="panel" style={{ overflow: 'auto' }}>
+          <table className="grid" id="plan-findings">
+            <thead>
+              <tr>
+                {['Finding', 'Table', 'Rows', 'What it means'].map((t) => (
+                  <th key={t}>{t}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {check.findings.map((f, i) => (
+                <tr key={i}>
+                  <td>{PLAN_KINDS[f.kind] ?? f.kind}</td>
+                  <td className="mono">{f.table ?? '—'}</td>
+                  <td className="mono dim">{f.rows === null ? 'unknown' : f.rows.toLocaleString()}</td>
+                  <td>{f.message}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+      {check?.plan ? (
+        <>
+          <div className="toolbar" style={{ margin: '-6px 0 0' }}>
+            <button type="button" className="btn sm ghost" onClick={() => setShowPlan((s) => !s)}>
+              {showPlan ? 'Hide plan' : 'Show plan'}
+            </button>
+          </div>
+          <pre className="code" hidden={!showPlan}>
+            {JSON.stringify(check.plan, null, 2)}
+          </pre>
+        </>
+      ) : null}
+    </section>
   );
 }
 

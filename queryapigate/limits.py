@@ -280,11 +280,13 @@ def for_query(name, saved):
 def _check_query_rate(query):
     """Count one run against the query's own rate_limit: 429 query_rate_limited when it's spent. Counted in the app's
     query limiter - in Redis when QUERYAPIGATE_REDIS_URL is set, so one budget across instances."""
-    from flask import current_app, has_app_context
+    from flask import current_app, has_app_context, has_request_context, request
 
     from . import alerts, metrics
     if query.rate_limit is None or not has_app_context():
         return
+    if has_request_context() and 'query' in request.environ.get('queryapigate.rate_counted', {}):
+        return  # a data plane counted this call in the same bucket before forwarding it (dataplane.counted())
     count, period = query.rate_limit
     allowed, _remaining, retry_after = current_app.extensions['queryapigate_query_limiter'].hit(
         query.budget, count, period, query.rate_limit_burst)

@@ -150,7 +150,14 @@ SCHEMAS = {
     'ParameterRule': {
         'type': 'object', 'required': ['type', 'required'],
         'properties': {
-            'type': {'type': 'string', 'nullable': True, 'enum': ['integer', 'number', 'string', 'boolean', None]},
+            'type': {'type': 'string', 'nullable': True,
+                     'enum': ['integer', 'number', 'string', 'boolean', 'array', None],
+                     'description': 'array: a list (experimental), for IN (:name) - its value rules apply to each '
+                                    'item.'},
+            'items': {'type': 'string', 'enum': ['integer', 'number', 'string'],
+                      'description': "A list's item type. Present only for a list."},
+            'min_items': {'type': 'integer', 'description': 'Present only for a list.'},
+            'max_items': {'type': 'integer', 'description': 'Present only for a list.'},
             'required': {'type': 'boolean'},
             'default': {'description': 'Present only when the parameter has a default.'},
             'enum': {'type': 'array', 'items': {}},
@@ -969,6 +976,46 @@ SCHEMAS = {
                 'read_only': {'type': 'boolean'},
             }}}},
     },
+    'GeneratedQueries': {
+        'type': 'object', 'required': ['queries', 'notes'],
+        'properties': {
+            'queries': {'type': 'array', 'items': _ref('QueryCreateInput'),
+                        'description': "A configuration file's queries: save each with POST /api/v1/queries, or "
+                                       'apply them as a file.'},
+            'notes': {'type': 'array', 'items': {'type': 'string'},
+                      'description': "What wasn't made and why: an index on a column that can't be a parameter, a "
+                                     'table with no key to page by.'},
+        },
+    },
+    'QueryPlanCheck': {
+        'type': 'object',
+        'required': ['query', 'version', 'dialect', 'checked_at', 'rows', 'values', 'findings', 'plan', 'error'],
+        'properties': {
+            'query': {'type': 'string'},
+            'version': {'type': 'integer'},
+            'dialect': {'type': 'string', 'description': "The connection's type: postgres or mysql are checked."},
+            'checked_at': {'type': 'string', 'format': 'date-time'},
+            'rows': {'type': 'integer', 'description': 'A table at least this big, read whole or sorted, is a '
+                                                       'finding.'},
+            'values': {'type': 'object', 'additionalProperties': True,
+                       'description': "What each parameter was bound to: its default, else its example, else its "
+                                      "first enum value, else a value of its type."},
+            'findings': {'type': 'array', 'items': {
+                'type': 'object', 'required': ['kind', 'table', 'rows', 'message'],
+                'properties': {
+                    'kind': {'type': 'string', 'enum': ['full_scan', 'full_index_scan', 'index_unused', 'big_sort',
+                                                        'temporary_table']},
+                    'table': _NULLABLE_STRING,
+                    'rows': {'type': 'integer', 'nullable': True,
+                             'description': "The planner's estimate; null when the table was never analyzed."},
+                    'message': {'type': 'string'}}}},
+            'plan': {'nullable': True, 'description': "The database's own EXPLAIN: PostgreSQL's JSON plan, or "
+                                                      "MySQL's and MariaDB's rows, one per table."},
+            'error': {'type': 'string', 'nullable': True,
+                      'description': "Why the plan couldn't be read: the database's own error, or a connection type "
+                                     "that isn't checked."},
+        },
+    },
     'QueryFlow': {
         'type': 'object', 'required': ['tables', 'sources', 'joins', 'formatted', 'error'],
         'properties': {
@@ -1485,6 +1532,15 @@ PATHS = {
         'post': _op("Describe a version's result columns again (ADR 0034, experimental) - after a schema change behind "
                     'it, or a describe that failed', {'200': _QUERY}, parameters=[_NAME, _VERSION]),
     },
+    '/api/v1/queries/{name}/versions/{version}/plan': {
+        'post': _op("Check a version's query plan (experimental): EXPLAIN, never run, for reading a big table whole, "
+                    'sorting one, or an index left unused - warnings only, nothing is blocked',
+                    {'200': _ok(_ref('QueryPlanCheck'))},
+                    parameters=[_NAME, _VERSION,
+                                {'name': 'rows', 'in': 'query', 'schema': {'type': 'integer', 'minimum': 1,
+                                                                           'default': 10000},
+                                 'description': 'A table at least this big is a finding.'}]),
+    },
     '/api/v1/queries/{name}/versions/{version}': {
         'get': _op('Get one version', {'200': _ok(_ref('QueryVersion'))}, parameters=[_NAME, _VERSION]),
         'patch': _op("Change a version's cache_ttl, its MCP exposure (mcp), whether history keeps parameter values "
@@ -1943,6 +1999,22 @@ PATHS = {
         'get': _op("A connection's tables and columns", {'200': _ok(_ref('Schema'))}, parameters=[
             _NAME, {'name': 'database', 'in': 'query', 'required': False, 'schema': {'type': 'string'},
                     'description': "Another database on the same server than the connection's own."}]),
+    },
+    '/api/v1/connections/{name}/generate-queries': {
+        'post': _op("Generate tables' read queries (experimental): each table's list and its lookups by each index, "
+                    'with named columns and typed parameters - nothing is saved',
+                    {'200': _ok(_ref('GeneratedQueries'))}, parameters=[_NAME],
+                    body={'type': 'object', 'required': ['tables'], 'properties': {
+                        'tables': {'type': 'array', 'items': {'type': 'string'}, 'minItems': 1, 'maxItems': 100},
+                        'names': {'type': 'string', 'enum': ['column', 'camel'], 'default': 'column',
+                                  'description': "camel: each column under its camelCase name (created_at AS "
+                                                 '"createdAt"), and each parameter, as a JPA entity had them.'},
+                        'prefix': {'type': 'string', 'nullable': True,
+                                   'description': "Before each query's name: asset_ gives asset_orders_list."},
+                        'collection': _NULLABLE_STRING,
+                        'schema': {'type': 'string', 'nullable': True,
+                                   'description': "The tables' schema (PostgreSQL) or database (MySQL); else the "
+                                                  "connection's search path or database."}}}),
     },
     '/api/v1/connections/{name}/descriptions': {
         'get': _op("What a connection's tables and columns mean", {'200': _ok(_ref('DescriptionList'))},

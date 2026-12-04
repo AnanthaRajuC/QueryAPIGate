@@ -27,6 +27,7 @@ import re
 import yaml
 
 from . import apikeys, db, definitions, descriptions, destinations, exports, scope, store
+from . import params as param_rules
 from .errors import ApiError
 from .services import access
 from .services import queries as query_service
@@ -970,6 +971,9 @@ def _parameter(spec):
         del rule['required']
     if rule.get('type') is None:
         del rule['type']
+    for key, default in (('min_items', 1), ('max_items', param_rules.MAX_LIST_ITEMS)):
+        if rule.get(key) == default:
+            del rule[key]
     return rule['type'] if set(rule) == {'type'} else rule
 
 

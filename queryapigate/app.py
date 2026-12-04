@@ -1118,14 +1118,15 @@ def refuse_unknown_body(data, allowed):
         raise ApiError(f"Unknown field(s): {', '.join(unknown)}{hint}", code='unknown_field')
 
 
-def run_saved(ref, body, url_params):
-    """_run_saved(), in its own span (tracing.py): named once the query is found, never by what the caller sent."""
+def run_saved(ref, body, url_params, url_lists=None):
+    """_run_saved(), in its own span (tracing.py): named once the query is found, never by what the caller sent.
+    `url_lists`: the query string's MultiDict, where a list parameter's values are read."""
     with tracing.span('query') as span:
         g.query_span = span
-        return _run_saved(ref, body, url_params)
+        return _run_saved(ref, body, url_params, url_lists)
 
 
-def _run_saved(ref, body, url_params):
+def _run_saved(ref, body, url_params, url_lists=None):
     """Execute a saved query (its published version unless one is requested) and record the run - or, for one
     with a cache_ttl whose SQL is read-only, serve a cached response instead.
 
@@ -1175,6 +1176,11 @@ def _run_saved(ref, body, url_params):
     if saved.get('keyset') and saved.get('query_type') != 'mongo':  # cursor pagination (keyset.py)
         keys = keyset.parse(saved['keyset'])
         url_params = {name: value for name, value in url_params.items() if name != keyset.PARAMETER}
+    # A list parameter (params.py) takes every value its name has in the query string, `?ids=1&ids=2`; any other
+    # takes the first, as before
+    for name in param_rules.list_names(saved.get('query_parameters')) if url_lists else ():
+        if name in url_params:
+            url_params = {**url_params, name: url_lists.getlist(name)}
     raw = {**url_params, **get_object(body.get('params'), 'params'),
            **get_object(body.get('placeholders'), 'placeholders')}
     raw = bind_claims(saved, raw)
@@ -1414,6 +1420,8 @@ def run_saved_mongo(saved, path, number, ref, connection_name, raw, output_forma
     used = set(mongotools.placeholder_names(saved.get('mongo_filter') or {}))
     values = param_rules.resolve(saved.get('query_parameters'), raw, used=used)
     g.recorded_parameters = history.recorded_parameters(saved, values)
+    # a list parameter's tuple, as the list a filter's `$in` takes
+    values = {name: list(value) if isinstance(value, tuple) else value for name, value in values.items()}
     filter_doc = mongotools.fill_placeholders(saved.get('mongo_filter') or {}, values)
     if get_stream_flag():
         return stream_mongo_response(saved['mongo_collection'], filter_doc, connection_name, None, timeout,
@@ -1445,7 +1453,7 @@ def run_named_query(name):
     body = get_json_body(required=False) if request.method == 'POST' else {}
     refuse_unknown_body(body, ('version', 'connection_name', 'params', 'placeholders', 'format', 'timeout'))
     url_params = {k: v for k, v in request.args.items() if k not in RESERVED_ARGS}
-    return run_saved(name, body, url_params)
+    return run_saved(name, body, url_params, request.args)
 
 
 @bp.route('/internal/dataplane/runs', methods=['POST'])
@@ -1479,6 +1487,16 @@ def dataplane_runs():
             for run in runs:
                 broadcaster.publish(events.run_payload(run['query'], run['version'], json.loads(run['entry'])),
                                     run['key'], scope.current())
+        served = {}
+        for run in runs:
+            served[run['connection']] = served.get(run['connection'], 0) + 1
+            if run.get('code') in ('query_rate_limited', 'query_busy'):  # refused by the query's own limits
+                from . import alerts
+                if run['code'] == 'query_rate_limited':
+                    metrics.inc_rate_limit_rejection()  # as limits._check_query_rate() counts its own
+                alerts.note_rate_limited('query', (scope.current(), run['query']))
+        for connection, count in served.items():
+            metrics.inc_dataplane_served(connection, count)
         labelled = {}
         for run in runs:
             seen = labelled.setdefault((run['connection'], run['dialect'], run['status'], run['key'], run['method'],

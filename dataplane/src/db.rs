@@ -9,36 +9,23 @@
 //! each PostgreSQL message with `RESET ALL`, so the next message is parsed with nothing a query left behind.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{Map, Value as Json};
-use sqlx::mysql::{MySqlConnectOptions, MySqlPool, MySqlPoolOptions};
-use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
+use sqlx::mysql::{MySqlConnectOptions, MySqlPool, MySqlPoolOptions, MySqlSslMode};
+use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions, PgSslMode};
 use sqlx::{Column, Executor, Row, TypeInfo, ValueRef};
 
 use crate::params::{Param, Supplied};
 use crate::pyfmt;
+use crate::tls::{MyMode, PgMode, PgTls};
 
 /// config.CONNECT_TIMEOUT
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-/// A connection's TLS settings (runners.POSTGRES_TLS, MYSQL_TLS): the prototype leaves connections with any to Python.
-const TLS_KEYS: [&str; 12] = [
-    "sslmode",
-    "sslrootcert",
-    "sslcert",
-    "sslkey",
-    "sslcrl",
-    "ssl_ca",
-    "ssl_cert",
-    "ssl_key",
-    "ssl_verify_cert",
-    "ssl_verify_identity",
-    "ssl_disabled",
-    "auth_plugin",
-];
 /// runners._MYSQL_TIMEOUT_ERRNOS: MySQL's MAX_EXECUTION_TIME, MariaDB's max_statement_time.
 const MYSQL_TIMEOUT_ERRNOS: [&str; 2] = ["3024", "1969"];
 
@@ -46,6 +33,8 @@ const MYSQL_TIMEOUT_ERRNOS: [&str; 2] = ["3024", "1969"];
 pub enum Failure {
     /// Something this doesn't do as Python would: forward the call, and the calls after it.
     Decline,
+    /// A connection this can't use as Python does, and why (logged once): forward its calls for a while, as Decline.
+    Unusable(String),
     /// This call's own values can't be sent as Python's driver sends them: forward it, and only it.
     Unsent,
     /// The time limit cancelled it: Python's 504.
@@ -63,9 +52,17 @@ pub struct Target {
     pub dialect: Dialect,
     pub host: String,
     pub port: u16,
+    /// How it's secured, read as Python's driver reads its settings (tls.rs)
+    pub tls: Tls,
     pub user: String,
     pub password: Option<String>,
     pub database: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Tls {
+    Postgres(crate::tls::PgTls),
+    Mysql(crate::tls::MyTls),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -74,66 +71,186 @@ pub enum Dialect {
     Mysql,
 }
 
-/// A stored connection's details (`connections.details_json`) as the runner connects with them (runners._connect_args),
-/// or None for any the prototype leaves to Python: a `${...}` reference, a credential source, TLS settings, a
-/// password it can't decrypt.
-pub fn target(dialect: &str, details: &str, secret_keys: &[String]) -> Option<Target> {
+/// What a connection's `${VAR}` references may read: QUERYAPIGATE_SECRET_ENV_VARS (names, or prefixes ending in `*`),
+/// from this process's environment - config.secret_env_vars().
+pub fn secret_env_vars(get: impl Fn(&str) -> Option<String>) -> Vec<String> {
+    get("QUERYAPIGATE_SECRET_ENV_VARS")
+        .unwrap_or_default()
+        .split(',')
+        .map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
+/// secretrefs.CREDENTIAL_PREFIXES: never a connection's to read, whatever the allow-list says.
+const CREDENTIAL_PREFIXES: [&str; 7] = [
+    "AWS_",
+    "AZURE_",
+    "ARM_",
+    "GOOGLE_",
+    "GCP_",
+    "VAULT_",
+    "KUBERNETES_",
+];
+
+/// secretrefs.env_refusal(): why `${name}` may not be read, or None.
+fn env_refusal(name: &str, allowed: &[String]) -> Option<String> {
+    let upper = name.to_ascii_uppercase();
+    if upper.starts_with("QUERYAPIGATE_") || upper.starts_with("OTEL_") || upper == "QAG_API_KEY" {
+        return Some(format!("${{{name}}} is one of the server's own settings"));
+    }
+    if CREDENTIAL_PREFIXES
+        .iter()
+        .any(|prefix| upper.starts_with(prefix))
+    {
+        return Some(format!(
+            "${{{name}}} is a cloud, Vault or Kubernetes credential"
+        ));
+    }
+    if allowed.is_empty() {
+        return Some(format!(
+            "${{{name}}} can't be read: QUERYAPIGATE_SECRET_ENV_VARS is unset in the data plane's environment"
+        ));
+    }
+    let listed = allowed.iter().any(|a| match a.strip_suffix('*') {
+        Some(prefix) => name.starts_with(prefix),
+        None => name == a,
+    });
+    if !listed {
+        return Some(format!(
+            "${{{name}}} isn't one of the data plane's QUERYAPIGATE_SECRET_ENV_VARS"
+        ));
+    }
+    None
+}
+
+/// secretrefs.expand() for the references this reads - `${VAR}`, from this process's environment, under the rules
+/// Python applies - and Err(why) for any other: a provider's (`${file:...}`, `${vault:...}`), a name that isn't plain
+/// ASCII, a variable it may not read or that isn't set here. Those connections are left to Python, which reads them.
+fn expand(
+    value: &str,
+    allowed: &[String],
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<String, String> {
+    let mut out = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(at) = rest.find("${") {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 2..];
+        let Some(end) = after.find('}') else {
+            return Err("a `${` the data plane doesn't read".into());
+        };
+        let name = &after[..end];
+        if name.contains(':') {
+            return Err(format!(
+                "a secret provider reference (${{{name}}}): only ${{VAR}} is read by the data plane"
+            ));
+        }
+        if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+            return Err("a `${` the data plane doesn't read".into());
+        }
+        if let Some(why) = env_refusal(name, allowed) {
+            return Err(why);
+        }
+        let Some(found) = env(name) else {
+            return Err(format!(
+                "${{{name}}} is not set in the data plane's environment"
+            ));
+        };
+        out.push_str(&found);
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+/// What decrypts and resolves a stored connection's secrets: QUERYAPIGATE_ENCRYPTION_KEY's keys, and the variables
+/// `${VAR}` may read.
+pub struct Secrets<'a> {
+    pub keys: &'a [String],
+    pub env_vars: &'a [String],
+    pub env: &'a dyn Fn(&str) -> Option<String>,
+}
+
+/// A stored connection's details (`connections.details_json`) as the runner connects with them (runners._connect_args):
+/// every value's `${VAR}` references resolved, then the password decrypted (store.get_connection()). Err(why) for any
+/// the prototype leaves to Python: a provider's reference, a credential source, TLS settings it can't follow as libpq
+/// or mysql-connector does, a password it can't decrypt.
+pub fn target(dialect: &str, details: &str, secrets: &Secrets) -> Result<Target, String> {
     let dialect = match dialect {
         "postgres" => Dialect::Postgres,
         "mysql" => Dialect::Mysql,
-        _ => return None,
+        other => return Err(format!("the data plane doesn't serve {other} connections")),
     };
-    let details: Map<String, Json> = serde_json::from_str(details).ok()?;
-    if details.contains_key("credentials") || TLS_KEYS.iter().any(|key| details.contains_key(*key))
-    {
-        return None;
+    let mut details: Map<String, Json> =
+        serde_json::from_str(details).map_err(|_| "its details aren't a JSON object")?;
+    if details.contains_key("credentials") {
+        return Err("it takes its credentials from a source (credentials), read by Python".into());
     }
-    if details
-        .values()
-        .any(|value| value.as_str().is_some_and(|text| text.contains("${")))
-    {
-        return None;
+    for value in details.values_mut() {
+        if let Json::String(text) = value
+            && text.contains("${")
+        {
+            *text = expand(text, secrets.env_vars, secrets.env)?;
+        }
     }
-    let text = |key: &str| -> Option<Option<String>> {
+    let text = |key: &str| -> Result<Option<String>, String> {
         match details.get(key) {
-            None | Some(Json::Null) => Some(None),
-            Some(Json::String(text)) if text.is_empty() => Some(None),
-            Some(Json::String(text)) => Some(Some(text.clone())),
-            Some(_) => None,
+            None | Some(Json::Null) => Ok(None),
+            Some(Json::String(text)) if text.is_empty() => Ok(None),
+            Some(Json::String(text)) => Ok(Some(text.clone())),
+            Some(_) => Err(format!("its {key} isn't text")),
         }
     };
-    let host = text("host")??;
-    let user = text("user")??; // without one libpq and mysql-connector each pick their own default
+    let tls = match dialect {
+        Dialect::Postgres => {
+            let disabled = details.get("sslmode").and_then(Json::as_str) == Some("disable");
+            if let Some(name) = crate::tls::LIBPQ_TLS_ENV
+                .iter()
+                .find(|name| !disabled && (secrets.env)(name).is_some())
+            {
+                return Err(format!(
+                    "{name} is set where the data plane runs; it reads only the connection's own TLS settings"
+                ));
+            }
+            let home = (secrets.env)("HOME").map(PathBuf::from);
+            Tls::Postgres(crate::tls::postgres(&details, home.as_deref())?)
+        }
+        Dialect::Mysql => Tls::Mysql(crate::tls::mysql(&details)?),
+    };
+    let host = text("host")?.ok_or("it has no host")?;
+    // without one libpq and mysql-connector each pick their own default
+    let user = text("user")?.ok_or("it has no user")?;
+    let default_port = if dialect == Dialect::Postgres {
+        5432
+    } else {
+        3306
+    };
     let port = match details.get("port") {
-        None | Some(Json::Null) => {
-            if dialect == Dialect::Postgres {
-                5432
-            } else {
-                3306
-            }
-        }
-        Some(Json::String(text)) if text.is_empty() => {
-            if dialect == Dialect::Postgres {
-                5432
-            } else {
-                3306
-            }
-        }
-        Some(Json::String(text)) => text.parse().ok()?,
-        Some(Json::Number(n)) => n.to_string().parse().ok()?,
-        Some(_) => return None,
+        None | Some(Json::Null) => default_port,
+        Some(Json::String(text)) if text.is_empty() => default_port,
+        Some(Json::String(text)) => text.parse().map_err(|_| "its port isn't a port number")?,
+        Some(Json::Number(n)) => n
+            .to_string()
+            .parse()
+            .map_err(|_| "its port isn't a port number")?,
+        Some(_) => return Err("its port isn't a port number".into()),
     };
     let password = match text("password")? {
         Some(stored) => match stored.strip_prefix("enc:") {
-            Some(token) => Some(decrypt(token, secret_keys)?),
+            Some(token) => Some(decrypt(token, secrets.keys).ok_or(
+                "its password can't be decrypted with the data plane's QUERYAPIGATE_ENCRYPTION_KEY \
+                 - set the same keys as the server's",
+            )?),
             None => Some(stored),
         },
         None => None,
     };
-    Some(Target {
+    Ok(Target {
         dialect,
         host,
         port,
+        tls,
         user,
         password,
         database: text("database")?,
@@ -197,6 +314,18 @@ pub fn literal(value: &Param, dialect: Dialect) -> Option<String> {
             Dialect::Postgres => postgres_string(text)?,
             Dialect::Mysql => mysql_string(text),
         },
+        // Each item as its own value, as sqltools.bind_parameters() binds a list: `IN (1, 2, 3)`. Never empty there
+        Param::List(items) if items.is_empty() => return None,
+        Param::List(items) => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                match item {
+                    Param::List(_) => return None,
+                    item => out.push(literal(item, dialect)?),
+                }
+            }
+            out.join(", ")
+        }
     })
 }
 
@@ -257,7 +386,8 @@ pub fn build(
         match segment {
             Segment::Param { param } => match values.get(param)? {
                 Supplied::Value(value) => sql.push_str(&literal(value, dialect)?),
-                Supplied::Unsupported => return None,
+                // a list no list parameter checked: Python refuses to bind it
+                Supplied::List(_) | Supplied::Unsupported => return None,
             },
             Segment::Text(text) if i == 0 && hint.is_some() => {
                 let at = statement.hint_at?;
@@ -337,8 +467,16 @@ pub struct Defaults {
 }
 
 pub enum Pool {
-    Postgres { pool: PgPool, defaults: Defaults },
-    Mysql { pool: MySqlPool, mariadb: bool },
+    Postgres {
+        pool: PgPool,
+        defaults: Defaults,
+        /// Where its connections are made, when its certificate is verified (tls::Bridge): kept as long as the pool
+        _bridge: Option<crate::tls::Bridge>,
+    },
+    Mysql {
+        pool: MySqlPool,
+        mariadb: bool,
+    },
 }
 
 /// How long a connection whose pool couldn't be opened is left to Python before trying again.
@@ -390,12 +528,36 @@ pub async fn open(target: &Target, size: u32) -> Result<Pool, Failure> {
     let failed = |error: sqlx::Error| Failure::Database(error.to_string());
     match target.dialect {
         Dialect::Postgres => {
-            let defaults = postgres_defaults(target).await?;
+            let Tls::Postgres(tls) = &target.tls else {
+                unreachable!("a PostgreSQL target has PostgreSQL's TLS")
+            };
+            let bridge = match tls.bridged() {
+                true => Some(
+                    crate::tls::Bridge::open(&target.host, target.port, tls, CONNECT_TIMEOUT)
+                        .map_err(|why| Failure::Unusable(format!("its TLS: {why}")))?,
+                ),
+                false => None,
+            };
+            let defaults = postgres_defaults(target, tls, bridge.as_ref()).await?;
             let mut options = PgConnectOptions::new()
-                .host(&target.host)
                 .port(target.port)
                 .username(&target.user)
                 .extra_float_digits(None);
+            options = match &bridge {
+                // The bridge does the TLS
+                Some(bridge) => options.socket(&bridge.dir).ssl_mode(PgSslMode::Disable),
+                None => {
+                    let options = options.host(&target.host).ssl_mode(match tls.mode {
+                        PgMode::Disable => PgSslMode::Disable,
+                        PgMode::Prefer => PgSslMode::Prefer,
+                        PgMode::Require => PgSslMode::Require,
+                    });
+                    match &tls.client {
+                        Some((cert, key)) => options.ssl_client_cert(cert).ssl_client_key(key),
+                        None => options,
+                    }
+                }
+            };
             if let Some(password) = &target.password {
                 options = options.password(password);
             }
@@ -409,7 +571,11 @@ pub async fn open(target: &Target, size: u32) -> Result<Pool, Failure> {
                 .connect_with(options)
                 .await
                 .map_err(failed)?;
-            Ok(Pool::Postgres { pool, defaults })
+            Ok(Pool::Postgres {
+                pool,
+                defaults,
+                _bridge: bridge,
+            })
         }
         Dialect::Mysql => {
             let mut options = MySqlConnectOptions::new()
@@ -420,6 +586,17 @@ pub async fn open(target: &Target, size: u32) -> Result<Pool, Failure> {
                 .pipes_as_concat(false)
                 .no_engine_substitution(false)
                 .timezone(None);
+            let Tls::Mysql(tls) = &target.tls else {
+                unreachable!("a MySQL target has MySQL's TLS")
+            };
+            options = options.ssl_mode(match tls.mode {
+                MyMode::Disabled => MySqlSslMode::Disabled,
+                MyMode::Preferred => MySqlSslMode::Preferred,
+                MyMode::Required => MySqlSslMode::Required,
+            });
+            if let Some((cert, key)) = &tls.client {
+                options = options.ssl_client_cert(cert).ssl_client_key(key);
+            }
             if let Some(password) = &target.password {
                 options = options.password(password);
             }
@@ -455,7 +632,12 @@ pub async fn open(target: &Target, size: u32) -> Result<Pool, Failure> {
             let text = |i: usize| row.try_get::<String, _>(i).unwrap_or_default();
             // `_utf8mb4 X'..'` has utf8mb4's default collation; a plain literal, the connection's - they must agree
             if text(1) != text(2) || text(3) != "utf8mb4" {
-                return Err(Failure::Decline);
+                return Err(Failure::Unusable(format!(
+                    "its server's connection collation ({}) isn't utf8mb4's default ({}), which the data plane's \
+                     literals take",
+                    text(1),
+                    text(2)
+                )));
             }
             Ok(Pool::Mysql {
                 pool,
@@ -465,10 +647,27 @@ pub async fn open(target: &Target, size: u32) -> Result<Pool, Failure> {
     }
 }
 
-async fn postgres_defaults(target: &Target) -> Result<Defaults, Failure> {
+/// The session's TimeZone and DateStyle as the server's defaults set them - read on a connection of its own, as sqlx
+/// sets both at startup. Made as the pool's are: through `bridge` when there is one, and otherwise through a bridge
+/// of its own when TLS may be used (tokio_postgres has no TLS here), which carries it unverified, as sqlx would.
+async fn postgres_defaults(
+    target: &Target,
+    tls: &PgTls,
+    bridge: Option<&crate::tls::Bridge>,
+) -> Result<Defaults, Failure> {
+    let own = match (bridge, tls.mode) {
+        (Some(_), _) | (None, PgMode::Disable) => None,
+        (None, _) => Some(
+            crate::tls::Bridge::open(&target.host, target.port, tls, CONNECT_TIMEOUT)
+                .map_err(|why| Failure::Unusable(format!("its TLS: {why}")))?,
+        ),
+    };
     let mut config = tokio_postgres::Config::new();
+    match bridge.or(own.as_ref()) {
+        Some(bridge) => config.host_path(&bridge.dir),
+        None => config.host(&target.host),
+    };
     config
-        .host(&target.host)
         .port(target.port)
         .user(&target.user)
         .connect_timeout(CONNECT_TIMEOUT);
@@ -478,11 +677,10 @@ async fn postgres_defaults(target: &Target) -> Result<Defaults, Failure> {
     if let Some(database) = &target.database {
         config.dbname(database);
     }
-    // Without TLS: a server that requires it is left to Python for now
     let (client, connection) = config
         .connect(tokio_postgres::NoTls)
         .await
-        .map_err(|_| Failure::Decline)?;
+        .map_err(|error| Failure::Database(error.to_string()))?;
     let driver = tokio::spawn(connection);
     let show = |name: &'static str| {
         let client = &client;
@@ -604,7 +802,7 @@ pub async fn run(
     search_path: Option<&str>,
 ) -> Result<Output, Failure> {
     let mut output = match pool {
-        Pool::Postgres { pool, defaults } => {
+        Pool::Postgres { pool, defaults, .. } => {
             let sql = build(statement, values, Dialect::Postgres, limit, offset, None)
                 .ok_or(Failure::Unsent)?;
             // ...and RESET ALL after it, in the same transaction: the next message is parsed with nothing set
@@ -744,6 +942,32 @@ mod tests {
             "False"
         );
         assert_eq!(pg(Param::Null), "NULL");
+        // A list: each item its own literal, as bind_parameters() binds one per item
+        let list = Param::List(vec![
+            Param::Int(1),
+            Param::Int(-5),
+            Param::Text("O'B".into()),
+        ]);
+        assert_eq!(pg(list.clone()), "1,  -5, E'O''B'");
+        assert_eq!(
+            literal(&list, Dialect::Mysql).unwrap(),
+            "1,  -5, _utf8mb4 X'4F2742'"
+        );
+        assert_eq!(literal(&Param::List(vec![]), Dialect::Postgres), None);
+        assert_eq!(
+            literal(
+                &Param::List(vec![Param::List(vec![Param::Int(1)])]),
+                Dialect::Postgres
+            ),
+            None
+        );
+        assert_eq!(
+            literal(
+                &Param::List(vec![Param::Text("a\0b".into())]),
+                Dialect::Postgres
+            ),
+            None
+        );
     }
 
     #[test]
@@ -781,21 +1005,125 @@ mod tests {
         assert!(build(&unpaged, &huge, Dialect::Mysql, 10, i64::MAX, None).is_none());
     }
 
+    fn no_env(_: &str) -> Option<String> {
+        None
+    }
+
+    fn secrets<'a>(
+        keys: &'a [String],
+        env_vars: &'a [String],
+        env: &'a dyn Fn(&str) -> Option<String>,
+    ) -> Secrets<'a> {
+        Secrets {
+            keys,
+            env_vars,
+            env,
+        }
+    }
+
     #[test]
     fn a_connection_the_prototype_leaves_to_python() {
         let keys: Vec<String> = Vec::new();
-        assert!(target("postgres", r#"{"host": "h", "user": "u"}"#, &keys).is_some());
-        for details in [
-            r#"{"host": "h", "user": "u", "password": "${DB_PASSWORD}"}"#,
-            r#"{"host": "h", "user": "u", "sslmode": "require"}"#,
-            r#"{"host": "h", "user": "u", "credentials": {"source": "vault-database"}}"#,
-            r#"{"host": "h", "user": "u", "password": "enc:not-a-token"}"#,
-            r#"{"user": "u"}"#,
-            r#"{"host": "h"}"#,
+        let plain = secrets(&keys, &[], &no_env);
+        assert!(target("postgres", r#"{"host": "h", "user": "u"}"#, &plain).is_ok());
+        for (details, why) in [
+            (
+                r#"{"host": "h", "user": "u", "password": "${DB_PASSWORD}"}"#,
+                "QUERYAPIGATE_SECRET_ENV_VARS is unset",
+            ),
+            (
+                r#"{"host": "h", "user": "u", "sslmode": "verify-full"}"#,
+                "root certificate",
+            ),
+            (
+                r#"{"host": "h", "user": "u", "credentials": {"source": "vault-database"}}"#,
+                "credentials",
+            ),
+            (
+                r#"{"host": "h", "user": "u", "password": "enc:not-a-token"}"#,
+                "QUERYAPIGATE_ENCRYPTION_KEY",
+            ),
+            (r#"{"user": "u"}"#, "no host"),
+            (r#"{"host": "h"}"#, "no user"),
         ] {
-            assert!(target("postgres", details, &keys).is_none(), "{details}");
+            let why_not = target("postgres", details, &plain).unwrap_err();
+            assert!(why_not.contains(why), "{details}: {why_not}");
         }
-        assert!(target("sqlite", r#"{"host": "h", "user": "u"}"#, &keys).is_none());
+        assert!(target("sqlite", r#"{"host": "h", "user": "u"}"#, &plain).is_err());
+    }
+
+    #[test]
+    fn env_references_are_read_as_python_reads_them() {
+        let keys: Vec<String> = Vec::new();
+        let env = |name: &str| match name {
+            "DB_PASSWORD" => Some("s3cret".to_string()),
+            "DB_HOST" => Some("db.internal".to_string()),
+            "DB_PORT" => Some("3307".to_string()),
+            "WAREHOUSE_USER" => Some("reader".to_string()),
+            "QUERYAPIGATE_API_KEY" | "AWS_SECRET_ACCESS_KEY" | "OTHER" => {
+                Some("not yours".to_string())
+            }
+            _ => None,
+        };
+        let allowed: Vec<String> = [
+            "DB_PASSWORD",
+            "DB_HOST",
+            "DB_PORT",
+            "WAREHOUSE_*",
+            "QUERYAPIGATE_*",
+            "AWS_*",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let resolving = secrets(&keys, &allowed, &env);
+        let found = target(
+            "mysql",
+            r#"{"host": "${DB_HOST}", "port": "${DB_PORT}", "user": "${WAREHOUSE_USER}",
+                "password": "${DB_PASSWORD}", "database": "pre-${DB_HOST}-post"}"#,
+            &resolving,
+        )
+        .unwrap();
+        assert_eq!(found.host, "db.internal");
+        assert_eq!(found.port, 3307);
+        assert_eq!(found.user, "reader");
+        assert_eq!(found.password.as_deref(), Some("s3cret"));
+        assert_eq!(found.database.as_deref(), Some("pre-db.internal-post"));
+        // a replacement is never read again for references
+        let env_with_ref = |name: &str| (name == "DB_PASSWORD").then(|| "${DB_HOST}".to_string());
+        let found = target(
+            "mysql",
+            r#"{"host": "h", "user": "u", "password": "${DB_PASSWORD}"}"#,
+            &secrets(&keys, &allowed, &env_with_ref),
+        )
+        .unwrap();
+        assert_eq!(found.password.as_deref(), Some("${DB_HOST}"));
+        for (password, why) in [
+            ("${QUERYAPIGATE_API_KEY}", "server's own settings"),
+            ("${queryapigate_api_key}", "server's own settings"),
+            ("${OTEL_EXPORTER_OTLP_HEADERS}", "server's own settings"),
+            ("${QAG_API_KEY}", "server's own settings"),
+            ("${AWS_SECRET_ACCESS_KEY}", "credential"),
+            ("${OTHER}", "isn't one of"),
+            ("${WAREHOUSE_PASSWORD}", "not set"),
+            ("${file:/run/secrets/db}", "provider"),
+            ("${vault:db#password}", "provider"),
+            ("${}", "doesn't read"),
+            ("${DB-PASSWORD}", "doesn't read"),
+            ("${PASSWORDé}", "doesn't read"),
+            ("${DB_PASSWORD", "doesn't read"),
+        ] {
+            let details =
+                serde_json::json!({"host": "h", "user": "u", "password": password}).to_string();
+            let why_not = target("mysql", &details, &resolving).unwrap_err();
+            assert!(why_not.contains(why), "{password}: {why_not}");
+        }
+        // the allow-list read as config.secret_env_vars() reads it
+        assert_eq!(
+            secret_env_vars(|_| Some(" A, B_* ,,".to_string())),
+            vec!["A".to_string(), "B_*".to_string()]
+        );
+        assert!(secret_env_vars(|_| None).is_empty());
     }
 
     #[test]
@@ -804,12 +1132,11 @@ mod tests {
         let key = "kM2dxV3DnnqfDBOwT2wGvbjDKr2HzHJH7-QYG1rSd4Q=".to_string();
         let token = include_str!("../tests/fernet_vector.txt").trim();
         let details = format!(r#"{{"host": "h", "user": "u", "password": "enc:{token}"}}"#);
-        let found = target(
-            "postgres",
-            &details,
-            &["wrong-but-valid-AAAAAAAAAAAAAAAAAAAAAAAAAAAA=".into(), key],
-        )
-        .unwrap();
+        let keys = vec![
+            "wrong-but-valid-AAAAAAAAAAAAAAAAAAAAAAAAAAAA=".to_string(),
+            key,
+        ];
+        let found = target("postgres", &details, &secrets(&keys, &[], &no_env)).unwrap();
         assert_eq!(found.password.as_deref(), Some("s3cret"));
     }
 }

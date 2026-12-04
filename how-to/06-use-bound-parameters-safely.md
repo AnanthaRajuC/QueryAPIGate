@@ -70,6 +70,7 @@ Every rule, exactly as enforced:
 | `min_length`, `max_length` | text | Length bounds, in characters. |
 | `pattern` | text | A regular expression the *whole* value must match (at most 500 characters). |
 | `description` | any | Shown in `/docs` (the OpenAPI reference) - documents the parameter for whoever calls this API, not just you. |
+| `items`, `min_items`, `max_items` | lists | `"type": "list"` (experimental) is for `IN (:ids)`: its `items` are `int`, `float` or `str`, each bound on its own and checked by the rules above. Sent as `?ids=1&ids=2` or a JSON array - see [List parameters](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/API.md#list-parameters). |
 
 ## Calling it, and what a validation failure actually looks like
 

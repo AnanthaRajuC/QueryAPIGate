@@ -266,6 +266,43 @@ describe('API Repository - detail and publishing', () => {
     expect(document.querySelector('table.rs')).not.toBeNull();
   });
 
+  it("sends a list parameter's comma-separated items as its name repeated", async () => {
+    const { calls } = fakeBackend({
+      ...baseRoutes(),
+      'GET /api/v1/queries/films': () =>
+        jsonResponse(
+          {
+            ...FILMS,
+            versions: [
+              version(1, 'published', {
+                parameters: {
+                  ids: { type: 'array', items: 'integer', min_items: 1, max_items: 5, required: true },
+                },
+                placeholders: ['ids'],
+                sql: 'SELECT * FROM film WHERE id IN (:ids)',
+              }),
+            ],
+          },
+          200,
+          { ETag: ETAG },
+        ),
+      'GET /q/films': () =>
+        jsonResponse([{ title: 'Alpha' }], 200, {
+          'X-Page': '1',
+          'X-Page-Size': '10',
+          'X-Has-More': 'false',
+        }),
+    });
+    renderAt('/queries/films');
+    const ids = await screen.findByLabelText('ids');
+    expect(within(detail()).getByText('list of integer')).toBeInTheDocument();
+    expect(ids).toHaveAttribute('placeholder', expect.stringContaining('comma-separated'));
+    await userEvent.type(ids, '1, 3,7');
+    await userEvent.click(within(detail()).getByRole('button', { name: 'Run' }));
+    expect(await screen.findByText('Alpha')).toBeInTheDocument();
+    expect(calls.find((c) => c.path === '/q/films')!.search.getAll('ids')).toEqual(['1', '3', '7']);
+  });
+
   it('says in one line that a query without parameters runs as-is', async () => {
     fakeBackend({
       ...baseRoutes(),
@@ -510,6 +547,61 @@ describe('API Repository - detail and publishing', () => {
       expect(calls.some((c) => c.path === '/api/v1/queries/films/versions/2/describe')).toBe(true),
     );
     expect(await screen.findByText('Described v2 again')).toBeInTheDocument();
+  });
+
+  it("checks a version's plan on request and lists what reads or sorts a big table", async () => {
+    let answer: Record<string, unknown> = {
+      query: 'films',
+      version: 2,
+      dialect: 'postgres',
+      checked_at: '2026-12-04 10:00:00',
+      rows: 10000,
+      values: { title: 'x' },
+      error: null,
+      plan: [{ Plan: { 'Node Type': 'Seq Scan' } }],
+      findings: [
+        {
+          kind: 'full_scan',
+          table: 'public.film',
+          rows: 50000,
+          message: 'reads public.film whole (about 50,000 rows)',
+        },
+        {
+          kind: 'big_sort',
+          table: null,
+          rows: null,
+          message: 'sorts about 50,000 rows by title for every call',
+        },
+      ],
+    };
+    const { calls } = fakeBackend({
+      ...baseRoutes(),
+      'POST /api/v1/queries/films/versions/2/plan': () => answer,
+    });
+    renderAt('/queries/films');
+    await userEvent.click(await screen.findByRole('tab', { name: 'SQL' }));
+    const section = await waitFor(() => {
+      const el = document.getElementById('plan-check');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(calls.some((c) => c.path.endsWith('/plan'))).toBe(false);
+    await userEvent.click(within(section).getByRole('button', { name: 'Check plan' }));
+    const table = await within(section).findByRole('table');
+    const rows = within(table).getAllByRole('row').slice(1);
+    expect(rows.map((r) => [...r.querySelectorAll('td')].map((td) => td.textContent))).toEqual([
+      ['Full scan', 'public.film', (50000).toLocaleString(), 'reads public.film whole (about 50,000 rows)'],
+      ['Big sort', '—', 'unknown', 'sorts about 50,000 rows by title for every call'],
+    ]);
+    expect(within(section).getByText(/with title="x"/)).toBeInTheDocument();
+    expect(calls.find((c) => c.path.endsWith('/plan'))!.method).toBe('POST');
+
+    answer = { ...answer, findings: [], plan: null, error: 'relation "film" does not exist' };
+    await userEvent.click(within(section).getByRole('button', { name: 'Check again' }));
+    expect(
+      await within(section).findByText('Not checked: relation "film" does not exist'),
+    ).toBeInTheDocument();
+    expect(within(section).queryByRole('table')).toBeNull();
   });
 
   it("saves the query's own limits in place, a burst only with a rate limit", async () => {

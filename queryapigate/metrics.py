@@ -31,6 +31,8 @@ _cache_hits = 0                         # responses served from cache.ResponseCa
 _cache_misses = 0
 _history_runs: dict[tuple, int] = {}  # (outcome,) -> runs: recorded / sampled_out / dropped / failed
 _events_late = 0                        # events the run store acknowledged after its settle window (ADR 0029)
+_dataplane_served: dict[tuple, int] = {}  # (connection,) -> saved-query calls a data plane served itself (ADR 0028)
+_dataplane_kept: dict[tuple, int] = {}    # (query, reason) -> calls a data plane asked a plan for and got none
 
 
 def _bucket_index(elapsed):
@@ -110,6 +112,20 @@ def observe_requests(method, endpoint, status, elapsed, key='-'):
         for seconds in elapsed:
             counts[_bucket_index(seconds)] += 1
         _request_sum[hkey] = _request_sum.get(hkey, 0.0) + sum(elapsed)
+
+
+def inc_dataplane_served(connection_name, count):
+    """`count` saved-query calls a data plane answered itself on `connection_name` (its runs report)."""
+    connection_name = _in_workspace(connection_name)
+    with _lock:
+        _dataplane_served[(connection_name,)] = _dataplane_served.get((connection_name,), 0) + count
+
+
+def inc_dataplane_kept(query_name, reason):
+    """A call a data plane forwarded asking for a plan, run here, and given none - dataplane.KEPT_REASONS says why."""
+    query_name = _in_workspace(query_name)
+    with _lock:
+        _dataplane_kept[(query_name, reason)] = _dataplane_kept.get((query_name, reason), 0) + 1
 
 
 def observe_query(connection_name, dialect, status, elapsed, key='-'):
@@ -310,6 +326,8 @@ def render(cache=None):
         cache_misses = _cache_misses
         history_runs = dict(_history_runs)
         events_late = _events_late
+        dataplane_served = dict(_dataplane_served)
+        dataplane_kept = dict(_dataplane_kept)
 
     lines = []
     _render_counter(lines, 'queryapigate_requests_total', 'Total HTTP requests.',
@@ -342,6 +360,15 @@ def render(cache=None):
                      'a client resuming from a newer id can miss one (ADR 0029).')
         lines.append('# TYPE queryapigate_events_late_total counter')
         lines.append(f'queryapigate_events_late_total {events_late}')
+
+    if dataplane_served or dataplane_kept:  # only behind a data plane (ADR 0028)
+        _render_counter(lines, 'queryapigate_dataplane_served_total',
+                        'Saved-query calls a data plane answered itself, by connection; the rest of '
+                        'queryapigate_queries_total ran here.', ('connection',), dataplane_served)
+        _render_counter(lines, 'queryapigate_dataplane_kept_total',
+                        'Saved-query calls a data plane asked a plan for that stay with this server, by query and '
+                        'why (dataplane.KEPT_REASONS; logged once per query version).', ('query', 'reason'),
+                        dataplane_kept)
 
     lines.append('# HELP queryapigate_active_queries SQL queries currently executing (paged or mid-stream).')
     lines.append('# TYPE queryapigate_active_queries gauge')

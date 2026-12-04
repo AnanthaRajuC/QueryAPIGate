@@ -6,13 +6,21 @@ A saved query declares its parameters in ``query_parameters``. The short form is
     {
         "rating":     {"type": "str", "enum": ["G", "PG", "R"], "default": "PG", "description": "MPAA rating"},
         "max_length": {"type": "int", "min": 1, "max": 600},
-        "title":      {"type": "str", "required": false, "min_length": 2, "pattern": "[A-Za-z ]+"}
+        "title":      {"type": "str", "required": false, "min_length": 2, "pattern": "[A-Za-z ]+"},
+        "ids":        {"type": "list", "items": "int", "max_items": 50, "min": 1}
     }
 
 Rules: ``type`` (int, float, str, bool), ``required`` (default: true unless a ``default`` is given), ``default``,
 ``enum``, ``min``/``max`` (numbers), ``min_length``/``max_length``/``pattern`` (text), ``description`` and
 ``example`` (a sample value, shown in ``/openapi.json`` and in the MCP tool's input schema).
 An optional parameter that is neither supplied nor defaulted is bound as NULL.
+
+A ``list`` (experimental) is a list of ``items`` - int, float or str - for ``IN (:ids)``: given as a JSON array, or in
+the query string as the name repeated (``?ids=1&ids=2``, OpenAPI's default for an array). Its value rules (``enum``,
+``min``/``max``, ``min_length``/``max_length``/``pattern``) apply to each item, and ``min_items`` (at least 1, the
+default: ``IN ()`` is no SQL) and ``max_items`` (at most, and by default, 1000) to how many. sqltools.bind_parameters()
+binds each item on its own - ``IN (%s, %s, %s)`` - so a list is never text in the SQL either. A list is resolved to a
+tuple: a JSON array for an undeclared parameter is still refused when it's bound.
 
 Definitions are validated strictly when a query is saved. At run time they are read leniently, so older saved
 files with unusual definitions keep working.
@@ -23,9 +31,12 @@ import re
 from .errors import ApiError
 
 _TYPES = {'int': 'integer', 'integer': 'integer', 'float': 'number', 'number': 'number',
-          'str': 'string', 'string': 'string', 'bool': 'boolean', 'boolean': 'boolean'}
+          'str': 'string', 'string': 'string', 'bool': 'boolean', 'boolean': 'boolean', 'list': 'array',
+          'array': 'array'}
+_ITEM_TYPES = ('integer', 'number', 'string')
 _RULE_KEYS = {'type', 'required', 'default', 'enum', 'min', 'max', 'min_length', 'max_length', 'pattern',
-              'description', 'example', 'embed', 'from_claim'}
+              'description', 'example', 'embed', 'from_claim', 'items', 'min_items', 'max_items'}
+MAX_LIST_ITEMS = 1000
 _MAX_CLAIM_NAME_LENGTH = 200
 _NAME_RE = re.compile(r'^[A-Za-z_]\w*$')
 _MAX_PATTERN_LENGTH = 500
@@ -52,7 +63,8 @@ def _is_number(value):
 def _plain(spec):
     return {'type': None, 'required': True, 'has_default': False, 'default': None, 'enum': None, 'min': None,
             'max': None, 'min_length': None, 'max_length': None, 'pattern': None, 'description': None,
-            'has_example': False, 'example': None, 'embed': False, 'from_claim': None, **spec}
+            'has_example': False, 'example': None, 'embed': False, 'from_claim': None, 'items': None, 'min_items': None,
+            'max_items': None, **spec}
 
 
 def _coerce(type_name, value):
@@ -99,6 +111,8 @@ def _coerce(type_name, value):
 
 def _check(spec, value):
     """Return the value converted to the declared type after applying every rule, or raise _Invalid."""
+    if spec['type'] == 'array':
+        return _check_list(spec, value)
     value = _coerce(spec['type'], value)
     if spec['enum'] is not None and value not in spec['enum']:
         raise _Invalid('must be one of: ' + ', '.join(str(v) for v in spec['enum']))
@@ -115,6 +129,29 @@ def _check(spec, value):
         if spec['pattern'] is not None and not re.fullmatch(spec['pattern'], value):
             raise _Invalid(f"must match the pattern {spec['pattern']}")
     return value
+
+
+def _check_list(spec, value):
+    """A list's items, each checked by its item rules, as a tuple - or _Invalid."""
+    if not isinstance(value, (list, tuple)):
+        raise _Invalid('must be a list')
+    if len(value) < spec['min_items']:
+        raise _Invalid(f"must have at least {spec['min_items']} item(s)")
+    if len(value) > spec['max_items']:
+        raise _Invalid(f"must have at most {spec['max_items']} items")
+    item = {**spec, 'type': spec['items']}
+    checked = []
+    for position, each in enumerate(value, 1):
+        try:
+            checked.append(_check(item, each))
+        except _Invalid as error:
+            raise _Invalid(f'item {position} {error}') from None
+    return tuple(checked)
+
+
+def list_names(query_parameters):
+    """The names of a saved query's list parameters - read from the query string as every value given."""
+    return [name for name, spec in read_definitions(query_parameters).items() if spec['type'] == 'array']
 
 
 # --------------------------------------------------------------------------------------
@@ -134,8 +171,29 @@ def _parse_strict(spec):
     if spec.get('type') is not None:
         type_name = _TYPES.get(str(spec['type']).lower())
         if type_name is None:
-            raise _Invalid(f"has unknown type '{spec['type']}' (use int, float, str or bool)")
+            raise _Invalid(f"has unknown type '{spec['type']}' (use int, float, str, bool or list)")
     parsed = _plain({'type': type_name})
+    item_type = type_name
+    if type_name == 'array':
+        item_type = _TYPES.get(str(spec.get('items')).lower()) if spec.get('items') is not None else None
+        if item_type not in _ITEM_TYPES:
+            raise _Invalid("a list needs 'items': int, float or str")
+        parsed['items'] = item_type
+        for key, fallback in (('min_items', 1), ('max_items', MAX_LIST_ITEMS)):
+            given = spec.get(key, fallback)
+            if (not isinstance(given, int) or isinstance(given, bool)
+                    or not 1 <= given <= MAX_LIST_ITEMS):
+                raise _Invalid(f"'{key}' must be an integer from 1 to {MAX_LIST_ITEMS}")
+            parsed[key] = given
+        if parsed['min_items'] > parsed['max_items']:
+            raise _Invalid("'min_items' must not be greater than 'max_items'")
+        for key in ('embed', 'from_claim'):
+            if spec.get(key) not in (None, False):
+                raise _Invalid(f"a list can't be '{key}'")
+    else:
+        for key in ('items', 'min_items', 'max_items'):
+            if key in spec:
+                raise _Invalid(f"'{key}' only applies to a list")
 
     if 'required' in spec:
         if not isinstance(spec['required'], bool):
@@ -169,8 +227,8 @@ def _parse_strict(spec):
                 raise _Invalid("a parameter cannot be both 'embed' and 'from_claim'")
         parsed['embed'] = spec['embed']
 
-    numeric = type_name in (None, 'integer', 'number')
-    textual = type_name in (None, 'string')
+    numeric = item_type in (None, 'integer', 'number')
+    textual = item_type in (None, 'string')
     for key in ('min', 'max'):
         if key in spec:
             if not numeric:
@@ -205,7 +263,7 @@ def _parse_strict(spec):
         if not isinstance(spec['enum'], list) or not spec['enum']:
             raise _Invalid("'enum' must be a non-empty list")
         try:
-            parsed['enum'] = [_coerce(type_name, v) for v in spec['enum']]
+            parsed['enum'] = [_coerce(item_type, v) for v in spec['enum']]
         except _Invalid as error:
             raise _Invalid(f"has an 'enum' value that {error}") from None
     if 'default' in spec:
@@ -253,7 +311,9 @@ def read_definition(spec):
         return _parse_strict(spec)
     except _Invalid:
         if isinstance(spec, str):
-            return _plain({'type': _TYPES.get(spec.lower())})
+            # a bare 'list' has no items: untyped, like any other definition that can't be read
+            kind = _TYPES.get(spec.lower())
+            return _plain({'type': kind if kind != 'array' else None})
         if isinstance(spec, dict) and isinstance(spec.get('from_claim'), str) and spec['from_claim'].strip():
             return _plain({'from_claim': spec['from_claim'].strip()})
         return _plain({})
@@ -306,18 +366,20 @@ def resolve(declared, supplied, used=None):
 
 
 def json_schema(spec):
-    """The OpenAPI/JSON-schema description of a parameter's type and rules."""
-    schema = {'type': spec['type'] or 'string'}
+    """The OpenAPI/JSON-schema description of a parameter's type and rules - a list's value rules on its items."""
+    schema = {'type': (spec['items'] if spec['type'] == 'array' else spec['type']) or 'string'}
     for rule, key in (('enum', 'enum'), ('min', 'minimum'), ('max', 'maximum'), ('min_length', 'minLength'),
                       ('max_length', 'maxLength'), ('pattern', 'pattern')):
         if spec[rule] is not None:
             schema[key] = spec[rule]
+    if spec['type'] == 'array':
+        schema = {'type': 'array', 'items': schema, 'minItems': spec['min_items'], 'maxItems': spec['max_items']}
     # description and example make the parameter self-describing - for /openapi.json and, importantly, for the
     # MCP tool input schema an agent reads to decide how to call the tool.
     if spec['description'] is not None:
         schema['description'] = spec['description']
     if spec['has_default']:
-        schema['default'] = spec['default']
+        schema['default'] = list(spec['default']) if isinstance(spec['default'], tuple) else spec['default']
     if spec['has_example']:
-        schema['example'] = spec['example']
+        schema['example'] = list(spec['example']) if isinstance(spec['example'], tuple) else spec['example']
     return schema

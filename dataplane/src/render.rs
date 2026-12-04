@@ -179,6 +179,17 @@ fn integer(bytes: &[u8]) -> Out<Py> {
     Ok(Py::Int(t.to_string()))
 }
 
+/// A MySQL or MariaDB `BIT(n)`, which the server sends as its value's big-endian bytes (one for `BIT(1)`, eight for
+/// `BIT(64)`): the unsigned integer the Python driver makes of them - 1 or 0 for the `bit(1)` booleans JPA and
+/// Hibernate map. More than eight bytes isn't a `BIT`, so it declines.
+fn bit(bytes: &[u8]) -> Out<Py> {
+    if bytes.is_empty() || bytes.len() > 8 {
+        return Err(Decline);
+    }
+    let value = bytes.iter().fold(0u64, |n, &b| (n << 8) | u64::from(b));
+    Ok(Py::Int(value.to_string()))
+}
+
 /// A float or a decimal as the server writes it - PostgreSQL's NaN and Infinity spellings included.
 fn float(bytes: &[u8]) -> Out<f64> {
     match text(bytes)? {
@@ -428,6 +439,7 @@ fn value(dialect: Dialect, kind: &str, bytes: &[u8]) -> Out<Py> {
         {
             integer(bytes)?
         }
+        (Mysql, "BIT") => bit(bytes)?,
         (Postgres, "FLOAT4" | "FLOAT8") | (Mysql, "FLOAT" | "DOUBLE") => Py::Float(float(bytes)?),
         (Postgres, "NUMERIC") | (Mysql, "DECIMAL") => Py::Decimal(decimal_str(text(bytes)?)?),
         (Postgres, "BOOL") => match bytes {
@@ -785,7 +797,7 @@ mod tests {
             }
         }
         eprintln!("same as Python: {same}; declined: {declined:?}");
-        assert!(same >= 225, "only {same} rendered");
+        assert!(same >= 327, "only {same} rendered"); // MySQL and MariaDB BIT(n) among them
         assert!(declined.len() <= 2, "declined {declined:?}");
     }
 

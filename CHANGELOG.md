@@ -32,8 +32,8 @@ release still never breaks them), and every such change is noted here. Each is m
 callout in its documentation, `x-experimental: true` on its operations in `/openapi.json`, an "experimental" tag on
 its rows in the Console's Settings, and a warning in the log at startup while one is in use. Today: H2, JDBC and Trino
 connections, workspaces, secrets and credentials from AWS (`${aws-sm:...}`, `aws-rds-iam`), semantic search (embed parameters), the Rust data plane in front of /q/
-(`QUERYAPIGATE_DATAPLANE_SECRET`), live queries (`QUERYAPIGATE_LIVE_QUERIES`), and typed result columns (ADR 0034). The
-list is `queryapigate/experimental.py`.
+(`QUERYAPIGATE_DATAPLANE_SECRET`), live queries (`QUERYAPIGATE_LIVE_QUERIES`), typed result columns (ADR 0034), list
+parameters, query plan checks, and generated queries. The list is `queryapigate/experimental.py`.
 
 **Graduating.** A feature leaves that list - and comes under the promise - when it's tested for real in CI against
 what it works with; has had a security review, if it guards access or data; hasn't changed shape for a release, with
@@ -60,7 +60,93 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ## [Unreleased]
 
+### Added
+
+- **List parameters (experimental): `{"type": "list", "items": "int"}` for `IN (:ids)`.** A saved query had no way to
+  take a list: in the load test, JPA's `IN (:ids)` became a JSON string read with `JSON_TABLE`, where a utf8/utf8mb4
+  mismatch silently lost the index, a malformed array was a 500 rather than a 400, and the string needed a
+  `max_length`. A list's items are `int`, `float` or `str`, given as a JSON array or as the name repeated in the query
+  string (`?ids=1&ids=2`, OpenAPI's default for an array). Each item is checked by the parameter's value rules and
+  bound on its own (`IN (%s, %s, %s)`), on every SQL connection type; `min_items` (at least 1) and `max_items` (at most,
+  and by default, 1000) bound the count, and a bad list is a 400 naming the item. OpenAPI and MCP describe it as an
+  array; the v1 API reads and takes it as `"type": "array"` with `items`, `min_items` and `max_items`; the Console's
+  Run tab takes it comma-separated. The data plane serves it too, tested against Python's outcomes (parameter vectors,
+  and the differential test on PostgreSQL, MySQL and MariaDB). A JSON array for an undeclared parameter is still
+  refused.
+- **Query plan checks (experimental): `POST /api/v1/queries/{name}/versions/{version}/plan`, and Check plan on a
+  version's SQL tab.** In the load test every query that hurt was a plan, invisible until load: a lookup by a column
+  with no index (16-23 s a call on 9.9M rows), a filter reading 5M rows, a join whose character sets differed so its
+  index went unused. A check runs the database's own `EXPLAIN` - never the query - of the statement a call sends (its
+  first page, each parameter bound to its default, example, first `enum` value or a value of its type), and lists what
+  reads a big table whole (`full_scan`, `full_index_scan`), leaves an index unused (`index_unused`), or sorts or
+  copies one (`big_sort`, `temporary_table`) - big being 10,000 rows by the planner's estimate, `?rows=` to change it.
+  PostgreSQL, MySQL and MariaDB; a warning only, run on request - nothing is saved, blocked or run on a schedule. Needs
+  `queries.write`; a MongoDB query, one that writes or one with no connection is a `400 not_checked`. `queryapigate
+  check-plans` checks every published query at once, `--fail-on-findings` making it a CI gate.
+- **Generated queries (experimental): a table's read queries from its keys and indexes -
+  `queryapigate generate-queries`, `POST /api/v1/connections/{name}/generate-queries`, and Generate on a connection's
+  row in the Console.** In the load test 49 JPA repository methods became SQL by hand: column lists, bit casts,
+  parameter types. Most were a table's list and its lookups by a key, which the table already describes. For each
+  table: `<table>_list`, every column named and paged by a cursor on the primary key, and `<table>_by_<columns>` for
+  each index, its parameters typed from the columns (`max_length` from a `VARCHAR`, an enum's values, a `pattern` and
+  an `example` for decimals, dates, timestamps and UUIDs, booleans from `BIT(1)`). `--names camel` serves each column
+  under its camelCase name, as an entity's JSON had it. Only indexed lookups are made, so each one's plan is clean.
+  The result is a configuration file's `queries` - read and changed, then `config diff` and `config apply` - or, in
+  the Console, drafts. PostgreSQL, MySQL, MariaDB and SQLite. How-to 69 moves a Spring Data repository end to end.
+
 ### Changed
+
+- **Data plane (experimental): saved queries from Spring Boot and MySQL schemas are served in Rust, not forwarded.**
+  Two things sent them to Python, found in a load test on a production copy (49 JPA repository methods over two MySQL
+  databases):
+  - **`BIT(n)` columns,** which JPA and Hibernate use for every boolean (`bit(1)`), are served as the integers Python
+    returns (`1`, `0`, up to `BIT(64)`). A query no longer needs `CAST(col AS UNSIGNED)` to be served.
+  - **A parameter with a `pattern`** is checked in the data plane when the pattern uses syntax Python's `re` and Rust's
+    `regex` read alike (literals, classes, `\d \w \s`, groups, `|`, quantifiers, `^` and a final `$`) and the value is
+    printable ASCII. Other patterns and values, and any value that doesn't match, go to Python as before, so a refusal
+    is still Python's 400. A date or a list of ids checked by a pattern is now served: in that load test, the three
+    queries with one capped the mix at about 1,250 calls a second while everything else was served.
+
+  Both are tested against Python's own outcomes (parameter and render vectors, the differential test on PostgreSQL,
+  MySQL and MariaDB). The data plane gains the `regex` crate.
+
+- **Data plane (experimental): it says why a call stays with Python.** In the same test, a data plane with another
+  `QUERYAPIGATE_ENCRYPTION_KEY` than Python's forwarded every call and logged nothing, and which queries it served had
+  to be worked out from the rules. Now:
+  - at startup it logs how many active PostgreSQL and MySQL connections it can serve, and why not each of the others
+    (a password it can't decrypt, a `${VAR}` it can't read, TLS settings it can't follow, a credentials source); the
+    same at the first
+    call for a connection added later, and for one it can't open;
+  - Python logs once per query version why a call the data plane asked about gets no plan (`it has a cache_ttl`, its
+    caller, a text placeholder, `record_parameters`...), and `/metrics` gains
+    `queryapigate_dataplane_served_total{connection}` and `queryapigate_dataplane_kept_total{query,reason}`;
+  - `QUERYAPIGATE_DATAPLANE_SERVED_HEADER=on` marks the calls it answers itself with `X-QAG-Served-By: dataplane`
+    (off by default, so its answers stay Python's to the byte).
+- **Data plane (experimental): a saved query's own `max_concurrent` and `rate_limit` are counted in it, with Redis.**
+  A query with either was always forwarded, so the cap meant to protect a database was the setting that kept its
+  calls slow; in the load test a few scans held all 16 of the data plane's connections. With `QUERYAPIGATE_REDIS_URL`
+  the data plane now counts them in Python's own bucket and slots, refuses with Python's `query_rate_limited` and
+  `query_busy` 429s, and reports them for the `query_limited` alert. A query's `max_concurrent` so also caps how many
+  of the data plane's connections it holds. Its Redis user needs `~qag:running:*` and `+zremrangebyscore +zcard +zadd
+  +zrem` as well ([ADR 0032](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/adr/0032-dataplane-rate-limits.md),
+  amendment). Without Redis they stay Python's, and say so.
+- **Data plane (experimental): a connection's `${VAR}` references are read, not forwarded.** A password, host or any
+  field given as `${VAR}` - how containers usually get secrets - is read from the data plane's own environment under
+  the rules Python applies (`QUERYAPIGATE_SECRET_ENV_VARS`, never the server's own settings or cloud credentials).
+  Before, only literal and `enc:` passwords were served. A provider's reference (`${file:...}`, `${vault:...}`) still
+  goes to Python.
+- **Data plane (experimental): a connection's TLS settings are followed, not forwarded.** A connection with any of
+  them went to Python, and one without them was opened in plain text even where Python's driver used TLS. Now the
+  data plane uses TLS exactly when libpq or mysql-connector would, and verifies what they verify: PostgreSQL's
+  `sslmode` from `disable` to `verify-full`, `sslrootcert` (trusted alone, never the public roots), `sslcrl` and a
+  client certificate; MySQL's default TLS, `ssl_disabled`, `ssl_ca` and a client certificate. A verified PostgreSQL
+  connection goes through a private Unix socket to a rustls client that trusts its root certificate only, measured
+  within noise of sqlx's own TLS. Forwarded still: `sslmode=allow`, `sslrootcert=system`, MySQL's
+  `ssl_verify_cert`/`ssl_verify_identity`, and any connection libpq would take TLS settings for from `PGSSL*`
+  variables or `~/.postgresql/` (Python keeps those calls too, with the reason `tls_defaults`: the two may run in
+  different containers). Tested end to end against both drivers on PostgreSQL 16 with its own CA, MySQL 8.4 and
+  MariaDB 11.4; CI starts a TLS PostgreSQL for it. The data plane gains `rustls` and `tokio-rustls` as direct
+  dependencies (versions sqlx already used).
 
 - **CI:** the upgrade fixtures from 0.55.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.55.0.

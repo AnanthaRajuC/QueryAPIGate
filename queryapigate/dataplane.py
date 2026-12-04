@@ -23,15 +23,17 @@ Saved queries with `{name}` text placeholders never get a plan: their values are
 can change from one call to the next.
 
 With Redis (QUERYAPIGATE_REDIS_URL), a key's rate limit and the server-wide QUERYAPIGATE_RATE_LIMIT are counted by the
-data plane too, in the same buckets (ADR 0032): the plan carries the key's limit, and the data plane counts a call
-only once it is going to serve it. A call it forwards after counting says so (X-QAG-Rate-Counted), and is not counted
-again here. Its refusals reach /metrics and the alerts with its runs report.
+data plane too, in the same buckets (ADR 0032), and so are a saved query's own rate_limit and max_concurrent, in its
+bucket and slots (limits.py): the plan carries the limits, and the data plane counts a call only once it is going to
+serve it. A call it forwards after counting says so (X-QAG-Rate-Counted), and is not counted again here. Its refusals
+reach /metrics and the alerts with its runs report.
 """
 import base64
 import hmac
 import ipaddress
 import json
 import logging
+import os
 
 from . import __version__, config, runners, sqltools
 
@@ -102,14 +104,15 @@ def eligible_caller(permission):
 
 
 def counted(value):
-    """X-QAG-Rate-Counted (`client=<limit>,<remaining>; key=<limit>,<remaining>`, either or both) as
-    {'client' | 'key': (limit, remaining)}: the buckets the data plane counted this call in before forwarding it, and
-    what they said. {} for a value of any other shape."""
+    """X-QAG-Rate-Counted (`client=<limit>,<remaining>; key=<limit>,<remaining>; query=<limit>,<remaining>`, any of
+    them) as {'client' | 'key' | 'query': (limit, remaining)}: the buckets the data plane counted this call in before
+    forwarding it, and what they said - `query` the saved query's own rate limit (limits._check_query_rate()). {} for
+    a value of any other shape."""
     found = {}
     for part in (value or '').split(';'):
         bucket, _, numbers = part.strip().partition('=')
         limit, _, remaining = numbers.partition(',')
-        if bucket not in ('client', 'key') or bucket in found or not (limit.isascii() and limit.isdigit()
+        if bucket not in ('client', 'key', 'query') or bucket in found or not (limit.isascii() and limit.isdigit()
                                                                       and remaining.isascii() and remaining.isdigit()):
             return {}
         found[bucket] = (int(limit), int(remaining))
@@ -164,45 +167,118 @@ def statement(sql, dialect):
             'hint_at': hint_at}
 
 
+# Why a `/q/` call a data plane asked a plan for got none: logged once per query version and reason, and counted in
+# /metrics (queryapigate_dataplane_kept_total), so a query left with Python is never left there unsaid.
+KEPT_REASONS = {
+    'caller': 'its caller is one the data plane leaves to Python (an administrator, a signed-in user, another '
+              'workspace, a key with a quota or max_concurrent, or a rate limit without Redis)',
+    'rows': 'its key, query or connection changed while it ran',
+    'dialect': 'its connection is not PostgreSQL or MySQL',
+    'tls_defaults': "libpq would read TLS settings for its connection from this server's environment (PGSSL*) or "
+                    '~/.postgresql/, which the data plane does not read',
+    'connection_override': 'it was run on another connection than its own',
+    'cache_ttl': 'it has a cache_ttl',
+    'query_limits': 'it has its own max_concurrent or rate_limit, and no Redis holds their counts',
+    'deprecated': 'it is deprecated',
+    'record_parameters': 'it records its parameter values in history (record_parameters)',
+    'keyset': "its keyset columns aren't ints or text, or the caller has masking",
+    'text_placeholder': 'its SQL has {name} text placeholders',
+    'writes': "it isn't read-only, or writes are on for its caller",
+    'embed': 'a parameter is embedded (embed)',
+    'statement': "its statement can't be sent as the runner sends it (MySQL without a leading SELECT)",
+    'masking': "its masking schema isn't cached",
+}
+_kept_seen: set = set()
+
+# What libpq reads TLS settings from besides a connection's own (runners.POSTGRES_TLS): the environment, and the files
+# in ~/.postgresql/ it takes for a setting left out. The data plane may run where they differ - another container -
+# and reads only the connection's own, so a connection they would change stays with Python (dataplane/src/tls.rs
+# declines the same, where it runs).
+LIBPQ_TLS_ENV = ('PGSSLMODE', 'PGREQUIRESSL', 'PGSSLROOTCERT', 'PGSSLCERT', 'PGSSLKEY', 'PGSSLCRL', 'PGSSLCRLDIR',
+                 'PGSSLCERTMODE', 'PGSSLNEGOTIATION', 'PGSSLSNI', 'PGSSLMINPROTOCOLVERSION', 'PGSERVICE',
+                 'PGSERVICEFILE')
+_LIBPQ_TLS_FILES = (('sslrootcert', 'root.crt'), ('sslcrl', 'root.crl'), ('sslcert', 'postgresql.crt'),
+                    ('sslkey', 'postgresql.key'))
+
+
+def libpq_tls_defaults(details):
+    """Whether libpq would take any of a PostgreSQL connection's TLS settings from outside its details."""
+    if details.get('sslmode') == 'disable':
+        return False
+    if any(os.environ.get(name) is not None for name in LIBPQ_TLS_ENV):
+        return True
+    home = os.path.join(os.path.expanduser('~'), '.postgresql')
+    return any(details.get(key) in (None, '') and os.path.exists(os.path.join(home, name))
+               for key, name in _LIBPQ_TLS_FILES)
+
+
+def _kept(query_name, number, reason):
+    """No plan for this call, because of `reason` (a KEPT_REASONS key): counted, and said once per query version."""
+    from . import metrics
+    metrics.inc_dataplane_kept(query_name, reason)
+    if reason != 'rows' and (query_name, number, reason) not in _kept_seen and len(_kept_seen) < 10_000:
+        _kept_seen.add((query_name, number, reason))
+        log.info("Saved query '%s' (version %s) is served by Python, not the data plane: %s.", query_name, number,
+                 KEPT_REASONS[reason])
+    return None
+
+
 def build(record, permission, query_name, number, saved, connection_name, result, effective_allow_writes):
-    """The plan for a `/q/` call that just succeeded, or None when the data plane must keep forwarding it."""
+    """The plan for a `/q/` call that just succeeded, or None when the data plane must keep forwarding it - and why,
+    through _kept()."""
     prepared = getattr(result, 'prepared', None)
-    rows = digests(record)
-    if prepared is None or rows is None or not eligible_caller(permission) or effective_allow_writes:
+    if prepared is None:
         return None
+    rows = digests(record)
+    if not eligible_caller(permission):
+        return _kept(query_name, number, 'caller')
+    if rows is None:
+        return _kept(query_name, number, 'rows')
+    if effective_allow_writes:
+        return _kept(query_name, number, 'writes')
     details = prepared['details']
     dialect = details['db']
-    if dialect not in DIALECTS or connection_name != saved.get('connection_name') or saved.get('cache_ttl'):
-        return None
-    if saved.get('max_concurrent') or saved.get('rate_limit'):  # the query's own limits: Python counts every call
-        return None
+    if dialect not in DIALECTS:
+        return _kept(query_name, number, 'dialect')
+    if dialect == 'postgres' and libpq_tls_defaults(details):
+        return _kept(query_name, number, 'tls_defaults')
+    if connection_name != saved.get('connection_name'):
+        return _kept(query_name, number, 'connection_override')
+    if saved.get('cache_ttl'):
+        return _kept(query_name, number, 'cache_ttl')
+    from . import limits
+    own = limits.for_query(query_name, saved)
+    if own is not None and config.redis_url() is None:  # each process would count its own: Python counts them all
+        return _kept(query_name, number, 'query_limits')
     if saved.get('deprecated'):  # its Deprecation and Sunset headers, and its 410, are Python's (lifecycle.py)
-        return None
+        return _kept(query_name, number, 'deprecated')
     if saved.get('record_parameters'):  # its runs' parameter values go in history: Python writes those entries
-        return None
+        return _kept(query_name, number, 'record_parameters')
     keyset_plan = None
     if saved.get('keyset'):  # cursor pagination (keyset.py): served when its cursor values are ints or text
         keyset_plan = _keyset_plan(query_name, number, saved, prepared, dialect)
         if keyset_plan is None:
-            return None
-    if sqltools._BRACE_RE.search(saved['sql_query']) or not sqltools.is_read_only(prepared['sql'], dialect):
-        return None
+            return _kept(query_name, number, 'keyset')
+    if sqltools._BRACE_RE.search(saved['sql_query']):
+        return _kept(query_name, number, 'text_placeholder')
+    if not sqltools.is_read_only(prepared['sql'], dialect):
+        return _kept(query_name, number, 'writes')
     if any(isinstance(rule, dict) and rule.get('embed') for rule in (saved.get('query_parameters') or {}).values()):
-        return None
+        return _kept(query_name, number, 'embed')
     if keyset_plan is not None:
         from . import keyset
         sent = statement(keyset.wrap(prepared['sql'], keyset.parse(saved['keyset']), None, dialect)[0], dialect)
     else:
         sent = statement(prepared['sql'], dialect)
     if sent is None:
-        return None
+        return _kept(query_name, number, 'statement')
     mask, expires_in = None, None
     masked = prepared['mask_plan']
     if masked is not None:
         from . import masking
         expires_in = masking.schema_expires_in(connection_name)
         if expires_in is None:
-            return None
+            return _kept(query_name, number, 'masking')
         mask = {'columns': len(masked.traced), 'actions': masked.actions, 'fired': masked.fired}
     return {'v': VERSION, 'rows': rows, 'key': {'workspace': permission.workspace, 'name': permission.name},
             # (count, period in seconds): counted by the data plane in Redis, in the bucket Python counts it in
@@ -217,6 +293,12 @@ def build(record, permission, query_name, number, saved, connection_name, result
             # the declared parameters params.resolve() enforces: those the SQL uses, found as app.run_saved() finds them
             'used': sorted(sqltools.placeholder_names(saved['sql_query'])),
             'sql': prepared['sql'],  # as validated: what engine.execute_sql() logs and hashes
+            # the query's own limits (limits.QueryLimits), counted by the data plane in Redis, in Python's buckets and
+            # slots: its rate limit, then a slot in its max_concurrent (limits.acquire())
+            'query_limits': None if own is None else {
+                'budget': own.budget, 'max_concurrent': own.max_concurrent,
+                'rate_limit': list(own.rate_limit) if own.rate_limit else None,
+                'rate_limit_burst': own.rate_limit_burst, 'shown': config.format_rate_limit(own.rate_limit)},
             **({'keyset': keyset_plan} if keyset_plan is not None else {})}
 
 

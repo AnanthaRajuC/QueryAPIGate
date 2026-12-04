@@ -285,6 +285,35 @@ describe published saved queries' result columns and their types (ADR 0034) - th
 | `--home` `HOME` | folder holding queryapigate.db (default: $QUERYAPIGATE_HOME or the current directory) |
 | `--workspace` `NAME` | experimental, with workspaces: the workspace whose queries, connections, keys and exports this acts on (default: default) |
 
+### `queryapigate generate-queries`
+
+experimental: generate tables' read queries - each one's list and its lookups by each index, columns named and parameters typed - as a configuration file for config diff and config apply
+
+| Argument | Meaning |
+|---|---|
+| `connection` | the connection the tables are on |
+| `TABLE` | the tables (one or more) (several) |
+| `--names` `NAMES` | camel: columns and parameters under their camelCase names, as a JPA entity had them (created_at AS "createdAt") (one of `column`, `camel`; default `column`) |
+| `--prefix` `PREFIX` | before each query's name: asset_ gives asset_orders_list (default ``) |
+| `--collection` `COLLECTION` | the collection the queries go in |
+| `--schema` `SCHEMA` | the tables' schema (PostgreSQL) or database (MySQL), if not the connection's |
+| `--out` `OUT` | write to this file instead of stdout |
+| `--home` `HOME` | folder holding queryapigate.db (default: $QUERYAPIGATE_HOME or the current directory) |
+| `--workspace` `NAME` | experimental, with workspaces: the workspace whose queries, connections, keys and exports this acts on (default: default) |
+
+### `queryapigate check-plans`
+
+experimental: EXPLAIN published saved queries (PostgreSQL, MySQL, MariaDB) and list where a plan reads or sorts a big table - nothing is run or saved
+
+| Argument | Meaning |
+|---|---|
+| `NAME` | saved queries to check (else every published one) (optional; several) |
+| `--rows` `N` | a table at least this big is a finding (default `10000`) |
+| `--json` | the findings as JSON, for a script |
+| `--fail-on-findings` | exit 1 when any query has a finding - a gate for CI |
+| `--home` `HOME` | folder holding queryapigate.db (default: $QUERYAPIGATE_HOME or the current directory) |
+| `--workspace` `NAME` | experimental, with workspaces: the workspace whose queries, connections, keys and exports this acts on (default: default) |
+
 ### `queryapigate runs`
 
 where run history and the event log are kept: a ClickHouse run store (ADR 0029)

@@ -25,6 +25,7 @@ mod respond;
 mod runstore;
 mod serve;
 mod store;
+mod tls;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -124,6 +125,7 @@ async fn serve(config: config::Config) {
         config.threads
     );
     let app = serve::App::new(forward::Forwarder::new(&config), settings, store, run_store);
+    app.check_connections().await;
     let shutdown = shutdown_signal();
     tokio::pin!(shutdown);
     loop {
@@ -220,10 +222,17 @@ async fn probe_query(input: &str) -> String {
         .map(|k| k.trim().to_string())
         .filter(|k| !k.is_empty())
         .collect();
-    let Some(target) = db::target(
+    let env_vars = db::secret_env_vars(|name| std::env::var(name).ok());
+    let env = |name: &str| std::env::var(name).ok();
+    let secrets = db::Secrets {
+        keys: &keys,
+        env_vars: &env_vars,
+        env: &env,
+    };
+    let Ok(target) = db::target(
         input["dialect"].as_str().unwrap(),
         input["details"].as_str().unwrap(),
-        &keys,
+        &secrets,
     ) else {
         return json!({"error": "declined"}).to_string();
     };

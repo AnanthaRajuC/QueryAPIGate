@@ -218,8 +218,9 @@ curl 'http://127.0.0.1:5000/q/film_by_id?id=0' -H 'X-API-Key: demo-key'
 # {"error": "Invalid parameters: id must be at least 1", "errors": {"id": "must be at least 1"}}
 ~~~
 
-Rules: `type` (`int`, `float`, `str`, `bool`), `default`, `required`, `enum`, `min`/`max`, `min_length`/`max_length`,
-`pattern` and `description` - see [the API reference](documentation/API.md#parameter-rules).
+Rules: `type` (`int`, `float`, `str`, `bool`, and experimental `list` for `IN (:ids)`), `default`, `required`, `enum`,
+`min`/`max`, `min_length`/`max_length`, `pattern` and `description` - see
+[the API reference](documentation/API.md#parameter-rules).
 
 `POST /api/v1/queries/film_by_id/versions` adds version 2 - a draft until published (`"publish": true`, or
 `POST .../publish`); `DELETE /api/v1/queries/film_by_id/versions/1` removes one version.

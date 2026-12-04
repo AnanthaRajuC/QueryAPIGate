@@ -77,7 +77,7 @@ def wait_for(url, process, what):
 class Pair:
     """A gunicorn and a data plane in front of it, on a throwaway home."""
 
-    def __init__(self, home, env, listen_host='127.0.0.1'):
+    def __init__(self, home, env, listen_host='127.0.0.1', dataplane_env=None):
         self.python_port, self.port = free_port(), free_port()
         self.listen_host = listen_host
         self.env = {**os.environ, 'QUERYAPIGATE_HOME': str(home), 'QUERYAPIGATE_DATAPLANE_SECRET': SECRET,
@@ -98,7 +98,7 @@ class Pair:
         self.dataplane = subprocess.Popen(
             [str(binary())], env={**self.env, 'QUERYAPIGATE_DATAPLANE_LISTEN': f'{listen_host}:{self.port}',
                                   'QUERYAPIGATE_DATAPLANE_UPSTREAM': f'http://127.0.0.1:{self.python_port}',
-                                  'QUERYAPIGATE_DATAPLANE_THREADS': '2'},
+                                  'QUERYAPIGATE_DATAPLANE_THREADS': '2', **(dataplane_env or {})},
             stdout=self.dataplane_log, stderr=self.dataplane_log, start_new_session=True)
         wait_for(f'http://{listen_host}:{self.port}/health', self.dataplane, 'the data plane')
 

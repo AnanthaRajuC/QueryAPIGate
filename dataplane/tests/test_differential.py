@@ -115,8 +115,14 @@ def load(dialect, settings):
                           'CREATE TABLE item (id int PRIMARY KEY, name varchar(80), price decimal(10,2), data text) '
                           'CHARACTER SET utf8mb4',
                           'CREATE TABLE billing.history (customer_id int, h_date datetime, amount decimal(10,2), '
-                          'data varchar(40))'):
+                          'data varchar(40))',
+                          # BIT(n): JPA and Hibernate map a boolean to bit(1)
+                          'DROP TABLE IF EXISTS account',
+                          'CREATE TABLE account (id int PRIMARY KEY, enabled bit(1), perms bit(12))'):
             cur.execute(statement)
+        cur.executemany('INSERT INTO account VALUES (%s,%s,%s)',
+                        [(i, None if i % 7 == 0 else i % 2, None if i % 5 == 0 else (i * 97) % 4096)
+                         for i in range(1, 31)])
         cur.executemany('INSERT INTO customer VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)', customers)
         cur.executemany('INSERT INTO orders VALUES (%s,%s,%s,%s,%s,%s)', orders)
         cur.executemany('INSERT INTO order_line VALUES (%s,%s,%s,%s,%s,%s)', lines)
@@ -170,12 +176,24 @@ def queries(dialect):
         'spenders': ('SELECT * FROM (SELECT customer_id, SUM(total) AS spent FROM orders GROUP BY customer_id) s '
                      'JOIN customer c ON c.id = s.customer_id ORDER BY s.spent DESC, c.id', {}),
         'secretive': ('SELECT id, secret, notes, email FROM customer ORDER BY id', {}),
+        # a `pattern` the data plane checks itself, as Python does, for plain ASCII values
+        'born_since': ('SELECT id, born FROM customer WHERE born >= :day ORDER BY id',
+                       {'day': {'type': 'str', 'pattern': r'\d{4}-\d{2}-\d{2}'}}),
+        # list parameters (experimental): repeated in the query string, or a JSON array
+        'by_ids': ('SELECT id, last FROM customer WHERE id IN (:ids) ORDER BY id',
+                   {'ids': {'type': 'list', 'items': 'int', 'max_items': 5, 'min': 0}}),
+        'in_cities': ('SELECT id, city FROM customer WHERE city IN (:cities) AND id >= :low ORDER BY id',
+                      {'cities': {'type': 'list', 'items': 'str'}, 'low': {'type': 'int', 'default': 0}}),
     }
     if pg:
         found['whole_table'] = ('TABLE item', {})
     else:
         found['tables'] = ('SHOW TABLES', {})
+        found['accounts'] = ('SELECT id, enabled, perms FROM account WHERE id <= :id ORDER BY id', {'id': 'int'})
     return found
+
+
+SERVED = ('born_since', 'accounts', 'by_ids', 'in_cities')  # each served at least once: a pattern, BIT(n), lists
 
 
 KEYS = {  # name -> grants
@@ -219,6 +237,13 @@ HOSTS = ['a..b', '...', 'api.example.com', 'x' * 64 + '.com', 'a.b.:8080', '[::1
 def values(spec, rng):
     """A value for a parameter, mostly valid, sometimes not."""
     kind = spec if isinstance(spec, str) else spec.get('type')
+    if kind == 'list':
+        # mostly one to five items; none, too many, or a bad one now and then
+        count = rng.choice([1, 1, 2, 3, 5, 0, 7])
+        return [values(spec['items'], rng) for _ in range(count)]
+    if isinstance(spec, dict) and spec.get('pattern'):
+        return rng.choice(['1970-01-01', '1985-06-15', '1999-12-31', '2000-1-1', '1999-12-31x', '１９９９-01-01',
+                           '1999-12-31\n', '', "1980-01-01' OR '1'='1"])
     roll = rng.random()
     if roll < 0.08:
         return rng.choice(HOSTILE)
@@ -286,6 +311,8 @@ class DifferentialTests(unittest.TestCase):
             value = values(spec, rng)
             if rng.random() < 0.3:
                 body_params[param] = value
+            elif isinstance(value, list):
+                args.extend((param, item) for item in value)  # the name repeated
             else:
                 args.append((param, value))
         if rng.random() < 0.05:
@@ -306,11 +333,12 @@ class DifferentialTests(unittest.TestCase):
         path = f'/q/{name}' + (('?' + urllib.parse.urlencode(args)) if args else '')
         if body_params and rng.random() < 0.7:
             # JSON numbers for numeric strings, half the time: the body keeps its types
-            typed = {k: (json.loads(v) if rng.random() < 0.5 and v.lstrip('-').replace('.', '', 1).isdigit() else v)
-                     for k, v in body_params.items()}
-            return 'POST', path, headers, {'params': typed}
+            def typed(v):
+                return json.loads(v) if rng.random() < 0.5 and v.lstrip('-').replace('.', '', 1).isdigit() else v
+            return 'POST', path, headers, {'params': {k: [typed(i) for i in v] if isinstance(v, list) else typed(v)
+                                                      for k, v in body_params.items()}}
         for param, value in body_params.items():  # otherwise in the URL after all
-            path += ('&' if '?' in path else '?') + urllib.parse.urlencode({param: value})
+            path += ('&' if '?' in path else '?') + urllib.parse.urlencode({param: value}, doseq=True)
         return 'GET', path, headers, None
 
     @staticmethod
@@ -362,7 +390,7 @@ class DifferentialTests(unittest.TestCase):
 
     def test_the_data_plane_answers_every_call_as_python_does(self):
         rng = random.Random(SEED)
-        mismatches, outcomes = [], Counter()
+        mismatches, outcomes, served_by_query, statuses = [], Counter(), Counter(), defaultdict(Counter)
         self.forwarded_ok = Counter()  # calls Python answered 200 that the data plane left to it: why so?
         calls = [self.call(rng) for _ in range(CALLS)]
         for method, path, headers, body in calls:  # warm: plans, and each key's recorded use
@@ -378,7 +406,10 @@ class DifferentialTests(unittest.TestCase):
             strip = lambda h: {k: v for k, v in h.items() if k not in COMPARED_HEADERS}  # noqa: E731
             same = through[0] == direct[0] and through[2] == direct[2] and strip(through[1]) == strip(direct[1])
             outcomes['served' if served else 'forwarded'] += 1
+            if served:
+                served_by_query[path.split('?')[0].removeprefix('/q/')] += 1
             outcomes[f'status {direct[0]}'] += 1
+            statuses[path.split('?')[0].removeprefix('/q/')][direct[0]] += 1
             if direct[0] == 200 and not served:
                 key = next(k for k, s in self.secrets.items() if s == headers['X-API-Key'])
                 self.forwarded_ok[(path.split('?')[0], key)] += 1
@@ -397,6 +428,10 @@ class DifferentialTests(unittest.TestCase):
         self.assertEqual(history[:3], [])
         ok = outcomes['status 200']
         self.assertGreater(outcomes['served'], ok * 0.5, 'the data plane served too few of the calls Python answered')
+        for name in SERVED:
+            if name in self.queries:
+                self.assertGreater(served_by_query[name], 0,
+                                   f'the data plane never served {name}; Python answered {dict(statuses[name])}')
 
     def history_mismatches(self):
         """Each call's runs: none, or one from each side that differ only in when and how long."""

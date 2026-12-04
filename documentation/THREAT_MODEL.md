@@ -475,6 +475,30 @@ only when started: nothing changes for a deployment that doesn't. It isn't in th
   no quotes, no empty item, an address in its own spelling, a scheme of `http` or `https`, and a host werkzeug can
   encode. Anything else is forwarded for Python to read. The differential test's proxied run sends both every shape of those headers, against
   IP-restricted keys, and requires the same answers (ADR 0030, section 5).
+- **A saved query's parameter rules are checked in both places too.** The data plane binds a value only where it
+  reaches Python's verdict (type, `enum`, `min`/`max`, lengths, `pattern`); any value it would refuse, or might read
+  differently, is forwarded, so a refusal is always Python's. A `pattern` is checked only in the syntax Python's `re`
+  and the Rust `regex` crate read alike (no flags, lookaround, back-references, possessive quantifiers or nested
+  classes, and `$` only at the end), and only on printable ASCII values: other characters, where the two engines'
+  Unicode tables could disagree, go to Python. Tested against Python's own outcomes for thousands of definitions and
+  values, patterns among them (`dataplane/tests/params_vectors.jsonl`), and in the differential test.
+- **A connection's `${VAR}` references are read by the data plane under Python's rules.** An administrator who can
+  edit a connection could point its password at any variable and its host at a server of theirs; Python stops that
+  with `secretrefs.env_refusal()`, and the data plane applies the same rules to its own environment: never the
+  server's own settings (`QUERYAPIGATE_*`, `OTEL_*`, `QAG_API_KEY`) or a cloud, Vault or Kubernetes credential,
+  and otherwise only what its `QUERYAPIGATE_SECRET_ENV_VARS` lists (nothing, unset). Its environment holds the same
+  secrets as Python's, so that list should match Python's. A provider's reference (`${file:...}`) is never read by the
+  data plane: those connections are forwarded.
+- **A connection's TLS is never weaker in the data plane than in Python.** It opens TLS when libpq or mysql-connector
+  would, and verifies what they verify: a PostgreSQL certificate's chain against the connection's `sslrootcert` only
+  (sqlx's own TLS trusts the public roots too, so a verifying connection goes instead through a private Unix socket,
+  in a directory only the data plane's user can open, to a rustls client that trusts that file alone), its name for
+  `verify-full`, and its CRL. libpq also reads TLS settings from its environment (`PGSSL*`) and `~/.postgresql/`,
+  which may differ between Python's container and the data plane's - a root certificate Python verifies with and the
+  data plane can't see - so a connection either side's would touch is forwarded. Settings it can't follow exactly
+  (`allow`, `sslrootcert=system`, MySQL's `ssl_verify_cert`) are forwarded too. Tested end to end against both
+  drivers: a wrong CA, a wrong name, `prefer`'s fallback, client certificates (`dataplane/tests/test_tls.py`). Unlike
+  libpq it doesn't refuse a client key file others can read; Python, which must have connected first, does.
 - **Behind it, gunicorn trusts no client's forwarding headers.** Every request reaches gunicorn over loopback, and
   gunicorn trusts loopback by default to set the scheme (`X-Forwarded-Proto`, `-Ssl`, `-Protocol`) and `SCRIPT_NAME`
   from headers. A client's own were passed on, so it could make Python send HSTS over plain HTTP, turn a call into a
@@ -835,7 +859,8 @@ instance in a short burst. `max_concurrent` and the rate limit are what bound a 
 A saved query can also carry limits of its own - `max_concurrent`, `rate_limit` and its burst - counted across every
 caller, administrators too, so a heavy query can be protected whoever calls it rather than through every key that can
 reach it. They're counted only for the run that reaches the database, never for a cached answer or a schema lookup on
-the way, and a query with them is never planned for the data plane, so Python counts every call. They're kept by a new
+the way. With Redis the data plane counts them in the same bucket and slots, by the same scripts; without it a query
+with them is never planned for the data plane, so Python counts every call. They're kept by a new
 version or a configuration file that leaves them out: lifting one takes an explicit `null`, which is audited
 (`set_query_limits`).
 

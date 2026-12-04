@@ -357,6 +357,96 @@ class WithoutRedisTests(LimitedTestCase):
         self.assertEqual(self.served()[0], before[0] + 1)  # the plain key's call is still the data plane's
 
 
+class QueryLimitTests(LimitedTestCase):
+    """A saved query's own rate_limit and max_concurrent, for every caller (limits.QueryLimits), counted by the data
+    plane in Python's bucket and slots: one budget across both paths, refused with Python's 429s (the production test,
+    2026-12-04: a query capped this way was always Python's, so a slow scan could take every connection)."""
+
+    @classmethod
+    def query(cls, name, sql, parameters, **limits):
+        status, _h, body = cls.api('POST', '/api/v1/queries', {'name': name, 'connection_name': 'shop',
+                                                                'description': name, 'sql': sql,
+                                                                'parameters': parameters, 'publish': True, **limits})
+        assert status == 201, (name, body)
+
+    def same(self, through, direct, through_query, direct_query):
+        """The two answers alike, each query's name aside: its 429 names it."""
+        strip = lambda h: {k: v for k, v in h.items() if k not in COMPARED_HEADERS}  # noqa: E731
+        self.assertEqual((through[0], strip(through[1]), through[2].replace(through_query.encode(), b'Q')),
+                         (direct[0], strip(direct[1]), direct[2].replace(direct_query.encode(), b'Q')))
+
+    def test_its_rate_limit_is_counted_here_and_refused_as_python_refuses(self):
+        for name in ('qr_dp', 'qr_py'):
+            self.query(name, 'SELECT id, name FROM rl_item WHERE id = :id', {'id': 'int'}, rate_limit='4/minute')
+        secret = self.key('query-rate')
+        before = self.served()
+        through = [self.call(self.pair.port, secret, THROUGH, 'qr_dp', 1, f'qr-{n}') for n in range(7)]
+        direct = [self.call(self.pair.python_port, secret, DIRECT, 'qr_py', 1, f'qr-{n}') for n in range(7)]
+        self.assertEqual([a[0] for a in through], [200] * 4 + [429] * 3)
+        for n, (t, d) in enumerate(zip(through, direct, strict=True)):
+            with self.subTest(call=n):
+                self.same(t, d, 'qr_dp', 'qr_py')
+        body = json.loads(through[-1][2])
+        self.assertEqual(body['code'], 'query_rate_limited')
+        self.assertTrue(body['error'].startswith("The saved query 'qr_dp' runs at most 4/minute across all"))
+        queries, refusals = (after - was for after, was in zip(self.served(), before, strict=True))
+        self.assertGreaterEqual(queries, 2, 'the data plane served too few of the calls itself')
+        self.assertEqual(refusals, 3, 'the data plane did not refuse them itself')
+        for n in range(10):  # enough refusals for the alert, all the data plane's
+            self.assertEqual(self.call(self.pair.port, secret, THROUGH, 'qr_dp', 1, f'qr-more-{n}')[0], 429)
+        time.sleep(1)  # reported with the runs: the alert Python raises for its own
+        alerts = json.loads(self.api('GET', '/api/v1/alerts')[2])['items']
+        self.assertIn('query_limited:qr_dp', [alert['id'] for alert in alerts])
+
+    def test_one_budget_across_both_paths(self):
+        self.query('qr_shared', 'SELECT id, name FROM rl_item WHERE id = :id', {'id': 'int'}, rate_limit='6/minute')
+        secret = self.key('query-shared')
+        answers = [self.call(self.pair.port if n % 2 else self.pair.python_port, secret, f'203.0.113.{40 + n}',
+                             'qr_shared', 1, f'qs-{n}') for n in range(9)]
+        self.assertEqual([a[0] for a in answers], [200] * 6 + [429] * 3)
+
+    def test_a_call_forwarded_after_counting_is_counted_once(self):
+        self.query('qr_ratio', 'SELECT 10 / :id AS x', {'id': 'int'}, rate_limit='4/minute')
+        secret = self.key('query-ratio')
+        call = lambda n, rid: self.call(self.pair.port, secret, THROUGH, 'qr_ratio', n, rid)  # noqa: E731
+        call(1, 'qx-0'), call(1, 'qx-1')  # Python's: the key's use recorded, then the plan  # noqa: B018
+        before = self.served()[0]
+        self.assertEqual(call(1, 'qx-2')[0], 200)
+        failed = call(0, 'qx-3')  # counted here, then forwarded: 10 / 0 fails in the database
+        self.assertEqual(self.served()[0], before + 2)
+        self.assertNotIn(failed[0], (200, 429))  # Python's own error: not refused, as a second count would have
+        self.assertEqual(call(1, 'qx-4')[0], 429)  # four counted, once each
+
+    def test_its_max_concurrent_is_held_here_and_across_both_paths(self):
+        for name in ('qc_dp', 'qc_py'):
+            self.query(name, 'SELECT pg_sleep(:id) IS NULL AS slept', {'id': 'float'}, max_concurrent=1)
+        secret = self.key('query-busy')
+        for n in range(2):  # Python's: the key's use recorded, then the plan
+            self.call(self.pair.port, secret, THROUGH, 'qc_dp', 0, f'qc-warm-{n}')
+
+        def while_one_runs(port, query, slow_port):
+            """A second call to `query` (on `port`) while a first, a second long, runs (on `slow_port`)."""
+            slow = threading.Thread(target=self.call, args=(slow_port, secret, DIRECT, query, 1, 'qc-slow'))
+            slow.start()
+            time.sleep(0.4)
+            try:
+                return self.call(port, secret, THROUGH, query, 0, 'qc-second')
+            finally:
+                slow.join()
+
+        before = self.served()
+        through = while_one_runs(self.pair.port, 'qc_dp', self.pair.port)
+        direct = while_one_runs(self.pair.python_port, 'qc_py', self.pair.python_port)
+        self.assertEqual(through[0], 429)
+        self.same(through, direct, 'qc_dp', 'qc_py')
+        self.assertEqual(json.loads(through[2])['max_concurrent'], 1)
+        self.assertEqual(self.served()[1] - before[1], 1, 'the data plane did not refuse it itself')
+        # One set of slots: Python's run holds the one the data plane's call needs
+        self.assertEqual(while_one_runs(self.pair.port, 'qc_dp', self.pair.python_port)[0], 429)
+        # And each run gives its slot back
+        self.assertEqual(self.call(self.pair.port, secret, THROUGH, 'qc_dp', 0, 'qc-after')[0], 200)
+
+
 del LimitedTestCase  # runs only through its subclasses
 
 if __name__ == '__main__':

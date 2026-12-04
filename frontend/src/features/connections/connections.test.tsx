@@ -134,6 +134,67 @@ describe('Connections', () => {
     localStorage.clear();
   });
 
+  it("generates a table's read queries, and saves the ones chosen as drafts", async () => {
+    const generated = {
+      queries: [
+        {
+          name: 'orders_list',
+          connection_name: 'shop',
+          description: 'Every row of public.orders, a page at a time',
+          sql: 'SELECT "id", "customer_id" AS "customerId" FROM "public"."orders"',
+          keyset: ['"id"'],
+        },
+        {
+          name: 'orders_by_customer_id',
+          connection_name: 'shop',
+          description: 'The rows of public.orders by customer_id (index orders_customer_idx)',
+          sql: 'SELECT "id", "customer_id" AS "customerId" FROM "public"."orders" WHERE "customer_id" = :customerId',
+          parameters: { customerId: { type: 'int', description: 'public.orders.customer_id (integer)' } },
+          keyset: ['"id"'],
+        },
+      ],
+      notes: ["public.orders: no lookup by meta (index orders_meta_idx) - meta can't be a parameter (jsonb)"],
+    };
+    const { calls } = fakeBackend({
+      ...routes(),
+      'GET /api/v1/connections/shop/schema': () => ({
+        tables: [
+          { name: 'orders', type: 'table', columns: [] },
+          { name: 'customers', type: 'table', columns: [] },
+        ],
+        truncated: false,
+      }),
+      'POST /api/v1/connections/shop/generate-queries': () => generated,
+      'POST /api/v1/queries': () => jsonResponse({ name: 'orders_list' }, 201),
+    });
+    renderAt('/connections');
+    const row = await waitFor(() => {
+      const found = within(table())
+        .getAllByRole('row')
+        .find((r) => r.textContent?.includes('db.internal') && r.textContent?.includes('shop'));
+      expect(found).toBeTruthy();
+      return found!;
+    });
+    await userEvent.click(within(row).getByRole('button', { name: 'Generate' }));
+    await userEvent.type(await screen.findByPlaceholderText('Filter tables'), 'ord');
+    expect(screen.queryByText('customers')).toBeNull();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'orders' }));
+    await userEvent.selectOptions(screen.getByLabelText('Names'), 'camel');
+    await userEvent.click(screen.getByRole('button', { name: 'Generate queries' }));
+    await waitFor(() => expect(document.getElementById('generated-queries')).not.toBeNull());
+    const asked = calls.find((c) => c.path === '/api/v1/connections/shop/generate-queries')!;
+    expect(asked.body).toEqual({ tables: ['orders'], names: 'camel', prefix: null, collection: null });
+    expect(screen.getByText(/no lookup by meta/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'orders_list' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save 1 as drafts' }));
+    await waitFor(() =>
+      expect(calls.some((c) => c.path === '/api/v1/queries' && c.method === 'POST')).toBe(true),
+    );
+    const saved = calls.filter((c) => c.path === '/api/v1/queries' && c.method === 'POST');
+    expect(saved.map((c) => c.body)).toEqual([{ ...generated.queries[1], publish: false }]);
+    expect(await screen.findByText(/Saved 1 query as drafts/)).toBeInTheDocument();
+  });
+
   it('creates a connection from the drawer', async () => {
     const { calls } = fakeBackend({
       ...routes(),
