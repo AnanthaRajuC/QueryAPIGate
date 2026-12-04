@@ -23,6 +23,7 @@ Either way, the call that crosses the row quota completes: its rows aren't known
 A caller is counted in its workspace (ADR 0023): two workspaces' keys of one name are two callers, each with its own
 counts - `usage_counters.workspace`, and `<workspace>~<caller>` in Redis's key (no workspace name has a `~`).
 """
+import json
 import threading
 import time
 from datetime import datetime, timedelta
@@ -234,16 +235,28 @@ def write():
         _counter.forget_reads()
 
 
+_ADD = ('ON CONFLICT (workspace, caller, period) DO UPDATE SET '
+        'calls = usage_counters.calls + excluded.calls, rows = usage_counters.rows + excluded.rows, '
+        'updated_at = excluded.updated_at')
+
+
 def _write(target, counted, stamp):
+    cutoff = (datetime.now() - timedelta(days=KEEP_DAYS)).strftime(_TIME)
+    if target[0] == 'sqlite':
+        # Each its own statement outside a transaction, as history.write()'s batch (history._SQLITE_BATCH says why):
+        # SQLite's write lock is held only inside one sqlite3_step(), never across a wait for the GIL. Calls and rows
+        # are integers, which JSON carries exactly.
+        conn = db.connection(target)
+        conn.execute('INSERT INTO usage_counters (workspace, caller, period, calls, rows, updated_at) '
+                     "SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'), "
+                     "json_extract(value, '$[3]'), json_extract(value, '$[4]'), ? FROM json_each(?) WHERE true " + _ADD,
+                     (stamp, json.dumps([[*key, *counts] for key, counts in counted.items()], ensure_ascii=False)))
+        conn.execute('DELETE FROM usage_counters WHERE updated_at < ?', (cutoff,))
+        return
     with db.transaction(target=target) as tx:
         for (workspace, caller, key), (calls, rows) in counted.items():
             tx.execute('INSERT INTO usage_counters (workspace, caller, period, calls, rows, updated_at) '
-                       'VALUES (?, ?, ?, ?, ?, ?) '
-                           'ON CONFLICT (workspace, caller, period) DO UPDATE SET '
-                           'calls = usage_counters.calls + excluded.calls, rows = usage_counters.rows + excluded.rows, '
-                           'updated_at = excluded.updated_at',
-                       (workspace, caller, key, calls, rows, stamp))
-        cutoff = (datetime.now() - timedelta(days=KEEP_DAYS)).strftime(_TIME)
+                       'VALUES (?, ?, ?, ?, ?, ?) ' + _ADD, (workspace, caller, key, calls, rows, stamp))
         tx.execute('DELETE FROM usage_counters WHERE updated_at < ?', (cutoff,))
 
 

@@ -261,6 +261,73 @@ class RetentionTests(HistoryTestCase):
         self.assertEqual(self.stored(), 3)
 
 
+@unittest.skipIf(TEST_DATABASE_URL or TEST_RUN_STORE_URL, 'the SQLite store')
+class SqliteBatchTests(HistoryTestCase):
+    """On SQLite a batch is one statement outside a transaction (history._SQLITE_BATCH): SQLite's write lock is then
+    held only inside one sqlite3_step(), which Python runs without the GIL. As BEGIN IMMEDIATE ... COMMIT around a
+    statement per table (and one per executemany() row) it was held across every wait to take the GIL back from busy
+    request threads - 5 ms became 0.8-5 s, and other workers' writers lost whole batches to busy_timeout."""
+
+    def rows(self, count, name='q', **entry):
+        return [history._row(name, None if name is None else 1,
+                             {'executed_at': f'2026-01-01 00:00:{i:02d}', 'status': 'success', 'i': i, **entry})
+                for i in range(count)]
+
+    def written(self, rows):
+        """The statements history.write() runs on this thread's connection, each up to its VALUES. Python's trace
+        names the outer statement again for each step of a trigger, so the same one can appear more than once."""
+        conn = db.connection()
+        seen = []
+        conn.set_trace_callback(lambda sql: seen.append(sql.split(' VALUES')[0]))
+        try:
+            history.write(rows, db.current_target())
+        finally:
+            conn.set_trace_callback(None)
+        return set(seen)
+
+    def test_a_batch_is_one_statement_with_no_transaction(self):
+        self.written(self.rows(1))  # creates the connection's TEMP view and trigger
+        statements = self.written(self.rows(50) + self.rows(20, name=None))
+        self.assertEqual(statements,
+                         {'INSERT INTO qag_history_batch (events, runs, touched, saved_limit, adhoc_limit)'})
+        self.assertEqual(self.stored(), 50 + 20)  # q's 51 runs trimmed to the default 50
+        self.assertEqual(db.connection().execute('SELECT COUNT(*) FROM events').fetchone()[0], 50 + 20 + 1)
+
+    def test_a_batch_that_fails_writes_nothing(self):
+        rows = self.rows(3)
+        rows[2] = (*rows[2][:3], None, *rows[2][4:])  # entry_json is NOT NULL: the history insert fails, after events
+        with mock.patch.object(metrics, 'inc_history') as counted, self.assertLogs('queryapigate', 'WARNING') as logs:
+            history.write(rows, db.current_target())
+        counted.assert_called_once_with('failed', 3)
+        self.assertIn('Could not record 3 history entries', logs.output[0])
+        self.assertEqual(self.stored(), 0)
+        self.assertEqual(db.connection().execute('SELECT COUNT(*) FROM events').fetchone()[0], 0)
+
+    def test_text_and_numbers_come_back_exactly(self):
+        odd = 'k\x00ö😀"\\\'%'
+        history.write(self.rows(1, key_name=odd, status=odd, note=odd), db.current_target())
+        conn = db.connection()
+        stored = conn.execute('SELECT key_name, status, version, typeof(version), entry_json '
+                              'FROM execution_history').fetchone()
+        self.assertEqual(tuple(stored[:4]), (odd, odd, 1, 'integer'))
+        self.assertEqual(json.loads(stored[4])['note'], odd)
+        event = conn.execute('SELECT key_name, status, query_name, payload_json FROM events').fetchone()
+        self.assertEqual(tuple(event[:3]), (odd, odd, 'q'))
+        self.assertEqual(json.loads(event[3])['entry']['note'], odd)
+
+    def test_ad_hoc_runs_are_trimmed_per_workspace(self):
+        def in_workspace(rows, workspace):
+            return [(*row[:7], (*row[7][:8], workspace), workspace) for row in rows]
+        with mock.patch.dict(os.environ, {'QUERYAPIGATE_HISTORY_ADHOC_LIMIT': '3'}):
+            history.write(in_workspace(self.rows(5, name=None), 'default'), db.current_target())
+            history.write(in_workspace(self.rows(2, name=None), 'other'), db.current_target())
+            history.write(in_workspace(self.rows(4, name=None), 'other'), db.current_target())
+        kept = db.connection().execute('SELECT workspace, COUNT(*), MIN(executed_at) FROM execution_history '
+                                       'GROUP BY workspace ORDER BY workspace').fetchall()
+        self.assertEqual([tuple(row) for row in kept], [('default', 3, '2026-01-01 00:00:02'),
+                                                        ('other', 3, '2026-01-01 00:00:01')])
+
+
 class HistoryEndpointTests(HistoryTestCase):
     env = {'QUERYAPIGATE_HISTORY_RETENTION_DAYS': '365'}
 

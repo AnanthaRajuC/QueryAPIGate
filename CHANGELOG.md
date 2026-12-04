@@ -60,6 +60,26 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ## [Unreleased]
 
+### Fixed
+
+- **On a SQLite store under load, a worker's history writer could hold the store's write lock for seconds, and other
+  workers lost whole batches of runs.** A batch was one `BEGIN IMMEDIATE ... COMMIT` around a statement per table, with
+  an `executemany()` row for each run. Python lets go of its interpreter lock (GIL) around every SQLite step and has to
+  take it back from the request threads after each one, all while the store is locked. A 350-run batch took 5 ms on an
+  idle worker and 0.8-5 s on one with 4-8 busy threads. Other workers' writers then waited out `busy_timeout` (5 s) and
+  dropped their batch with "Could not record N history entries".
+  - **A SQLite batch is now one statement, outside a transaction.** It inserts into a per-connection TEMP view, whose
+    trigger writes the events and runs and trims the versions they touched. SQLite takes the lock, writes, commits and
+    lets go inside one step, which Python runs without the GIL.
+  - **The batch's run counts and quota counts are one statement each, outside a transaction.** Run counts are staged
+    in a TEMP table, which takes no lock on the store, because SQLite's JSON can change the last bit of a `REAL` such as
+    `duration_ms`. Writing quota counts no longer clears the metadata cache either.
+  - **Measured:** with 4 worker processes sharing a store, each running 8 threads that are busy half the time, `main`
+    lost 12 of 15 batches; this fix lost none of 480, with a median write of 28 ms instead of 5 s.
+  - **Under gunicorn** (4 cores, 1,000-row answers), the longest wait another writer had for the lock fell from
+    104-330 ms to 79-229 ms. Throughput didn't change.
+  - **PostgreSQL** is unchanged: it doesn't hold a single write lock across a batch.
+
 ### Changed
 
 - **CI:** the upgrade fixtures from 0.56.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the

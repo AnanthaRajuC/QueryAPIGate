@@ -148,11 +148,9 @@ def _put_back(taken):
             _merge(key, counts)
 
 
-_UPSERT = (
-    'INSERT INTO query_run_hours (workspace, query_name, version, hour, runs, errors, timed, duration_ms, '
-    'max_duration_ms, counted, rows_returned, last_run) '
-    'SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM saved_query_versions '
-    'WHERE workspace = ? AND query_name = ? AND version = ?) '
+_COLUMNS = ('workspace, query_name, version, hour, runs, errors, timed, duration_ms, max_duration_ms, counted, '
+            'rows_returned, last_run')
+_ON_CONFLICT = (
     'ON CONFLICT (workspace, query_name, version, hour) DO UPDATE SET '
     'runs = query_run_hours.runs + excluded.runs, errors = query_run_hours.errors + excluded.errors, '
     'timed = query_run_hours.timed + excluded.timed, '
@@ -163,6 +161,21 @@ _UPSERT = (
     'rows_returned = query_run_hours.rows_returned + excluded.rows_returned, '
     'last_run = CASE WHEN excluded.last_run > query_run_hours.last_run '
     'THEN excluded.last_run ELSE query_run_hours.last_run END')
+_UPSERT = (f'INSERT INTO query_run_hours ({_COLUMNS}) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? '
+           'WHERE EXISTS (SELECT 1 FROM saved_query_versions WHERE workspace = ? AND query_name = ? AND version = ?) '
+           + _ON_CONFLICT)
+# SQLite: the batch is staged in this connection's TEMP table, which takes no lock on the store, then added in one
+# statement outside a transaction - holding the store's write lock only inside that one sqlite3_step(), without the
+# GIL (history._SQLITE_BATCH says why). Staged rather than sent as JSON: SQLite's JSON and text-to-REAL conversions
+# can be one bit off, and duration_ms is a REAL.
+_SQLITE_STAGE = (
+    'CREATE TEMP TABLE IF NOT EXISTS qag_run_hours_batch (workspace TEXT, query_name TEXT, version INTEGER, hour TEXT, '
+    'runs INTEGER, errors INTEGER, timed INTEGER, duration_ms REAL, max_duration_ms REAL, counted INTEGER, '
+    'rows_returned INTEGER, last_run TEXT)')
+_SQLITE_UPSERT = (
+    f'INSERT INTO query_run_hours ({_COLUMNS}) SELECT {_COLUMNS} FROM temp.qag_run_hours_batch AS b '
+    'WHERE EXISTS (SELECT 1 FROM saved_query_versions AS v WHERE v.workspace = b.workspace '
+    'AND v.query_name = b.query_name AND v.version = b.version) ' + _ON_CONFLICT)
 
 
 def write():
@@ -180,12 +193,27 @@ def write():
         try:
             for target, rows in by_target.items():
                 rows.sort()  # one order in every instance: two upserting the same rows never wait on each other
+                if target[0] == 'sqlite':
+                    _write_sqlite(target, rows)
+                    continue
                 with db.transaction(append_only=True, target=target) as conn:
                     conn.executemany(_UPSERT, rows)
         except (OSError, *db.Error):
             logging.getLogger('queryapigate').warning('Could not count %d query-hours of runs; the next batch retries',
                                                       len(taken), exc_info=True)
             _put_back(taken)
+
+
+def _write_sqlite(target, rows):
+    conn = db.connection(target)
+    conn.execute(_SQLITE_STAGE)
+    conn.execute('DELETE FROM temp.qag_run_hours_batch')  # what a failed write left
+    conn.executemany('INSERT INTO temp.qag_run_hours_batch VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                     [row[:12] for row in rows])
+    try:
+        conn.execute(_SQLITE_UPSERT)
+    finally:
+        conn.execute('DELETE FROM temp.qag_run_hours_batch')
 
 
 def sweep(now=None, target=None):

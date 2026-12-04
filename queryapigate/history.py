@@ -360,9 +360,10 @@ def pending_count():
 
 def write(rows, target=None):
     """Insert ``rows`` (see _row()) in one transaction - each run's history row, if history keeps it, and its event -
-    then trim each version they touch back to its limit (unless a retention period applies instead). A run whose saved
-    query or version was deleted meanwhile has no history row, but keeps its event: it happened (ADR 0020 §2). Never
-    raises: a history write must never fail the work it records. With a run store, the batch goes there instead
+    then trim each version they touch back to its limit (unless a retention period applies instead). On SQLite all
+    of that is one statement (_SQLITE_BATCH); on Postgres each trim is a transaction of its own (_trim()). A run whose
+    saved query or version was deleted meanwhile has no history row, but keeps its event: it happened (ADR 0020 §2).
+    Never raises: a history write must never fail the work it records. With a run store, the batch goes there instead
     (runstore.write()), and its tables' TTLs, not trims, keep it bounded."""
     from . import events
     if runstore.enabled():
@@ -381,9 +382,21 @@ def write(rows, target=None):
         else:
             saved.append((workspace, name, version, executed_at, entry_json, status, key_name,
                           workspace, name, version))
-    if config.history_retention_days() is None:  # only what the trims below would keep: a busy batch is mostly not
+    trimmed = config.history_retention_days() is None
+    touched = list(dict.fromkeys((row[8], row[0], row[1]) for row in rows if row[6])) if trimmed else []
+    if trimmed:  # only what the trims below would keep: a busy batch is mostly not
         saved = _newest(saved, config.history_limit(), lambda row: row[:3], lambda row: row[3])
         adhoc = _newest(adhoc, config.history_adhoc_limit(), lambda row: row[0], lambda row: row[1])
+    target = target or db.current_target()
+    if target[0] == 'sqlite':
+        try:
+            _write_sqlite(target, found, adhoc, saved, touched)
+        except (OSError, *db.Error):
+            log.warning('Could not record %d history entries', len(rows), exc_info=True)
+            metrics.inc_history('failed', len(rows))
+            return
+        metrics.inc_history('recorded', sum(1 for row in rows if row[6]))
+        return
     try:
         # One executemany() per statement rather than a round trip per row: a busy server's batch is hundreds of rows.
         with db.transaction(append_only=True, target=target) as conn:
@@ -397,18 +410,84 @@ def write(rows, target=None):
                     'INSERT INTO execution_history (workspace, query_name, version, executed_at, entry_json, status, '
                     'key_name) SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM saved_query_versions '
                     'WHERE workspace = ? AND query_name = ? AND version = ?)', saved)
-            if (target or db.current_target())[0] == 'postgres':
-                # Wakes `queryapigate events` (events.py) in every instance. Sent inside the transaction, so
-                # Postgres delivers it only once these rows are committed and visible to a listener's query.
-                conn.execute(f'NOTIFY {NOTIFY_CHANNEL}')
+            # Wakes `queryapigate events` (events.py) in every instance. Sent inside the transaction, so
+            # Postgres delivers it only once these rows are committed and visible to a listener's query.
+            conn.execute(f'NOTIFY {NOTIFY_CHANNEL}')
     except (OSError, *db.Error):
         log.warning('Could not record %d history entries', len(rows), exc_info=True)
         metrics.inc_history('failed', len(rows))
         return
     metrics.inc_history('recorded', sum(1 for row in rows if row[6]))
-    if config.history_retention_days() is None:
-        for workspace, name, version in dict.fromkeys((row[8], row[0], row[1]) for row in rows if row[6]):
-            _trim(workspace, name, version, target)
+    for workspace, name, version in touched:
+        _trim(workspace, name, version, target)
+
+
+# On SQLite a whole batch is one statement: an INSERT into this per-connection view, whose trigger writes the events
+# and the runs and trims what they touched. Run outside a transaction, it takes SQLite's write lock, writes, commits and
+# lets go inside one sqlite3_step() - which Python runs without the GIL. As a BEGIN IMMEDIATE ... COMMIT of separate
+# statements it held the lock across every statement and every executemany() row, each followed by a wait to take the
+# GIL back from the request threads: 5 ms idle became 0.8-5 s with 4-8 busy threads, long enough for other workers'
+# writers to wait out busy_timeout and lose their batches (2026-11-24, 2026-12-04).
+_SQLITE_BATCH = (
+    'CREATE TEMP VIEW IF NOT EXISTS qag_history_batch AS '
+    'SELECT NULL AS events, NULL AS runs, NULL AS touched, NULL AS saved_limit, NULL AS adhoc_limit',
+    """CREATE TEMP TRIGGER IF NOT EXISTS qag_history_batch_write INSTEAD OF INSERT ON qag_history_batch BEGIN
+      INSERT INTO events (type, source, occurred_at, key_name, connection_name, query_name, status, payload_json,
+                          workspace)
+        SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'),
+               json_extract(value, '$[3]'), json_extract(value, '$[4]'), json_extract(value, '$[5]'),
+               json_extract(value, '$[6]'), json_extract(value, '$[7]'), json_extract(value, '$[8]')
+        FROM json_each(NEW.events) ORDER BY key;
+      INSERT INTO execution_history (workspace, query_name, version, executed_at, entry_json, status, key_name)
+        SELECT r.workspace, r.query_name, r.version, r.executed_at, r.entry_json, r.status, r.key_name FROM (
+          SELECT key, json_extract(value, '$[0]') AS workspace, json_extract(value, '$[1]') AS query_name,
+                 json_extract(value, '$[2]') AS version, json_extract(value, '$[3]') AS executed_at,
+                 json_extract(value, '$[4]') AS entry_json, json_extract(value, '$[5]') AS status,
+                 json_extract(value, '$[6]') AS key_name
+          FROM json_each(NEW.runs)) AS r
+        WHERE r.query_name IS NULL OR EXISTS (SELECT 1 FROM saved_query_versions AS v WHERE v.workspace = r.workspace
+                                              AND v.query_name = r.query_name AND v.version = r.version)
+        ORDER BY r.key;
+      DELETE FROM execution_history WHERE rowid IN (
+        SELECT id FROM (
+          SELECT h.rowid AS id, row_number() OVER (PARTITION BY h.workspace, h.query_name, h.version
+                                                   ORDER BY h.executed_at DESC, h.rowid DESC) AS n
+          FROM execution_history AS h JOIN (
+            SELECT json_extract(value, '$[0]') AS workspace, json_extract(value, '$[1]') AS query_name,
+                   json_extract(value, '$[2]') AS version FROM json_each(NEW.touched)) AS t
+          ON h.workspace = t.workspace AND h.query_name = t.query_name AND h.version = t.version)
+        WHERE n > NEW.saved_limit);
+      DELETE FROM execution_history WHERE rowid IN (
+        SELECT id FROM (
+          SELECT h.rowid AS id, row_number() OVER (PARTITION BY h.workspace
+                                                   ORDER BY h.executed_at DESC, h.rowid DESC) AS n
+          FROM execution_history AS h
+          WHERE h.query_name IS NULL AND h.workspace IN (
+            SELECT json_extract(value, '$[0]') FROM json_each(NEW.touched) WHERE json_extract(value, '$[1]') IS NULL))
+        WHERE n > NEW.adhoc_limit);
+    END""",
+)
+_sqlite_ready = threading.local()  # .conn: the connection _SQLITE_BATCH was created on, by this thread
+
+
+def _write_sqlite(target, found, adhoc, saved, touched):
+    """write()'s batch as one statement (see _SQLITE_BATCH): events, then ad-hoc runs, then saved ones, in the order
+    the separate statements wrote them - rowids, and so the trims' tie-break, come out the same. ``touched``: the
+    (workspace, query, version) groups to trim, query and version None for a workspace's ad-hoc runs; empty with a
+    retention period, which a sweep keeps instead."""
+    conn = db.connection(target)
+    if getattr(_sqlite_ready, 'conn', None) is not conn:
+        for statement in _SQLITE_BATCH:  # TEMP: this connection's own, outside the store's write lock
+            conn.execute(statement)
+        _sqlite_ready.conn = conn
+    runs = [[workspace, None, None, executed_at, entry_json, status, key_name]
+            for workspace, executed_at, entry_json, status, key_name in adhoc]
+    runs += [list(row[:7]) for row in saved]
+    conn.execute('INSERT INTO qag_history_batch (events, runs, touched, saved_limit, adhoc_limit) '
+                 'VALUES (?, ?, ?, ?, ?)',
+                 (json.dumps(found, default=str, ensure_ascii=False),
+                  json.dumps(runs, default=str, ensure_ascii=False), json.dumps(touched, ensure_ascii=False),
+                  config.history_limit(), config.history_adhoc_limit()))
 
 
 def _newest(rows, limit, group, executed_at):
@@ -427,7 +506,7 @@ def _newest(rows, limit, group, executed_at):
 
 
 def _trim(workspace, name, version, target):
-    """Keep only the newest history_limit() rows of one version - or, for ad-hoc runs (name None), the newest
+    """Postgres: keep only the newest history_limit() rows of one version - or, for ad-hoc runs (name None), the newest
     history_adhoc_limit() of them all. Its own transaction, after the runs are safely
     recorded: on Postgres two concurrent trims of the same version can contend for the same rows, and losing
     that race must never cost a run its history row. A trim that loses is harmless - the next one catches up."""
