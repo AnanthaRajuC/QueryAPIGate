@@ -135,6 +135,7 @@ describe('Import collection', () => {
     const form = await openImport();
     await userEvent.upload(within(form).getByLabelText('Bundle file'), file(JSON.stringify(BUNDLE)));
     await waitFor(() => expect(within(form).getByRole('button', { name: 'Import 1 query' })).toBeEnabled());
+    expect(document.getElementById('import-plan-note')).toHaveTextContent('has its plan checked');
     await userEvent.click(within(form).getByRole('button', { name: 'Import 1 query' }));
     expect(
       await screen.findByText(

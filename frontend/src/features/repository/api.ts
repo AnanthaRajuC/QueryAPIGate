@@ -21,9 +21,12 @@ export const keys = {
  * on the server. Its own key, outside `queries`, so a refetch after a change doesn't drop it. */
 export const planKey = (name: string, version: number) => ['plan-check', name, version] as const;
 
+/** A plan check, and what made it: Check plan (`request`), or the publish or import that checked it. */
+export type HeldPlanCheck = QueryPlanCheck & { source: 'request' | 'publish' | 'import' };
+
 export function usePlanCheck(name: string, version: number) {
   return (
-    useQuery<QueryPlanCheck | null>({
+    useQuery<HeldPlanCheck | null>({
       queryKey: planKey(name, version),
       queryFn: () => null,
       enabled: false,
@@ -33,8 +36,12 @@ export function usePlanCheck(name: string, version: number) {
   );
 }
 
-export function rememberPlanCheck(client: QueryClient, check: QueryPlanCheck | undefined) {
-  if (check) client.setQueryData(planKey(check.query, check.version), check);
+export function rememberPlanCheck(
+  client: QueryClient,
+  check: QueryPlanCheck | undefined,
+  source: HeldPlanCheck['source'],
+) {
+  if (check) client.setQueryData<HeldPlanCheck>(planKey(check.query, check.version), { ...check, source });
 }
 
 /** What a toast adds when a publish's check found something: '' when it didn't, or wasn't checked. */
@@ -123,7 +130,7 @@ export function useQueryActions(name: string) {
             body: { version },
           }),
         ),
-      onSuccess: (query) => rememberPlanCheck(client, query.plan_check),
+      onSuccess: (query) => rememberPlanCheck(client, query.plan_check, 'publish'),
       onSettled: settle,
     }),
     unpublish: useMutation({
@@ -197,7 +204,7 @@ export function useQueryActions(name: string) {
             params: { path: { name, version } },
           }),
         ),
-      onSuccess: (check) => rememberPlanCheck(client, check),
+      onSuccess: (check) => rememberPlanCheck(client, check, 'request'),
     }),
     /** The query's own limits, for every caller - changed in place, as cache_ttl is; null clears one */
     setLimits: useMutation({
@@ -276,7 +283,7 @@ export function useSaveQuery() {
         }),
       );
     },
-    onSuccess: (query) => rememberPlanCheck(client, query.plan_check),
+    onSuccess: (query) => rememberPlanCheck(client, query.plan_check, 'publish'),
     onSettled: () => {
       client.invalidateQueries({ queryKey: keys.all });
       client.invalidateQueries({ queryKey: ['collections'] });

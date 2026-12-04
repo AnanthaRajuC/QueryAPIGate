@@ -70,6 +70,9 @@ describe('Caching', () => {
     renderAt('/caching');
     await waitFor(() => expect(document.querySelector('.stat-tiles')).toHaveTextContent('Hit rate75.0%'));
     expect(document.querySelector('.stat-tiles')).toHaveTextContent('Cache backendin-process');
+    expect(document.getElementById('caching-dataplane')).toHaveTextContent(
+      'a Rust data plane in front sends cached queries to Python',
+    );
     const body = document.getElementById('caching-body')!;
     expect(within(body).getByRole('button', { name: 'films' })).toBeInTheDocument();
     expect(within(body).queryByText('rentals')).toBeNull(); // no cache_ttl

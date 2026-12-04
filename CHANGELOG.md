@@ -72,7 +72,8 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   wait for one of its own connections, so a slow query can't take every connection the others need. In Python, a
   slow query - one of its runs took a second or more, now or in the last minute - may hold at most that much of a
   process's request threads; its further calls are refused at once with `503 query_share` (`Retry-After: 1`), counted
-  in `queryapigate_query_share_refused_total`. A fast query is never refused. `1` turns both off.
+  in `queryapigate_query_share_refused_total` (a tile on the Console's Metrics page), and 10 in an hour raise the
+  `query_share` alert. A fast query is never refused. `1` turns both off.
 - **Plans are checked when a version is published** (experimental, the load test's gap 4). The answer that publishes
   a SQL version on PostgreSQL or MySQL - `POST /api/v1/queries` or `.../versions` with `"publish": true`, or
   `POST .../publish` - carries its plan check as `plan_check`, and a collection import, over the API or the command

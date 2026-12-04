@@ -164,6 +164,29 @@ class ThroughTheApiTests(ShareTestCase):
                           self.client.get('/metrics').get_data(as_text=True), re.M)
         return int(found.group(1)) if found else 0
 
+    def test_ten_refusals_in_an_hour_raise_an_alert(self):
+        from queryapigate import alerts
+        self.save('heavy')
+        with alerts._lock:
+            alerts._refusals.clear()
+        self.addCleanup(alerts._refusals.clear)
+
+        def alert():
+            items = self.client.get('/api/v1/alerts', headers=ADMIN).get_json()['items']
+            return next((a for a in items if a['id'] == 'query_share:heavy'), None)
+        with mock.patch.object(limits, 'SLOW', 0.0), self.assertLogs('queryapigate', 'WARNING'):
+            held = self.take('heavy', 1)
+            for _ in range(9):
+                self.client.get('/q/heavy', headers=ADMIN)
+            self.assertIsNone(alert())  # a few are normal
+            self.client.get('/q/heavy', headers=ADMIN)
+            held[0].release()
+        found = alert()
+        self.assertEqual((found['kind'], found['severity'], found['target']),
+                         ('query_share', 'warning', {'type': 'query', 'name': 'heavy'}))
+        self.assertIn("Saved query 'heavy' is slow and holding its share", found['title'])
+        self.assertIn('10 calls refused in the last hour with 503 query_share', found['detail'])
+
     def test_a_cached_answer_takes_no_share(self):
         self.save('heavy', cache_ttl=60)
         self.assertEqual(self.client.get('/q/heavy', headers=ADMIN).status_code, 200)

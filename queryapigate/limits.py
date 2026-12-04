@@ -328,8 +328,9 @@ def _take_share(query):
         return None
     token = _shares.take(query.budget, held)
     if token is None:
-        from . import metrics
+        from . import alerts, metrics
         metrics.inc_query_share_refused(query.name)
+        alerts.note_rate_limited('share', tuple(query.budget.split('~', 1)))
         raise ApiError(f"The saved query '{query.name}' is slow right now and already runs {held} calls at once here, "
                        "its share of this server's request threads - retry when one finishes", 503,
                        code='query_share', retry_after=1)

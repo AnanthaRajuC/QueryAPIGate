@@ -331,6 +331,12 @@ const PLAN_KINDS: Record<string, string> = {
 
 /** The version's plan, checked (experimental): EXPLAIN - never run - and where it reads or sorts a big table. On
  * demand, or shown from the publish or import that checked it. A finding is a warning; nothing is saved or blocked. */
+const PLAN_SOURCE = {
+  request: 'Checked',
+  publish: 'Checked when it was published',
+  import: 'Checked when it was imported',
+};
+
 function PlanCheck({ query, v }: { query: Query; v: QueryVersion }) {
   const { showError } = useFeedback();
   const actions = useQueryActions(query.name);
@@ -362,12 +368,12 @@ function PlanCheck({ query, v }: { query: Query; v: QueryVersion }) {
         </button>
         <span className="dim">
           {check && !check.error
-            ? `Checked ${check.dialect === 'postgres' ? 'PostgreSQL' : 'MySQL'}'s EXPLAIN` +
+            ? `${PLAN_SOURCE[check.source]}: ${check.dialect === 'postgres' ? 'PostgreSQL' : 'MySQL'}'s EXPLAIN` +
               (values.length
                 ? `, with ${values.map(([k, val]) => `${k}=${JSON.stringify(val)}`).join(', ')}`
                 : '') +
               '.'
-            : 'EXPLAIN, not run: where the plan reads or sorts a big table. A warning, never a block.'}
+            : 'EXPLAIN, not run: where the plan reads or sorts a big table - checked when a version is published, or here. A warning, never a block.'}
         </span>
       </div>
       {check?.error ? (

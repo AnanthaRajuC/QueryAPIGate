@@ -408,6 +408,7 @@
               "query_limited",
               "history_failed",
               "history_dropped",
+              "query_share",
               "instances_not_shared",
               "instances_versions_differ",
               "rate_limits_not_shared",

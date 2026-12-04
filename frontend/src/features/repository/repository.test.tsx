@@ -257,6 +257,7 @@ describe('API Repository - detail and publishing', () => {
       return el!;
     });
     expect(await within(section).findByText('reads film whole')).toBeInTheDocument();
+    expect(within(section).getByText(/^Checked when it was published: MySQL's EXPLAIN/)).toBeInTheDocument();
     expect(within(section).getByRole('button', { name: 'Check again' })).toBeInTheDocument();
     expect(calls.some((c) => c.path.endsWith('/plan'))).toBe(false); // the publish's own check, not asked again
   });

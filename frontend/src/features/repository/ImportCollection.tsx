@@ -96,7 +96,7 @@ export function ImportCollectionForm() {
       const versions = done.queries.filter((q) => q.outcome === 'new_version');
       // what it published, its plans checked (experimental): each shown on its query's SQL tab
       const checks = done.plan_checks ?? [];
-      checks.forEach((check) => rememberPlanCheck(client, check));
+      checks.forEach((check) => rememberPlanCheck(client, check, 'import'));
       const flagged = checks.filter((check) => check.findings.length).map((check) => check.query);
       closeDrawer();
       toast(
@@ -211,6 +211,13 @@ export function ImportCollectionForm() {
                 ) : null}
                 {!writes && !conflicts ? (
                   <p className="hint">Nothing to import: every query in it already exists here.</p>
+                ) : null}
+                {writes && !conflicts ? (
+                  <p className="hint" id="import-plan-note">
+                    What it publishes on PostgreSQL or MySQL has its plan checked - <code>EXPLAIN</code>,
+                    never run - and the import says which read or sort a big table. A warning only
+                    (experimental).
+                  </p>
                 ) : null}
                 {plan.missing_connections.length ? (
                   <p className="hint import-warn">

@@ -1566,7 +1566,8 @@ the last minute - it may hold at most that share of the threads at once. Its fur
 `503 query_share` and `Retry-After: 1`, so the other queries keep the rest of the threads: waiting would hold a thread
 too. A fast query is never refused, however many threads it holds. It is per process, needs no Redis, and counts what
 `max_concurrent` counts: runs that reach the database. `/metrics` counts the refusals per query
-(`queryapigate_query_share_refused_total`), and the server logs the first one per query. The data plane gives each query
+(`queryapigate_query_share_refused_total`), the server logs the first one per query, and 10 in an hour raise the
+`query_share` alert. The data plane gives each query
 the same share of its pool, and waits instead, which costs it nothing.
 Refusals feed the `query_limited` alert. In the Console: the query's **Limits** tab.
 
@@ -2389,6 +2390,7 @@ already reported or dismissed. `target` names what to fix: a `key`, `query`, `co
 | `key_rate_limited` | warning | A key's own `rate_limit` refused it 10 times or more in the last hour |
 | `client_rate_limited` | warning | `QUERYAPIGATE_RATE_LIMIT` refused one client address 10 times or more in the last hour |
 | `query_limited` | warning | A saved query's own `rate_limit` or `max_concurrent` refused 10 calls or more in the last hour |
+| `query_share` | warning | A slow saved query was refused 10 calls or more in the last hour for holding its share of a server process's threads (`QUERYAPIGATE_QUERY_SHARE`, `503 query_share`) |
 | `history_failed`, `history_dropped` | warning | Runs could not be recorded, or were dropped because the store could not keep up |
 | `instances_not_shared` | warning | Several processes share this store, and some of them without Redis - their rate limits and cache are per process |
 | `instances_versions_differ` | warning | Processes sharing this store run different versions - expected only during a rolling upgrade |
