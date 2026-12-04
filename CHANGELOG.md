@@ -60,6 +60,11 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ## [Unreleased]
 
+### Changed
+
+- **CI:** the upgrade fixtures from 0.56.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
+  rolling-upgrade and Helm checks now start from 0.56.0.
+
 ## [0.56.0] - 2026-12-04
 
 What a load test on a production copy found, fixed: 49 Spring Data JPA repository methods over two MySQL databases,
