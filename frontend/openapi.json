@@ -3062,14 +3062,31 @@
             "description": "Bound from the signed-in caller's token claim.",
             "type": "string"
           },
+          "items": {
+            "description": "A list's item type. Present only for a list.",
+            "enum": [
+              "integer",
+              "number",
+              "string"
+            ],
+            "type": "string"
+          },
           "max": {
             "type": "number"
+          },
+          "max_items": {
+            "description": "Present only for a list.",
+            "type": "integer"
           },
           "max_length": {
             "type": "integer"
           },
           "min": {
             "type": "number"
+          },
+          "min_items": {
+            "description": "Present only for a list.",
+            "type": "integer"
           },
           "min_length": {
             "type": "integer"
@@ -3081,11 +3098,13 @@
             "type": "boolean"
           },
           "type": {
+            "description": "array: a list (experimental), for IN (:name) - its value rules apply to each item.",
             "enum": [
               "integer",
               "number",
               "string",
               "boolean",
+              "array",
               null
             ],
             "nullable": true,

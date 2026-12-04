@@ -60,6 +60,20 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ## [Unreleased]
 
+### Added
+
+- **List parameters (experimental): `{"type": "list", "items": "int"}` for `IN (:ids)`.** A saved query had no way to
+  take a list: in the load test, JPA's `IN (:ids)` became a JSON string read with `JSON_TABLE`, where a utf8/utf8mb4
+  mismatch silently lost the index, a malformed array was a 500 rather than a 400, and the string needed a
+  `max_length`. A list's items are `int`, `float` or `str`, given as a JSON array or as the name repeated in the query
+  string (`?ids=1&ids=2`, OpenAPI's default for an array). Each item is checked by the parameter's value rules and
+  bound on its own (`IN (%s, %s, %s)`), on every SQL connection type; `min_items` (at least 1) and `max_items` (at most,
+  and by default, 1000) bound the count, and a bad list is a 400 naming the item. OpenAPI and MCP describe it as an
+  array; the v1 API reads and takes it as `"type": "array"` with `items`, `min_items` and `max_items`; the Console's
+  Run tab takes it comma-separated. The data plane serves it too, tested against Python's outcomes (parameter vectors,
+  and the differential test on PostgreSQL, MySQL and MariaDB). A JSON array for an undeclared parameter is still
+  refused.
+
 ### Changed
 
 - **Data plane (experimental): saved queries from Spring Boot and MySQL schemas are served in Rust, not forwarded.**

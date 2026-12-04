@@ -19,13 +19,17 @@ pub enum Param {
     Int(i64),
     Float(f64),
     Text(String),
+    /// A list parameter's items (params._check_list()'s tuple), each bound on its own
+    List(Vec<Param>),
 }
 
-/// A supplied value this can't represent as Python does (a list, an integer past 64 bits, `1e400`): fine where
-/// nothing reads it, a reason to forward where something does.
+/// A supplied value this can't represent as Python does (an integer past 64 bits, `1e400`): fine where nothing reads
+/// it, a reason to forward where something does. A list - a JSON array, or a name the query string repeats - is
+/// bound only by a list parameter, which checks its items.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Supplied {
     Value(Param),
+    List(Vec<Supplied>),
     Unsupported,
 }
 
@@ -38,6 +42,22 @@ type Out<T> = Result<T, Decline>;
 /// A query-string value: always text.
 pub fn from_url(text: &str) -> Supplied {
     Supplied::Value(Param::Text(text.to_string()))
+}
+
+/// Every value a query string gives one name, in order (request.args.getlist()): a list parameter's.
+pub fn from_url_all<'a>(values: impl Iterator<Item = &'a str>) -> Supplied {
+    Supplied::List(values.map(from_url).collect())
+}
+
+/// Whether a definition declares a list - read by its type alone: one that's otherwise unreadable is declined when
+/// it's resolved.
+pub fn is_list(spec: &Json) -> bool {
+    let kind = match spec {
+        Json::String(kind) => Some(kind.as_str()),
+        Json::Object(map) => map.get("type").and_then(Json::as_str),
+        _ => None,
+    };
+    kind.is_some_and(|kind| kind.eq_ignore_ascii_case("list") || kind.eq_ignore_ascii_case("array"))
 }
 
 /// A JSON body's value, as Python's json.loads() reads it: an integer stays an integer at any size (so one past 64 bits
@@ -60,6 +80,7 @@ pub fn from_json(value: &Json) -> Supplied {
                     .unwrap_or(Supplied::Unsupported)
             }
         }
+        Json::Array(items) => Supplied::List(items.iter().map(from_json).collect()),
         _ => Supplied::Unsupported,
     }
 }
@@ -75,7 +96,10 @@ enum Type {
 
 #[derive(Debug)]
 struct Spec {
+    /// A list's item type, for a list
     kind: Type,
+    /// A list's `min_items` and `max_items`; None for any other parameter
+    items: Option<(usize, usize)>,
     required: bool,
     default: Option<Param>,
     choices: Option<Vec<Param>>,
@@ -218,7 +242,10 @@ fn compiled(pattern: &str) -> Option<Regex> {
     regex
 }
 
-const RULES: [&str; 13] = [
+/// `params.MAX_LIST_ITEMS`
+const MAX_LIST_ITEMS: i64 = 1000;
+
+const RULES: [&str; 16] = [
     "type",
     "required",
     "default",
@@ -232,6 +259,9 @@ const RULES: [&str; 13] = [
     "example",
     "embed",
     "from_claim",
+    "items",
+    "min_items",
+    "max_items",
 ];
 
 fn type_named(name: &str) -> Out<Type> {
@@ -258,13 +288,44 @@ fn parse(spec: &Json) -> Out<Spec> {
     if spec.contains_key("from_claim") {
         return Err(Decline);
     }
-    let kind = match spec.get("type") {
-        None | Some(Json::Null) => Type::Any,
-        Some(Json::String(name)) if name.is_ascii() => type_named(&name.to_ascii_lowercase())?,
-        Some(_) => return Err(Decline),
+    let named = |value: Option<&Json>| match value {
+        Some(Json::String(name)) if name.is_ascii() => Ok(name.to_ascii_lowercase()),
+        _ => Err(Decline),
     };
+    let (kind, items) = match spec.get("type") {
+        None | Some(Json::Null) => (Type::Any, None),
+        Some(name) => match named(Some(name))?.as_str() {
+            "list" | "array" => {
+                let item = type_named(&named(spec.get("items"))?)?;
+                if item == Type::Boolean {
+                    return Err(Decline);
+                }
+                let count = |key: &str, fallback: i64| match spec.get(key).map(from_json) {
+                    None => Ok(fallback as usize),
+                    Some(Supplied::Value(Param::Int(n))) if (1..=MAX_LIST_ITEMS).contains(&n) => {
+                        Ok(n as usize)
+                    }
+                    _ => Err(Decline),
+                };
+                let (min, max) = (count("min_items", 1)?, count("max_items", MAX_LIST_ITEMS)?);
+                if min > max {
+                    return Err(Decline);
+                }
+                (item, Some((min, max)))
+            }
+            name => (type_named(name)?, None),
+        },
+    };
+    if items.is_none()
+        && ["items", "min_items", "max_items"]
+            .iter()
+            .any(|key| spec.contains_key(*key))
+    {
+        return Err(Decline);
+    }
     let mut parsed = Spec {
         kind,
+        items,
         required: true,
         default: None,
         choices: None,
@@ -338,7 +399,7 @@ fn parse(spec: &Json) -> Out<Spec> {
         for choice in choices {
             match from_json(choice) {
                 Supplied::Value(value) => coerced.push(coerce(kind, value)?),
-                Supplied::Unsupported => return Err(Decline),
+                Supplied::List(_) | Supplied::Unsupported => return Err(Decline),
             }
         }
         parsed.choices = Some(coerced);
@@ -347,16 +408,10 @@ fn parse(spec: &Json) -> Out<Spec> {
         if spec.get("required") == Some(&Json::Bool(true)) {
             return Err(Decline);
         }
-        let Supplied::Value(default) = from_json(default) else {
-            return Err(Decline);
-        };
-        parsed.default = Some(check(&parsed, default)?);
+        parsed.default = Some(check_supplied(&parsed, from_json(default))?);
     }
     if let Some(example) = spec.get("example") {
-        let Supplied::Value(example) = from_json(example) else {
-            return Err(Decline);
-        };
-        check(&parsed, example)?;
+        check_supplied(&parsed, from_json(example))?;
     }
     Ok(parsed)
 }
@@ -507,6 +562,25 @@ fn check(spec: &Spec, value: Param) -> Out<Param> {
     Ok(value)
 }
 
+/// `params._check()` for a supplied value: a list parameter's (`params._check_list()`) a list of items, each checked
+/// by the item rules; anyone else's a value.
+fn check_supplied(spec: &Spec, value: Supplied) -> Out<Param> {
+    match (spec.items, value) {
+        (None, Supplied::Value(value)) => check(spec, value),
+        (Some((min, max)), Supplied::List(items)) if (min..=max).contains(&items.len()) => {
+            let mut checked = Vec::with_capacity(items.len());
+            for item in items {
+                let Supplied::Value(item) = item else {
+                    return Err(Decline);
+                };
+                checked.push(check(spec, item)?);
+            }
+            Ok(Param::List(checked))
+        }
+        _ => Err(Decline),
+    }
+}
+
 /// `params.resolve()` for the names in `used`: the value of each, or Decline where Python would refuse - or might
 /// decide differently. Undeclared values pass through untouched, as there.
 pub fn resolve(
@@ -537,10 +611,10 @@ pub fn resolve(
                     return Err(Decline);
                 }
             }
-            Some(Supplied::Value(value)) => {
-                values.insert(name.clone(), Supplied::Value(check(&spec, value)?));
-            }
             Some(Supplied::Unsupported) => return Err(Decline),
+            Some(value) => {
+                values.insert(name.clone(), Supplied::Value(check_supplied(&spec, value)?));
+            }
         }
     }
     Ok(values)
@@ -550,12 +624,27 @@ pub fn resolve(
 mod tests {
     use super::*;
 
-    /// A tagged Python value as this holds it: what it can't represent - a list passed through, an integer past 64 bits,
-    /// an infinity - is Unsupported, declined only where something binds it.
+    /// A tagged Python value as this holds it: what it can't represent - an integer past 64 bits, an infinity - is
+    /// Unsupported, declined only where something binds it. A list parameter's items (`list`) are a value; an array
+    /// nothing checked (`array`), passed through, the list it was supplied as.
     fn tagged(tag: &Json) -> Supplied {
         let tag = tag.as_array().unwrap();
         let text = || tag[1].as_str().unwrap();
         let value = match tag[0].as_str().unwrap() {
+            "list" => Param::List(
+                tag[1]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|item| match tagged(item) {
+                        Supplied::Value(item) => item,
+                        other => panic!("a checked item Rust can't hold: {other:?}"),
+                    })
+                    .collect(),
+            ),
+            "array" => {
+                return Supplied::List(tag[1].as_array().unwrap().iter().map(tagged).collect());
+            }
             "null" => Param::Null,
             "bool" => Param::Bool(tag[1].as_bool().unwrap()),
             "int" => match text().parse() {
@@ -575,9 +664,9 @@ mod tests {
     /// Every case Python decided: where this binds, Python bound the same values, of the same types; where Python
     /// refused, this declines. Where this declines a case Python accepted, the call is merely forwarded - counted, so
     /// it stays a small share.
-    const DECLINED_WITHOUT_PATTERN: usize = 175;
+    const DECLINED_WITHOUT_PATTERN: usize = 202;
     const BOUND_WITH_PATTERN: usize = 508;
-    const DECLINED_WITH_PATTERN: usize = 182;
+    const DECLINED_WITH_PATTERN: usize = 183;
 
     #[test]
     fn agrees_with_python_on_every_vector() {
@@ -591,11 +680,16 @@ mod tests {
             let case: Json = serde_json::from_str(text).unwrap();
             let mut supplied = HashMap::new();
             for s in case["supplied"].as_array().unwrap() {
-                let raw = s["raw"].as_str().unwrap();
-                let value = if s["from"] == "url" {
-                    from_url(raw)
-                } else {
-                    from_json(&serde_json::from_str(raw).unwrap())
+                let value = match s["from"].as_str().unwrap() {
+                    "url" => from_url(s["raw"].as_str().unwrap()),
+                    "url_all" => from_url_all(
+                        s["raw"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|v| v.as_str().unwrap()),
+                    ),
+                    _ => from_json(&serde_json::from_str(s["raw"].as_str().unwrap()).unwrap()),
                 };
                 supplied.insert(s["name"].as_str().unwrap().to_string(), value);
             }

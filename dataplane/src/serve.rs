@@ -968,6 +968,25 @@ impl App {
                 supplied.to_mut().remove("cursor");
             }
         }
+        // A list parameter takes every value its name has in the query string (app._run_saved()), not the first
+        if let Some(Json::Object(specs)) = declared {
+            for (name, spec) in specs {
+                if params::is_list(spec)
+                    && supplied.contains_key(name)
+                    && !request.from_body.contains(name)
+                {
+                    let query = parts.uri.query().unwrap_or("");
+                    let all: Vec<String> = form_urlencoded::parse(query.as_bytes())
+                        .filter(|(given, _)| given == name)
+                        .map(|(_, value)| value.into_owned())
+                        .collect();
+                    supplied.to_mut().insert(
+                        name.clone(),
+                        params::from_url_all(all.iter().map(String::as_str)),
+                    );
+                }
+            }
+        }
         let Ok(mut values) = params::resolve(declared, &supplied, &ready.used) else {
             return Forward(None);
         };
@@ -1861,6 +1880,8 @@ struct Call {
     page_given: bool,
     /// The body's params or placeholders name `cursor`: a keyset plan leaves that to Python
     body_cursor: bool,
+    /// The names the body's params or placeholders give a value, over the query string's
+    from_body: Vec<String>,
 }
 
 impl Call {
@@ -1995,7 +2016,7 @@ impl Call {
                 params.insert(name.clone(), params::from_url(value));
             }
         }
-        let mut body_cursor = false;
+        let (mut body_cursor, mut from_body) = (false, Vec::new());
         for field in ["params", "placeholders"] {
             match object.get(field) {
                 None | Some(Json::Null) => {}
@@ -2003,6 +2024,7 @@ impl Call {
                     body_cursor |= given.contains_key("cursor");
                     for (name, value) in given {
                         params.insert(name.clone(), params::from_json(value));
+                        from_body.push(name.clone());
                     }
                 }
                 Some(_) => return None,
@@ -2018,6 +2040,7 @@ impl Call {
             cursor,
             page_given,
             body_cursor,
+            from_body,
         })
     }
 }

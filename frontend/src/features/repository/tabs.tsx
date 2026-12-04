@@ -36,10 +36,22 @@ const preferredFormat = () => readPrefs().format;
 /** A parameter's declared shape as the classic tables show it: type, constraints (key=value) and description. */
 function declared(rule: ParameterRule | undefined) {
   if (!rule) return { type: '', constraints: '', description: '' };
-  const { type, description, required, ...rest } = rule;
+  const { type, description, required, items, ...rest } = rule;
   const parts = Object.entries(rest).map(([k, v]) => `${k}=${JSON.stringify(v)}`);
   if (required === false && !('default' in rest)) parts.unshift('required=false');
-  return { type: type ?? '', constraints: parts.join('  '), description: description ?? '' };
+  // A list (experimental): typed in the form comma-separated, sent as the name repeated
+  if (type === 'array') parts.unshift('comma-separated');
+  return {
+    type: type === 'array' ? `list of ${items ?? ''}` : (type ?? ''),
+    constraints: parts.join('  '),
+    description: description ?? '',
+  };
+}
+
+/** A parameter's query-string pairs: a list's comma-separated items each its own, `?ids=1&ids=2`. */
+function queryPairs(name: string, value: string, rule: ParameterRule | undefined) {
+  const items = rule?.type === 'array' ? value.split(',').map((item) => item.trim()) : [value];
+  return items.map((item) => `${encodeURIComponent(name)}=${encodeURIComponent(item)}`);
 }
 
 /** Parameters callers supply - every placeholder except those bound from the caller's token (from_claim). */
@@ -70,7 +82,7 @@ export function RunTab({ query, v }: { query: Query; v: QueryVersion }) {
   async function run(page: number, pageSize = size) {
     const qs = params
       .filter((p) => values[p])
-      .map((p) => `${encodeURIComponent(p)}=${encodeURIComponent(values[p]!)}`);
+      .flatMap((p) => queryPairs(p, values[p]!, v.parameters[p]));
     qs.push(`format=${format}`, `page=${page}`, `page_size=${pageSize}`);
     if (version) qs.push(`version=${version}`);
     if (connection) qs.push(`connection_name=${encodeURIComponent(connection)}`);

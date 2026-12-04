@@ -31,18 +31,20 @@ _OPTIONAL_RULES = ('enum', 'min', 'max', 'min_length', 'max_length', 'pattern', 
 def parameter_rule(spec):
     """A stored parameter definition (a type name or an object of rules, as saved) as the v1 rule object: `type`
     and `required` always, every other rule only when set. Type names are the JSON ones (integer, number, string,
-    boolean), which v1 also accepts on input."""
+    boolean, array - a list, with its `items`, `min_items` and `max_items`), which v1 also accepts on input."""
     rule = param_rules.read_definition(spec)
     out = {'type': rule['type'], 'required': rule['required']}
+    if rule['type'] == 'array':
+        out.update(items=rule['items'], min_items=rule['min_items'], max_items=rule['max_items'])
     if rule['has_default']:
-        out['default'] = rule['default']
+        out['default'] = list(rule['default']) if isinstance(rule['default'], tuple) else rule['default']
     for key in _OPTIONAL_RULES:
         if rule[key] is not None:
             out[key] = rule[key]
     # example and embed too, so a definition read back and saved again - by a client, config export or diff, or a
     # bundle - keeps every rule it had. An example has its own flag: it may be any value, null among them.
     if rule['has_example']:
-        out['example'] = rule['example']
+        out['example'] = list(rule['example']) if isinstance(rule['example'], tuple) else rule['example']
     if rule['embed']:
         out['embed'] = True
     return out

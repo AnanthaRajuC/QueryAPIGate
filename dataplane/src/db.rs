@@ -314,6 +314,18 @@ pub fn literal(value: &Param, dialect: Dialect) -> Option<String> {
             Dialect::Postgres => postgres_string(text)?,
             Dialect::Mysql => mysql_string(text),
         },
+        // Each item as its own value, as sqltools.bind_parameters() binds a list: `IN (1, 2, 3)`. Never empty there
+        Param::List(items) if items.is_empty() => return None,
+        Param::List(items) => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                match item {
+                    Param::List(_) => return None,
+                    item => out.push(literal(item, dialect)?),
+                }
+            }
+            out.join(", ")
+        }
     })
 }
 
@@ -374,7 +386,8 @@ pub fn build(
         match segment {
             Segment::Param { param } => match values.get(param)? {
                 Supplied::Value(value) => sql.push_str(&literal(value, dialect)?),
-                Supplied::Unsupported => return None,
+                // a list no list parameter checked: Python refuses to bind it
+                Supplied::List(_) | Supplied::Unsupported => return None,
             },
             Segment::Text(text) if i == 0 && hint.is_some() => {
                 let at = statement.hint_at?;
@@ -929,6 +942,32 @@ mod tests {
             "False"
         );
         assert_eq!(pg(Param::Null), "NULL");
+        // A list: each item its own literal, as bind_parameters() binds one per item
+        let list = Param::List(vec![
+            Param::Int(1),
+            Param::Int(-5),
+            Param::Text("O'B".into()),
+        ]);
+        assert_eq!(pg(list.clone()), "1,  -5, E'O''B'");
+        assert_eq!(
+            literal(&list, Dialect::Mysql).unwrap(),
+            "1,  -5, _utf8mb4 X'4F2742'"
+        );
+        assert_eq!(literal(&Param::List(vec![]), Dialect::Postgres), None);
+        assert_eq!(
+            literal(
+                &Param::List(vec![Param::List(vec![Param::Int(1)])]),
+                Dialect::Postgres
+            ),
+            None
+        );
+        assert_eq!(
+            literal(
+                &Param::List(vec![Param::Text("a\0b".into())]),
+                Dialect::Postgres
+            ),
+            None
+        );
     }
 
     #[test]

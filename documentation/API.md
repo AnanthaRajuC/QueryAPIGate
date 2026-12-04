@@ -405,7 +405,7 @@ before 1.0 still runs. A saved query's own name is listed over MCP as a tool, wh
 
 | Rule | Applies to | Meaning |
 |------|-----------|---------|
-| `type` | any | `int`, `float`, `str` or `bool` (aliases `integer`, `number`, `string`, `boolean`). Query-string text is converted; JSON values must already have the right type. Untyped parameters accept any single value. |
+| `type` | any | `int`, `float`, `str` or `bool` (aliases `integer`, `number`, `string`, `boolean`), or `list` ([experimental](#list-parameters-experimental), with `items`). Query-string text is converted; JSON values must already have the right type. Untyped parameters accept any single value. |
 | `required` | any | Defaults to `true`, or to `false` when a `default` is given. An optional parameter with no value and no default is bound as `NULL`, so `(:title IS NULL OR title LIKE :title)` works. |
 | `default` | any | Used when the request supplies nothing. It must itself satisfy the other rules. Cannot be combined with `"required": true`. |
 | `enum` | any | The value must be one of these. |
@@ -416,6 +416,7 @@ before 1.0 still runs. A saved query's own name is listed over MCP as a tool, wh
 | `example` | any | A sample value, shown in `/openapi.json` and in the MCP tool's input schema. It must itself satisfy the other rules. |
 | `embed` | text | [Semantic search](#semantic-search), experimental: the caller passes text, and the server turns it into a vector (`pgvector`) before binding it. Text only; not combinable with `from_claim`. |
 | `from_claim` | any | Take the value from a claim of the caller's [sign-in token](#signed-in-users-jwt) - e.g. `"sub"` - never from the request. Always required; no `default`. |
+| `items`, `min_items`, `max_items` | lists | A [list](#list-parameters-experimental)'s item type (`int`, `float`, `str`), and how many items it takes (1 to 1000 by default). |
 
 Requests that break a rule are rejected with **400** before anything reaches the database, with every problem listed:
 
@@ -428,6 +429,26 @@ Requests that break a rule are rejected with **400** before anything reaches the
 
 Parameters used in the SQL but not declared still work: they are required and passed through as supplied.
 Requests rejected this way are not recorded in the query's `execution_history`.
+
+### List parameters (experimental)
+
+A `list` parameter is for `IN (:ids)`: `{"type": "list", "items": "int"}`, its items `int`, `float` or `str`. A
+caller gives it as a JSON array in a POST body (`{"params": {"ids": [1, 2, 3]}}`), or in the query string as the
+name repeated: `?ids=1&ids=2&ids=3`, which is how OpenAPI describes an array and how generated clients send one. Each
+item is bound on its own - the SQL sent is `IN (%s, %s, %s)` - so a list never becomes SQL text, and an index on the
+column is used as for any value.
+
+~~~json
+{"ids": {"type": "list", "items": "int", "min": 1, "max_items": 50, "description": "Order ids"}}
+~~~
+
+The value rules (`enum`, `min`/`max`, `min_length`/`max_length`, `pattern`) apply to each item, and two more to the
+list: `min_items` (default 1, and at least 1: `IN ()` isn't SQL) and `max_items` (default and at most 1000). A
+bad list is a 400 that names the item: `ids item 2 must be an integer`, `ids must have at most 50 items`. In the
+query string any other parameter still takes its first value. An optional list with no value binds a single `NULL`,
+so `IN (:ids)` then matches nothing. A list can't be `embed` or `from_claim`. The v1 API reads it back as
+`"type": "array"` with `items` (`integer`, `number`, `string`), `min_items` and `max_items`, and takes that shape too.
+In the Console's Run tab a list is typed comma-separated and sent as the name repeated. The data plane serves it.
 
 ### Text placeholders (legacy)
 

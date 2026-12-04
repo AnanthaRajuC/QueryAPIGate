@@ -343,6 +343,10 @@ def bind_parameters(sql, params, style, dialect=None):
     ``style`` is 'qmark' (``?``, positional), 'format' (``%s``, positional) or 'pyformat'
     (``%(name)s``, mapping). Values never become part of the SQL text. Returns ``(sql, None)``
     when the statement has no parameters, so drivers do not apply ``%`` formatting to it.
+
+    A list parameter's value (a tuple: params.resolve()) is one marker per item - ``IN (:ids)`` becomes
+    ``IN (%s, %s, %s)`` - named ``<i>_<name>`` for pyformat, which no parameter's own name can be (none starts
+    with a digit).
     """
     matches = [m for m in _param_re(dialect).finditer(sql) if m.group('name')]
     if not matches:
@@ -352,14 +356,30 @@ def bind_parameters(sql, params, style, dialect=None):
     if missing:
         raise ApiError(f"No value provided for parameter(s): {', '.join(missing)}", code='param_required')
     for name in set(names):
-        _check_value(name, params[name], dialect)
+        value = params[name]
+        if isinstance(value, tuple):
+            if not value:
+                raise ApiError(f"Parameter '{name}' is an empty list", code='param_invalid')
+            for item in value:
+                _check_value(name, item, dialect)
+        else:
+            _check_value(name, value, dialect)
+
+    def bound(name):
+        """(marker names, values) for one marker."""
+        value = params[name]
+        if isinstance(value, tuple):
+            return [f'{i}_{name}' for i in range(len(value))], list(value)
+        return [name], [value]
 
     escape = (lambda text: text.replace('%', '%%')) if style in ('format', 'pyformat') else (lambda text: text)
-    pieces, position = [], 0
+    pieces, position, keyed, positional = [], 0, {}, []
     for match in matches:
         pieces.append(escape(sql[position:match.start()]))
-        pieces.append(_MARKERS[style](match.group('name')))
+        markers, values = bound(match.group('name'))
+        pieces.append(', '.join(_MARKERS[style](marker) for marker in markers))
+        keyed.update(zip(markers, values, strict=True))
+        positional.extend(values)
         position = match.end()
     pieces.append(escape(sql[position:]))
-    args = {name: params[name] for name in names} if style == 'pyformat' else [params[name] for name in names]
-    return ''.join(pieces), args
+    return ''.join(pieces), keyed if style == 'pyformat' else positional

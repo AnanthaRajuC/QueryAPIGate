@@ -17,7 +17,7 @@ see [Save a query](API.md#save-a-query).
 | `tags` | string or array | Labels | `["example"]` |
 | `query_type` | string | `sql` (the default) or `mongo` | `"sql"` |
 | `mongo_collection`, `mongo_filter`, `mongo_projection`, `mongo_sort` | string, objects | A Mongo `find()` instead of SQL - see [MongoDB](DATABASE_CONNECTION_CONFIGURATION.md#mongodb-connections) | `"orders"` |
-| `query_parameters` | object | Parameter definitions: a type, or an object of rules (`type`, `required`, `default`, `enum`, `min`, `max`, `min_length`, `max_length`, `pattern`, `description`, `example`, `from_claim`, `embed`) - see [Parameter rules](API.md#parameter-rules) | `{"id": {"type": "int", "min": 1}}` |
+| `query_parameters` | object | Parameter definitions: a type, or an object of rules (`type`, `required`, `default`, `enum`, `min`, `max`, `min_length`, `max_length`, `pattern`, `description`, `example`, `from_claim`, `embed`, and for a list `items`, `min_items`, `max_items`) - see [Parameter rules](API.md#parameter-rules) | `{"id": {"type": "int", "min": 1}}` |
 | `connection_name` | string | Optional default connection for `/q/<name>` | `"examples"` |
 | `cache_ttl` | integer | Optional response-cache lifetime in seconds - see [Response caching](API.md#response-caching) | `60` |
 | `column_descriptions` | object | What each result column means, by name - in its MCP tool's output schema | `{"amt": "Net revenue in EUR"}` |

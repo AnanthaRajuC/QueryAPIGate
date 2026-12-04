@@ -266,6 +266,43 @@ describe('API Repository - detail and publishing', () => {
     expect(document.querySelector('table.rs')).not.toBeNull();
   });
 
+  it("sends a list parameter's comma-separated items as its name repeated", async () => {
+    const { calls } = fakeBackend({
+      ...baseRoutes(),
+      'GET /api/v1/queries/films': () =>
+        jsonResponse(
+          {
+            ...FILMS,
+            versions: [
+              version(1, 'published', {
+                parameters: {
+                  ids: { type: 'array', items: 'integer', min_items: 1, max_items: 5, required: true },
+                },
+                placeholders: ['ids'],
+                sql: 'SELECT * FROM film WHERE id IN (:ids)',
+              }),
+            ],
+          },
+          200,
+          { ETag: ETAG },
+        ),
+      'GET /q/films': () =>
+        jsonResponse([{ title: 'Alpha' }], 200, {
+          'X-Page': '1',
+          'X-Page-Size': '10',
+          'X-Has-More': 'false',
+        }),
+    });
+    renderAt('/queries/films');
+    const ids = await screen.findByLabelText('ids');
+    expect(within(detail()).getByText('list of integer')).toBeInTheDocument();
+    expect(ids).toHaveAttribute('placeholder', expect.stringContaining('comma-separated'));
+    await userEvent.type(ids, '1, 3,7');
+    await userEvent.click(within(detail()).getByRole('button', { name: 'Run' }));
+    expect(await screen.findByText('Alpha')).toBeInTheDocument();
+    expect(calls.find((c) => c.path === '/q/films')!.search.getAll('ids')).toEqual(['1', '3', '7']);
+  });
+
   it('says in one line that a query without parameters runs as-is', async () => {
     fakeBackend({
       ...baseRoutes(),

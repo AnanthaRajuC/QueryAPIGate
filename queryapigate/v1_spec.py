@@ -150,7 +150,14 @@ SCHEMAS = {
     'ParameterRule': {
         'type': 'object', 'required': ['type', 'required'],
         'properties': {
-            'type': {'type': 'string', 'nullable': True, 'enum': ['integer', 'number', 'string', 'boolean', None]},
+            'type': {'type': 'string', 'nullable': True,
+                     'enum': ['integer', 'number', 'string', 'boolean', 'array', None],
+                     'description': 'array: a list (experimental), for IN (:name) - its value rules apply to each '
+                                    'item.'},
+            'items': {'type': 'string', 'enum': ['integer', 'number', 'string'],
+                      'description': "A list's item type. Present only for a list."},
+            'min_items': {'type': 'integer', 'description': 'Present only for a list.'},
+            'max_items': {'type': 'integer', 'description': 'Present only for a list.'},
             'required': {'type': 'boolean'},
             'default': {'description': 'Present only when the parameter has a default.'},
             'enum': {'type': 'array', 'items': {}},
