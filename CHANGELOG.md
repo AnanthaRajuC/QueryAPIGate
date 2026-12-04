@@ -60,6 +60,17 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ## [Unreleased]
 
+## [0.56.0] - 2026-12-04
+
+What a load test on a production copy found, fixed: 49 Spring Data JPA repository methods over two MySQL databases,
+moved onto saved queries and run under load. The Rust data plane now serves what sent those queries back to Python -
+`BIT` columns, `pattern` parameters, a query's own `max_concurrent` and `rate_limit`, `${VAR}` passwords and TLS
+connections - and says why when it doesn't. Three new experimental features cover the rest: list parameters for
+`IN (:ids)`, query plan checks that find a full scan before load does, and generated queries that write a table's list
+and its lookups by each index. Nothing is breaking, and the metadata store stays at schema 22. A data plane whose Redis
+user has a restricted ACL needs `~qag:running:*` and the sorted-set commands to count query limits; without them those
+queries stay with Python.
+
 ### Added
 
 - **List parameters (experimental): `{"type": "list", "items": "int"}` for `IN (:ids)`.** A saved query had no way to
@@ -4212,7 +4223,8 @@ First public release, restructured from the original single-file application.
 - JSON column order is preserved; Decimal, date and driver-specific number types serialise correctly.
 - Concurrent saves can no longer lose a version.
 
-[Unreleased]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.55.0...HEAD
+[Unreleased]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.56.0...HEAD
+[0.56.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.55.0...v0.56.0
 [0.55.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.54.0...v0.55.0
 [0.54.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.53.0...v0.54.0
 [0.53.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.52.0...v0.53.0
