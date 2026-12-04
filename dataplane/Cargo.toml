@@ -21,6 +21,7 @@ hyper-util = { version = "0.1.21", features = ["tokio", "client-legacy", "http1"
 ipnet = "2.12.2"
 percent-encoding = "2.3.2"
 redis = { version = "1.7.1", default-features = false, features = ["tokio-rustls-comp", "connection-manager", "script"] }
+regex = { version = "1.13.2", default-features = false, features = ["std", "perf"] }
 rust_decimal = "1.43.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order", "arbitrary_precision"] }

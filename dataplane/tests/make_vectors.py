@@ -51,6 +51,32 @@ BODY_VALUES = ['5', '-5', '5.0', '5.5', '1e3', '1E3', '-0.0', '0', '1', 'true', 
                '100000000000000000.0']
 
 
+# `pattern` (re.fullmatch): the data plane checks the syntax Python's re and the regex crate read alike, on printable
+# ASCII values, and forwards the rest. The patterns it serves against every value; the ones the two engines could read
+# differently, which it declines whatever the value (params.rs tests that list too), against a few.
+PATTERNS = [
+    r'\d{4}-\d{2}-\d{2}( \d{2}:\d{2}:\d{2})?', r'\[\d{1,19}(,\d{1,19}){0,999}\]', r'[A-Z]+', r'[A-Za-z ]+', r'\w+',
+    r'\W+', r'\s*\S+\s*', r'\D+', r'.*', r'.+', r'a|b|cd', r'(ab)+', r'(?:ab)+c?', r'^\d+$', r'\d+$',
+    r'^[^,]+(,[^,]+)*$',
+    r'[\w.-]+@[\w.-]+', r'\+44 7700 9\d{5}', r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', r'x{2,}',
+    r'x{2}', r'x{1,2}?', r'a*?b', r'\.', r'\$', r'\\', r'a\-b', r'[\-a]+', r'[]a]+', r'[^]a]+', r'\t|\n|\r|\f|\v',
+    r'a\nb', r'.', r'(a|ab)(c|bcd)(d*)', r'\#\%\ ', r'%_', r'', r'[a-c]{0,3}', r'a$', r'a|b$',
+]
+DECLINED_PATTERNS = [  # read differently, or not alike for sure
+    r'x{,2}', r'a*+a', r'a++', r'(?>a+)b', r'(?i)abc', r'(?a)\w+', r'(?x) a b', r'(?s).+', r'(?m)^a$', r'[[:alpha:]]+',
+    r'[a-z&&[^aeiou]]+', r'[a--b]+', r'[a~~b]+', r'[a[b]]+', r'\<a', r'a\>', r'\bab\b', r'\Aab\Z', r'(a)\1',
+    r'(?=a)a', r'(?!b).', r'(?P<n>a)(?P=n)', r'\x41', r'\u0041', r'\N{LATIN SMALL LETTER A}', r'a$\n', r'é+', r'[é]',
+    r'a{ 2}', r'{2}', r'a{x}', r'a)(b', r'(a', r'a**', r'\_', r'\0', r'\z', r'[\b]', r'\p{L}', r'a{2}{3}', r'x' * 501,
+]
+PATTERN_VALUES = ['2024-01-02', '2024-01-02 03:04:05', '2024-1-2', '2024-01-02x', '２０２４-01-02', '٢٠٢٤-01-02',
+                  '2024-01-02\n', '\n', '', 'abc', 'ABC', 'Abc', 'ab', 'abab', 'ababc', 'abc\n', 'a\nb', 'aaa', 'aa',
+                  'a', 'b', 'cd', 'x', 'xx', 'xxx', '[1]', '[1,2,3]', '[1, 2]', '[]', 'word', 'a b', ' a ', '\t',
+                  '\x0b', '\x1c', '\x1f', 'a\x1cb', '\x85', '\xa0', 'é', 'éé', 'É', 'ﬀ', 'K', 'ſ', '+44 7700 912345',
+                  'user@example.com', '0948d56f-fc1f-493d-856f-d5bdfeb269a2', '123', '١٢٣', '¹²³', 'a$', '$', '\\',
+                  '.', 'a-b', '-', ']', 'a]', 'A', 'a\x00', '%', '#% ', '%_', ' ', 'abcd', 'abcbcd', 'x' * 30]
+LONG_LIST = '[' + ','.join(str(n) for n in range(1, 400)) + ']'  # pli_by_ids' kind of value, near its max_length
+
+
 def tag(value):
     if value is None:
         return ['null']
@@ -92,6 +118,24 @@ def cases():
             yield {'declared': declared, 'supplied': [{'name': 'p', 'from': 'url', 'raw': raw}], 'used': ['p']}
         for raw in BODY_VALUES:
             yield {'declared': declared, 'supplied': [{'name': 'p', 'from': 'body', 'raw': raw}], 'used': ['p']}
+    for pattern in PATTERNS + DECLINED_PATTERNS:
+        served = pattern in PATTERNS
+        for raw in (PATTERN_VALUES + [LONG_LIST] if served else ['abc', 'a', '2024-01-02']):
+            yield {'declared': {'p': {'type': 'str', 'pattern': pattern}},
+                   'supplied': [{'name': 'p', 'from': 'url', 'raw': raw}], 'used': ['p']}
+        for raw in ('"abc"', '5', 'true'):  # untyped: a number and a boolean skip the pattern, in both
+            yield {'declared': {'p': {'pattern': pattern}}, 'supplied': [{'name': 'p', 'from': 'body', 'raw': raw}],
+                   'used': ['p']}
+    digits = {'type': 'str', 'pattern': r'\d+'}
+    for spec in ({**digits, 'default': '7'}, {**digits, 'default': 'x'}, {**digits, 'example': '12'},
+                 {**digits, 'example': 'x'},
+                 {'type': 'str', 'pattern': r'[A-Z]+', 'enum': ['AB', 'cd']}, {'type': 'int', 'pattern': r'\d+'},
+                 {'type': 'str', 'pattern': 5}, {**digits, 'min_length': 2, 'max_length': 3},
+                 {**digits, 'required': False}):
+        declared = {'p': spec}
+        yield {'declared': declared, 'supplied': [], 'used': ['p']}
+        for raw in ('7', '12', '1234', 'x', 'AB', 'cd', ''):
+            yield {'declared': declared, 'supplied': [{'name': 'p', 'from': 'url', 'raw': raw}], 'used': ['p']}
     # undeclared parameters pass through untouched; several at once, and the body overriding the URL
     for raw in BODY_VALUES:
         yield {'declared': {}, 'supplied': [{'name': 'q', 'from': 'body', 'raw': raw}], 'used': ['q']}

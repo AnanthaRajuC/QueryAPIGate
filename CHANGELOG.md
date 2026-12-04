@@ -62,6 +62,20 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ### Changed
 
+- **Data plane (experimental): saved queries from Spring Boot and MySQL schemas are served in Rust, not forwarded.**
+  Two things sent them to Python, found in a load test on a production copy (49 JPA repository methods over two MySQL
+  databases):
+  - **`BIT(n)` columns,** which JPA and Hibernate use for every boolean (`bit(1)`), are served as the integers Python
+    returns (`1`, `0`, up to `BIT(64)`). A query no longer needs `CAST(col AS UNSIGNED)` to be served.
+  - **A parameter with a `pattern`** is checked in the data plane when the pattern uses syntax Python's `re` and Rust's
+    `regex` read alike (literals, classes, `\d \w \s`, groups, `|`, quantifiers, `^` and a final `$`) and the value is
+    printable ASCII. Other patterns and values, and any value that doesn't match, go to Python as before, so a refusal
+    is still Python's 400. A date or a list of ids checked by a pattern is now served: in that load test, the three
+    queries with one capped the mix at about 1,250 calls a second while everything else was served.
+
+  Both are tested against Python's own outcomes (parameter and render vectors, the differential test on PostgreSQL,
+  MySQL and MariaDB). The data plane gains the `regex` crate.
+
 - **CI:** the upgrade fixtures from 0.55.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.55.0.
 

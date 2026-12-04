@@ -29,6 +29,12 @@ when all of these hold, and forwards it to Python, unchanged, when any doesn't:
   plan: the SQL to send, the masking to apply, and digests of the key, query and connection rows it was made from.
   Every later call reads those rows again and is served only while they're unchanged.
 
+A parameter's rules are applied as Python applies them, a `pattern` included when it uses plain syntax (literals,
+classes, `\d \w \s`, groups, `|`, quantifiers, `^` and a final `$`; no flags, lookaround or back-references) and the
+value is printable ASCII. A value it doesn't match, or another pattern or value, goes to Python, which answers it as
+before. MySQL and MariaDB `BIT(n)` columns, the `bit(1)` booleans JPA and Hibernate map among them, are served as
+the integers Python returns (`1`, `0`), so they need no `CAST`.
+
 Everything else - the Console, the Management API, writes, MCP, `/events`, `/metrics` - passes through to Python as if
 the data plane weren't there. Every run the data plane serves is still recorded in run history, the event log and
 `/metrics`.

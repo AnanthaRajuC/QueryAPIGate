@@ -475,6 +475,13 @@ only when started: nothing changes for a deployment that doesn't. It isn't in th
   no quotes, no empty item, an address in its own spelling, a scheme of `http` or `https`, and a host werkzeug can
   encode. Anything else is forwarded for Python to read. The differential test's proxied run sends both every shape of those headers, against
   IP-restricted keys, and requires the same answers (ADR 0030, section 5).
+- **A saved query's parameter rules are checked in both places too.** The data plane binds a value only where it
+  reaches Python's verdict (type, `enum`, `min`/`max`, lengths, `pattern`); any value it would refuse, or might read
+  differently, is forwarded, so a refusal is always Python's. A `pattern` is checked only in the syntax Python's `re`
+  and the Rust `regex` crate read alike (no flags, lookaround, back-references, possessive quantifiers or nested
+  classes, and `$` only at the end), and only on printable ASCII values: other characters, where the two engines'
+  Unicode tables could disagree, go to Python. Tested against Python's own outcomes for thousands of definitions and
+  values, patterns among them (`dataplane/tests/params_vectors.jsonl`), and in the differential test.
 - **Behind it, gunicorn trusts no client's forwarding headers.** Every request reaches gunicorn over loopback, and
   gunicorn trusts loopback by default to set the scheme (`X-Forwarded-Proto`, `-Ssl`, `-Protocol`) and `SCRIPT_NAME`
   from headers. A client's own were passed on, so it could make Python send HSTS over plain HTTP, turn a call into a

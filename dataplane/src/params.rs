@@ -1,11 +1,14 @@
 //! A saved query's parameter rules (params.py), applied to the values a request supplied - or declined, so the call
 //! is forwarded and Python answers it. Wherever this binds a value it is the one Python would bind, of the same type;
 //! wherever Python would refuse, or accept something this can't reproduce exactly (`int(" 5 ")`, `1_000`, Unicode
-//! digits, a `re` pattern), it declines. Tested against Python's own outcomes: tests/params_vectors.jsonl.
+//! digits, a `pattern` outside the syntax both regex engines read alike), it declines. Tested against Python's own
+//! outcomes: tests/params_vectors.jsonl.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
+use std::sync::{OnceLock, RwLock};
 
+use regex::bytes::{Regex, RegexBuilder};
 use serde_json::{Map, Value as Json};
 
 /// A value as Python holds it once resolved - what gets bound.
@@ -80,6 +83,139 @@ struct Spec {
     max: Option<Param>,
     min_length: Option<u64>,
     max_length: Option<u64>,
+    pattern: Option<Regex>,
+}
+
+/// `params._MAX_PATTERN_LENGTH`: a longer pattern can't be saved, so Python degrades it at run time.
+const MAX_PATTERN_LENGTH: usize = 500;
+
+/// Escaped punctuation both engines read as the character itself. Not `<` or `>`: `\<` and `\>` are word boundaries
+/// to the regex crate, and the characters themselves to Python.
+const LITERAL_ESCAPES: &[u8] = b"\\.-+*?()[]{}|^$/:,#&~@!'\"=%; ";
+
+/// Whether `re.fullmatch(pattern, value)` and the regex crate agree on every value [`portable_value`] lets through:
+/// ASCII, and only the syntax both read alike - literals, `.`, classes, `\d \w \s` and their negations, `\t \n \r
+/// \f \v`, escaped punctuation, groups (`(...)`, `(?:...)`), `|`, `* + ?` (lazy too) and `{m}` `{m,}` `{m,n}`, with
+/// `^` and a final `$`. Everything else is declined, though either engine may read it fine: flags and the other `(?`
+/// forms (lookaround, named and atomic groups), back-references, octal and `\x`, `\b \A \Z`, possessive quantifiers,
+/// `{,n}`, and the classes the regex crate nests or combines (`[a[b]]`, `[[:alpha:]]`, `&&`, `--`, `~~`) that
+/// Python reads as plain characters. A `$` before the end could match before a final newline in Python only.
+fn portable_pattern(pattern: &str) -> bool {
+    if !pattern.is_ascii() || pattern.len() > MAX_PATTERN_LENGTH {
+        return false;
+    }
+    let combined = [
+        "[:", "&&", "--", "~~", "{,", "*+", "++", "?+", "}+", "**", "+*", "?*", "}*",
+    ];
+    if combined.iter().any(|c| pattern.contains(c)) {
+        return false;
+    }
+    let b = pattern.as_bytes();
+    let (mut i, mut depth, mut in_class) = (0, 0usize, false);
+    while i < b.len() {
+        let c = b[i];
+        if c == b'\\' {
+            match b.get(i + 1) {
+                Some(n) if b"dDwWsStnrfv".contains(n) || LITERAL_ESCAPES.contains(n) => i += 2,
+                _ => return false,
+            }
+            continue;
+        }
+        if in_class {
+            match c {
+                b']' => in_class = false,
+                b'[' => return false,
+                _ => {}
+            }
+            i += 1;
+            continue;
+        }
+        match c {
+            b'[' => {
+                // `[^`, and a `]` first in the class is the character itself, in both
+                in_class = true;
+                i += 1;
+                if b.get(i) == Some(&b'^') {
+                    i += 1;
+                }
+                if b.get(i) == Some(&b']') {
+                    i += 1;
+                }
+                continue;
+            }
+            b'(' => {
+                if b.get(i + 1) == Some(&b'?') && b.get(i + 2) != Some(&b':') {
+                    return false;
+                }
+                depth += 1;
+            }
+            b')' => {
+                if depth == 0 {
+                    return false;
+                }
+                depth -= 1;
+            }
+            b'$' if i + 1 != b.len() => return false,
+            b'{' => {
+                // only {m}, {m,} and {m,n} after something to repeat: Python reads other braces as characters
+                if i == 0 || matches!(b[i - 1], b'(' | b'|') {
+                    return false;
+                }
+                let digits =
+                    |from: usize| b[from..].iter().take_while(|d| d.is_ascii_digit()).count();
+                let mut j = i + 1;
+                let m = digits(j);
+                if m == 0 {
+                    return false;
+                }
+                j += m;
+                if b.get(j) == Some(&b',') {
+                    j += 1;
+                    j += digits(j);
+                }
+                if b.get(j) != Some(&b'}') {
+                    return false;
+                }
+                i = j + 1;
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    depth == 0 && !in_class
+}
+
+/// A value [`portable_pattern`]'s patterns are matched against: printable ASCII, tab, newline, carriage return,
+/// vertical tab and form feed. Python's `\s` also takes `\x1c`-`\x1f`, and on other characters the engines'
+/// Unicode tables could disagree, so those values go to Python.
+fn portable_value(text: &str) -> bool {
+    text.bytes()
+        .all(|b| (0x20..=0x7e).contains(&b) || matches!(b, b'\t' | b'\n' | b'\r' | 0x0b | 0x0c))
+}
+
+/// A portable pattern compiled to match the whole value, as `re.fullmatch()` does - once per pattern, as every call
+/// reads its query's definitions again. None for one this declines.
+fn compiled(pattern: &str) -> Option<Regex> {
+    static CACHE: OnceLock<RwLock<HashMap<String, Option<Regex>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(found) = cache.read().ok()?.get(pattern) {
+        return found.clone();
+    }
+    let regex = portable_pattern(pattern)
+        .then(|| {
+            RegexBuilder::new(&format!(r"\A(?:{pattern})\z"))
+                .unicode(false)
+                .build()
+                .ok()
+        })
+        .flatten();
+    let mut cache = cache.write().ok()?;
+    if cache.len() >= 1024 {
+        cache.clear(); // saved queries' patterns: a bound only against a server with very many
+    }
+    cache.insert(pattern.to_string(), regex.clone());
+    regex
 }
 
 const RULES: [&str; 13] = [
@@ -109,7 +245,7 @@ fn type_named(name: &str) -> Out<Type> {
 }
 
 /// `params._parse_strict()`, declining whatever it rejects - Python then degrades the definition, which this doesn't
-/// reproduce - and the rules it doesn't apply itself (`pattern`, `embed`, `from_claim`).
+/// reproduce - and the rules it doesn't apply itself (`embed`, `from_claim`, a `pattern` outside the portable syntax).
 fn parse(spec: &Json) -> Out<Spec> {
     let spec: Map<String, Json> = match spec {
         Json::String(name) => Map::from_iter([("type".to_string(), Json::String(name.clone()))]),
@@ -119,7 +255,7 @@ fn parse(spec: &Json) -> Out<Spec> {
     if spec.keys().any(|key| !RULES.contains(&key.as_str())) {
         return Err(Decline);
     }
-    if spec.contains_key("pattern") || spec.contains_key("from_claim") {
+    if spec.contains_key("from_claim") {
         return Err(Decline);
     }
     let kind = match spec.get("type") {
@@ -136,6 +272,7 @@ fn parse(spec: &Json) -> Out<Spec> {
         max: None,
         min_length: None,
         max_length: None,
+        pattern: None,
     };
     match spec.get("required") {
         Some(Json::Bool(required)) => parsed.required = *required,
@@ -182,6 +319,13 @@ fn parse(spec: &Json) -> Out<Spec> {
         && min > max
     {
         return Err(Decline);
+    }
+    if let Some(pattern) = spec.get("pattern") {
+        // Python's own checks first (text only, a string of at most 500 characters), then this one's syntax
+        let (true, Json::String(pattern)) = (textual, pattern) else {
+            return Err(Decline);
+        };
+        parsed.pattern = Some(compiled(pattern).ok_or(Decline)?);
     }
     if let Some(choices) = spec.get("enum") {
         let Json::Array(choices) = choices else {
@@ -354,6 +498,11 @@ fn check(spec: &Spec, value: Param) -> Out<Param> {
         {
             return Err(Decline);
         }
+        if let Some(pattern) = &spec.pattern
+            && !(portable_value(text) && pattern.is_match(text.as_bytes()))
+        {
+            return Err(Decline);
+        }
     }
     Ok(value)
 }
@@ -426,9 +575,15 @@ mod tests {
     /// Every case Python decided: where this binds, Python bound the same values, of the same types; where Python
     /// refused, this declines. Where this declines a case Python accepted, the call is merely forwarded - counted, so
     /// it stays a small share.
+    const DECLINED_WITHOUT_PATTERN: usize = 175;
+    const BOUND_WITH_PATTERN: usize = 508;
+    const DECLINED_WITH_PATTERN: usize = 182;
+
     #[test]
     fn agrees_with_python_on_every_vector() {
-        let (mut bound, mut declined_accepted) = (0, 0);
+        // [no pattern, pattern]: a `pattern` case declined where Python accepted is mostly by design (the syntax and
+        // the values this leaves to Python), so it is counted on its own
+        let (mut bound, mut declined_accepted) = ([0, 0], [0, 0]);
         for (line, text) in include_str!("../tests/params_vectors.jsonl")
             .lines()
             .enumerate()
@@ -451,6 +606,7 @@ mod tests {
                 .map(|u| u.as_str().unwrap().to_string())
                 .collect();
             let expected = &case["expected"];
+            let patterned = usize::from(case["declared"].to_string().contains("\"pattern\""));
             match resolve(Some(&case["declared"]), &supplied, &used) {
                 Ok(values) => {
                     let python = expected.get("values").unwrap_or_else(|| {
@@ -463,12 +619,12 @@ mod tests {
                         let ours = values.get(name);
                         assert_eq!(ours, Some(&tagged(tag)), "line {}: {text}", line + 1);
                     }
-                    bound += 1;
+                    bound[patterned] += 1;
                 }
                 Err(Decline) => {
                     // Definitions the API can't save (Python degrades them at run time) are always declined
                     if expected.get("values").is_some() && case["valid"] == true {
-                        declined_accepted += 1;
+                        declined_accepted[patterned] += 1;
                         if std::env::var("SHOW_DECLINED").is_ok() {
                             eprintln!("DECLINED {} {}", case["declared"], case["supplied"]);
                         }
@@ -476,14 +632,126 @@ mod tests {
                 }
             }
         }
-        assert!(bound > 800, "bound only {bound}");
-        eprintln!("bound {bound}; declined {declined_accepted} valid ones Python accepted");
-        // All of them deliberate: from_claim, embed and pattern parameters (Python's), and values int() and float()
-        // read that this doesn't reproduce (' 5', '1_000', other scripts' digits, integers past 64 bits)
-        assert!(
-            declined_accepted <= 179,
-            "declined {declined_accepted} valid cases Python accepted - more than before"
+        eprintln!(
+            "bound {bound:?}; declined {declined_accepted:?} valid ones Python accepted ([no pattern, pattern])"
         );
+        assert!(bound[0] > 800, "bound only {bound:?}");
+        // All of them deliberate: from_claim and embed parameters (Python's), and values int() and float() read that
+        // this doesn't reproduce (' 5', '1_000', other scripts' digits, integers past 64 bits)
+        assert!(
+            declined_accepted[0] <= DECLINED_WITHOUT_PATTERN,
+            "declined {declined_accepted:?} valid cases Python accepted - more than before"
+        );
+        // A pattern: the portable ones' ASCII values served; the rest declined (non-ASCII values and \x1c-\x1f, the
+        // other syntax), never bound where Python refused
+        assert!(bound[1] >= BOUND_WITH_PATTERN, "bound only {bound:?}");
+        assert!(
+            declined_accepted[1] <= DECLINED_WITH_PATTERN,
+            "declined {declined_accepted:?} valid cases Python accepted - more than before"
+        );
+    }
+
+    #[test]
+    fn checks_the_patterns_both_engines_read_alike_and_declines_the_rest() {
+        for pattern in [
+            r"\d{4}-\d{2}-\d{2}( \d{2}:\d{2}:\d{2})?", // the date parameters of a JPA collection
+            r"\[\d{1,19}(,\d{1,19}){0,999}\]",         // and its list of ids
+            r"[A-Za-z ]+",
+            r"^\d+$",
+            r"(?:ab)+c?",
+            r"[]a]+",
+            r"[^]a]+",
+            r"\+44 7700 9\d{5}",
+            r"x{2,}",
+            r"x{1,2}?",
+            r"\#\%\ ",
+            r"",
+            r"a|b$",
+        ] {
+            assert!(portable_pattern(pattern), "{pattern}");
+            assert!(compiled(pattern).is_some(), "{pattern}");
+        }
+        for pattern in [
+            r"x{,2}",
+            r"a*+a",
+            r"a++",
+            r"(?>a+)b",
+            r"(?i)abc",
+            r"(?P<n>a)",
+            r"(?=a)a",
+            r"[[:alpha:]]+",
+            r"[a-z&&[^aeiou]]+",
+            r"[a--b]+",
+            r"[a~~b]+",
+            r"[a[b]]+",
+            r"\<a",
+            r"a\>",
+            r"\bab\b",
+            r"\Aab\Z",
+            r"(a)\1",
+            r"\x41",
+            r"\u0041",
+            r"\N{LATIN SMALL LETTER A}",
+            r"\p{L}",
+            r"a$\n",
+            r"(a$)",
+            "é+",
+            r"a{ 2}",
+            r"{2}",
+            r"a{x}",
+            r"a)(b",
+            r"(a",
+            r"a**",
+            r"\_",
+            r"\0",
+            r"\z",
+            r"[\b]",
+        ] {
+            assert!(!portable_pattern(pattern), "accepted {pattern:?}");
+            assert!(compiled(pattern).is_none(), "{pattern}");
+        }
+        assert!(!portable_pattern(&"x".repeat(501)));
+    }
+
+    #[test]
+    fn a_pattern_matches_the_whole_value_and_only_plain_ascii() {
+        let spec = parse(&serde_json::json!({"type": "str", "pattern": r"\d+"})).unwrap();
+        assert_eq!(
+            check(&spec, Param::Text("123".into())),
+            Ok(Param::Text("123".into()))
+        );
+        assert_eq!(check(&spec, Param::Text("123x".into())), Err(Decline));
+        assert_eq!(check(&spec, Param::Text("123\n".into())), Err(Decline));
+        // Python's \d takes other scripts' digits, and its \s takes \x1c: left to Python
+        assert_eq!(check(&spec, Param::Text("١٢٣".into())), Err(Decline));
+        let spaces = parse(&serde_json::json!({"type": "str", "pattern": r"\s+"})).unwrap();
+        assert!(check(&spaces, Param::Text(" \t".into())).is_ok());
+        assert_eq!(check(&spaces, Param::Text("\x1c".into())), Err(Decline));
+    }
+
+    #[test]
+    fn a_long_list_is_checked_quickly() {
+        let spec = parse(
+            &serde_json::json!({"type": "str", "pattern": r"\[\d{1,19}(,\d{1,19}){0,999}\]"}),
+        )
+        .unwrap();
+        let ids = (0..1000)
+            .map(|n: u64| (1_000_000_000_000 + n).to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        let value = Param::Text(format!("[{ids}]"));
+        let started = std::time::Instant::now();
+        for _ in 0..100 {
+            assert!(check(&spec, value.clone()).is_ok());
+        }
+        // 100 checks of a 14,000-character list: about a millisecond each would be far too slow for a call
+        assert!(
+            started.elapsed().as_millis() < 500,
+            "{:?}",
+            started.elapsed()
+        );
+        let too_many = Param::Text(format!("[{ids},1]"));
+        assert_eq!(check(&spec, too_many), Err(Decline));
     }
 
     #[test]
