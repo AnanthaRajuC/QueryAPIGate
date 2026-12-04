@@ -76,6 +76,23 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   Both are tested against Python's own outcomes (parameter and render vectors, the differential test on PostgreSQL,
   MySQL and MariaDB). The data plane gains the `regex` crate.
 
+- **Data plane (experimental): it says why a call stays with Python.** In the same test, a data plane with another
+  `QUERYAPIGATE_ENCRYPTION_KEY` than Python's forwarded every call and logged nothing, and which queries it served had
+  to be worked out from the rules. Now:
+  - at startup it logs how many active PostgreSQL and MySQL connections it can serve, and why not each of the others
+    (a password it can't decrypt, a `${VAR}` it can't read, TLS settings, a credentials source); the same at the first
+    call for a connection added later, and for one it can't open;
+  - Python logs once per query version why a call the data plane asked about gets no plan (`it has a cache_ttl`, its
+    caller, a text placeholder, `record_parameters`...), and `/metrics` gains
+    `queryapigate_dataplane_served_total{connection}` and `queryapigate_dataplane_kept_total{query,reason}`;
+  - `QUERYAPIGATE_DATAPLANE_SERVED_HEADER=on` marks the calls it answers itself with `X-QAG-Served-By: dataplane`
+    (off by default, so its answers stay Python's to the byte).
+- **Data plane (experimental): a connection's `${VAR}` references are read, not forwarded.** A password, host or any
+  field given as `${VAR}` - how containers usually get secrets - is read from the data plane's own environment under
+  the rules Python applies (`QUERYAPIGATE_SECRET_ENV_VARS`, never the server's own settings or cloud credentials).
+  Before, only literal and `enc:` passwords were served. A provider's reference (`${file:...}`, `${vault:...}`) still
+  goes to Python.
+
 - **CI:** the upgrade fixtures from 0.55.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.55.0.
 

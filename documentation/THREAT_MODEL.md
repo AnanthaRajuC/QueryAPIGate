@@ -482,6 +482,13 @@ only when started: nothing changes for a deployment that doesn't. It isn't in th
   classes, and `$` only at the end), and only on printable ASCII values: other characters, where the two engines'
   Unicode tables could disagree, go to Python. Tested against Python's own outcomes for thousands of definitions and
   values, patterns among them (`dataplane/tests/params_vectors.jsonl`), and in the differential test.
+- **A connection's `${VAR}` references are read by the data plane under Python's rules.** An administrator who can
+  edit a connection could point its password at any variable and its host at a server of theirs; Python stops that
+  with `secretrefs.env_refusal()`, and the data plane applies the same rules to its own environment: never the
+  server's own settings (`QUERYAPIGATE_*`, `OTEL_*`, `QAG_API_KEY`) or a cloud, Vault or Kubernetes credential,
+  and otherwise only what its `QUERYAPIGATE_SECRET_ENV_VARS` lists (nothing, unset). Its environment holds the same
+  secrets as Python's, so that list should match Python's. A provider's reference (`${file:...}`) is never read by the
+  data plane: those connections are forwarded.
 - **Behind it, gunicorn trusts no client's forwarding headers.** Every request reaches gunicorn over loopback, and
   gunicorn trusts loopback by default to set the scheme (`X-Forwarded-Proto`, `-Ssl`, `-Protocol`) and `SCRIPT_NAME`
   from headers. A client's own were passed on, so it could make Python send HSTS over plain HTTP, turn a call into a

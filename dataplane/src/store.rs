@@ -83,6 +83,9 @@ const QUERY_SQL: &str = "SELECT q.collection, q.example, q.published_version, v.
     ORDER BY v.version";
 const CONNECTION_SQL: &str = "SELECT db, active, created_at, updated_at, details_json FROM connections \
     WHERE workspace = ? AND name = ?";
+/// Every connection of a workspace, for the startup check (App::check_connections)
+const CONNECTIONS_SQL: &str = "SELECT name, db, active, details_json FROM connections WHERE workspace = ? \
+    ORDER BY name";
 const SECRET_SQL: &str = "SELECT value FROM server_secrets WHERE name = ?";
 
 pub enum Store {
@@ -177,6 +180,10 @@ impl Store {
 
     pub async fn connection(&self, workspace: &str, name: &str) -> Result<Rows, sqlx::Error> {
         self.select(CONNECTION_SQL, &[workspace, name]).await
+    }
+
+    pub async fn connections(&self, workspace: &str) -> Result<Rows, sqlx::Error> {
+        self.select(CONNECTIONS_SQL, &[workspace]).await
     }
 
     pub async fn server_secret(&self, name: &str) -> Result<Option<String>, sqlx::Error> {

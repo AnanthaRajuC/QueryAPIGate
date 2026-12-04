@@ -22,7 +22,10 @@ when all of these hold, and forwards it to Python, unchanged, when any doesn't:
   only with Redis (below). Its own `query_timeout` and `max_rows` are applied as Python applies them. Administrators,
   signed-in users, MCP and other workspaces always go to Python;
 - on a **PostgreSQL or MySQL** connection, for a read-only saved query with bound parameters (no `{name}` text
-  placeholders, no `embed` parameters, no response cache and no limits of its own);
+  placeholders, no `embed` parameters, no response cache and no limits of its own). The connection's password may be
+  stored encrypted, which needs the same `QUERYAPIGATE_ENCRYPTION_KEY` as Python's, or as a `${VAR}` reference, read
+  from the data plane's own environment under its own `QUERYAPIGATE_SECRET_ENV_VARS`, as Python reads it. A connection
+  with TLS settings, a credentials source or a provider's reference (`${file:...}`, `${vault:...}`) stays with Python;
 - behind trusted proxies (`QUERYAPIGATE_TRUST_PROXY`), with `X-Forwarded-For` and `X-Forwarded-Proto` it reads exactly
   as Python does: one line each, no quotes or empty items, `http` or `https`. A proxy's ordinary headers are;
 - and Python has answered the **same call with the same key once already**. That first call gives the data plane its
@@ -106,6 +109,16 @@ the second service takes `network_mode: service:<the first>`; for the scale-out 
 docker compose -f docker-compose.yml -f docker-compose.dataplane.yml up -d
 ```
 
+On an older Docker Compose, check what an overlay gives each service with `docker compose -f docker-compose.yml -f
+docker-compose.dataplane.yml config` before starting it. Two things went wrong on one in testing:
+
+- **A healthcheck an overlay redefines may not replace the base file's.** Python moved to port 5001 but its check
+  still called 5000, so it stayed `unhealthy` and the data plane, waiting on it, never started. Keep a service's
+  healthcheck in one file (the example files do).
+- **A `${VAR:?message}` whose message has a dash in it** was read as the text after the dash: the data plane got that
+  text as its `QUERYAPIGATE_ENCRYPTION_KEY`, couldn't decrypt the connection's password and forwarded every call.
+  Keep such messages free of dashes (the example files' are). Its log now says so at startup (section 3).
+
 ## 3. See it serving
 
 Call the same saved query a few times with a scoped key:
@@ -120,9 +133,20 @@ and calls go on reaching Python until it has recorded the key's use, within one 
 `Executing on ...` line and the request line, in Python's format. Their runs appear in run history and the Console's
 live feed within a flush interval, and `/metrics` counts them as Python would.
 
-If a call you expect to be served keeps going to Python, check it against the list above: an administrator's key, a
-key with a rate limit on a server without Redis, `?format=csv` or a text placeholder are the usual reasons. A data plane from another release
-than Python's serves nothing, and Python logs why once: in the image, both come from one build.
+If a call you expect to be served keeps going to Python, the logs say why, once each:
+
+- **The data plane's**, at startup: how many of the active PostgreSQL and MySQL connections it can serve, and why not
+  for each of the others - `Connection 'shop' is left to Python: its password can't be decrypted with the data plane's
+  QUERYAPIGATE_ENCRYPTION_KEY`, a `${VAR}` that isn't set or allowed in its environment, TLS settings. The same, at
+  the first call, for a connection added later, and for one it can't open (a wrong password, a host it can't reach).
+- **Python's**, at the first call it keeps: `Saved query 'orders' (version 3) is served by Python, not the data plane:
+  it has a cache_ttl`, or its caller, a text placeholder, `record_parameters`, and so on.
+
+`/metrics` counts both sides: `queryapigate_dataplane_served_total{connection}` the calls the data plane answered,
+`queryapigate_dataplane_kept_total{query,reason}` the ones it asked Python for a plan for and didn't get. To see
+which path answered a call, set `QUERYAPIGATE_DATAPLANE_SERVED_HEADER=on` on the data plane: its own answers then
+carry `X-QAG-Served-By: dataplane`. A data plane from another release than Python's serves nothing, and Python logs
+why once: in the image, both come from one build.
 
 ## Its settings
 
@@ -133,6 +157,7 @@ than Python's serves nothing, and Python logs why once: in the image, both come 
 | `QUERYAPIGATE_DATAPLANE_UPSTREAM` | `http://127.0.0.1:5001` | The Python server |
 | `QUERYAPIGATE_DATAPLANE_THREADS` | the CPUs it may use | Tokio worker threads; a container's CPU limit counts |
 | `QUERYAPIGATE_DATAPLANE_POOL_SIZE` | 16 | Connections per database it serves from, on top of Python's pool |
+| `QUERYAPIGATE_DATAPLANE_SERVED_HEADER` | off | `on`: a call it answers itself carries `X-QAG-Served-By: dataplane`. Off, its answers are Python's to the byte |
 | `QUERYAPIGATE_BIND` | `0.0.0.0:5000` in the image | Where the image's gunicorn listens: `127.0.0.1:5001` behind the data plane |
 
 It also reads Python's own settings that change an answer or a log line, and applies them as Python does:
@@ -140,7 +165,7 @@ It also reads Python's own settings that change an answer or a log line, and app
 `QUERYAPIGATE_MAX_PAGE_SIZE`, `QUERYAPIGATE_METADATA_CACHE_TTL`, `QUERYAPIGATE_HISTORY_FLUSH_INTERVAL`,
 `QUERYAPIGATE_LOG_REQUESTS`, `QUERYAPIGATE_ACCESS_LOG`, `QUERYAPIGATE_JSON_LOGS`, `QUERYAPIGATE_SLOW_QUERY_THRESHOLD`,
 `QUERYAPIGATE_HISTORY_ADHOC_SQL`, `QUERYAPIGATE_TRUST_PROXY`, `QUERYAPIGATE_HSTS_MAX_AGE`,
-`QUERYAPIGATE_RATE_LIMIT` and `QUERYAPIGATE_REDIS_URL`. The metadata cache is
+`QUERYAPIGATE_RATE_LIMIT`, `QUERYAPIGATE_REDIS_URL` and `QUERYAPIGATE_SECRET_ENV_VARS`. The metadata cache is
 where much of its speed comes from: with `QUERYAPIGATE_METADATA_CACHE_TTL=5`, a call reuses the key, query and
 connection rows it read in the last 5 seconds instead of reading the store, and a revoked key keeps working for up to 5
 seconds, as it does on Python alone. With several pods, each caches on its own.

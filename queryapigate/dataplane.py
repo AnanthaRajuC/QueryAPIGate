@@ -164,45 +164,91 @@ def statement(sql, dialect):
             'hint_at': hint_at}
 
 
+# Why a `/q/` call a data plane asked a plan for got none: logged once per query version and reason, and counted in
+# /metrics (queryapigate_dataplane_kept_total), so a query left with Python is never left there unsaid.
+KEPT_REASONS = {
+    'caller': 'its caller is one the data plane leaves to Python (an administrator, a signed-in user, another '
+              'workspace, a key with a quota or max_concurrent, or a rate limit without Redis)',
+    'rows': 'its key, query or connection changed while it ran',
+    'dialect': 'its connection is not PostgreSQL or MySQL',
+    'connection_override': 'it was run on another connection than its own',
+    'cache_ttl': 'it has a cache_ttl',
+    'query_limits': "it has its own max_concurrent or rate_limit",
+    'deprecated': 'it is deprecated',
+    'record_parameters': 'it records its parameter values in history (record_parameters)',
+    'keyset': "its keyset columns aren't ints or text, or the caller has masking",
+    'text_placeholder': 'its SQL has {name} text placeholders',
+    'writes': "it isn't read-only, or writes are on for its caller",
+    'embed': 'a parameter is embedded (embed)',
+    'statement': "its statement can't be sent as the runner sends it (MySQL without a leading SELECT)",
+    'masking': "its masking schema isn't cached",
+}
+_kept_seen: set = set()
+
+
+def _kept(query_name, number, reason):
+    """No plan for this call, because of `reason` (a KEPT_REASONS key): counted, and said once per query version."""
+    from . import metrics
+    metrics.inc_dataplane_kept(query_name, reason)
+    if reason != 'rows' and (query_name, number, reason) not in _kept_seen and len(_kept_seen) < 10_000:
+        _kept_seen.add((query_name, number, reason))
+        log.info("Saved query '%s' (version %s) is served by Python, not the data plane: %s.", query_name, number,
+                 KEPT_REASONS[reason])
+    return None
+
+
 def build(record, permission, query_name, number, saved, connection_name, result, effective_allow_writes):
-    """The plan for a `/q/` call that just succeeded, or None when the data plane must keep forwarding it."""
+    """The plan for a `/q/` call that just succeeded, or None when the data plane must keep forwarding it - and why,
+    through _kept()."""
     prepared = getattr(result, 'prepared', None)
-    rows = digests(record)
-    if prepared is None or rows is None or not eligible_caller(permission) or effective_allow_writes:
+    if prepared is None:
         return None
+    rows = digests(record)
+    if not eligible_caller(permission):
+        return _kept(query_name, number, 'caller')
+    if rows is None:
+        return _kept(query_name, number, 'rows')
+    if effective_allow_writes:
+        return _kept(query_name, number, 'writes')
     details = prepared['details']
     dialect = details['db']
-    if dialect not in DIALECTS or connection_name != saved.get('connection_name') or saved.get('cache_ttl'):
-        return None
+    if dialect not in DIALECTS:
+        return _kept(query_name, number, 'dialect')
+    if connection_name != saved.get('connection_name'):
+        return _kept(query_name, number, 'connection_override')
+    if saved.get('cache_ttl'):
+        return _kept(query_name, number, 'cache_ttl')
     if saved.get('max_concurrent') or saved.get('rate_limit'):  # the query's own limits: Python counts every call
-        return None
+        return _kept(query_name, number, 'query_limits')
     if saved.get('deprecated'):  # its Deprecation and Sunset headers, and its 410, are Python's (lifecycle.py)
-        return None
+        return _kept(query_name, number, 'deprecated')
     if saved.get('record_parameters'):  # its runs' parameter values go in history: Python writes those entries
-        return None
+        return _kept(query_name, number, 'record_parameters')
     keyset_plan = None
     if saved.get('keyset'):  # cursor pagination (keyset.py): served when its cursor values are ints or text
         keyset_plan = _keyset_plan(query_name, number, saved, prepared, dialect)
         if keyset_plan is None:
-            return None
-    if sqltools._BRACE_RE.search(saved['sql_query']) or not sqltools.is_read_only(prepared['sql'], dialect):
-        return None
+            return _kept(query_name, number, 'keyset')
+    if sqltools._BRACE_RE.search(saved['sql_query']):
+        return _kept(query_name, number, 'text_placeholder')
+    if not sqltools.is_read_only(prepared['sql'], dialect):
+        return _kept(query_name, number, 'writes')
     if any(isinstance(rule, dict) and rule.get('embed') for rule in (saved.get('query_parameters') or {}).values()):
-        return None
+        return _kept(query_name, number, 'embed')
     if keyset_plan is not None:
         from . import keyset
         sent = statement(keyset.wrap(prepared['sql'], keyset.parse(saved['keyset']), None, dialect)[0], dialect)
     else:
         sent = statement(prepared['sql'], dialect)
     if sent is None:
-        return None
+        return _kept(query_name, number, 'statement')
     mask, expires_in = None, None
     masked = prepared['mask_plan']
     if masked is not None:
         from . import masking
         expires_in = masking.schema_expires_in(connection_name)
         if expires_in is None:
-            return None
+            return _kept(query_name, number, 'masking')
         mask = {'columns': len(masked.traced), 'actions': masked.actions, 'fired': masked.fired}
     return {'v': VERSION, 'rows': rows, 'key': {'workspace': permission.workspace, 'name': permission.name},
             # (count, period in seconds): counted by the data plane in Redis, in the bucket Python counts it in

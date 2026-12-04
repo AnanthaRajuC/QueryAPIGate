@@ -744,9 +744,11 @@ mod tests {
         for _ in 0..100 {
             assert!(check(&spec, value.clone()).is_ok());
         }
-        // 100 checks of a 14,000-character list: about a millisecond each would be far too slow for a call
+        // 100 checks of a 14,000-character list: about a millisecond each would be far too slow for a call (CI's
+        // release build takes well under one; an unoptimised build, about ten times as long)
+        let limit = if cfg!(debug_assertions) { 5000 } else { 500 };
         assert!(
-            started.elapsed().as_millis() < 500,
+            started.elapsed().as_millis() < limit,
             "{:?}",
             started.elapsed()
         );

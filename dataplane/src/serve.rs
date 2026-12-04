@@ -53,6 +53,12 @@ use crate::store::{Rows, Store, Value};
 const USE_RECORD_INTERVAL: Duration = Duration::from_secs(60);
 /// An unmasked plan depends on no schema; it is still let go of after this long.
 const UNMASKED_PLAN_TTL: Duration = Duration::from_secs(3600);
+/// On a call answered here, with QUERYAPIGATE_DATAPLANE_SERVED_HEADER on
+const SERVED_BY_HEADER: &str = "x-qag-served-by";
+
+/// The most reasons App::note logs: past it, it stops.
+const NOTED_MAX: usize = 1000;
+
 /// How long a plan the data plane couldn't apply (a type it doesn't render, a connection it doesn't open) is left
 /// to Python before it is tried again.
 const PYTHON_ONLY_TTL: Duration = Duration::from_secs(300);
@@ -84,6 +90,8 @@ pub struct Settings {
     pub hsts_max_age: Option<u64>,
     pub admin_key: Option<String>,
     pub secret_keys: Vec<String>,
+    /// QUERYAPIGATE_SECRET_ENV_VARS: what a connection's `${VAR}` may read here, as in Python (secretrefs.py)
+    pub secret_env_vars: Vec<String>,
     pub mask_key: Option<Vec<u8>>,
     pub query_timeout: Option<f64>,
     pub max_page_size: i64,
@@ -100,6 +108,9 @@ pub struct Settings {
     /// QUERYAPIGATE_COMPRESSION: a page is gzipped for a client that accepts it, unless it is `off` (compression.py;
     /// any other value stopped Python at startup)
     pub compress: bool,
+    /// QUERYAPIGATE_DATAPLANE_SERVED_HEADER: a call answered here says so (`X-QAG-Served-By: dataplane`) - off by
+    /// default, so an answer stays Python's to the byte, and the deployment unannounced
+    pub served_header: bool,
 }
 
 fn off(value: Option<String>) -> bool {
@@ -212,6 +223,7 @@ impl Settings {
                 .map(|k| k.trim().to_string())
                 .filter(|k| !k.is_empty())
                 .collect(),
+            secret_env_vars: db::secret_env_vars(&get),
             mask_key: get("QUERYAPIGATE_MASK_KEY")
                 .map(|k| k.trim().as_bytes().to_vec())
                 .filter(|k| !k.is_empty()),
@@ -241,6 +253,12 @@ impl Settings {
                 .unwrap_or(Duration::ZERO),
             compress: get("QUERYAPIGATE_COMPRESSION")
                 .is_none_or(|v| !v.trim().eq_ignore_ascii_case("off")),
+            served_header: get("QUERYAPIGATE_DATAPLANE_SERVED_HEADER").is_some_and(|v| {
+                matches!(
+                    v.trim().to_ascii_lowercase().as_str(),
+                    "1" | "true" | "yes" | "on"
+                )
+            }),
         }
     }
 }
@@ -446,6 +464,8 @@ pub struct App {
     rows: Mutex<HashMap<(char, String), Reused>>,
     /// With a run store (ADR 0029): where its runs are written, by this process, before Python is told of them
     run_store: Option<Arc<RunStore>>,
+    /// Why a connection or a saved query is left to Python, each said once in the log (App::note)
+    noted: Mutex<std::collections::HashSet<String>>,
 }
 
 impl App {
@@ -487,6 +507,7 @@ impl App {
             in_flight: Arc::new(Semaphore::new(REPORTS_IN_FLIGHT)),
             rows: Mutex::new(HashMap::new()),
             run_store: run_store.map(Arc::new),
+            noted: Mutex::new(std::collections::HashSet::new()),
         });
         tokio::spawn(report(app.clone(), queue));
         if app.run_store.is_some() {
@@ -518,7 +539,15 @@ impl App {
         };
         let outcome = self.serve(&parts, &body, peer.ip(), started).await;
         match outcome {
-            Served(response) => response,
+            Served(mut response) => {
+                if self.settings.served_header {
+                    response.headers_mut().insert(
+                        SERVED_BY_HEADER,
+                        hyper::header::HeaderValue::from_static("dataplane"),
+                    );
+                }
+                response
+            }
             Outcome::Recounted(counted) => {
                 let full = Full::new(body).map_err(|never| match never {}).boxed();
                 forward::relay(
@@ -623,6 +652,64 @@ impl App {
         }
         plans.insert(capture.digests, Held::Plan(ready, Instant::now() + ttl));
         true
+    }
+
+    /// At startup: the default workspace's active PostgreSQL and MySQL connections this can't serve, and why - a
+    /// password it can't decrypt (another QUERYAPIGATE_ENCRYPTION_KEY), a `${VAR}` it may not read or that isn't set
+    /// here, TLS settings - each logged once, as a call through it would. Without this, a data plane set up wrong
+    /// forwards every call and says nothing. Nothing is opened: a database that is down is found by the first call.
+    pub async fn check_connections(&self) {
+        let Some(store) = &self.store else { return };
+        let rows = match store.connections("default").await {
+            Ok(rows) => rows,
+            Err(error) => {
+                eprintln!(
+                    "queryapigate-dataplane: couldn't list the connections to check them: {error}"
+                );
+                return;
+            }
+        };
+        let (mut servable, mut checked) = (0, 0);
+        for i in 0..rows.rows.len() {
+            let text = |column: &str| rows.get(i, column).and_then(Value::text).unwrap_or("");
+            let (name, dialect) = (text("name"), text("db"));
+            if !matches!(dialect, "postgres" | "mysql")
+                || rows.get(i, "active").and_then(Value::int) != Some(1)
+            {
+                continue;
+            }
+            checked += 1;
+            let env = |name: &str| std::env::var(name).ok();
+            let secrets = db::Secrets {
+                keys: &self.settings.secret_keys,
+                env_vars: &self.settings.secret_env_vars,
+                env: &env,
+            };
+            match db::target(dialect, text("details_json"), &secrets) {
+                Ok(_) => servable += 1,
+                Err(why) => self.note(
+                    "WARNING",
+                    format!("connection {name}: {why}"),
+                    format!("Connection '{name}' is left to Python: {why}"),
+                ),
+            }
+        }
+        eprintln!(
+            "queryapigate-dataplane: {servable} of {checked} active PostgreSQL and MySQL connections can be served here"
+        );
+    }
+
+    /// Log `message` the first time `what` happens in this process: why a connection or a saved query is left to
+    /// Python, which would otherwise go unsaid (each call it forwards is answered as before). At most NOTED_MAX
+    /// kinds, so a stream of new reasons can't grow it without end.
+    fn note(&self, level: &str, what: String, message: String) {
+        {
+            let mut noted = self.noted.lock().expect("noted");
+            if noted.len() >= NOTED_MAX || !noted.insert(what) {
+                return;
+            }
+        }
+        self.logger.line(level, "-", "-", &message, Map::new());
     }
 
     fn python_only(&self, digests: &Digests) {
@@ -854,9 +941,26 @@ impl App {
             .get(0, "details_json")
             .and_then(Value::text)
             .unwrap_or("");
-        let Some(target) = db::target(&dialect_name, details, &self.settings.secret_keys) else {
-            self.python_only(&digests);
-            return Forward(None);
+        let found = {
+            let env = |name: &str| std::env::var(name).ok();
+            let secrets = db::Secrets {
+                keys: &self.settings.secret_keys,
+                env_vars: &self.settings.secret_env_vars,
+                env: &env,
+            };
+            db::target(&dialect_name, details, &secrets)
+        };
+        let target = match found {
+            Ok(target) => target,
+            Err(why) => {
+                self.note(
+                    "WARNING",
+                    format!("connection {connection_name}: {why}"),
+                    format!("Connection '{connection_name}' is left to Python: {why}"),
+                );
+                self.python_only(&digests);
+                return Forward(None);
+            }
         };
         let pool = match self
             .pools
@@ -866,6 +970,26 @@ impl App {
             Ok(pool) => pool,
             Err(Failure::Decline) => {
                 self.python_only(&digests);
+                return Forward(None);
+            }
+            Err(Failure::Unusable(why)) => {
+                self.note(
+                    "WARNING",
+                    format!("connection {connection_name}: {why}"),
+                    format!("Connection '{connection_name}' is left to Python: {why}"),
+                );
+                self.python_only(&digests);
+                return Forward(None);
+            }
+            Err(Failure::Database(why)) => {
+                self.note(
+                    "WARNING",
+                    format!("connection {connection_name} unopened: {why}"),
+                    format!(
+                        "Connection '{connection_name}' could not be opened by the data plane - its calls go to \
+                         Python, trying again in 30 s: {why}"
+                    ),
+                );
                 return Forward(None);
             }
             Err(_) => return Forward(None),
@@ -1029,7 +1153,7 @@ impl App {
                 );
                 return Served(response);
             }
-            Err(Failure::Decline) => {
+            Err(Failure::Decline | Failure::Unusable(_)) => {
                 self.python_only(&digests);
                 return counted.forward();
             }
@@ -1048,6 +1172,20 @@ impl App {
             .map(|(a, m)| (a.as_slice(), m.columns));
         let Ok(body) = render::body(ready.dialect, &output, rows, actions, mask_key.as_deref())
         else {
+            let types: Vec<String> = output
+                .columns
+                .iter()
+                .map(|(column, kind)| format!("{column} {kind}"))
+                .collect();
+            self.note(
+                "INFO",
+                format!("query {name} v{version} unrendered"),
+                format!(
+                    "Saved query '{name}' (version {version}) is left to Python for a while: the data plane \
+                     doesn't render one of its result's columns as Python does ({})",
+                    types.join(", ")
+                ),
+            );
             self.python_only(&digests);
             return counted.forward();
         };
@@ -1796,6 +1934,13 @@ mod tests {
         assert!(!settings.log_requests && settings.access_log);
         assert_eq!(settings.max_page_size, 1);
         assert!(settings.forward_everything.is_none());
+        assert!(!settings.served_header);
+        assert!(
+            Settings::from(
+                |name| (name == "QUERYAPIGATE_DATAPLANE_SERVED_HEADER").then(|| " On ".into())
+            )
+            .served_header
+        );
         assert_eq!(Settings::from(|_| None).query_timeout, Some(30.0));
         let limited =
             Settings::from(|name| (name == "QUERYAPIGATE_RATE_LIMIT").then(|| "10/minute".into()));

@@ -1479,6 +1479,11 @@ def dataplane_runs():
             for run in runs:
                 broadcaster.publish(events.run_payload(run['query'], run['version'], json.loads(run['entry'])),
                                     run['key'], scope.current())
+        served = {}
+        for run in runs:
+            served[run['connection']] = served.get(run['connection'], 0) + 1
+        for connection, count in served.items():
+            metrics.inc_dataplane_served(connection, count)
         labelled = {}
         for run in runs:
             seen = labelled.setdefault((run['connection'], run['dialect'], run['status'], run['key'], run['method'],
