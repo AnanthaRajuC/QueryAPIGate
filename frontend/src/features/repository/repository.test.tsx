@@ -549,6 +549,61 @@ describe('API Repository - detail and publishing', () => {
     expect(await screen.findByText('Described v2 again')).toBeInTheDocument();
   });
 
+  it("checks a version's plan on request and lists what reads or sorts a big table", async () => {
+    let answer: Record<string, unknown> = {
+      query: 'films',
+      version: 2,
+      dialect: 'postgres',
+      checked_at: '2026-12-04 10:00:00',
+      rows: 10000,
+      values: { title: 'x' },
+      error: null,
+      plan: [{ Plan: { 'Node Type': 'Seq Scan' } }],
+      findings: [
+        {
+          kind: 'full_scan',
+          table: 'public.film',
+          rows: 50000,
+          message: 'reads public.film whole (about 50,000 rows)',
+        },
+        {
+          kind: 'big_sort',
+          table: null,
+          rows: null,
+          message: 'sorts about 50,000 rows by title for every call',
+        },
+      ],
+    };
+    const { calls } = fakeBackend({
+      ...baseRoutes(),
+      'POST /api/v1/queries/films/versions/2/plan': () => answer,
+    });
+    renderAt('/queries/films');
+    await userEvent.click(await screen.findByRole('tab', { name: 'SQL' }));
+    const section = await waitFor(() => {
+      const el = document.getElementById('plan-check');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(calls.some((c) => c.path.endsWith('/plan'))).toBe(false);
+    await userEvent.click(within(section).getByRole('button', { name: 'Check plan' }));
+    const table = await within(section).findByRole('table');
+    const rows = within(table).getAllByRole('row').slice(1);
+    expect(rows.map((r) => [...r.querySelectorAll('td')].map((td) => td.textContent))).toEqual([
+      ['Full scan', 'public.film', (50000).toLocaleString(), 'reads public.film whole (about 50,000 rows)'],
+      ['Big sort', '—', 'unknown', 'sorts about 50,000 rows by title for every call'],
+    ]);
+    expect(within(section).getByText(/with title="x"/)).toBeInTheDocument();
+    expect(calls.find((c) => c.path.endsWith('/plan'))!.method).toBe('POST');
+
+    answer = { ...answer, findings: [], plan: null, error: 'relation "film" does not exist' };
+    await userEvent.click(within(section).getByRole('button', { name: 'Check again' }));
+    expect(
+      await within(section).findByText('Not checked: relation "film" does not exist'),
+    ).toBeInTheDocument();
+    expect(within(section).queryByRole('table')).toBeNull();
+  });
+
   it("saves the query's own limits in place, a burst only with a rate limit", async () => {
     const { calls } = fakeBackend({
       ...baseRoutes(),

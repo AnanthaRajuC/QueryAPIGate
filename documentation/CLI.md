@@ -285,6 +285,19 @@ describe published saved queries' result columns and their types (ADR 0034) - th
 | `--home` `HOME` | folder holding queryapigate.db (default: $QUERYAPIGATE_HOME or the current directory) |
 | `--workspace` `NAME` | experimental, with workspaces: the workspace whose queries, connections, keys and exports this acts on (default: default) |
 
+### `queryapigate check-plans`
+
+experimental: EXPLAIN published saved queries (PostgreSQL, MySQL, MariaDB) and list where a plan reads or sorts a big table - nothing is run or saved
+
+| Argument | Meaning |
+|---|---|
+| `NAME` | saved queries to check (else every published one) (optional; several) |
+| `--rows` `N` | a table at least this big is a finding (default `10000`) |
+| `--json` | the findings as JSON, for a script |
+| `--fail-on-findings` | exit 1 when any query has a finding - a gate for CI |
+| `--home` `HOME` | folder holding queryapigate.db (default: $QUERYAPIGATE_HOME or the current directory) |
+| `--workspace` `NAME` | experimental, with workspaces: the workspace whose queries, connections, keys and exports this acts on (default: default) |
+
 ### `queryapigate runs`
 
 where run history and the event log are kept: a ClickHouse run store (ADR 0029)

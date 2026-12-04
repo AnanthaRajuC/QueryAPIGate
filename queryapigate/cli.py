@@ -855,6 +855,58 @@ def _describe(args):
     return 1 if failed or (args.names and len(done) < len(set(args.names))) else 0
 
 
+def _positive_int(text):
+    """argparse type: a whole number of at least 1."""
+    if not text.isdigit() or int(text) < 1:
+        raise argparse.ArgumentTypeError(f'must be a whole number of at least 1, not {text!r}')
+    return int(text)
+
+
+def _check_plans(args):
+    """`queryapigate check-plans [NAME ...] [--rows N] [--json] [--fail-on-findings]` (experimental): EXPLAIN each
+    published SQL query - the named ones, else every one - and list where its plan reads or sorts a big table. Nothing
+    is run or saved. A database's own error (the check failed) exits 1; a connection type that isn't checked doesn't."""
+    from . import plancheck
+    if not _settings_ok('check-plans'):
+        return 2
+    names = set(args.names) if args.names else None
+    found, failed, flagged = [], 0, 0
+    for name, version, data, _collection in store.live_versions():
+        if names is not None and name not in names:
+            continue
+        try:
+            result = plancheck.check(data, args.rows)
+        except ApiError as error:  # a MongoDB query, one that writes, one with no connection
+            result = {'dialect': None, 'rows': args.rows, 'values': {}, 'findings': [], 'plan': None,
+                      'error': error.message, 'checked_at': None}
+        found.append({'query': name, 'version': version, **result})
+        if result['error'] and result['dialect'] in plancheck.DIALECTS:
+            failed += 1
+        flagged += bool(result['findings'])
+    missing = sorted(names - {entry['query'] for entry in found}) if names is not None else []
+    for name in missing:
+        print(f'queryapigate check-plans: {name} has no published version', file=sys.stderr)
+    if args.json:
+        print(json.dumps([{k: v for k, v in entry.items() if k != 'plan'} for entry in found], indent=2,
+                         default=str))
+    else:
+        for entry in found:
+            head = f"{entry['query']} v{entry['version']}"
+            if entry['error']:
+                print(f"{head}: not checked - {entry['error']}")
+            elif not entry['findings']:
+                print(f'{head}: no findings')
+            else:
+                print(f"{head}: {len(entry['findings'])} finding(s)")
+                for finding in entry['findings']:
+                    print(f"  {finding['kind']}: {finding['message']}")
+        if not found and not missing:
+            print('Nothing to check: no saved query is published.')
+        elif found:
+            print(f'{len(found)} checked, {flagged} with findings, {failed} failed.')
+    return 1 if failed or missing or (args.fail_on_findings and flagged) else 0
+
+
 def _runs_copy(args):
     """`queryapigate runs copy-to-clickhouse`: this store's run history into the run store (ADR 0029 §6)."""
     if not _settings_ok('runs copy-to-clickhouse'):
@@ -1167,6 +1219,18 @@ def build_parser():
     describe_parser.add_argument('--all', action='store_true', help='describe every published query again')
     describe_parser.set_defaults(func=_describe)
 
+    check_plans_parser = commands.add_parser(
+        'check-plans', help='experimental: EXPLAIN published saved queries (PostgreSQL, MySQL, MariaDB) and list where '
+                            'a plan reads or sorts a big table - nothing is run or saved')
+    check_plans_parser.add_argument('names', nargs='*', metavar='NAME',
+                                    help='saved queries to check (else every published one)')
+    check_plans_parser.add_argument('--rows', type=_positive_int, default=10_000, metavar='N',
+                                    help='a table at least this big is a finding')
+    check_plans_parser.add_argument('--json', action='store_true', help='the findings as JSON, for a script')
+    check_plans_parser.add_argument('--fail-on-findings', action='store_true',
+                                    help='exit 1 when any query has a finding - a gate for CI')
+    check_plans_parser.set_defaults(func=_check_plans)
+
     runs_parser = commands.add_parser('runs', help='where run history and the event log are kept: a ClickHouse run '
                                                    'store (ADR 0029)')
     runs_parser.set_defaults(func=lambda a: runs_parser.print_help() or 2)
@@ -1196,12 +1260,12 @@ def build_parser():
 
     for sub in (serve, init, export, collection_export, collection_import, examples_load, examples_unload,
                 examples_status, admins_create, admins_token, admins_list, exports_run, exports_list, rekey_parser,
-                audit_verify, describe_parser):
+                audit_verify, describe_parser, check_plans_parser):
         sub.add_argument('--home', help='folder holding queryapigate.db '
                                         '(default: $QUERYAPIGATE_HOME or the current directory)')
     # What a workspace owns (ADR 0023): these act in one. `config diff` and `config apply` take theirs from the file.
     for sub in (export, collection_export, collection_import, config_export, examples_load, examples_unload,
-                examples_status, exports_run, exports_list, describe_parser):
+                examples_status, exports_run, exports_list, describe_parser, check_plans_parser):
         sub.add_argument('--workspace', metavar='NAME',
                          help='experimental, with workspaces: the workspace whose queries, connections, keys and '
                               'exports this acts on (default: default)')

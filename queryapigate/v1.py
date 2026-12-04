@@ -243,6 +243,22 @@ def describe_version(name, version):
     return _detail_response(name)
 
 
+@bp.route('/queries/<name>/versions/<int:version>/plan', methods=['POST'])
+def check_plan(name, version):
+    """Check a version's plan (plancheck.py, experimental): EXPLAIN on its connection - never the query itself - and
+    what it says of full scans, big sorts and unused indexes. `?rows=` is the table size that counts as big (default
+    10,000). Changes nothing, so it isn't audited; a database's own error is the answer's `error`."""
+    from . import plancheck
+    name, content = queries.load(name)
+    data = content.get(str(version))
+    if not isinstance(data, dict):
+        raise ApiError(f'Version {version} not found', 404, code='version_not_found')
+    rows = request.args.get('rows', str(plancheck.ROWS))
+    if not rows.isdigit() or int(rows) < 1:
+        raise ApiError('rows must be a whole number of at least 1', code='invalid_body')
+    return jsonify({'query': name, 'version': version, **plancheck.check(data, int(rows))}), 200
+
+
 @bp.route('/queries/<name>/versions/<int:version>', methods=['PATCH'])
 def update_version(name, version):
     """A version's `cache_ttl` (null or 0 turns caching off), `mcp` (whether it's exposed as an MCP tool), the

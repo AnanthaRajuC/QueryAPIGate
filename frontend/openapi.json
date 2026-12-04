@@ -3421,6 +3421,90 @@
         ],
         "type": "object"
       },
+      "QueryPlanCheck": {
+        "properties": {
+          "checked_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "dialect": {
+            "description": "The connection's type: postgres or mysql are checked.",
+            "type": "string"
+          },
+          "error": {
+            "description": "Why the plan couldn't be read: the database's own error, or a connection type that isn't checked.",
+            "nullable": true,
+            "type": "string"
+          },
+          "findings": {
+            "items": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "full_scan",
+                    "full_index_scan",
+                    "index_unused",
+                    "big_sort",
+                    "temporary_table"
+                  ],
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "rows": {
+                  "description": "The planner's estimate; null when the table was never analyzed.",
+                  "nullable": true,
+                  "type": "integer"
+                },
+                "table": {
+                  "nullable": true,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "table",
+                "rows",
+                "message"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "plan": {
+            "description": "The database's own EXPLAIN: PostgreSQL's JSON plan, or MySQL's and MariaDB's rows, one per table.",
+            "nullable": true
+          },
+          "query": {
+            "type": "string"
+          },
+          "rows": {
+            "description": "A table at least this big, read whole or sorted, is a finding.",
+            "type": "integer"
+          },
+          "values": {
+            "additionalProperties": true,
+            "description": "What each parameter was bound to: its default, else its example, else its first enum value, else a value of its type.",
+            "type": "object"
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "query",
+          "version",
+          "dialect",
+          "checked_at",
+          "rows",
+          "values",
+          "findings",
+          "plan",
+          "error"
+        ],
+        "type": "object"
+      },
       "QueryStats": {
         "description": "A saved query's figures from every run counted, by the hour - not from history, which keeps each version's newest runs (QUERYAPIGATE_HISTORY_LIMIT) or a sample of them.",
         "properties": {
@@ -12637,6 +12721,97 @@
         "tags": [
           "Management API v1"
         ]
+      }
+    },
+    "/api/v1/queries/{name}/versions/{version}/plan": {
+      "post": {
+        "description": "**Experimental** - may change in any minor release, noted in the changelog.",
+        "operationId": "check_plan",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "A table at least this big is a finding.",
+            "in": "query",
+            "name": "rows",
+            "schema": {
+              "default": 10000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryPlanCheck"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not an administrator (admin_only), or not one whose role may (role_forbidden)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not found"
+          }
+        },
+        "summary": "Check a version's query plan (experimental): EXPLAIN, never run, for reading a big table whole, sorting one, or an index left unused - warnings only, nothing is blocked",
+        "tags": [
+          "Management API v1"
+        ],
+        "x-experimental": true
       }
     },
     "/api/v1/roles": {

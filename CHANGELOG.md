@@ -32,8 +32,8 @@ release still never breaks them), and every such change is noted here. Each is m
 callout in its documentation, `x-experimental: true` on its operations in `/openapi.json`, an "experimental" tag on
 its rows in the Console's Settings, and a warning in the log at startup while one is in use. Today: H2, JDBC and Trino
 connections, workspaces, secrets and credentials from AWS (`${aws-sm:...}`, `aws-rds-iam`), semantic search (embed parameters), the Rust data plane in front of /q/
-(`QUERYAPIGATE_DATAPLANE_SECRET`), live queries (`QUERYAPIGATE_LIVE_QUERIES`), and typed result columns (ADR 0034). The
-list is `queryapigate/experimental.py`.
+(`QUERYAPIGATE_DATAPLANE_SECRET`), live queries (`QUERYAPIGATE_LIVE_QUERIES`), typed result columns (ADR 0034), list
+parameters, and query plan checks. The list is `queryapigate/experimental.py`.
 
 **Graduating.** A feature leaves that list - and comes under the promise - when it's tested for real in CI against
 what it works with; has had a security review, if it guards access or data; hasn't changed shape for a release, with
@@ -73,6 +73,16 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   Run tab takes it comma-separated. The data plane serves it too, tested against Python's outcomes (parameter vectors,
   and the differential test on PostgreSQL, MySQL and MariaDB). A JSON array for an undeclared parameter is still
   refused.
+- **Query plan checks (experimental): `POST /api/v1/queries/{name}/versions/{version}/plan`, and Check plan on a
+  version's SQL tab.** In the load test every query that hurt was a plan, invisible until load: a lookup by a column
+  with no index (16-23 s a call on 9.9M rows), a filter reading 5M rows, a join whose character sets differed so its
+  index went unused. A check runs the database's own `EXPLAIN` - never the query - of the statement a call sends (its
+  first page, each parameter bound to its default, example, first `enum` value or a value of its type), and lists what
+  reads a big table whole (`full_scan`, `full_index_scan`), leaves an index unused (`index_unused`), or sorts or
+  copies one (`big_sort`, `temporary_table`) - big being 10,000 rows by the planner's estimate, `?rows=` to change it.
+  PostgreSQL, MySQL and MariaDB; a warning only, run on request - nothing is saved, blocked or run on a schedule. Needs
+  `queries.write`; a MongoDB query, one that writes or one with no connection is a `400 not_checked`. `queryapigate
+  check-plans` checks every published query at once, `--fail-on-findings` making it a CI gate.
 
 ### Changed
 

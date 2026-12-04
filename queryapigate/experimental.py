@@ -85,12 +85,25 @@ FEATURES: dict[str, dict[str, Any]] = {
                        ('delete', '/api/v1/cdc-sources/{name}/previous')),
         'docs': ('documentation/API.md', 'Live queries'),
     },
+    'list_parameters': {
+        'name': 'List parameters',
+        'why': 'new in 0.56: a list parameter\'s rules (items, min_items, max_items) and how a query string gives one '
+               '(the name repeated) may change before it graduates',
+        'docs': ('documentation/API.md', 'List parameters'),
+    },
     'typed_result_columns': {
         'name': 'Typed result columns',
         'why': 'new (ADR 0034): the kinds, the result_columns and column_types fields, the describe route and command, '
                'and the row schemas in /openapi.json and MCP may change before it graduates, ahead of 1.0.0-rc1',
         'operations': (('post', '/api/v1/queries/{name}/versions/{version}/describe'),),
         'docs': ('documentation/API.md', 'Typed result columns'),
+    },
+    'query_plan_checks': {
+        'name': 'Query plan checks',
+        'why': "new in 0.56: which plans are findings, their kinds and messages, the sample values a check binds, and "
+               "the route's shape may change before it graduates",
+        'operations': (('post', '/api/v1/queries/{name}/versions/{version}/plan'),),
+        'docs': ('documentation/API.md', 'Query plan checks'),
     },
 }
 

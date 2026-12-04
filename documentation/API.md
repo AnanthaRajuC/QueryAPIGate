@@ -405,7 +405,7 @@ before 1.0 still runs. A saved query's own name is listed over MCP as a tool, wh
 
 | Rule | Applies to | Meaning |
 |------|-----------|---------|
-| `type` | any | `int`, `float`, `str` or `bool` (aliases `integer`, `number`, `string`, `boolean`), or `list` ([experimental](#list-parameters-experimental), with `items`). Query-string text is converted; JSON values must already have the right type. Untyped parameters accept any single value. |
+| `type` | any | `int`, `float`, `str` or `bool` (aliases `integer`, `number`, `string`, `boolean`), or `list` ([experimental](#list-parameters), with `items`). Query-string text is converted; JSON values must already have the right type. Untyped parameters accept any single value. |
 | `required` | any | Defaults to `true`, or to `false` when a `default` is given. An optional parameter with no value and no default is bound as `NULL`, so `(:title IS NULL OR title LIKE :title)` works. |
 | `default` | any | Used when the request supplies nothing. It must itself satisfy the other rules. Cannot be combined with `"required": true`. |
 | `enum` | any | The value must be one of these. |
@@ -416,7 +416,7 @@ before 1.0 still runs. A saved query's own name is listed over MCP as a tool, wh
 | `example` | any | A sample value, shown in `/openapi.json` and in the MCP tool's input schema. It must itself satisfy the other rules. |
 | `embed` | text | [Semantic search](#semantic-search), experimental: the caller passes text, and the server turns it into a vector (`pgvector`) before binding it. Text only; not combinable with `from_claim`. |
 | `from_claim` | any | Take the value from a claim of the caller's [sign-in token](#signed-in-users-jwt) - e.g. `"sub"` - never from the request. Always required; no `default`. |
-| `items`, `min_items`, `max_items` | lists | A [list](#list-parameters-experimental)'s item type (`int`, `float`, `str`), and how many items it takes (1 to 1000 by default). |
+| `items`, `min_items`, `max_items` | lists | A [list](#list-parameters)'s item type (`int`, `float`, `str`), and how many items it takes (1 to 1000 by default). |
 
 Requests that break a rule are rejected with **400** before anything reaches the database, with every problem listed:
 
@@ -430,7 +430,10 @@ Requests that break a rule are rejected with **400** before anything reaches the
 Parameters used in the SQL but not declared still work: they are required and passed through as supplied.
 Requests rejected this way are not recorded in the query's `execution_history`.
 
-### List parameters (experimental)
+### List parameters
+
+> **Experimental**: new in 0.56 (a production test's `IN (:ids)`); its rules and how a query string gives one may
+> change before it graduates.
 
 A `list` parameter is for `IN (:ids)`: `{"type": "list", "items": "int"}`, its items `int`, `float` or `str`. A
 caller gives it as a JSON array in a POST body (`{"params": {"ids": [1, 2, 3]}}`), or in the query string as the
@@ -2859,6 +2862,53 @@ enforces types (not SQLite or MongoDB, and not a type people declared). A kind w
 JSON, an array, binary) and a column masking changed are left to the values, as before. A value that doesn't fit its
 column's type fails the export (`result_shape_changed`): the query's result has changed shape since it was described.
 
+## Query plan checks
+
+> **Experimental**: new in 0.56 (a production test's slow queries); which plans are findings, their kinds and
+> messages, and the sample values a check binds may change before it graduates.
+
+A query that reads a big table whole is fast on a test database and slow in production. A lookup by a column with no
+index, a filter that reads millions of rows, a join whose two sides differ in type, character set or collation (so its
+index can't be looked up): each shows in the database's own `EXPLAIN` before anyone calls the query. A **plan check**
+asks for that plan and says what in it reads or sorts a big table:
+
+~~~bash
+curl -X POST -H "X-API-Key: $KEY" "http://localhost:8000/api/v1/queries/orders_by_customer/versions/3/plan"
+~~~
+
+~~~json
+{"query": "orders_by_customer", "version": 3, "dialect": "postgres", "checked_at": "2026-12-04 09:25:04",
+ "rows": 10000, "values": {"customer": "x"}, "error": null, "plan": [{"Plan": {"Node Type": "Limit", "...": "..."}}],
+ "findings": [{"kind": "full_scan", "table": "public.orders", "rows": 9900000,
+               "message": "reads public.orders whole (about 9,900,000 rows), keeping rows where (orders.customer = 'x'::text) - an index on what it filters by would let it read only those"}]}
+~~~
+
+- **What's explained** is what a call sends: the saved SQL with a call's first page (`LIMIT 11`, or the window the
+  query sets itself), each parameter bound to its default, else its example, else its first `enum` value, else a value
+  of its type (`1`, `1.0`, `'x'`, `true`; a list gets one item) - never `NULL`, which a planner sees through. The
+  values used are in `values`. Give a parameter an `example` close to what callers send for the plan they get.
+- **Nothing is run.** `EXPLAIN` plans the statement and returns; it doesn't read the rows. It runs read-only, within
+  the server's query timeout and at most 10 seconds.
+- **A finding is a warning.** A check never stops a query being saved, published or called, and nothing runs it
+  unasked: it's the Console's **Check plan** on a version's SQL tab, this route, or `queryapigate check-plans` for
+  every published query at once (`--json` for a script, `--fail-on-findings` to make it a CI gate).
+- **Big** is `rows` (default 10000, `?rows=` to change it): a table the planner thinks has at least that many rows.
+  The planner's numbers are estimates from the table's statistics; a table never analyzed counts as big on PostgreSQL.
+
+| `kind` | PostgreSQL | MySQL, MariaDB |
+| --- | --- | --- |
+| `full_scan` | A `Seq Scan` with a filter, or one a page can't stop early (under a sort, a join or an aggregate) | `type` `ALL` with `Using where`, in a join, or feeding a sort or a temporary table |
+| `full_index_scan` | - | `type` `index` (every entry of an index) with a filter or in a join - often a join's two sides differing in type, character set or collation |
+| `index_unused` | - | `possible_keys` names an index, and `key` is empty |
+| `big_sort` | A `Sort` of at least `rows` rows | `Using filesort` on a big table |
+| `temporary_table` | - | `Using temporary` on a big table |
+
+A plain `SELECT * FROM big_table` isn't a finding: a call reads its first page and stops. The other connection types
+answer with an `error` (`Plans are checked on PostgreSQL and MySQL connections, not sqlite`); a MongoDB query, one that
+writes, or one with no connection is a `400 not_checked`. A plan the database can't make - a table that isn't there, a
+syntax error - is the check's `error`, with the database's message, not an error response. The route needs
+`queries.write`.
+
 ## Client SDKs
 
 `/openapi.json` is a complete, valid OpenAPI 3.0 document (checked in CI against the official validator), so a typed
@@ -2954,6 +3004,7 @@ An error with no more specific code gets the one for its status: `invalid_reques
 | `unsupported_operation` | 400 | The operation isn't available for this database type (listing databases, schema, DDL) |
 | `wrong_connection_type` | 400 | A Mongo call on a SQL connection |
 | `invalid_watermark` | 400 | An export's incremental column isn't in the result, or holds values that can't be compared |
+| `not_checked` | 400 | `POST /api/v1/queries/{name}/versions/{version}/plan` (experimental): a MongoDB query, one with no connection, or one that writes - its plan isn't checked |
 | `unauthorized` | 401 | Missing or wrong `X-API-Key` or bearer token |
 | `insufficient_scope` | 403 | On the MCP server: a valid access token that doesn't carry `QUERYAPIGATE_MCP_SCOPE` |
 | `admin_only` | 403 | Only an administrator may do this (manage the server, query or browse another database) |

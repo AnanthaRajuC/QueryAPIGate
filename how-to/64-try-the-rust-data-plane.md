@@ -37,7 +37,7 @@ when all of these hold, and forwards it to Python, unchanged, when any doesn't:
 A parameter's rules are applied as Python applies them, a `pattern` included when it uses plain syntax (literals,
 classes, `\d \w \s`, groups, `|`, quantifiers, `^` and a final `$`; no flags, lookaround or back-references) and the
 value is printable ASCII. A value it doesn't match, or another pattern or value, goes to Python, which answers it as
-before. A [list parameter](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/API.md#list-parameters-experimental)
+before. A [list parameter](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/API.md#list-parameters)
 is served too, from a JSON array or the name repeated in the query string, each item checked by the same rules. MySQL and MariaDB `BIT(n)` columns, the `bit(1)` booleans JPA and Hibernate map among them, are served as
 the integers Python returns (`1`, `0`), so they need no `CAST`.
 

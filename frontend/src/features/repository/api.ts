@@ -60,6 +60,7 @@ export function useQueryStats(name: string, version?: number) {
 }
 
 export type QueryFlow = Schemas['QueryFlow'];
+export type QueryPlanCheck = Schemas['QueryPlanCheck'];
 
 /** Tables and joins a version's SQL touches, and sqlglot's formatting of it. */
 export async function fetchFlow(name: string, version: number): Promise<QueryFlow> {
@@ -160,6 +161,15 @@ export function useQueryActions(name: string) {
           }),
         ),
       onSettled: settle,
+    }),
+    /** EXPLAIN a version (experimental): where its plan reads or sorts a big table - nothing is saved or blocked */
+    checkPlan: useMutation({
+      mutationFn: async ({ version }: { version: number }) =>
+        unwrap(
+          await api.POST('/api/v1/queries/{name}/versions/{version}/plan', {
+            params: { path: { name, version } },
+          }),
+        ),
     }),
     /** The query's own limits, for every caller - changed in place, as cache_ttl is; null clears one */
     setLimits: useMutation({
