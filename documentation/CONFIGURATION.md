@@ -144,6 +144,7 @@ nothing that isn't listed here.
 | `QUERYAPIGATE_DATAPLANE_UPSTREAM` | `http://127.0.0.1:5001` | The Python server it forwards to. |
 | `QUERYAPIGATE_DATAPLANE_THREADS` | the machine's cores | Its worker threads (1-256). |
 | `QUERYAPIGATE_DATAPLANE_POOL_SIZE` | `16` | Database connections it keeps open, per connection. |
+| `QUERYAPIGATE_DATAPLANE_QUERY_SHARE` | `0.5` | How much of a connection's pool one saved query may hold at once (above 0, up to 1; at least one connection). A query holding its share has its further calls wait for one of its own connections - up to 10 seconds, then Python takes the call - so a slow query can't take every connection the others need. `1` turns it off. |
 | `QUERYAPIGATE_DATAPLANE_SERVED_HEADER` | off | `on`: a call the data plane answers itself carries `X-QAG-Served-By: dataplane`, to tell which path answered. Off, its answers are Python's to the byte. |
 | `QUERYAPIGATE_DATAPLANE_RUN_STORE_URL` | `QUERYAPIGATE_RUN_STORE_URL` | The run store the data plane writes its runs to - an insert-only ClickHouse user, ideally. |
 

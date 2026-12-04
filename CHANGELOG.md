@@ -60,8 +60,26 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ## [Unreleased]
 
+### Added
+
+- **The data plane serves cached queries** (ADR 0036). With Redis, a saved query with a `cache_ttl` is answered by the
+  data plane from Python's own response cache in Redis: the same entries, under the same keys, so an answer either
+  process stored serves both. Its hits, misses and 304s are Python's, header for header, and count in `/metrics` as
+  Python's do. Measured on a laptop: 26,867 hits a second through the data plane, against 873 on Python alone. Without
+  Redis the query stays with Python, and Python's log says why.
+- **A saved query's share of the data plane's pool** (`QUERYAPIGATE_DATAPLANE_QUERY_SHARE`, default `0.5`). One query
+  may hold at most that much of a connection's pool at once; its further calls wait for one of its own connections,
+  so a slow query can't take every connection the others need. `1` turns it off.
+
 ### Changed
 
+- **The data plane's Redis user needs the cache's keys and commands** to serve cached queries: `~qag:cache:*`,
+  `~qag:cache-generations` and `+hgetall +multi +exec` (SECURITY.md, guide 64). Without them, those calls go to
+  Python.
+- **A query over its share now waits in the data plane.** Before, one query could hold the whole pool; set
+  `QUERYAPIGATE_DATAPLANE_QUERY_SHARE=1` for that.
+- **Python runs a cached query's call when the data plane asks for its plan,** instead of answering it from the
+  cache: only a run makes a plan. It refreshes the entry, and happens about once a minute per key.
 - **CI:** the upgrade fixtures from 0.56.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.56.0.
 

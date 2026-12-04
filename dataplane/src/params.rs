@@ -667,12 +667,13 @@ mod tests {
     const DECLINED_WITHOUT_PATTERN: usize = 202;
     const BOUND_WITH_PATTERN: usize = 508;
     const DECLINED_WITH_PATTERN: usize = 183;
+    const UNKEYED: usize = 4;
 
     #[test]
     fn agrees_with_python_on_every_vector() {
         // [no pattern, pattern]: a `pattern` case declined where Python accepted is mostly by design (the syntax and
         // the values this leaves to Python), so it is counted on its own
-        let (mut bound, mut declined_accepted) = ([0, 0], [0, 0]);
+        let (mut bound, mut declined_accepted, mut unkeyed) = ([0, 0], [0, 0], 0);
         for (line, text) in include_str!("../tests/params_vectors.jsonl")
             .lines()
             .enumerate()
@@ -713,6 +714,13 @@ mod tests {
                         let ours = values.get(name);
                         assert_eq!(ours, Some(&tagged(tag)), "line {}: {text}", line + 1);
                     }
+                    // A cached query's key (ADR 0036): every value written as json.dumps() writes it - or none, for
+                    // a value this can't write so (an integer past 64 bits), and the call is Python's
+                    let key = expected["cache_key"].as_str().unwrap();
+                    match crate::cache::dump_values(&values) {
+                        Some(ours) => assert_eq!(ours, key, "line {}: {text}", line + 1),
+                        None => unkeyed += 1,
+                    }
                     bound[patterned] += 1;
                 }
                 Err(Decline) => {
@@ -727,7 +735,13 @@ mod tests {
             }
         }
         eprintln!(
-            "bound {bound:?}; declined {declined_accepted:?} valid ones Python accepted ([no pattern, pattern])"
+            "bound {bound:?}; declined {declined_accepted:?} valid ones Python accepted ([no pattern, pattern]); \
+             {unkeyed} bound without a cache key"
+        );
+        // Only the values Python keeps but this can't write (an unused integer past 64 bits, an object)
+        assert!(
+            unkeyed <= UNKEYED,
+            "{unkeyed} bound cases without a cache key - more than before"
         );
         assert!(bound[0] > 800, "bound only {bound:?}");
         // All of them deliberate: from_claim and embed parameters (Python's), and values int() and float() read that

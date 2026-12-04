@@ -11,6 +11,7 @@
 //! - removes `X-QAG-Plan` from what Python answers.
 
 mod auth;
+mod cache;
 mod config;
 mod cursor;
 mod db;

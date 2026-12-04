@@ -1,5 +1,6 @@
 """Write params_vectors.jsonl (one case per line): what Python's params.resolve() makes of many definitions and
-supplied values - the reference the data plane's own parameter rules (dataplane/src/params.rs) are tested against.
+supplied values - the reference the data plane's own parameter rules (dataplane/src/params.rs) are tested against,
+and its response cache's keys (dataplane/src/cache.rs): `cache_key`, the values resolved as json.dumps() writes them.
 Where the data plane binds a value it must be Python's exactly; where Python refuses, the data plane must forward.
 
     .venv/bin/python dataplane/tests/make_vectors.py
@@ -128,7 +129,9 @@ def outcome(declared, supplied, used):
         resolved = params.resolve(declared, values, used=used)
     except ApiError as error:
         return {'error': error.code}
-    return {'values': {name: tag(value) for name, value in resolved.items() if name in used}}
+    # `cache_key`: every value as the response cache keys a call by them (cache.ResponseCache.key(), ADR 0036)
+    return {'values': {name: tag(value) for name, value in resolved.items() if name in used},
+            'cache_key': json.dumps(resolved, sort_keys=True, default=str)}
 
 
 def valid(declared):

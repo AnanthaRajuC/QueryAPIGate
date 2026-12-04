@@ -213,10 +213,10 @@ def inc_rate_limit_fallback():
         _rate_limit_fallbacks += 1
 
 
-def inc_cache_hit():
+def inc_cache_hit(count=1):
     global _cache_hits
     with _lock:
-        _cache_hits += 1
+        _cache_hits += count
 
 
 def inc_history(outcome, count=1):
@@ -236,10 +236,10 @@ def history_counts():
         return {outcome: count for (outcome,), count in _history_runs.items()}
 
 
-def inc_cache_miss():
+def inc_cache_miss(count=1):
     global _cache_misses
     with _lock:
-        _cache_misses += 1
+        _cache_misses += count
 
 
 def summary_for_key(name):

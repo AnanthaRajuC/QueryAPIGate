@@ -22,7 +22,7 @@ when all of these hold, and forwards it to Python, unchanged, when any doesn't:
   only with Redis (below). Its own `query_timeout` and `max_rows` are applied as Python applies them. Administrators,
   signed-in users, MCP and other workspaces always go to Python;
 - on a **PostgreSQL or MySQL** connection, for a read-only saved query with bound parameters (no `{name}` text
-  placeholders, no `embed` parameters, no response cache, and its own `max_concurrent` or `rate_limit` only with Redis,
+  placeholders, no `embed` parameters, and its own `max_concurrent`, `rate_limit` or `cache_ttl` only with Redis,
   below). The connection's password may be
   stored encrypted, which needs the same `QUERYAPIGATE_ENCRYPTION_KEY` as Python's, or as a `${VAR}` reference, read
   from the data plane's own environment under its own `QUERYAPIGATE_SECRET_ENV_VARS`, as Python reads it. A connection
@@ -76,18 +76,27 @@ their own `rate_limit` or `max_concurrent`. It counts them in Python's own bucke
 Python's scripts, so a key or a query has one budget whichever process takes its call, across every pod. Its 429s are
 Python's, header for header (`query_rate_limited` and `query_busy` for a query's own), and they count in `/metrics` and
 the rate-limit alerts as Python's do. A query's `max_concurrent` also caps how many of the data plane's connections it
-can hold at once: a slow query capped at 2 leaves the rest of the pool to the others.
+can hold at once: a slow query capped at 2 leaves the rest of the pool to the others. Without Redis or a cap, each
+query may hold half of a connection's pool at most (`QUERYAPIGATE_DATAPLANE_QUERY_SHARE`, below), so a slow one's
+calls wait for each other, not every other query's.
+
+It serves saved queries with a `cache_ttl` from Python's own response cache in Redis
+([ADR 0036](../documentation/adr/0036-dataplane-response-cache-and-pool-shares.md)): the same entries, under the same keys,
+so an answer either process stored serves both, and a hit, a miss and a `304` are Python's, header for header. A hit
+costs one Redis round trip and no database call; a miss, one more round trip to store it. Hits and misses count in
+`/metrics` as Python's do, and live queries' changes make an entry a miss here too.
 
 - **Without Redis, limited calls stay Python's.** Each process would otherwise count its own budget.
 - **If Redis fails,** the data plane forwards limited calls to Python for 5 seconds at a time. Python counts them
   in Redis, or in its own memory with its *Rate limits are counted per instance* alert. A limit is never lifted.
 - **It reads `redis://`, `rediss://` and `unix://` URLs without a query string or fragment.** For any other, limited
   calls stay Python's. It verifies a `rediss://` server's certificate and host name against the system's CAs.
-- **Its Redis user can be one that only counts limits:** the scripts, and the commands they run, on
-  `qag:ratelimit:*` and `qag:running:*`. For example:
-  `ACL SETUSER dataplane on >secret ~qag:ratelimit:* ~qag:running:* +evalsha +script|load +time +hmget +hset +expire
-  +zremrangebyscore +zcard +zadd +zrem`, and `+select` if the URL names a database other than 0. Python's user needs
-  more: it also keeps the response cache and quotas there.
+- **Its Redis user can be one that only counts limits and keeps cached answers:** the scripts, and the commands they
+  run, on `qag:ratelimit:*` and `qag:running:*`, and the cache's on `qag:cache:*` and `qag:cache-generations`. For
+  example: `ACL SETUSER dataplane on >secret ~qag:ratelimit:* ~qag:running:* ~qag:cache:* ~qag:cache-generations
+  +evalsha +script|load +time +hmget +hset +expire +zremrangebyscore +zcard +zadd +zrem +hgetall +multi +exec`, and
+  `+select` if the URL names a database other than 0. Without the cache's keys and commands, a cached query's calls
+  go to Python. Python's user needs more: it also keeps quotas there, and lists and clears the cache.
 - **Each limit counted is one Redis round trip a call:** about 50 µs on loopback, measured, plus the network's own
   round trip to Redis. A limited key still served 4.4 times Python's calls a second per core
   ([measured](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/benchmarks/results/dataplane-rate-limits-2026-11-01/README.md)).
@@ -169,7 +178,8 @@ If a call you expect to be served keeps going to Python, the logs say why, once 
   as Python does. The same, at
   the first call, for a connection added later, and for one it can't open (a wrong password, a host it can't reach).
 - **Python's**, at the first call it keeps: `Saved query 'orders' (version 3) is served by Python, not the data plane:
-  it has a cache_ttl`, or its caller, a text placeholder, `record_parameters`, and so on.
+  it has a cache_ttl, and no Redis holds the response cache`, or its caller, a text placeholder, `record_parameters`,
+  and so on.
 
 `/metrics` counts both sides: `queryapigate_dataplane_served_total{connection}` the calls the data plane answered,
 `queryapigate_dataplane_kept_total{query,reason}` the ones it asked Python for a plan for and didn't get. To see
@@ -186,6 +196,7 @@ why once: in the image, both come from one build.
 | `QUERYAPIGATE_DATAPLANE_UPSTREAM` | `http://127.0.0.1:5001` | The Python server |
 | `QUERYAPIGATE_DATAPLANE_THREADS` | the CPUs it may use | Tokio worker threads; a container's CPU limit counts |
 | `QUERYAPIGATE_DATAPLANE_POOL_SIZE` | 16 | Connections per database it serves from, on top of Python's pool |
+| `QUERYAPIGATE_DATAPLANE_QUERY_SHARE` | 0.5 | How much of that pool one saved query may hold at once: its further calls wait for one of its own connections, so a slow query can't starve the rest. `1` turns it off |
 | `QUERYAPIGATE_DATAPLANE_SERVED_HEADER` | off | `on`: a call it answers itself carries `X-QAG-Served-By: dataplane`. Off, its answers are Python's to the byte |
 | `QUERYAPIGATE_BIND` | `0.0.0.0:5000` in the image | Where the image's gunicorn listens: `127.0.0.1:5001` behind the data plane |
 

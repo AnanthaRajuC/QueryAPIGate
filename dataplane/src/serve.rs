@@ -36,6 +36,7 @@ use serde_json::{Map, Value as Json, json};
 use tokio::sync::{Semaphore, mpsc, oneshot};
 
 use crate::auth::{self, Clock};
+use crate::cache;
 use crate::cursor;
 use crate::db::{self, Dialect, Failure};
 use crate::forward::{self, Body, Forwarder, PLAN_HEADER};
@@ -58,6 +59,13 @@ const SERVED_BY_HEADER: &str = "x-qag-served-by";
 
 /// limits.LEASE_MARGIN, LEASE_WITHOUT_TIMEOUT: how long a query's slot outlives its time limit, or lasts without one
 const LEASE_MARGIN: f64 = 30.0;
+/// QUERYAPIGATE_DATAPLANE_QUERY_SHARE's default: one saved query may hold half a connection's pool
+const QUERY_SHARE: f64 = 0.5;
+/// How long a call waits for one of its query's share of the pool before Python takes it: as long as it would wait
+/// for any of the pool's connections (db::CONNECT_TIMEOUT, sqlx's acquire_timeout)
+const SHARE_WAIT: Duration = Duration::from_secs(10);
+/// How long a cache lookup or store may take: connecting and answering, each ratelimit.rs's 0.5 s
+const CACHE_TIMEOUT: Duration = Duration::from_secs(1);
 const LEASE_WITHOUT_TIMEOUT: f64 = 3600.0;
 /// definitions.MAX_QUERY_CONCURRENT
 const MAX_QUERY_CONCURRENT: u64 = 1000;
@@ -106,6 +114,9 @@ pub struct Settings {
     pub sql_text_logged: bool,
     pub slow_query: Option<f64>,
     pub pool_size: u32,
+    /// QUERYAPIGATE_DATAPLANE_QUERY_SHARE: how much of a connection's pool one saved query may hold at once (ADR
+    /// 0036) - its further calls wait for one of its own connections, not for every query's
+    pub query_share: f64,
     pub flush_every: Duration,
     pub json_logs: bool,
     /// QUERYAPIGATE_METADATA_CACHE_TTL: how long the key, query and connection rows a call reads are reused, as
@@ -246,6 +257,10 @@ impl Settings {
             pool_size: get("QUERYAPIGATE_DATAPLANE_POOL_SIZE")
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(16),
+            query_share: get("QUERYAPIGATE_DATAPLANE_QUERY_SHARE")
+                .and_then(|v| v.trim().parse::<f64>().ok())
+                .filter(|v| *v > 0.0 && *v <= 1.0) // NaN too
+                .unwrap_or(QUERY_SHARE),
             flush_every: get("QUERYAPIGATE_HISTORY_FLUSH_INTERVAL")
                 .and_then(|v| v.trim().parse::<f64>().ok())
                 .filter(|v| v.is_finite()) // NaN.max(0.0) is 0.0
@@ -351,6 +366,9 @@ struct Plan {
     /// The saved query's own limits (limits.QueryLimits), for every caller: counted here, in Redis
     #[serde(default)]
     query_limits: Option<QueryLimitsPlan>,
+    /// Its cache_ttl: answered from Python's response cache, in Redis, and a miss stored there (ADR 0036)
+    #[serde(default)]
+    cache: Option<crate::cache::CachePlan>,
 }
 
 /// A saved query's own max_concurrent and rate_limit, as limits.for_query() reads them.
@@ -457,11 +475,21 @@ struct Refusal {
     method: String,
 }
 
+/// An answer from the cache (ADR 0036), for its runs report: not a run, but a call - counted by its connection, key,
+/// method and status, as Python's after_request counts its own.
+#[derive(PartialEq, Eq, Hash)]
+struct Hit {
+    connection: String,
+    key: String,
+    method: String,
+    status: u16,
+}
+
 /// What the data plane queues for its reports to Python.
 enum Queued {
     Run(Json),
-    /// A 429 was noted (App::refused): the report it waits for is sent
-    Refused,
+    /// A 429 or an answer from the cache was noted (App::refuse(), App::hit()): the report it waits for is sent
+    Noted,
     /// Shutting down (App::drain): send the batch being gathered now, not at its interval's end, and answer once its
     /// report holds an in_flight permit - so waiting for every permit afterwards waits for that report too
     Flush(oneshot::Sender<()>),
@@ -485,6 +513,10 @@ pub struct App {
     limiter: Option<Limiter>,
     /// The 429s answered since the last report: the seconds each took, by refusal
     refused: Mutex<HashMap<Refusal, Vec<f64>>>,
+    /// The answers from the cache since the last report: the seconds each took
+    hits: Mutex<HashMap<Hit, Vec<f64>>>,
+    /// (connection, saved query) -> its share of the connection's pool (ADR 0036)
+    shares: Mutex<HashMap<(String, String), Arc<Semaphore>>>,
     /// Runs served but not queued for Python (the queue was full): sent with the next report, for its /metrics
     dropped: AtomicU64,
     /// Reports being sent, at most REPORTS_IN_FLIGHT: all of its permits free means none is.
@@ -532,6 +564,8 @@ impl App {
             runs,
             limiter,
             refused: Mutex::new(HashMap::new()),
+            hits: Mutex::new(HashMap::new()),
+            shares: Mutex::new(HashMap::new()),
             dropped: AtomicU64::new(0),
             in_flight: Arc::new(Semaphore::new(REPORTS_IN_FLIGHT)),
             rows: Mutex::new(HashMap::new()),
@@ -596,8 +630,10 @@ impl App {
                     let carried = response.headers().contains_key(PLAN_HEADER);
                     self.keep_plan(capture, response.headers());
                     if !carried && response.status() == hyper::StatusCode::OK {
-                        // Answered, with no plan at all: a call Python keeps (a write, a cached query) - stop asking a
-                        // while. A plan that came but didn't fit (the rows changed in between) is just not kept.
+                        // Answered, with no plan at all: a call Python keeps (a write, a cached query without
+                        // Redis) - stop asking a while. A plan that came but didn't fit (the rows changed in between)
+                        // is just not kept. A cached query's call asking for a plan is run, not answered from the
+                        // cache, so it has one to give (ADR 0036)
                         self.python_only(&digests);
                     }
                 }
@@ -762,6 +798,42 @@ impl App {
             }
         }
         self.logger.line(level, "-", "-", &message, Map::new());
+    }
+
+    /// A connection of `query`'s share of `connection`'s pool, held until dropped - waited for, up to SHARE_WAIT, when
+    /// its other calls hold the whole share. Err when the wait ran out: the call is Python's.
+    async fn take_share(
+        &self,
+        connection: &str,
+        query: &str,
+    ) -> Result<Option<tokio::sync::OwnedSemaphorePermit>, ()> {
+        let Some(share) = share_of(self.settings.pool_size, self.settings.query_share) else {
+            return Ok(None);
+        };
+        let semaphore = self
+            .shares
+            .lock()
+            .expect("shares")
+            .entry((connection.to_string(), query.to_string()))
+            .or_insert_with(|| Arc::new(Semaphore::new(share)))
+            .clone();
+        if let Ok(permit) = semaphore.clone().try_acquire_owned() {
+            return Ok(Some(permit));
+        }
+        self.note(
+            "INFO",
+            format!("share {connection} {query}"),
+            format!(
+                "Saved query '{query}' holds its share of connection '{connection}' in the data plane ({share} of \
+                 its {} connections, QUERYAPIGATE_DATAPLANE_QUERY_SHARE): its further calls wait for one of those, \
+                 and other queries' calls don't",
+                self.settings.pool_size
+            ),
+        );
+        match tokio::time::timeout(SHARE_WAIT, semaphore.acquire_owned()).await {
+            Ok(Ok(permit)) => Ok(Some(permit)),
+            _ => Err(()),
+        }
     }
 
     fn python_only(&self, digests: &Digests) {
@@ -945,8 +1017,10 @@ impl App {
         {
             return Forward(Some(capture));
         }
-        // A limited key's budget is Redis's: without a connection to it here, Python's to count
-        if (ready.rate_limit.is_some() || plan.query_limits.is_some()) && self.limiter.is_none() {
+        // A limited key's budget, and a cached query's entries, are Redis's: without a connection to it here, Python's
+        if (ready.rate_limit.is_some() || plan.query_limits.is_some() || plan.cache.is_some())
+            && self.limiter.is_none()
+        {
             return Forward(None);
         }
 
@@ -989,6 +1063,24 @@ impl App {
         }
         let Ok(mut values) = params::resolve(declared, &supplied, &ready.used) else {
             return Forward(None);
+        };
+        // A cached query's entry: its key, from the values as resolved - before a cursor's are added
+        let cache_key = match &plan.cache {
+            Some(cached) => {
+                // The page size the key names is the one served: the key's own max_rows applied (get_pagination())
+                let page_size = plan
+                    .max_rows
+                    .map_or(request.page_size, |own| request.page_size.min(own));
+                let cursor = plan.keyset.as_ref().and(request.cursor.as_deref());
+                if cached.key.get("name").and_then(Json::as_str) != Some(name.as_str()) {
+                    return Forward(None);
+                }
+                match cache::key(cached, &values, request.page, page_size, cursor) {
+                    Some(key) => Some(key),
+                    None => return Forward(None),
+                }
+            }
+            None => None,
         };
         // After a cursor: the statement that starts there, its values bound as `qag_after_<i>` (keyset.wrap())
         let mut statement = &plan.statement;
@@ -1152,6 +1244,60 @@ impl App {
             }
         }
 
+        // A cached query: its answer from the cache when there is a fresh one (app.cache_lookup()) - before its own
+        // limits, which a cached answer doesn't spend, and before anything is run or logged as run
+        let gzip = self.settings.compress && respond::accepts_gzip(&parts.headers);
+        let mut to_store: Option<(&cache::CachePlan, String, Map<String, Json>)> = None;
+        if let (Some(cached), Some(key), Some(limiter)) = (&plan.cache, cache_key, &self.limiter) {
+            let Some(mut connection) = limiter.redis() else {
+                return counted.forward(); // Redis failed a moment ago: Python's, which takes it as a miss
+            };
+            let found = match tokio::time::timeout(
+                CACHE_TIMEOUT,
+                cache::lookup(&mut connection, &key, &cached.fields),
+            )
+            .await
+            {
+                Ok(Ok(found)) => found,
+                Ok(Err(why)) => {
+                    limiter.failed(&why);
+                    return counted.forward();
+                }
+                Err(_) => {
+                    limiter.failed("it did not answer in time");
+                    return counted.forward();
+                }
+            };
+            if let Some(entry) = found.entry {
+                let Some(matches) =
+                    respond::etag_matches(&parts.headers, &format!("\"{}\"", entry.etag))
+                else {
+                    return counted.forward();
+                };
+                let response = if matches {
+                    respond::not_modified(&entry.etag, cached.ttl, &request_id)
+                } else {
+                    match respond::cache_hit(&entry, cached.ttl, &request_id, gzip) {
+                        Some(response) => response,
+                        None => return counted.forward(),
+                    }
+                };
+                let response =
+                    respond::rate_limits(respond::hsts(response, hsts), counted.headers());
+                self.hit(
+                    parts,
+                    &request_id,
+                    &caller.name,
+                    &connection_name,
+                    started,
+                    &response,
+                    peer,
+                );
+                return Served(response);
+            }
+            to_store = Some((cached, key, found.generations));
+        }
+
         let executed_at = clock.stored.clone();
         if self.settings.log_requests {
             self.executing(
@@ -1245,12 +1391,19 @@ impl App {
                     started,
                     &response,
                     peer,
+                    false,
                 );
                 return Served(response);
             }
         }
 
-        // The query
+        // The query, on one of its share of the connection's pool: a slow query's calls wait for each other
+        let Ok(_share) = self.take_share(&connection_name, &name).await else {
+            if let (Some((held, token)), Some(limiter)) = (&slot, &self.limiter) {
+                limiter.release(held, token).await; // Python takes its own
+            }
+            return counted.forward();
+        };
         let output = db::run(
             &pool,
             statement,
@@ -1295,6 +1448,7 @@ impl App {
                     started,
                     &response,
                     peer,
+                    false,
                 );
                 return Served(response);
             }
@@ -1350,7 +1504,7 @@ impl App {
             _ => None,
         };
         let serialization_seconds = serialize_started.elapsed().as_secs_f64();
-        let gzip = self.settings.compress && respond::accepts_gzip(&parts.headers);
+        let stored_body = to_store.as_ref().map(|_| body.clone().into_bytes());
         let response = respond::page(
             body,
             request.page,
@@ -1369,6 +1523,57 @@ impl App {
                 &cursor::next_query(parts.uri.query(), token),
             ),
             None => response,
+        };
+        // A cached query's miss: stored, as app.cache_store() stores it, and said so
+        let cache_miss = to_store.is_some();
+        let response = match (to_store, stored_body, &self.limiter) {
+            (Some((cached, key, generations)), Some(stored), Some(limiter)) => {
+                // render()'s headers and a keyset page's, as Python names them: what a hit replays
+                let replayed: Vec<(String, String)> = [
+                    ("x-page", "X-Page"),
+                    ("x-page-size", "X-Page-Size"),
+                    ("x-row-count", "X-Row-Count"),
+                    ("x-has-more", "X-Has-More"),
+                    ("x-next-cursor", "X-Next-Cursor"),
+                    ("link", "Link"),
+                ]
+                .iter()
+                .filter_map(|(lower, python)| {
+                    let value = response.headers().get(*lower)?.to_str().ok()?;
+                    Some((python.to_string(), value.to_string()))
+                })
+                .collect();
+                let mut meta = Map::new();
+                for (field, value) in &cached.meta {
+                    meta.insert(field.clone(), value.clone());
+                    if field == "format" {
+                        meta.insert("page".into(), json!(request.page));
+                    }
+                }
+                if let Some(mut connection) = limiter.redis() {
+                    let written = tokio::time::timeout(
+                        CACHE_TIMEOUT,
+                        cache::store(
+                            &mut connection,
+                            &key,
+                            &stored,
+                            "application/json",
+                            &replayed,
+                            cached.ttl,
+                            &meta,
+                            &generations,
+                        ),
+                    )
+                    .await;
+                    match written {
+                        Ok(Ok(())) => {}
+                        Ok(Err(why)) => limiter.failed(&why),
+                        Err(_) => limiter.failed("it did not answer in time"),
+                    }
+                }
+                respond::cache_miss(response, &cache::etag(&stored), cached.ttl)
+            }
+            _ => response,
         };
         let mut fields = json!({
             "status": "success", "rows": rows, "duration_ms": (query_seconds * 1000.0).round() as i64,
@@ -1393,6 +1598,7 @@ impl App {
             started,
             &response,
             peer,
+            cache_miss,
         );
         Served(response)
     }
@@ -1479,6 +1685,7 @@ impl App {
         started: Instant,
         response: &Response<Body>,
         peer: IpAddr,
+        cache_miss: bool,
     ) {
         let seconds = started.elapsed().as_secs_f64();
         // The entry as Python stores it (json.dumps), and what /metrics counts the run by: Python only queues it
@@ -1491,6 +1698,10 @@ impl App {
             "query_seconds": query_seconds, "serialization_seconds": serialization_seconds,
             "code": field("code"), "masked": entry.get("masked").and_then(Json::as_array).is_some_and(|m| !m.is_empty()),
         });
+        let mut run = run;
+        if cache_miss {
+            run["cache"] = json!("miss"); // X-Cache: MISS, which Python counts in /metrics
+        }
         if self.runs.try_send(Queued::Run(run)).is_err() {
             // full: dropped, as Python's own history queue drops when it can't keep up - and counted the same way
             self.dropped.fetch_add(1, Ordering::Relaxed);
@@ -1529,9 +1740,43 @@ impl App {
         };
         if first {
             // The report that takes it: when the queue is full, one is coming anyway
-            let _ = self.runs.try_send(Queued::Refused);
+            let _ = self.runs.try_send(Queued::Noted);
         }
         self.logged(parts, rid, key, 429, seconds, None, response, peer);
+    }
+
+    /// An answer from the cache (ADR 0036): noted for the next runs report - Python counts it in /metrics as one of its
+    /// own hits - and logged as Python logs one. It isn't a run.
+    #[allow(clippy::too_many_arguments)]
+    fn hit(
+        &self,
+        parts: &hyper::http::request::Parts,
+        rid: &str,
+        key: &str,
+        connection: &str,
+        started: Instant,
+        response: &Response<Body>,
+        peer: IpAddr,
+    ) {
+        let seconds = started.elapsed().as_secs_f64();
+        let status = response.status().as_u16();
+        let first = {
+            let mut hits = self.hits.lock().expect("hits");
+            let first = hits.is_empty();
+            hits.entry(Hit {
+                connection: connection.to_string(),
+                key: key.to_string(),
+                method: parts.method.to_string(),
+                status,
+            })
+            .or_default()
+            .push(seconds);
+            first
+        };
+        if first {
+            let _ = self.runs.try_send(Queued::Noted);
+        }
+        self.logged(parts, rid, key, status, seconds, None, response, peer);
     }
 
     /// A call's request log line and access log line, as Python's after_request and gunicorn write them.
@@ -1670,7 +1915,7 @@ async fn report(app: Arc<App>, mut queue: mpsc::Receiver<Queued>) {
         let mut flushed = None;
         match first {
             Queued::Run(run) => batch.push(run),
-            Queued::Refused => {}
+            Queued::Noted => {}
             Queued::Flush(answer) => flushed = Some(answer),
         }
         if !every.is_zero() && flushed.is_none() {
@@ -1678,7 +1923,7 @@ async fn report(app: Arc<App>, mut queue: mpsc::Receiver<Queued>) {
             while batch.len() < most {
                 match tokio::time::timeout_at(deadline, queue.recv()).await {
                     Ok(Some(Queued::Run(run))) => batch.push(run),
-                    Ok(Some(Queued::Refused)) => {}
+                    Ok(Some(Queued::Noted)) => {}
                     Ok(Some(Queued::Flush(answer))) => {
                         flushed = Some(answer);
                         break;
@@ -1702,7 +1947,15 @@ async fn report(app: Arc<App>, mut queue: mpsc::Receiver<Queued>) {
                 refused
             })
             .collect();
-        if batch.is_empty() && rate_limited.is_empty() {
+        // The answers from the cache since the last report, each set with its calls' seconds
+        let cache_hits: Vec<Json> = std::mem::take(&mut *app.hits.lock().expect("hits"))
+            .into_iter()
+            .map(|(hit, seconds)| {
+                json!({"connection": hit.connection, "key": hit.key, "method": hit.method,
+                       "http_status": hit.status, "seconds": seconds})
+            })
+            .collect();
+        if batch.is_empty() && rate_limited.is_empty() && cache_hits.is_empty() {
             if let Some(answer) = flushed {
                 let _ = answer.send(());
             }
@@ -1740,6 +1993,9 @@ async fn report(app: Arc<App>, mut queue: mpsc::Receiver<Queued>) {
             };
             if !rate_limited.is_empty() {
                 body["rate_limited"] = json!(rate_limited);
+            }
+            if !cache_hits.is_empty() {
+                body["cache_hits"] = json!(cache_hits);
             }
             let body = body.to_string();
             let failed = match app.forward.post("/internal/dataplane/runs", body).await {
@@ -1800,6 +2056,14 @@ async fn keep_lease(app: Arc<App>) {
         };
         tokio::time::sleep(wait).await;
     }
+}
+
+/// How many of a connection's `pool_size` connections one saved query may hold at once, given its `share`: at least
+/// one - and None, nothing to count, when that is the whole pool.
+fn share_of(pool_size: u32, share: f64) -> Option<usize> {
+    let size = pool_size as usize;
+    let held = ((share * size as f64).floor() as usize).max(1);
+    (held < size).then_some(held)
 }
 
 fn sql_hash(sql: &str) -> String {
@@ -2259,6 +2523,29 @@ mod tests {
         assert!(!small_body(&headers(&[("content-length", "65537")])));
         assert!(!small_body(&headers(&[("content-length", "x")])));
         assert!(!small_body(&headers(&[("transfer-encoding", "chunked")])));
+    }
+
+    #[test]
+    fn a_query_s_share_of_the_pool() {
+        let settings = |share: Option<&str>| {
+            Settings::from(|name| match name {
+                "QUERYAPIGATE_DATAPLANE_QUERY_SHARE" => share.map(str::to_string),
+                _ => None,
+            })
+            .query_share
+        };
+        assert_eq!(settings(None), 0.5);
+        assert_eq!(settings(Some(" 0.25 ")), 0.25);
+        assert_eq!(settings(Some("1")), 1.0);
+        for unread in ["0", "-0.5", "1.5", "nan", "half", ""] {
+            assert_eq!(settings(Some(unread)), 0.5, "{unread}");
+        }
+        assert_eq!(share_of(16, 0.5), Some(8));
+        assert_eq!(share_of(16, 0.25), Some(4));
+        assert_eq!(share_of(10, 0.33), Some(3)); // whole connections, rounded down
+        assert_eq!(share_of(4, 0.1), Some(1)); // at least one
+        assert_eq!(share_of(16, 1.0), None); // the whole pool: nothing to count
+        assert_eq!(share_of(1, 0.5), None); // one connection: the whole pool already
     }
 
     #[test]
