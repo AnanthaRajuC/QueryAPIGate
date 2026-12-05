@@ -286,7 +286,9 @@ hold against, the ways tracing could be led astray: DuckDB's `COLUMNS('regex')` 
 alias that renames columns (`customer AS c(a, e)`), `SELECT *` over a `NATURAL`/`USING` join (fewer columns than
 parsed, which would shift every mask), whole-row references (`row_to_json(c)`), and a `VALUES` row holding a
 subquery. The database's error text, which can quote a value, is never returned to a caller with rules. The cache is
-keyed per set of rules, and run history records what was masked.
+keyed per set of rules - and per set of `allowed_tables`, since it is looked up before the table guard runs (before the
+graduation review of 2026-12-04 a key limited to other tables was served an answer another key's run had cached) -
+and run history records what was masked.
 
 What remains:
 - **Inference.** A caller that writes SQL can filter and group on a masked column (`WHERE email LIKE 'a%'`, `GROUP BY
@@ -465,10 +467,30 @@ only when started: nothing changes for a deployment that doesn't. It isn't in th
 
 - **It makes no security decision of its own.** The SQL guard, the table allow-list, masking and every refusal stay
   in Python. A plan is Python's verdict for one key, one saved query version and one connection, made only on a call
-  that succeeded, and only for a scoped API key in the `default` workspace with no rate limit, quota, concurrency,
-  time or row limit of its own. Administrators, signed-in users (JWT, SSO, MCP OAuth), other workspaces, writes,
-  streams, other formats and every dialect but PostgreSQL and MySQL are always forwarded. With a server-wide rate
-  limit or OpenTelemetry tracing configured, it forwards every call.
+  that succeeded, and only for a scoped API key in the `default` workspace with no quota or concurrency limit of its
+  own. Administrators, signed-in users (JWT, SSO, MCP OAuth), other workspaces, writes, streams, other formats and
+  every dialect but PostgreSQL and MySQL are always forwarded. With OpenTelemetry tracing configured, it forwards
+  every call.
+- **Limits are applied as Python applies them, and counted where Python counts them.** A key's time and row limits
+  are the smaller of the request's, the server's and the key's, set on each statement (`SET LOCAL` on PostgreSQL, a
+  hint on MySQL), never on the session a pooled connection keeps. Rate limits - the key's, a query's own, the
+  server-wide one - are counted only with Redis, in Python's buckets, by Python's own Lua scripts (checked byte for
+  byte), so a caller has one budget across both processes; without Redis those calls are Python's. A call it counted
+  and then forwards says so (`X-QAG-Rate-Counted`, trusted beside the secret alone), so it is never counted twice.
+  When Redis fails it forwards uncounted, and Python counts. Server-wide settings (`QUERYAPIGATE_RATE_LIMIT`,
+  `QUERYAPIGATE_QUERY_TIMEOUT`, `QUERYAPIGATE_MAX_PAGE_SIZE`, `QUERYAPIGATE_TRUST_PROXY`) are read by each process from
+  its own environment: give both the same settings, as the chart and the scale-out files do. A value Python's
+  `float()` or `int()` reads and Rust's parser doesn't the same way (`1_0`, other scripts' digits, infinity) makes it
+  forward every call, so its limit is never the weaker default (graduation review, 2026-12-04).
+- **It answers from Python's response cache (ADR 0036).** A cached query's call is looked up, with Redis, in the
+  same entries under the same key, after the same checks Python makes first: the key, its address, its rate limits.
+  The key holds everything about the caller that changes the answer - masking rules and `allowed_tables` - so callers
+  share an entry only where they would get the same rows. Whoever can write the cache's keys in Redis can plant an
+  answer: its body, served to the query's callers, but not its headers - both processes store and replay only the
+  answer's own paging headers, and the data plane takes an entry it can't read as Python wrote it (an ETag that isn't
+  a hash, a type other than JSON) as a miss, never a reason to stop using Redis. A keyset page's `Link` is each
+  call's own, built from its own URL. Each caller can make new entries by sending parameter values no one sent
+  before, each a run of the query, bounded by its rate limits.
 - **Behind trusted proxies, it finds the client as Python does.** With `QUERYAPIGATE_TRUST_PROXY` set, the address a
   key's `allowed_ips` is checked against comes from `X-Forwarded-For`, as `ProxyFix` takes it, so this is an access
   decision made in two places. The data plane serves only a call whose forwarding headers read one way: one line each,
@@ -498,7 +520,19 @@ only when started: nothing changes for a deployment that doesn't. It isn't in th
   data plane can't see - so a connection either side's would touch is forwarded. Settings it can't follow exactly
   (`allow`, `sslrootcert=system`, MySQL's `ssl_verify_cert`) are forwarded too. Tested end to end against both
   drivers: a wrong CA, a wrong name, `prefer`'s fallback, client certificates (`dataplane/tests/test_tls.py`). Unlike
-  libpq it doesn't refuse a client key file others can read; Python, which must have connected first, does.
+  libpq it doesn't refuse a client key file others can read; Python, which must have connected first, does. Found in
+  the graduation review (2026-12-04) and closed:
+  - **A file the connection names that the data plane can't see** - a CA, a CRL, a client certificate mounted in
+    Python's container alone, as the chart's `extraVolumeMounts` are - made it connect without it: unverified, where
+    Python verified. Such a connection is now Python's.
+  - **`sslmode=require` with no root certificate** is Python's: libpq binds its SCRAM login to the TLS channel
+    (`channel_binding=prefer`), so someone between it and the database can't relay the login, and sqlx never does.
+    Nothing else stops them where nothing verifies the server's certificate. `verify-full` with an `sslrootcert` is
+    served, and better anyway. With `verify-ca` someone holding a certificate from the same CA could still relay the
+    data plane's login; `PGCHANNELBINDING` set for Python makes every connection Python's.
+  - **A CA or CRL that changes** is read again, as libpq reads them for every connection: each file's modified time
+    and size are part of the connection, so a changed one opens a new pool. A CRL past its `nextUpdate` is refused,
+    as OpenSSL refuses it.
 - **Behind it, gunicorn trusts no client's forwarding headers.** Every request reaches gunicorn over loopback, and
   gunicorn trusts loopback by default to set the scheme (`X-Forwarded-Proto`, `-Ssl`, `-Protocol`) and `SCRIPT_NAME`
   from headers. A client's own were passed on, so it could make Python send HSTS over plain HTTP, turn a call into a
@@ -518,10 +552,14 @@ only when started: nothing changes for a deployment that doesn't. It isn't in th
   with the schema its trace was made from. Plans live in the data plane's memory only.
 - **One shared secret ties the two processes together.** `QUERYAPIGATE_DATAPLANE_SECRET`, at least 16 characters,
   goes in `X-QAG-Dataplane` on every request the data plane forwards; Python compares it in constant time. The data
-  plane removes `X-QAG-Dataplane`, `X-QAG-Peer`, `X-QAG-Plan` and `X-QAG-Own` from anything a client sends - spelt
-  with `_` for `-` too, which some WSGI servers read as the same header - and Python's outermost WSGI layer removes
-  them again before anything else reads or logs a request. Without the secret, Python gives no plan and ignores
-  `X-QAG-Peer`.
+  plane removes `X-QAG-Dataplane`, `X-QAG-Dataplane-Version`, `X-QAG-Peer`, `X-QAG-Plan`, `X-QAG-Plan-Wanted`,
+  `X-QAG-Own` and `X-QAG-Rate-Counted` from anything a client sends - spelt with `_` for `-` too, which some WSGI
+  servers read as the same header - and Python's outermost WSGI layer removes them again before anything else reads or
+  logs a request. Without the secret, Python gives no plan and ignores `X-QAG-Peer`. **A secret that doesn't match**
+  - the two given different ones, or Python none - fails closed: the data plane's calls come over loopback, so Python
+  takes their caller as one it can't place, never a local one, and logs the mismatch once. Before the graduation
+  review (2026-12-04) every client such a data plane relayed passed for a local one: open access refused them nothing,
+  and `allowed_ips` judged `127.0.0.1`.
 - **Its own endpoints are its own.** Every call the data plane relays carries the secret, so the secret alone says
   only that a call came through it. Its own calls - `/internal/dataplane/runs` and `/internal/dataplane/lease` - carry
   `X-QAG-Own` beside it, which no relayed call can; Python answers 404 there to anything else. Before 0.52 the secret
@@ -545,6 +583,10 @@ only when started: nothing changes for a deployment that doesn't. It isn't in th
 - **Resource use before the key is checked is bounded.** The data plane reads a request's body itself only when it
   has a Content-Length of at most 64 KiB; anything larger, or chunked, streams through to Python unread. A connection
   whose database can't be reached is left to Python for 30 seconds, rather than each call waiting on a connect.
+- **A query's share of the pool (ADR 0036)** is about capacity, not access: a slow query waits for one of its own
+  connections in the data plane, and is refused (`503 query_share`) past its share of Python's threads. A stream is
+  slow only up to its first row: a caller reading one slowly can't make the query slow for every other caller, and
+  have them refused (graduation review, 2026-12-04).
 - **What the process holds:** the store's credentials (`QUERYAPIGATE_DATABASE_URL`, or the SQLite file) for reading,
   each connection's credentials as the store keeps them, and the shared secret. A compromise of the data plane is a
   compromise of what those reach, as for the Python process. Run it as the same user, with the same secrets, and never
@@ -562,6 +604,36 @@ more calls over three seeds, every one the same. CI audits the crates against Ru
 vulnerability, and the image's binary is built with `cargo auditable`, so the image's SBOM and scanners see its crates.
 Its cryptography (ring, RustCrypto) isn't a FIPS-validated module: a deployment that needs FIPS 140 leaves the data
 plane off.
+
+*Reviewed for graduating it* on 2026-12-04, the shipped form as it was then: everything changed since shipping it -
+rate limits, a key's and a query's own limits, keyset pages, compression, TLS to the database, `${VAR}` references,
+its own endpoints, cached answers and query shares (14 changes, about 4,500 lines) - in three parts, each read
+end to end against Python's own path, with what could be run, run. Fixed:
+
+| Found | Severity | Since |
+|---|---|---|
+| A key limited to some tables was served another key's cached answer from a table it is refused (Python; the data plane's entries fed it) | medium | before the data plane |
+| A data plane with another secret, or a Python with none, made every client it relayed a local one | medium | 0.44 |
+| A CA, CRL or client certificate the connection names, unseen by the data plane, was left out - unverified where Python verified | medium | 0.56 |
+| `sslmode=require` without a root certificate: no SCRAM channel binding, which Python's libpq has | low-medium | 0.56 |
+| A time limit or page cap written as only Python reads it (`1_0`) gave the data plane its weaker default | low | 0.44 |
+| A caller streaming a query slowly made it slow for everyone, and their calls refused | low | 0.57 |
+| A cached keyset page's `Link` was its first caller's URL, with that caller's arguments | low | 0.54 |
+| An entry planted in Redis could add headers to an answer (both processes), or stop a data plane's task with an ETag no header can carry | low | the Redis cache; 0.57 |
+| A CA or CRL replaced, or a CRL past its `nextUpdate`, went unnoticed until a restart | low | 0.56 |
+| The server-wide limit would go uncounted if the data plane's Redis client couldn't be made (not reachable with the pinned redis crate) | low | 0.48 |
+
+Found sound: a plan's digests checked on every call; the order of checks before a cached answer; the cache key's text
+as Python's `json.dumps` writes it; generations and clears seen at once; header stripping in every spelling; the
+client's address behind trusted proxies; `${VAR}` references under Python's rules; its own endpoints; statement time
+limits that never outlive their statement; unsigned cursors, which only move within what the caller may read; no
+realistic compression oracle (no credential a browser sends on its own reaches it); the `regex` crate's linear time
+on any pattern, and no pattern found, over about 133,000 random ones, that it accepts where Python refuses; the image
+(a non-root user) and the chart (Python on loopback, the secret from a Secret, a read-only root filesystem, no
+capabilities). Left as they are, written down here: a slot whose Redis answer came too late is held until its lease
+ends, as in Python; while Python counts in memory after a Redis error, a caller it serves gets that process's fresh
+budget beside Redis's; the differential test doesn't yet cover rate-limited keys, query limits or keyset pages, which
+their own tests do.
 
 ### The ClickHouse run store (ADR 0029)
 

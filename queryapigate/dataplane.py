@@ -196,7 +196,7 @@ _kept_seen: set = set()
 # declines the same, where it runs).
 LIBPQ_TLS_ENV = ('PGSSLMODE', 'PGREQUIRESSL', 'PGSSLROOTCERT', 'PGSSLCERT', 'PGSSLKEY', 'PGSSLCRL', 'PGSSLCRLDIR',
                  'PGSSLCERTMODE', 'PGSSLNEGOTIATION', 'PGSSLSNI', 'PGSSLMINPROTOCOLVERSION', 'PGSERVICE',
-                 'PGSERVICEFILE')
+                 'PGSERVICEFILE', 'PGCHANNELBINDING')
 _LIBPQ_TLS_FILES = (('sslrootcert', 'root.crt'), ('sslcrl', 'root.crl'), ('sslcert', 'postgresql.crt'),
                     ('sslkey', 'postgresql.key'))
 

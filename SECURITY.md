@@ -83,7 +83,9 @@ documented way to Level 3; it isn't done yet.
   +exec` on `~qag:ratelimit:*`, `~qag:running:*`, `~qag:cache:*` and `~qag:cache-generations`
   ([guide 64](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/how-to/64-try-the-rust-data-plane.md)). Anyone
   who can write those keys can reset a caller's budget or a query's concurrency slots, or plant a cached answer that
-  callers of that query are then served.
+  callers of that query are then served - its body, not its headers: both processes replay only an answer's own
+  paging headers. A Redis that evicts keys under memory pressure can evict rate-limit buckets along with cached
+  answers, which gives callers a fresh budget: give it room for both, or keep the response cache in another Redis.
 - Only enable `QUERYAPIGATE_CORS_ORIGINS` for sites you control, and never `*` without an API key.
 - Keep the query time limit (`QUERYAPIGATE_QUERY_TIMEOUT`, 30 seconds by default) and `QUERYAPIGATE_MAX_PAGE_SIZE` so one
   expensive request cannot monopolise the service; setting the timeout to `0` removes that protection.

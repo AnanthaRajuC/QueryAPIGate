@@ -115,6 +115,36 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
     104-330 ms to 79-229 ms. Throughput didn't change.
   - **PostgreSQL** is unchanged: it doesn't hold a single write lock across a batch.
 
+### Security
+
+Found in a security review of the data plane as it ships, ahead of its graduation (THREAT_MODEL.md).
+
+- **A key limited to some tables was served a cached answer from a table it is refused.** The response cache is looked
+  up before the table guard runs, and its key left out the caller's `allowed_tables`. So once a key without that
+  limit had run a query with a `cache_ttl`, a key limited to other tables got the cached rows, where on a cold cache it
+  got `403 table_not_allowed`. The key now holds the caller's `allowed_tables`, in Python and in the data plane, so
+  callers share an entry only where they would get the same rows. Every entry misses once after the upgrade.
+- **A data plane whose secret isn't Python's made every client it relayed a local one.** Its calls come over loopback,
+  and Python kept that address when the secret didn't match, or when Python had none. In open-access mode that let
+  any client in, and a key's `allowed_ips` and the per-client rate limit judged `127.0.0.1`. Python now takes such a
+  call's caller as one it can't place, and logs the mismatch once.
+- **The data plane could connect to PostgreSQL less safely than Python:**
+  - **Files out of its sight:** a CA, CRL or client certificate the connection names but the data plane can't see
+    (mounted in Python's container alone, as the chart's `extraVolumeMounts` are) was left out, so it connected
+    unverified where Python verified. Such a connection is now Python's.
+  - **No channel binding:** `sslmode=require` with no root certificate is now Python's too. libpq binds its login to
+    the TLS channel, and the data plane's driver can't. `verify-full` with an `sslrootcert` is served.
+  - **Files read once:** a changed CA or CRL is read again, as libpq does, and a CRL past its `nextUpdate` is refused.
+- **Smaller ones:**
+  - **Time limit and page cap:** a server-wide value written in a form only Python reads (`1_0`) gave the data plane
+    its weaker default. It now forwards every call.
+  - **Slow streams:** a caller streaming a query slowly could make it slow for everyone, and get their calls refused
+    with `503 query_share`. A stream is now slow only up to its first row.
+  - **Cached `Link` headers:** a cached keyset page's `Link` was its first caller's URL. Each call now gets its own.
+  - **Cached headers:** a cached answer replays only its own paging headers, so an entry planted in Redis can't add a
+    cookie or a policy.
+  - **Bad cache entries:** an entry the data plane can't read as Python wrote it is a miss, not a stopped task.
+
 ## [0.56.0] - 2026-12-04
 
 What a load test on a production copy found, fixed: 49 Spring Data JPA repository methods over two MySQL databases,

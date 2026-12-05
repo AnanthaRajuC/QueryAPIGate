@@ -24,6 +24,7 @@ call that waited would hold a thread waiting. A fast query is never refused, how
 plane's share of its pool (serve.rs) is the same setting; it waits instead, which costs it nothing.
 """
 import logging
+import math
 import secrets
 import threading
 import time
@@ -276,6 +277,20 @@ class _Shares:
                         'ends. Said once per query.', budget.split('~', 1)[-1], held, config.threads())
         return token
 
+    def streaming(self, budget, token):
+        """A stream's first row is out: whether its query was slow is decided now. What follows is the client reading,
+        which says nothing of the database - a caller streaming slowly must not make the query slow for everyone, and
+        its further calls refused (graduation review, 2026-12-04). It still holds its place in the share."""
+        now = time.monotonic()
+        with self._lock:
+            running = self._running.get(budget, {})
+            started = running.get(token)
+            if started is None:
+                return
+            if now - started >= SLOW:
+                self._slow_until[budget] = now + SLOW_FOR
+            running[token] = math.inf  # never slow from here on: now - inf is -inf
+
     def give_back(self, budget, token):
         now = time.monotonic()
         with self._lock:
@@ -304,9 +319,13 @@ class _Share:
     def __init__(self, budget, token):
         self._budget, self._token = budget, token
         self._released = False
+        self._streaming = False
 
     def renew(self):
-        pass
+        """A stream's row went out (engine._drain()): from its first, the run is the client's reading, not slow."""
+        if not self._streaming:
+            self._streaming = True
+            _shares.streaming(self._budget, self._token)
 
     def release(self):
         if not self._released:

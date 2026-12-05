@@ -118,6 +118,31 @@ class ShareTests(ShareTestCase):
             for run in self.take('heavy', 6):  # fresh runs of a fast query again: every thread
                 run.release()
 
+    def test_a_stream_read_slowly_does_not_make_its_query_slow(self):
+        """Once a stream's first row is out, the time it takes is the client's reading: a caller streaming slowly must
+        not get every other caller of the query refused (graduation review, 2026-12-04)."""
+        with mock.patch.object(limits, 'SLOW', 0.05):
+            held = self.take('export', 4)
+            for run in held:
+                run.renew()  # each stream's first row, at once: a fast query
+            time.sleep(0.06)  # the clients read slowly
+            more = self.take('export', 2)  # not refused: the query isn't slow
+            for run in held + more:
+                run.release()
+            self.assertNotIn('default~export', limits._shares._slow_until)
+
+    def test_a_stream_slow_to_its_first_row_is_slow(self):
+        with mock.patch.object(limits, 'SLOW', 0.05):
+            held = self.take('export', 4)
+            time.sleep(0.06)  # the database took this long to its first row
+            held[0].renew()
+            for run in held[1:]:
+                run.renew()
+            with self.assertRaises(ApiError):
+                self.take('export', 1)
+            for run in held:
+                run.release()
+
     def test_a_refusal_after_it_gives_its_share_back(self):
         with mock.patch.object(limits, 'SLOW', 0.0), self.app.test_request_context('/'):
             g.permission = apikeys.OPEN._replace(admin=False, name='k', max_concurrent=1)

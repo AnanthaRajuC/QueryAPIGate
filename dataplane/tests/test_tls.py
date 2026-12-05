@@ -123,7 +123,10 @@ class PostgresTlsTests(Both, unittest.TestCase):
         self.agree({'sslmode': 'disable'}, 'off')
         self.agree({}, 'on')  # prefer
         self.agree({'sslmode': 'prefer'}, 'on')
-        self.agree({'sslmode': 'require'}, 'on')
+        # require with nothing to verify the server with: libpq binds Python's login to the TLS channel, which sqlx
+        # can't - the data plane leaves it to Python (graduation review, 2026-12-04)
+        connection = {**self.base, 'sslmode': 'require'}
+        self.assertEqual((self.python(connection), self.rust(connection)), ('on', 'declined'))
 
     def test_verified_modes(self):
         self.agree({'sslmode': 'verify-ca', 'sslrootcert': self.ca}, 'on')
@@ -147,9 +150,9 @@ class PostgresTlsTests(Both, unittest.TestCase):
     def test_a_client_certificate(self):
         cert = {'user': 'certuser', 'password': None, 'sslcert': str(CERTS / 'client.crt'),
                 'sslkey': str(CERTS / 'client.key')}
-        self.agree({**cert, 'sslmode': 'require'}, 'on')  # sqlx's own TLS
+        self.agree({**cert, 'sslmode': 'prefer'}, 'on')  # sqlx's own TLS
         self.agree({**cert, 'sslmode': 'verify-full', 'sslrootcert': self.ca}, 'on')  # the bridge's
-        self.agree({'user': 'certuser', 'password': None, 'sslmode': 'require'}, 'failed')
+        self.agree({'user': 'certuser', 'password': None, 'sslmode': 'verify-full', 'sslrootcert': self.ca}, 'failed')
 
     def test_what_libpq_reads_from_outside_the_connection_is_declined(self):
         self.assertEqual(self.rust(self.base, {'PGSSLMODE': 'verify-full'}), 'declined')
