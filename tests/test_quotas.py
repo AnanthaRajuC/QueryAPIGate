@@ -12,6 +12,7 @@ import jwt
 import redis
 
 from queryapigate import alerts, apikeys, create_app, db, history, mcp_server, quotas
+from tests import TEST_DATABASE_URL
 from tests.helpers import create_key, save_query, secret_of, write_connections
 
 ADMIN = {'X-API-Key': 'admin-key'}
@@ -186,6 +187,7 @@ class StoreTests(QuotaTestCase):
         row = db.connection().execute('SELECT calls, rows FROM usage_counters').fetchone()
         self.assertEqual((row[0], row[1]), (2, 7))
 
+    @unittest.skipIf(TEST_DATABASE_URL, "PostgreSQL's text can't hold a NUL at all")
     def test_a_caller_with_a_nul_is_counted_whole_on_any_sqlite(self):
         # SQLite 3.34's json_extract() ends the caller at its NUL
         quotas._counter.add('default', 'k\x00z', quotas.period('day')[0], 2, 7)
