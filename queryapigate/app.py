@@ -38,6 +38,7 @@ from . import (
     history,
     idempotency,
     instances,
+    jobs,
     jwtauth,
     keyset,
     lifecycle,
@@ -449,7 +450,7 @@ def create_app():
         secheaders.apply(response, request.is_secure)
         permission = g.get('permission')
         if getattr(permission, 'quota', None):
-            if request.endpoint in QUOTA_ENDPOINTS and response.status_code == 200:
+            if request.endpoint in QUOTA_ENDPOINTS and (response.status_code == 200 or g.get('job_submitted')):
                 # A stream's rows are counted as it finishes (_record_stream_history); a page's are in X-Row-Count,
                 # which a cached response carries too.
                 quotas.count(permission, 0 if response.is_streamed else response.headers.get('X-Row-Count'))
@@ -495,6 +496,10 @@ def create_app():
     from . import v1  # imports this module's request helpers, so only once it is fully loaded
     app.register_blueprint(v1.bp)
     app.register_blueprint(sso.bp)
+    app.register_blueprint(jobs.bp)
+    jobs.start(app)  # the runner threads, when QUERYAPIGATE_JOBS is on (ADR 0035)
+    from . import webhooks
+    webhooks.start()  # the delivery thread, when QUERYAPIGATE_WEBHOOKS is on
     return app
 
 
@@ -715,15 +720,22 @@ def get_output_format(body=None):
 def get_timeout(body=None):
     """Seconds allowed for the query: ?timeout= may lower the server limit but never raise it."""
     raw = request.args.get('timeout', (body or {}).get('timeout'))
+    # A job's run is held to QUERYAPIGATE_JOB_TIMEOUT, not the call's limit (jobs.py, ADR 0035)
+    bound = _job_timeout if g.get('transport') == 'job' else config.effective_timeout
     if raw in (None, ''):
-        return config.effective_timeout(None)
+        return bound(None)
     try:
         value = float(raw)
     except (TypeError, ValueError):
         raise ApiError('timeout must be a number of seconds', code='invalid_timeout') from None
     if not math.isfinite(value) or value <= 0:
         raise ApiError('timeout must be a positive number of seconds', code='invalid_timeout')
-    return config.effective_timeout(value)
+    return bound(value)
+
+
+def _job_timeout(requested):
+    limit = config.job_timeout()
+    return limit if requested is None else min(requested, limit)
 
 
 def render(result, output_format, page, page_size):
@@ -788,7 +800,8 @@ def stream_sql_response(sql, connection_name, params, timeout, output_format, fi
     opened = rows
     from . import resultcolumns
     response = stream_response(output_format, columns,
-                               _record_stream_history(rows, entry, record, g.get('permission')), filename,
+                               _record_stream_history(rows, entry, record, g.get('permission'), g.get('job_outcome')),
+                               filename,
                                resultcolumns.without_masked(parquet_types, getattr(rows, 'masked', None)))
     # A response closed before its first chunk - the client gone at once - closes a generator that never started,
     # which runs none of its code: the rows' own close() is what ends the query, returns its connection and frees
@@ -866,23 +879,24 @@ def _record_and_broadcast(path, number, entry, broadcaster=None):
     broadcaster.publish(events.run_payload(path, number, entry), entry['key_name'], scope.current())
 
 
-def _record_stream_history(rows, entry, record, permission=None):
+def _record_stream_history(rows, entry, record, permission=None, outcome=None):
     """_stream_history(), in the request's workspace: its body runs as the response streams out, after the request -
     and with it scope.current()'s answer - has gone (scope.py)."""
     workspace = scope.current()
 
     def recorded():
         with scope.using(workspace):
-            yield from _stream_history(rows, entry, record, permission)
+            yield from _stream_history(rows, entry, record, permission, outcome)
 
     return recorded()
 
 
-def _stream_history(rows, entry, record, permission=None):
+def _stream_history(rows, entry, record, permission=None, outcome=None):
     """Records a streamed run, through ``record``, once fully drained or failed partway through (not on a client
     disconnect, GeneratorExit) - counting rows as they pass through, since the total is not known up front, the
     same trade-off engine._drain() makes for the streaming metric. However it ends, the rows that left count against
-    the caller's usage quota (``permission``, captured while still in the request)."""
+    the caller's usage quota (``permission``, captured while still in the request), and - for a job's run (jobs.py) -
+    are said in ``outcome['rows']``."""
     count = 0
     try:
         for row in rows:
@@ -900,6 +914,8 @@ def _stream_history(rows, entry, record, permission=None):
         record({**entry, 'status': 'success', 'rows': count})
     finally:
         quotas.count_rows(permission, count)
+        if outcome is not None:
+            outcome['rows'] = count
 
 
 # --------------------------------------------------------------------------------------
@@ -925,16 +941,24 @@ def execute_sql_endpoint():
     params = get_object(data.get('params'), 'params')
     output_format = get_output_format(data)
     timeout = get_timeout(data)
-    if (request.headers.get(idempotency.HEADER) is not None and g.permission.allow_writes
-            and not sqltools.is_read_only(data['sql'], store.get_connection(data['connection_name'])['db'])):
+    as_job = jobs.wanted()
+    writes = not sqltools.is_read_only(data['sql'], store.get_connection(data['connection_name'])['db'])
+    if request.headers.get(idempotency.HEADER) is not None and (as_job or (g.permission.allow_writes and writes)):
+        # A retried write gets its first answer back (idempotency.py) - and a retried submit, its job
         replay = idempotency.begin(caller_key_name(), {'sql': data['sql'], 'params': params, 'database': database,
-                                                       'connection': data['connection_name']})
-        if replay is not None:  # a retried write gets its first answer back (idempotency.py)
+                                                       'connection': data['connection_name'],
+                                                       **({'async': True} if as_job else {})})
+        if replay is not None:
             return replay
     # Optional ad-hoc masking (ADR 0005), e.g. the API Designer previewing a query's mask - unioned with the caller's
     # own key mask, so a preview can never reveal a column the key already hides.
     mask = masking.validate_rules(data.get('mask'))
     effective_mask = (mask or []) + (g.permission.mask or []) or None
+    if as_job:  # checked as the run would check it, then queued (jobs.py, ADR 0035)
+        engine.check_sql(data['sql'], data['connection_name'], allow_writes=g.permission.allow_writes,
+                         allowed_write_ops=g.permission.allowed_write_ops, database=database,
+                         allowed_tables=g.permission.allowed_tables, mask=effective_mask)
+        return jobs.submit('adhoc', None, None, None, data['connection_name'], output_format, writes, data)
     if get_stream_flag():
         return stream_sql_response(data['sql'], data['connection_name'], params, timeout, output_format,
                                    filename=data['connection_name'], allowed_tables=g.permission.allowed_tables,
@@ -1258,15 +1282,22 @@ def _run_saved(ref, body, url_params, url_lists=None):
     effective_mask = (saved.get('mask') or []) + (g.permission.mask or []) or None
     if agent_write:
         return run_agent_write(saved, path, number, query_name, connection_name, values, sql, timeout)
+    as_job = jobs.wanted()
+    writes = not sqltools.is_read_only(sql, store.get_connection(connection_name)['db'])
     if (request.headers.get(idempotency.HEADER) is not None and g.get('transport', 'rest') == 'rest'
-            and effective_allow_writes
-            and not sqltools.is_read_only(sql, store.get_connection(connection_name)['db'])):
-        # A retried write gets its first answer back (idempotency.py)
+            and (as_job or (effective_allow_writes and writes))):
+        # A retried write gets its first answer back (idempotency.py) - and a retried submit, its job
         replay = idempotency.begin(caller_key_name(), {'query': query_name, 'version': number,
                                                        'connection': connection_name, 'values': values,
-                                                       'format': output_format})
+                                                       'format': output_format,
+                                                       **({'async': True} if as_job else {})})
         if replay is not None:
             return replay
+    if as_job:  # checked as the run would check it, then queued (jobs.py, ADR 0035)
+        engine.check_sql(sql, connection_name, allow_writes=effective_allow_writes,
+                         allowed_write_ops=g.permission.allowed_write_ops,
+                         allowed_tables=g.permission.allowed_tables, mask=effective_mask)
+        return jobs.submit('saved', ref, query_name, number, connection_name, output_format, writes, body)
 
     if get_stream_flag():
         # No caching for a streamed export - caching would require materialising the whole body anyway,

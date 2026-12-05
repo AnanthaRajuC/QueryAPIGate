@@ -23,6 +23,11 @@ DEFAULT_EVENTS_MAX_CONNECTIONS = 10_000
 DEFAULT_EVENTS_POLL_INTERVAL = 1.0  # seconds between `queryapigate events` checks for new runs
 DEFAULT_EVENTS_MAX_STREAMS = 4  # concurrent GET /events streams the main server itself will hold open, at most
 DEFAULT_EVENTS_RETENTION_HOURS = 24  # how long the event log keeps an event (ADR 0020)
+DEFAULT_JOB_WORKERS = 2  # async jobs one serve process runs at once (ADR 0035)
+DEFAULT_JOB_TIMEOUT = 3600.0  # seconds a job's statement may run: an hour, apart from QUERYAPIGATE_QUERY_TIMEOUT
+DEFAULT_JOB_MAX_QUEUED = 10  # jobs one caller may have queued or running
+DEFAULT_JOB_RETENTION_HOURS = 24  # how long a job's result is kept
+DEFAULT_JOB_RESULT_MAX_BYTES = 64 * 1024 * 1024  # a job's result, gzipped, at most - larger is an export's to deliver
 AUDIT_LOG_LIMIT = 500  # administrative-action entries remembered across the whole server
 DEFAULT_QUERY_TIMEOUT = 30.0  # seconds
 DEFAULT_THREADS = 8  # request threads in the Docker image's one gunicorn worker (QUERYAPIGATE_THREADS)
@@ -440,7 +445,8 @@ def port_setting(name, default):
 # seconds, TRUST_PROXY=true trusted no proxy, LOG_REQUESTS=disabled logged every request. The functions that read them
 # still fall back - gunicorn and the data plane read some before the app says what's wrong - but the server won't start.
 CHECKED_FLAGS = ('QUERYAPIGATE_ALLOW_WRITES', 'QUERYAPIGATE_AUDIT_OTLP', 'QUERYAPIGATE_DEBUG', 'QUERYAPIGATE_JSON_LOGS',
-                 'QUERYAPIGATE_LIVE_QUERIES', 'QUERYAPIGATE_LOG_REQUESTS', 'QUERYAPIGATE_PLAN_CHECK_ON_PUBLISH')
+                 'QUERYAPIGATE_LIVE_QUERIES', 'QUERYAPIGATE_LOG_REQUESTS', 'QUERYAPIGATE_PLAN_CHECK_ON_PUBLISH',
+                 'QUERYAPIGATE_JOBS', 'QUERYAPIGATE_WEBHOOKS', 'QUERYAPIGATE_WEBHOOK_ALLOW_HTTP')
 
 
 def _whole(raw, low):
@@ -463,6 +469,13 @@ CHECKED_NUMBERS = {
     'QUERYAPIGATE_MAX_REQUEST_BYTES': (lambda raw: _whole(raw, 65536), 'a whole number of bytes, at least 65536'),
     'QUERYAPIGATE_MAX_QUERY_REQUEST_BYTES': (lambda raw: _whole(raw, 65536),
                                              'a whole number of bytes, at least 65536'),
+    'QUERYAPIGATE_JOB_WORKERS': (lambda raw: _whole(raw, 1) and int(raw) <= 64, 'a whole number of jobs from 1 to 64'),
+    'QUERYAPIGATE_JOB_TIMEOUT': (lambda raw: _number_in(raw, lambda v: 0 < v <= 86400),
+                                 'a number of seconds above 0, at most 86400 (a day)'),
+    'QUERYAPIGATE_JOB_MAX_QUEUED': (lambda raw: _whole(raw, 1), 'a whole number of jobs, at least 1'),
+    'QUERYAPIGATE_JOB_RETENTION_HOURS': (lambda raw: _whole(raw, 1) and int(raw) <= 24 * 7,
+                                         'a whole number of hours from 1 to 168 (a week, as long as a job is kept)'),
+    'QUERYAPIGATE_JOB_RESULT_MAX_BYTES': (lambda raw: _whole(raw, 1024), 'a whole number of bytes, at least 1024'),
 }
 
 
@@ -1412,6 +1425,69 @@ def live_min_interval():
     return max(0.0, float(raw)) if raw else 1.0
 
 
+def jobs():
+    """QUERYAPIGATE_JOBS: async jobs (jobs.py, ADR 0035 - experimental). A call sent with `Prefer: respond-async` is
+    answered 202 and run later by this process's runner threads, its result kept in the store. Off by default: it
+    starts threads and keeps results. Off, the preference is ignored, as RFC 7240 allows, and the call answered at
+    once."""
+    return env_flag('QUERYAPIGATE_JOBS')
+
+
+def _whole_setting(name, default):
+    raw = os.environ.get(name, '').strip()
+    return int(raw) if raw else default
+
+
+def job_workers():
+    """Jobs one serve process runs at once (QUERYAPIGATE_JOB_WORKERS, default 2): its own threads, never the request
+    threads."""
+    return _whole_setting('QUERYAPIGATE_JOB_WORKERS', DEFAULT_JOB_WORKERS)
+
+
+def job_timeout():
+    """Seconds a job's statement may run (QUERYAPIGATE_JOB_TIMEOUT, default an hour) - in place of
+    QUERYAPIGATE_QUERY_TIMEOUT, which is what a job is for. A key's own query_timeout, and the call's `timeout`, still
+    bound it."""
+    raw = os.environ.get('QUERYAPIGATE_JOB_TIMEOUT', '').strip()
+    return float(raw) if raw else DEFAULT_JOB_TIMEOUT
+
+
+def job_max_queued():
+    """Jobs one caller may have queued or running at once (QUERYAPIGATE_JOB_MAX_QUEUED, default 10): beyond it, 429
+    too_many_jobs."""
+    return _whole_setting('QUERYAPIGATE_JOB_MAX_QUEUED', DEFAULT_JOB_MAX_QUEUED)
+
+
+def job_retention_hours():
+    """Hours a job's result is kept (QUERYAPIGATE_JOB_RETENTION_HOURS, default 24); then it is 410 job_result_expired.
+    The job's record is kept a week."""
+    return _whole_setting('QUERYAPIGATE_JOB_RETENTION_HOURS', DEFAULT_JOB_RETENTION_HOURS)
+
+
+def job_result_max_bytes():
+    """A job's result at most, gzipped (QUERYAPIGATE_JOB_RESULT_MAX_BYTES, default 64 MiB): a larger one fails the job
+    with job_result_too_large - an export to object storage is the way to deliver it (ADR 0004)."""
+    return _whole_setting('QUERYAPIGATE_JOB_RESULT_MAX_BYTES', DEFAULT_JOB_RESULT_MAX_BYTES)
+
+
+def webhooks():
+    """QUERYAPIGATE_WEBHOOKS: outbound webhooks (webhooks.py, ADR 0035 - experimental): each serve process delivers the
+    webhooks whose lease it holds. Off by default; off, webhooks can still be set up, and wait."""
+    return env_flag('QUERYAPIGATE_WEBHOOKS')
+
+
+def webhook_allow_http():
+    """QUERYAPIGATE_WEBHOOK_ALLOW_HTTP: an http:// webhook to localhost, for development. Never another host."""
+    return env_flag('QUERYAPIGATE_WEBHOOK_ALLOW_HTTP')
+
+
+def webhook_allowed_hosts():
+    """QUERYAPIGATE_WEBHOOK_ALLOWED_HOSTS, comma-separated: hosts a webhook may reach though they resolve to a private,
+    loopback or link-local address - a receiver inside the network, on purpose. Lower case; none by default."""
+    return frozenset(host.strip().lower().rstrip('.') for host in
+                     os.environ.get('QUERYAPIGATE_WEBHOOK_ALLOWED_HOSTS', '').split(',') if host.strip())
+
+
 def cdc_sources():
     """QUERYAPIGATE_CDC_SOURCES, JSON: {source name: {"connection": ..., "secret": "whsec_...", "workspace": ...,
     "server_name": ...}} - each a Debezium Server posting to /ingest/cdc/<name>, signing with that secret (live.py).
@@ -1848,6 +1924,30 @@ def describe_settings():
                 'each with its signing secret (JSON). Optional: CDC sources are managed in the Console '
                 '(/api/v1/cdc-sources); these are listed there read-only.', 'QUERYAPIGATE_CDC_SOURCES',
                 f'{len(cdc_sources())} source(s)', secret=True)]},
+        {'id': 'jobs', 'area': 'performance', 'title': 'Async jobs & webhooks',
+         'description': 'Experimental (ADR 0035): a call sent with Prefer: respond-async answered 202 and run later, '
+             'and the event log pushed to receivers by signed POSTs.', 'rows': [
+            row('Async jobs', 'Run a call sent with Prefer: respond-async in the background, its result kept for '
+                'its caller to fetch. Off, the preference is ignored and the call answered at once.',
+                'QUERYAPIGATE_JOBS', on_off(jobs())),
+            row('Jobs at once', 'Jobs one server process runs at a time, on threads of their own.',
+                'QUERYAPIGATE_JOB_WORKERS', str(job_workers())),
+            row('Job time limit', "A job's statement time limit, in place of the query time limit. A key's own "
+                'limit still applies.', 'QUERYAPIGATE_JOB_TIMEOUT', _seconds(job_timeout())),
+            row('Jobs per caller', 'Jobs one caller may have queued or running; more is 429 too_many_jobs.',
+                'QUERYAPIGATE_JOB_MAX_QUEUED', str(job_max_queued())),
+            row('Result retention', "Hours a job's result is kept; then it's gone (410).",
+                'QUERYAPIGATE_JOB_RETENTION_HOURS', f'{job_retention_hours()} h'),
+            row('Result size', "A job's result at most, compressed. Larger fails the job: an export delivers it.",
+                'QUERYAPIGATE_JOB_RESULT_MAX_BYTES', f'{job_result_max_bytes() // (1024 * 1024)} MiB'
+                if job_result_max_bytes() % (1024 * 1024) == 0 else f'{job_result_max_bytes()} bytes'),
+            row('Webhooks', 'Deliver each webhook\'s events by signed POST, from whichever instance holds its '
+                'lease. Off, webhooks can be set up and wait.', 'QUERYAPIGATE_WEBHOOKS', on_off(webhooks())),
+            row('Hosts inside the network', 'Hosts a webhook may reach though they resolve to a private or '
+                'loopback address.', 'QUERYAPIGATE_WEBHOOK_ALLOWED_HOSTS',
+                ', '.join(sorted(webhook_allowed_hosts())) or 'none'),
+            row('http:// to localhost', 'For development: a webhook may be http:// to localhost.',
+                'QUERYAPIGATE_WEBHOOK_ALLOW_HTTP', on_off(webhook_allow_http()))]},
         {'id': 'alerts', 'area': 'observability', 'title': 'Alerts',
          'description': 'When GET /api/v1/alerts (the Console\'s Alerts screen) calls something out. A query is '
              'slow when its typical run is over the slow-query threshold (Query execution).', 'rows': [

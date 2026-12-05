@@ -69,9 +69,9 @@ def operation_ids():
     registered on a bare app, so building the document needs no server; covered by the compatibility promise."""
     from flask import Flask
 
-    from . import app, sso, v1
+    from . import app, jobs, sso, v1
     bare = Flask(__name__)
-    for blueprint in (app.bp, v1.bp, sso.bp):
+    for blueprint in (app.bp, v1.bp, sso.bp, jobs.bp):
         bare.register_blueprint(blueprint)
     routes = []
     for rule in bare.url_map.iter_rules():

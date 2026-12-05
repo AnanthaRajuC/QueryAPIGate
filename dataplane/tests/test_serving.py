@@ -200,6 +200,20 @@ class ServingTests(unittest.TestCase):
         self.assertEqual((status, found['content-type']), (400, ['application/problem+json']))
         self.assertEqual(json.loads(payload)['code'], 'param_invalid')
 
+    def test_a_call_with_a_preference_is_forwarded(self):
+        # Prefer: respond-async asks for a job (ADR 0035), which Python owns: every preference is Python's to apply
+        # or ignore - here jobs are off, so Python ignores it and answers at once, without Preference-Applied
+        headers = {'X-API-Key': self.keys['plain'], 'X-Request-Id': 'prefer'}
+        for _ in range(2):
+            request('127.0.0.1', self.pair.port, 'GET', '/q/by_id?id=3', headers)
+        before = self.served()
+        status, found, payload = request('127.0.0.1', self.pair.port, 'GET', '/q/by_id?id=3',
+                                         {**headers, 'Prefer': 'respond-async'})
+        self.assertEqual(self.served(), before, 'the data plane served it itself')
+        self.assertEqual(status, 200)
+        self.assertNotIn('preference-applied', found)
+        self.assertEqual(json.loads(payload)[0]['id'], 3)
+
     def test_a_call_is_served_as_python_serves_it(self):
         for path in ('/q/by_id?id=3', '/q/by_id?id=999', '/q/everyone', '/q/everyone?page=2&page_size=7',
                      '/q/everyone?page=4&page_size=7', '/q/by_name?name=O%27Brien'):

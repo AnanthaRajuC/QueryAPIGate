@@ -899,6 +899,61 @@ CORS and the security headers; `/metrics` behind its token. **Found, and fixed:*
 a new key, and the event log kept the old key's runs under it - the new key could resume from 0 and read its
 predecessor's runs of the last day. A key now sees no event from before it was created.
 
+### Async jobs (ADR 0035, experimental)
+
+A call sent with `Prefer: respond-async` is queued and run later by a runner thread, its result kept in the store. The
+risk is that the queue becomes a way around a check: a caller whose access ends while their job waits, a job seen by
+someone else, a queue that fills the store.
+
+- **Checked at the door, and again when it runs.** Everything a synchronous call checks happens before the `202`:
+  grants, the query's reach, parameter rules, `allowed_tables`, writes and `allowed_write_ops`, masking, the body's
+  size, rate limits and the quota. When the job starts, its caller is resolved again from what was stored - a key by
+  its workspace, name and creation time, an administrator by name and their role or membership there, a signed-in
+  user's role from their stored claims, the shared key only while it is still set, an open server only while still
+  open. A key revoked, deactivated, expired or now refusing the client's address fails the job (`unauthorized`); so
+  does a new key given a deleted one's name. A signed-in user's token is not checked again: its expiry was checked at
+  submission, and the role it maps to is looked up again.
+- **The same code path.** The job runs `run_named_query()` or `execute_sql_endpoint()` in a request context of its own,
+  `transport: "job"`, so masking, `max_concurrent`, the query's own limits and history apply as they do for a call.
+  MCP and live queries ignore the preference.
+- **A job is its caller's.** Its id is `job_` and 128 random bits, but ownership, not secrecy, protects it: another
+  caller gets `404 job_not_found` by id and never sees it listed. An administrator with `jobs.read` sees status only -
+  never the call's parameters, SQL or result; with `jobs.cancel` may cancel it, audited.
+- **Bounded:** `QUERYAPIGATE_JOB_MAX_QUEUED` jobs per caller, `QUERYAPIGATE_JOB_RESULT_MAX_BYTES` per result (gzipped),
+  kept `QUERYAPIGATE_JOB_RETENTION_HOURS`; the record a week; `QUERYAPIGATE_JOB_WORKERS` at a time per process, never on
+  request threads.
+- **Writes** run once: a write whose runner stopped is failed (`job_interrupted`), never retried. `Idempotency-Key` at
+  submission returns the same job.
+- **Limits:** a cancel stops a job at its next row - a statement that has produced none runs until it does or its time
+  limit ends it. Results are data at rest in the store, under the store's own protection - the same as history's
+  parameter values ([DATA_PROTECTION.md](DATA_PROTECTION.md)).
+
+### Webhooks (ADR 0035, experimental)
+
+A webhook makes the server send requests to a URL an administrator chose: the server-side request forgery case
+(OWASP API7), aimed at the server's own network - a cloud metadata endpoint, an internal admin port, the database.
+
+- **Who:** creating, changing, rotating, testing and deleting take `webhooks.write` (owners and admins), audited;
+  developers may read. Without `as_key` a webhook receives every event of its workspace - which a `webhooks.write`
+  holder can already read - and never another workspace's.
+- **Where it may point:** `https://` only (`http://` to `localhost` only with `QUERYAPIGATE_WEBHOOK_ALLOW_HTTP`). The
+  host is resolved when each request is made, and every address must be global: loopback, RFC 1918 and RFC 4193,
+  link-local (`169.254.169.254`), CGNAT, multicast, unspecified and IPv4-mapped forms of them are refused unless the
+  host is listed in `QUERYAPIGATE_WEBHOOK_ALLOWED_HOSTS`. The socket connects to the address checked - one lookup per
+  request, so DNS rebinding between check and connect has nothing to rebind - and TLS verifies the certificate
+  against the name. Tested against a resolver that answers a private address on its second lookup.
+- **Nothing comes back:** no redirect is followed; at most 4 KiB of the response is read and discarded; only its
+  status, or the connection's error, is kept. A response can't reach the API.
+- **Through a proxy** (`HTTPS_PROXY`), the request is `CONNECT host:port` after the same local check, and the proxy
+  resolves the name: there, the proxy is the egress control.
+- **What is sent:** events, never rows - a run's history fields (its parameter values when the query records them),
+  a job's id and `result_url`, an agent's write waiting (never its arguments), a live query's name. Masking and grants
+  apply when the result is fetched with credentials.
+- **The secret** (`whsec_` + 32 random bytes) is generated, shown once, stored encrypted with
+  `QUERYAPIGATE_ENCRYPTION_KEY` when set, moved by `queryapigate rekey`; in a configuration file only as a `${VAR}`,
+  held to `QUERYAPIGATE_SECRET_ENV_VARS`. Rotation signs with both for a grace period.
+- **Not yet reviewed:** both features ship experimental; a security review is a graduation term.
+
 ### Rate limiting and abuse prevention
 
 The rate limiter throttles both by source IP (server-wide) and, additively, by API key (`rate_limit` grant). Without

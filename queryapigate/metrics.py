@@ -419,4 +419,7 @@ def render(cache=None):
     lines.append('# TYPE queryapigate_cache_entries gauge')
     lines.append(f'queryapigate_cache_entries {cache.size() if cache is not None else 0}')
 
+    from . import jobs, webhooks  # each says nothing while it's off (ADR 0035)
+    lines += jobs.metrics_lines()
+    lines += webhooks.metrics_lines()
     return '\n'.join(lines) + '\n'

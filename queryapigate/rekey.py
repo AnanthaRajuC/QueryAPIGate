@@ -20,7 +20,8 @@ from .errors import ApiError
 # within a workspace (ADR 0023), so every read and write here names both. A CDC source keeps two secrets during a
 # rotation's grace period (ADR 0033 §11): both are moved, in one write of the row.
 ENCRYPTED = (('connections', 'connection', ('password',)), ('destinations', 'destination', ('password',)),
-             ('cdc_sources', 'CDC source', ('secret', 'previous_secret')))
+             ('cdc_sources', 'CDC source', ('secret', 'previous_secret')),
+             ('webhooks', 'webhook', ('secret', 'previous_secret')))  # a webhook's signing secret too (ADR 0035)
 
 
 def _fernets():

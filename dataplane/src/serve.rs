@@ -2184,8 +2184,12 @@ impl Call {
         settings: &Settings,
     ) -> Option<Call> {
         let headers = &parts.headers;
-        // CORS, a bearer token, a session: Python's
-        if headers.contains_key(header::ORIGIN) || headers.contains_key(header::AUTHORIZATION) {
+        // CORS, a bearer token, a session: Python's. So is a preference (RFC 7240): `respond-async` asks for a job,
+        // which Python owns (ADR 0035), and any other is Python's to apply or ignore
+        if headers.contains_key(header::ORIGIN)
+            || headers.contains_key(header::AUTHORIZATION)
+            || headers.contains_key("prefer")
+        {
             return None;
         }
         // Errors as RFC 9457 problem details, asked for (problem.py): Python's, so every error answers alike

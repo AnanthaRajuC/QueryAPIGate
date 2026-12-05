@@ -57,6 +57,9 @@ role's capabilities allow ([Administrators and admin roles](API.md#administrator
 | `write_requests` | An agent's write: its arguments, who asked, who approved or rejected it, the result | Caller, approver; the arguments may be personal | 30 days | `writes.approve` |
 | `destinations`, `exports` | Where exports go, with credentials encrypted or as references; each export's watermark - the last value of its incremental column it delivered | The watermark may be a value | Until deleted | `exports.read` (secrets masked) |
 | `cdc_sources` | Each Debezium Server that reports changes for live queries ([ADR 0033](adr/0033-live-queries.md)): its name, connection and `server_name`, its signing secret - encrypted with `QUERYAPIGATE_ENCRYPTION_KEY` when set - and the one before a rotation, and when a post last arrived | - | Until deleted; the old secret until its grace period ends or the next rotation | `connections.read` (never a secret) |
+| `jobs` | Each async job ([ADR 0035](adr/0035-async-jobs-and-webhooks.md), experimental): who sent it - a key's or user's name, a signed-in user's token claims, the client's address - the call (query, query string, body: **parameter values**, ad-hoc SQL), its status and error, and its **result**, gzipped | Caller; the parameters, claims and result may be personal | The result `QUERYAPIGATE_JOB_RETENTION_HOURS` (24 h by default); the job a week after it ends | Its caller; with `jobs.read` an administrator sees its status - never its parameters or result |
+| `webhooks` | Each webhook (ADR 0035, experimental): its URL, event types and filters, the key it acts as, its signing secret - encrypted with `QUERYAPIGATE_ENCRYPTION_KEY` when set - and the one before a rotation | - | Until deleted | `webhooks.read` (never a secret) |
+| `webhook_deliveries` | Where each webhook's delivery stands: the last event id delivered, counts, the last error (a status or the connection's reason, never the receiver's body) | - | Until its webhook is deleted | `webhooks.read` |
 | `instances` | Each running process: host name, process id, version | - | 1 day after it stops | `observe` |
 | `config_managed`, `config_applied` | What a configuration file manages, and each file applied, by its hash (ADR 0014) | - | Until deleted | `observe` |
 | `server_secrets` | Keys the server makes for itself - masking's `hash` key, unless `QUERYAPIGATE_MASK_KEY` is set | - | For the store's life | - |
@@ -101,6 +104,7 @@ held them. It deletes a second time a few seconds later, for runs that were stil
 | AI agents (MCP) | Rows, after masking, up to `QUERYAPIGATE_MCP_MAX_ROWS` a call; descriptions | What the agent keeps |
 | Exports (destinations) | A saved query's rows, after the export's masking, to the bucket or folder it names | Your storage |
 | Secret providers (Vault, AWS) | Requests for the secrets connections name (ADR 0015) | - |
+| Webhooks (experimental) | Each event of a webhook's types, as `/events` sends it - a run's history fields (its parameter values when the query records them), a finished job's id, status and `result_url`, an agent's write waiting (never its arguments), a live query's name - POSTed to the URL an administrator set. Never rows | The receiver's |
 
 ## What a deployer controls
 
@@ -119,12 +123,12 @@ A person who signs in to call QueryAPIGate is named `jwt:<subject>` - their emai
 and usage counts. To erase them:
 
 ```bash
-queryapigate history forget jwt:alice@example.com --dry-run   # how many runs, events and usage periods
+queryapigate history forget jwt:alice@example.com --dry-run   # how many runs, events, usage periods and jobs
 queryapigate history forget jwt:alice@example.com
 ```
 
-or `DELETE /api/v1/history?caller=jwt:alice@example.com` (owners only, `history.forget`). Their runs, events and usage
-counts - in the store and in Redis - are deleted, and the erasure is recorded in the audit log as `forget_caller` with the
+or `DELETE /api/v1/history?caller=jwt:alice@example.com` (owners only, `history.forget`). Their runs, events, usage
+counts - in the store and in Redis - and async jobs, with their parameters and results, are deleted, and the erasure is recorded in the audit log as `forget_caller` with the
 caller's SHA-256 and the counts, not their name. That record is pseudonymous: someone who already knows the name can
 confirm that it was erased - which is how you show a request was met - but it names no one to anyone who doesn't.
 Their quota's count for the period starts again.
@@ -139,7 +143,8 @@ What isn't erased, and what to say:
   your accountability obligations require. It is hash-chained (ADR 0012): an entry can't be removed without breaking
   the chain. A person who isn't an administrator isn't in it.
 - **Write requests** - an agent's, naming the caller - are kept 30 days, then deleted.
-- **Logs, traces and SIEM copies** are in your platforms, under their retention.
+- **Logs, traces and SIEM copies** are in your platforms, under their retention - and so is what a webhook's receiver
+  kept.
 - **The connected databases** are yours: QueryAPIGate doesn't hold their data.
 
 ## Cryptography

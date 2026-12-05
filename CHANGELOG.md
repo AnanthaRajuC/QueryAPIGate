@@ -33,7 +33,8 @@ callout in its documentation, `x-experimental: true` on its operations in `/open
 its rows in the Console's Settings, and a warning in the log at startup while one is in use. Today: H2, JDBC and Trino
 connections, workspaces, secrets and credentials from AWS (`${aws-sm:...}`, `aws-rds-iam`), semantic search (embed parameters), the Rust data plane in front of /q/
 (`QUERYAPIGATE_DATAPLANE_SECRET`), live queries (`QUERYAPIGATE_LIVE_QUERIES`), typed result columns (ADR 0034), list
-parameters, query plan checks, and generated queries. The list is `queryapigate/experimental.py`.
+parameters, query plan checks, generated queries, async jobs (`QUERYAPIGATE_JOBS`) and webhooks
+(`QUERYAPIGATE_WEBHOOKS`, ADR 0035). The list is `queryapigate/experimental.py`.
 
 **Graduating.** A feature leaves that list - and comes under the promise - when it's tested for real in CI against
 what it works with; has had a security review, if it guards access or data; hasn't changed shape for a release, with
@@ -80,6 +81,26 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   line, checks what it published (`plan_checks`, 30 seconds at most). The Console says so in its toast and shows the
   findings on the version's SQL tab. In the load test every slow query was a plan nobody had asked about. A warning
   only, nothing stored; `QUERYAPIGATE_PLAN_CHECK_ON_PUBLISH=off` turns it off.
+- **Async jobs** (experimental, ADR 0035, #108). A call to `/q/<ref>` or `/execute_sql` with `Prefer: respond-async`
+  answers `202` with a job (`Location: /api/v1/jobs/<id>`, `Retry-After: 2`) instead of holding the connection. The
+  call is checked as it is submitted - parameters, SQL, write rules - and the job runs later as the same caller,
+  re-resolved when it starts (a key revoked meanwhile fails it), through the same masks, limits and history, with its
+  own time limit (`QUERYAPIGATE_JOB_TIMEOUT`, 1 hour). `GET /api/v1/jobs/<id>` polls it, `.../result` gives its
+  answer in the format asked for (json, ndjson, csv, tsv or parquet) for `QUERYAPIGATE_JOB_RETENTION_HOURS` (24),
+  stored gzipped and capped at `QUERYAPIGATE_JOB_RESULT_MAX_BYTES` (64 MiB); `DELETE` cancels it, and
+  `GET /api/v1/jobs` lists them. A read cut off by a restart runs again once; a write never does - it fails with
+  `job_interrupted`. `Idempotency-Key` works with it, so a retried submit gives the same job. Off unless
+  `QUERYAPIGATE_JOBS=on`; the MCP server and live queries don't take it, and the data plane passes such a call to
+  Python.
+- **Webhooks** (experimental, ADR 0035, #108). `/api/v1/webhooks` (and the `webhooks` kind in config as code)
+  subscribes a URL to event types - `query.run`, `job.finished`, `write_request.created` (an agent's write waiting for
+  approval, never its arguments) and `live.changed` - and POSTs each event signed per Standard Webhooks
+  (`webhook-id`, `webhook-timestamp`, `webhook-signature`), in order, at least once, retried for a day before the
+  webhook is marked failing (the `webhook_failing` alert). The secret (`whsec_...`) is shown once, kept encrypted,
+  and rotates with a grace period in which both are signed. A webhook may point only at a public address over HTTPS:
+  the name is resolved once and the connection pinned to the address checked, so a DNS answer can't swap in an
+  internal one; `QUERYAPIGATE_WEBHOOK_ALLOWED_HOSTS` lets in named internal hosts. Off, webhooks can be set up and
+  wait; `QUERYAPIGATE_WEBHOOKS=on` sends. The Console has **Delivery -> Jobs** and **Delivery -> Webhooks**.
 
 ### Changed
 
@@ -91,6 +112,12 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   that.
 - **Python runs a cached query's call when the data plane asks for its plan,** instead of answering it from the
   cache: only a run makes a plan. It refreshes the entry, and happens about once a minute per key.
+- **`history forget` also deletes the caller's async jobs,** and its dry run counts them (`jobs`).
+- **The developer role can read webhooks** (`webhooks.read`); changing them is for owners and admins
+  (`webhooks.write`), as are `jobs.read` and `jobs.cancel` on other callers' jobs.
+- **The event log has three new types:** `job.finished`, `write_request.created` and `live.changed`, for webhooks to
+  send. An events stream filtered with `?type=` is unchanged; one without a filter sees them too.
+- **Schema 23:** the `jobs`, `webhooks` and `webhook_deliveries` tables.
 - **CI:** the upgrade fixtures from 0.56.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.56.0.
 

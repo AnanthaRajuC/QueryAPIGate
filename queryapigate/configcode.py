@@ -1,13 +1,15 @@
 """Configuration as code (ADR 0014, BACKLOG #97): one file describing what a server holds - connections, destinations,
-roles, saved queries, API keys' grants, descriptions and exports - read, checked and compared with the store here,
+roles, saved queries, API keys' grants, descriptions, exports and webhooks - read, checked and compared with the store
+here,
 and the store written out as one.
 
 The file's objects take the Management API's own fields (`POST /api/v1/connections` and so on), checked by the
 functions the API uses, so a file can't declare what the API would refuse. Two differences, both because a file is
 a declaration rather than a request:
 
-- **Nothing in it is a secret.** A connection's or destination's `password` must be a `${VAR}` reference, expanded by
-  the server where it runs, as today. An API key carries `secret_sha256`, the hash the store keeps, never the secret.
+- **Nothing in it is a secret.** A connection's or destination's `password`, and a webhook's `secret`, must be a
+  `${VAR}` reference, expanded by the server where it runs, as today - a webhook may leave its out, and the server
+  makes one (rotate it to see it). An API key carries `secret_sha256`, the hash the store keeps, never the secret.
 - **A key's `role` stays live.** Through the API a role is a template a key copies once; in a file, `role: partner`
   means "this key's grants are `partner`'s", so changing the role changes its keys at the next apply.
 
@@ -26,7 +28,7 @@ import re
 
 import yaml
 
-from . import apikeys, db, definitions, descriptions, destinations, exports, scope, store
+from . import apikeys, db, definitions, descriptions, destinations, exports, scope, store, webhooks
 from . import params as param_rules
 from .errors import ApiError
 from .services import access
@@ -35,7 +37,7 @@ from .services import queries as query_service
 FORMAT = 'queryapigate-config'
 FORMAT_VERSION = 1
 # Every kind, in the order apply writes them: each only refers to kinds before it.
-KINDS = ('connections', 'destinations', 'queries', 'roles', 'api_keys', 'descriptions', 'exports')
+KINDS = ('connections', 'destinations', 'queries', 'roles', 'api_keys', 'descriptions', 'exports', 'webhooks')
 SECRET = '<stored secret>'  # a password the store holds as a value (literal or encrypted): compared, never shown
 CHANGED = '<changed>'  # how a diff shows a key's secret hash changing
 MAX_PROBLEMS = 50
@@ -232,6 +234,44 @@ def _destination_from_file(where, entry, problems):
     return fields
 
 
+def _webhook_from_file(where, entry, problems):
+    """A webhook (ADR 0035): the API's fields, its `as_key` checked against the file and the store
+    (_check_references()), its `secret` - if the file gives one - a ${VAR} reference."""
+    if problems.check(where, webhooks._check_name, entry['name']) is _FAILED:
+        return None
+    fields = problems.check(where, webhooks.validate,
+                            {k: v for k, v in entry.items() if k not in ('name', 'secret', 'as_key')})
+    if fields is _FAILED:
+        return None
+    as_key = entry.get('as_key')
+    if as_key is not None:
+        if not isinstance(as_key, str):
+            problems.add(where, "as_key is an API key's name")
+        fields['as_key'] = as_key
+    if fields.get('description') is None:
+        fields.pop('description', None)
+    if 'secret' in entry:
+        if not _env_ref(entry['secret']):
+            problems.add(where, 'secret must be a ${VAR} reference, set where the server runs - or left out, for the '
+                                'server to make one - a configuration file never holds a secret')
+        else:
+            problems.check(where, store.refuse_server_settings, {'password': entry['secret']})
+        fields['secret'] = entry['secret']
+    return fields
+
+
+def _webhook_from_store(details):
+    out = {k: details[k] for k in ('url', 'types', 'filters', 'active') if k in details}
+    out.setdefault('filters', {})
+    out.setdefault('active', True)
+    for field in ('as_key', 'description'):
+        if details.get(field) is not None:
+            out[field] = details[field]
+    secret = details.get('secret')
+    out['secret'] = secret if _env_ref(secret) else SECRET
+    return out
+
+
 def _destination_from_store(destination):
     out = {k: destination[k] for k in destinations.FIELDS if k in destination}
     if out.get('password') not in (None, '') and not _env_ref(out['password']):
@@ -387,7 +427,7 @@ def desired(doc):
     out = {}
     readers = {'connections': _connection_from_file, 'destinations': _destination_from_file,
                'roles': _role_from_file, 'queries': _query_from_file, 'api_keys': _key_from_file,
-               'exports': _export_from_file}
+               'exports': _export_from_file, 'webhooks': _webhook_from_file}
     for kind in KINDS:
         if kind not in doc:
             continue
@@ -441,6 +481,11 @@ def _check_references(wanted, problems):
     for name in wanted.get('descriptions', {}):
         if name not in connections:
             problems.add(f'descriptions[{name}]', 'is no connection, in the file or on the server')
+    keys = names('api_keys', stored_keys)
+    for name, webhook in wanted.get('webhooks', {}).items():
+        if webhook.get('as_key') is not None and webhook['as_key'] not in keys:
+            problems.add(f'webhooks[{name}]', f"as_key '{webhook['as_key']}' is no API key, in the file or on the "
+                                              'server')
     for name, export in wanted.get('exports', {}).items():
         if export['query'] not in query_names:
             problems.add(f'exports[{name}]', f"query '{export['query']}' is no saved query, in the file or on the "
@@ -491,6 +536,8 @@ def current(kinds=KINDS, examples=False):
                                if (found := _descriptions_from_store(name))}
     if 'exports' in kinds:
         out['exports'] = {e['name']: _export_from_store(e) for e in exports.list_all()}
+    if 'webhooks' in kinds:
+        out['webhooks'] = {name: _webhook_from_store(details) for name, details in webhooks.stored_all()}
     return out
 
 
@@ -581,6 +628,11 @@ def _change(kind, name, before, after, prune_items=False):
                     'fields': _changes({}, after, ignore=_not_given(after))}
         before = stored
         ignore = _not_given(after)
+    elif kind == 'webhooks':
+        ignore = () if 'secret' in after else ('secret',)  # left out: the server's own stays
+        if before is None and 'secret' not in after:
+            notes.append('its secret is made by the server: rotate it (POST /api/v1/webhooks/{name}/rotate) to see it, '
+                         'or give one as a ${VAR}')
     elif kind == 'api_keys':
         fields = _key_fields(after)
         if before is None:
@@ -854,6 +906,24 @@ def _apply_descriptions(change, entry, after, before, actor, digest):
     description_service.update(change['name'], {'items': items}, actor)
 
 
+def _apply_webhook(change, entry, after, before, actor, digest):
+    from .services import webhooks as webhook_service
+    name = change['name']
+    if change['action'] == 'delete':
+        webhook_service.delete(name, actor)
+        return
+    fields = {k: v for k, v in after.items() if k != 'secret'}
+    if change['action'] == 'create':
+        webhook_service.create({'name': name, **fields}, actor, secret=after.get('secret'))
+        return
+    body = _cleared(fields, {k: v for k, v in (before or {}).items() if k != 'secret'}, keep=('active',))
+    if set(change['fields']) - {'secret'}:
+        webhook_service.update(name, body, actor)
+    if 'secret' in change['fields']:
+        webhooks.set_secret(name, after['secret'])
+        store.record_audit(actor, 'set_webhook_secret', name, {'secret': after['secret']})
+
+
 def _apply_export(change, entry, after, before, actor, digest):
     from .services import exports as export_service
     if change['action'] == 'create':
@@ -879,6 +949,7 @@ _CHANGES = {
     'roles': ('update_role', 'delete_role'),
     'destinations': ('update_destination', 'delete_destination'),
     'exports': ('update_export', 'delete_export'),
+    'webhooks': ('update_webhook', 'delete_webhook', 'rotate_webhook', 'end_webhook_previous_secret'),
 }
 _KIND_OF = {f'v1.{operation}': kind for kind, operations in _CHANGES.items() for operation in operations}
 
@@ -923,7 +994,7 @@ def refuse_if_locked(endpoint, view_args, body=None):
 
 _DELETES = {'v1.delete_connection': 'connections', 'v1.delete_query': 'queries', 'v1.delete_version': 'queries',
             'v1.delete_api_key': 'api_keys', 'v1.delete_role': 'roles', 'v1.delete_destination': 'destinations',
-            'v1.delete_export': 'exports'}
+            'v1.delete_export': 'exports', 'v1.delete_webhook': 'webhooks'}
 
 
 def forget_deleted(endpoint, view_args):
@@ -938,7 +1009,7 @@ def forget_deleted(endpoint, view_args):
 
 _APPLY = {'connections': _apply_connection, 'destinations': _apply_destination, 'queries': _apply_query,
           'roles': _apply_role, 'api_keys': _apply_key, 'descriptions': _apply_descriptions,
-          'exports': _apply_export}
+          'exports': _apply_export, 'webhooks': _apply_webhook}
 
 
 # --------------------------------------------------------------------------------------
@@ -1086,6 +1157,17 @@ def export(kinds=KINDS, examples=False):
                 doc['descriptions'][name] = items
     if 'exports' in kinds:
         doc['exports'] = [{'name': e['name'], **_export_from_store(e)} for e in exports.list_all()]
+    if 'webhooks' in kinds:
+        doc['webhooks'] = []
+        for name, details in webhooks.stored_all():
+            entry = {'name': name, **{k: v for k, v in _webhook_from_store(details).items() if k != 'secret'}}
+            if not entry['filters']:
+                del entry['filters']
+            if entry['active']:
+                del entry['active']
+            entry['secret'] = _secret(details.get('secret'), f'webhook {name}', _variable('webhook', name, 'secret'),
+                                      variables)
+            doc['webhooks'].append(entry)
     return doc, variables, skipped
 
 

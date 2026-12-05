@@ -24,9 +24,10 @@ _NAME_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$')
 _DESCRIPTION_MAX = 500
 # What a workspace owns, as the store keeps it: a workspace with a row in any of these isn't empty.
 OWNED = (('connections', 'connections'), ('saved_queries', 'queries'), ('api_keys', 'API keys'), ('roles', 'roles'),
-         ('destinations', 'destinations'), ('exports', 'exports'), ('cdc_sources', 'CDC sources'))
+         ('destinations', 'destinations'), ('exports', 'exports'), ('cdc_sources', 'CDC sources'),
+         ('webhooks', 'webhooks'))
 _ONE = {'connections': 'connection', 'queries': 'query', 'API keys': 'API key', 'roles': 'role',
-        'destinations': 'destination', 'exports': 'export', 'CDC sources': 'CDC source'}
+        'destinations': 'destination', 'exports': 'export', 'CDC sources': 'CDC source', 'webhooks': 'webhook'}
 
 
 def _not_found(name):

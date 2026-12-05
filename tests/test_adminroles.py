@@ -13,7 +13,10 @@ ADMIN = {'X-API-Key': 'admin-key'}
 
 
 def v1_operations(app):
-    return {rule.endpoint for rule in app.url_map.iter_rules() if rule.rule.startswith('/api/v1/')}
+    """The Management API's operations - not /api/v1/jobs, which is every caller's for their own jobs (jobs.py): an
+    administrator's view of others' is checked in its routes (jobs.read, jobs.cancel)."""
+    return {rule.endpoint for rule in app.url_map.iter_rules()
+            if rule.rule.startswith('/api/v1/') and not rule.endpoint.startswith('jobs.')}
 
 
 class TableTests(unittest.TestCase):

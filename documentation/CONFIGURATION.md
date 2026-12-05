@@ -137,6 +137,20 @@ nothing that isn't listed here.
 | `QUERYAPIGATE_CDC_SOURCES` | unset | Debezium sources as JSON, for deployments configured only by environment; `/api/v1/cdc-sources` manages them otherwise. |
 | `QUERYAPIGATE_EMBEDDING_URL`, `QUERYAPIGATE_EMBEDDING_MODEL`, `QUERYAPIGATE_EMBEDDING_API_KEY` | unset | An OpenAI-compatible embeddings endpoint (the full URL, such as Ollama's, vLLM's or LiteLLM's `/v1/embeddings` - not tested in CI), its model and token, for `embed` parameters (experimental). |
 
+**Async jobs and webhooks** (experimental - [async jobs](API.md#async-jobs), [webhooks](API.md#webhooks))
+
+| Variable | Default | Effect |
+|----------|---------|--------|
+| `QUERYAPIGATE_JOBS` | off | A call sent with `Prefer: respond-async` is answered `202` and run in the background; off, the preference is ignored. |
+| `QUERYAPIGATE_JOB_WORKERS` | `2` | Jobs one server process runs at a time, on threads of their own (1-64). |
+| `QUERYAPIGATE_JOB_TIMEOUT` | `3600` | A job's time limit in seconds, in place of `QUERYAPIGATE_QUERY_TIMEOUT` (at most 86400). A key's own `query_timeout` still applies. |
+| `QUERYAPIGATE_JOB_MAX_QUEUED` | `10` | Jobs one caller may have queued or running; more is `429 too_many_jobs`. |
+| `QUERYAPIGATE_JOB_RETENTION_HOURS` | `24` | Hours a job's result is kept (1-168); the job itself is kept a week. |
+| `QUERYAPIGATE_JOB_RESULT_MAX_BYTES` | `67108864` (64 MiB) | A job's result at most, gzipped; larger fails the job with `job_result_too_large`. |
+| `QUERYAPIGATE_WEBHOOKS` | off | Deliver webhooks: each one's events POSTed, signed, by whichever instance holds its lease. Off, webhooks can be set up and wait. |
+| `QUERYAPIGATE_WEBHOOK_ALLOWED_HOSTS` | unset - none | Hosts a webhook may reach though they resolve to a private, loopback or link-local address - a receiver inside your network, on purpose. Comma-separated. |
+| `QUERYAPIGATE_WEBHOOK_ALLOW_HTTP` | off | For development: a webhook may be `http://` to `localhost`. |
+
 **The Rust data plane** (experimental - [DEPLOYMENT.md](DEPLOYMENT.md#a-rust-data-plane-in-front-of-q))
 
 | Variable | Default | Effect |
