@@ -2,6 +2,7 @@
 query - Total runs, Success, durations, runs per day, the Flow tab's last 24 hours - were read from run history, which
 keeps each version's newest 50 runs (QUERYAPIGATE_HISTORY_LIMIT) or a sample of them: 120 runs showed as "Total runs
 50", and with sampling every failure was kept but only some successes, so the success rate read too low."""
+import contextlib
 import json
 import os
 import sqlite3
@@ -143,7 +144,7 @@ class RunCountTests(unittest.TestCase):
         self.assertEqual(self.stats()['runs'], 1)
 
     def test_a_count_that_can_t_be_written_waits_for_the_next_batch(self):
-        with self.app.app_context(), mock.patch.object(db, 'transaction', side_effect=OSError('store away')):
+        with self.app.app_context(), store_away():
             self.run_film(1)
             self.run_film(1)
             runcounts.write()
@@ -187,13 +188,20 @@ class SampledRunCountTests(RunCountTests):
     test_an_upgraded_store_counts_the_runs_history_holds = None  # history holds nothing to seed from
 
 
+@contextlib.contextmanager
+def store_away():
+    """Every run-count write fails: Postgres's through db.transaction(), SQLite's one statement (_write_sqlite())."""
+    with mock.patch.object(db, 'transaction', side_effect=OSError('store away')), \
+            mock.patch.object(runcounts, '_write_sqlite', side_effect=OSError('store away')):
+        yield
+
+
 class ImmediateRunCountTests(RunCountTests):
     """A flush interval of 0 writes each run in its own request: its count too."""
     env = {'QUERYAPIGATE_HISTORY_FLUSH_INTERVAL': '0'}
 
     def test_a_count_that_can_t_be_written_waits_for_the_next_batch(self):
-        with self.app.test_request_context(), mock.patch.object(runcounts.db, 'transaction',
-                                                                side_effect=OSError('store away')):
+        with self.app.test_request_context(), store_away():
             flask.g.request_id = 'test'  # what the request's own hook sets, for the warning's log line
             runcounts.add('default', 'film', 1, None, 'success', 1, 1)
         self.assertEqual(runcounts.pending_count(), 1)
