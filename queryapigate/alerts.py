@@ -61,7 +61,8 @@ KINDS = ('open_server', 'break_glass_used', 'connection_failing', 'key_expired',
          'history_dropped', 'query_share',
          'instances_not_shared', 'instances_versions_differ', 'rate_limits_not_shared', 'export_failing', 'key_unused',
          'agent_unusual_volume', 'sso_unreachable', 'writes_awaiting_approval', 'encryption_key_rotation_incomplete',
-         'quota_nearly_used', 'audit_chain_broken', 'audit_delivery_behind', 'secret_provider_failing')
+         'quota_nearly_used', 'audit_chain_broken', 'audit_delivery_behind', 'secret_provider_failing',
+         'webhook_failing')
 
 
 def _alert(severity, kind, subject, title, detail, target=None, since=None):
@@ -80,7 +81,7 @@ def collect(now=None, server_wide=True):
     connections, exports and writes awaiting approval (ADR 0023) - and, for `server_wide` (a server-wide role), the
     server's own: open or break-glass access, SSO, encryption, the audit trail, client rate limits and history."""
     now = now or datetime.now()
-    found = [*_writes(), *_quotas(), *_keys(now), *_runs(now), *_rate_limited(server_wide)]
+    found = [*_writes(), *_quotas(), *_keys(now), *_runs(now), *_rate_limited(server_wide), *_webhooks()]
     if server_wide:
         found += [*_server(now), *_sso(), *_encryption(), *_secret_providers(), *_audit_chain(),
                   *_audit_delivery(now), *_history_health()]
@@ -210,6 +211,21 @@ def _quotas():
                                 f"{usage[what]:,} of {limit:,} {what} this {usage['per']}. "
                                 + ('Its calls are refused (quota_exceeded) until ' if used_up else 'It resets at ')
                                 + f"{usage['resets_at']}.", {'type': 'key', 'name': name}, usage['period_start']))
+    return found
+
+
+def _webhooks():
+    """A webhook that has acknowledged nothing for a day (ADR 0035 §5): its receiver hears nothing until it is fixed."""
+    from . import scope, webhooks
+    if not webhooks.enabled():
+        return []
+    found = []
+    for _workspace, name, delivery in webhooks.failing(scope.current()):
+        found.append(_alert('warning', 'webhook_failing', name, f"Webhook '{name}' is failing",
+                            f"Nothing it was sent has been acknowledged since {delivery.get('failing_since')}. Last "
+                            f"error: {delivery.get('last_error')} ({delivery.get('last_error_at')}). It keeps retrying "
+                            'every 6 hours; events that age out of the log meanwhile are counted as dropped.',
+                            {'type': 'webhook', 'name': name}, delivery.get('failing_since')))
     return found
 
 

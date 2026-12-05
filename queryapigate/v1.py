@@ -45,6 +45,7 @@ from .services import cdc_sources as cdc_source_service
 from .services import descriptions as description_service
 from .services import destinations as destination_service
 from .services import exports as export_service
+from .services import webhooks as webhook_service
 from .services import workspaces as workspace_service
 
 bp = Blueprint('v1', __name__, url_prefix='/api/v1')
@@ -766,6 +767,92 @@ def delete_cdc_source(name):
     """Remove it: Debezium's next post answers 404, and it retries until a source of that name exists again."""
     _check_cdc_source_if_match(name)
     cdc_source_service.delete(name, caller_key_name())
+    return '', 204
+
+
+# --------------------------------------------------------------------------------------
+# Webhooks: the event log, POSTed to a URL (ADR 0035 §5) - experimental, QUERYAPIGATE_WEBHOOKS
+# --------------------------------------------------------------------------------------
+
+def _webhooks_on():
+    """Only a test send is refused while webhooks are off: it makes a request. The rest works, as config as code does -
+    webhooks can be set up first, and wait."""
+    from . import webhooks
+    if not webhooks.enabled():
+        raise ApiError('Webhooks are off on this server (QUERYAPIGATE_WEBHOOKS): nothing is sent', 404,
+                       code='webhooks_disabled')
+
+
+def _webhook_etag(webhook):
+    return webhook_service.etag({k: v for k, v in webhook.items() if k not in ('updated_at', 'delivery', 'secret')})
+
+
+def _webhook_response(webhook, status=200):
+    response = jsonify(webhook)
+    response.headers['ETag'] = _webhook_etag(webhook)
+    if 'secret' in webhook:
+        response.headers['Cache-Control'] = 'no-store'  # the responses that carry a secret
+        compression.never(response)
+    return response, status
+
+
+def _check_webhook_if_match(name):
+    expected = request.headers.get('If-Match')
+    if expected and not compression.etag_matches(expected, _webhook_etag(webhook_service.load(name))):
+        raise ApiError('This webhook changed since you loaded it - reload it and try again', 412,
+                       code='precondition_failed')
+
+
+@bp.route('/webhooks', methods=['GET'])
+def list_webhooks():
+    return jsonify({'items': webhook_service.list_all()}), 200
+
+
+@bp.route('/webhooks', methods=['POST'])
+def create_webhook():
+    """A subscription to this workspace's event log, POSTed to `url`. The response's `secret` - what each POST is
+    signed with - is the only time it is ever shown: store it now."""
+    return _webhook_response(webhook_service.create(get_json_body(), caller_key_name()), 201)
+
+
+@bp.route('/webhooks/<name>', methods=['GET'])
+def get_webhook(name):
+    return _webhook_response(webhook_service.load(name))
+
+
+@bp.route('/webhooks/<name>', methods=['PATCH'])
+def update_webhook(name):
+    """Change `url`, `types`, `filters`, `active`, `as_key` or `description`. The secret isn't a field: rotate it."""
+    _check_webhook_if_match(name)
+    webhook_service.update(name, get_json_body(), caller_key_name())
+    return _webhook_response(webhook_service.load(name))
+
+
+@bp.route('/webhooks/<name>/rotate', methods=['POST'])
+def rotate_webhook(name):
+    """A new secret, shown this once - the old one signs too for `grace_minutes` (default a day, 0 stops it at once),
+    so the receiver can roll over without refusing a POST."""
+    return _webhook_response(webhook_service.rotate(name, _grace_minutes(), caller_key_name()))
+
+
+@bp.route('/webhooks/<name>/previous', methods=['DELETE'])
+def end_webhook_previous_secret(name):
+    """Stop signing with the webhook's old secret now, before its grace period ends."""
+    return _webhook_response(webhook_service.end_previous(name, caller_key_name()))
+
+
+@bp.route('/webhooks/<name>/test', methods=['POST'])
+def test_webhook(name):
+    """POST a `webhook.test` event to it now, under the same rules as any delivery: the answer's status, or why there
+    was none."""
+    _webhooks_on()
+    return jsonify(webhook_service.test(name, caller_key_name())), 200
+
+
+@bp.route('/webhooks/<name>', methods=['DELETE'])
+def delete_webhook(name):
+    _check_webhook_if_match(name)
+    webhook_service.delete(name, caller_key_name())
     return '', 204
 
 

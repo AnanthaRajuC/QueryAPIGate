@@ -111,6 +111,8 @@ guide covers one scenario end to end, and every command and response in it was r
 67. [**Push a query's new result to your app when the data changes**](67-push-new-results-when-the-data-changes.md) -
     live queries (experimental): a saved query's result pushed again when its rows change, even straight in
     PostgreSQL, through Debezium.
+70. [**Run a slow query as a job, and have your backend told when it's done**](70-run-a-slow-query-as-a-job.md) -
+    async jobs and webhooks (experimental): `Prefer: respond-async`, a `202` to poll, and a signed POST when it ends.
 
 ## Exporting and scheduling
 

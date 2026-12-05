@@ -106,6 +106,29 @@ FEATURES: dict[str, dict[str, Any]] = {
         'settings': ('QUERYAPIGATE_PLAN_CHECK_ON_PUBLISH',),
         'docs': ('documentation/API.md', 'Query plan checks'),
     },
+    'async_jobs': {
+        'name': 'Async jobs',
+        'why': 'new (ADR 0035): `Prefer: respond-async`, the /api/v1/jobs routes, the job\'s fields, the '
+               '`job.finished` event and the settings may change before it graduates; off unless QUERYAPIGATE_JOBS',
+        'operations': (('get', '/api/v1/jobs'), ('get', '/api/v1/jobs/{id}'), ('delete', '/api/v1/jobs/{id}'),
+                       ('get', '/api/v1/jobs/{id}/result')),
+        'settings': ('QUERYAPIGATE_JOBS', 'QUERYAPIGATE_JOB_WORKERS', 'QUERYAPIGATE_JOB_TIMEOUT',
+                     'QUERYAPIGATE_JOB_MAX_QUEUED', 'QUERYAPIGATE_JOB_RETENTION_HOURS',
+                     'QUERYAPIGATE_JOB_RESULT_MAX_BYTES'),
+        'docs': ('documentation/API.md', 'Async jobs'),
+    },
+    'webhooks': {
+        'name': 'Webhooks',
+        'why': 'new (ADR 0035): the /api/v1/webhooks routes, the event types and filters, the payload and the '
+               'delivery and SSRF settings may change before it graduates, after a security review; off unless '
+               'QUERYAPIGATE_WEBHOOKS',
+        'operations': (('get', '/api/v1/webhooks'), ('post', '/api/v1/webhooks'), ('get', '/api/v1/webhooks/{name}'),
+                       ('patch', '/api/v1/webhooks/{name}'), ('delete', '/api/v1/webhooks/{name}'),
+                       ('post', '/api/v1/webhooks/{name}/rotate'), ('delete', '/api/v1/webhooks/{name}/previous'),
+                       ('post', '/api/v1/webhooks/{name}/test')),
+        'settings': ('QUERYAPIGATE_WEBHOOKS', 'QUERYAPIGATE_WEBHOOK_ALLOWED_HOSTS', 'QUERYAPIGATE_WEBHOOK_ALLOW_HTTP'),
+        'docs': ('documentation/API.md', 'Webhooks'),
+    },
     'query_generation': {
         'name': 'Generated queries',
         'why': 'new in 0.56: which queries a table gets, their names, and how columns and parameters are typed may '

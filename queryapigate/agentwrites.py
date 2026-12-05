@@ -136,7 +136,26 @@ def create(caller, name, version, saved, connection_name, values, status='pendin
                      (scope.current(), request_id, name, version, caller, status, store.now(),
                       time.time() + config.write_approval_minutes() * 60, idempotency,
                       json.dumps(details, default=str)))
-    return get(request_id)
+    created = get(request_id)
+    if status == 'pending':
+        _event(created)
+    return created
+
+
+CREATED = 'write_request.created'
+
+
+def _event(request):
+    """The `write_request.created` event (ADR 0035 §5): a write waiting for a person - which query, by whom, until
+    when, and where to approve it. Never its arguments: they can be personal data, and are on the request itself."""
+    from . import history
+    payload = {'type': CREATED, 'source': 'mcp', 'occurred_at': request['created_at'], 'kind': 'saved',
+               'query': request['query'], 'version': request['version'], 'connection_name': request['connection'],
+               'request': request['id'], 'caller': request['caller'], 'expires_at': request['expires_at'],
+               'approval_url': approval_url(request['id'])}
+    workspace = scope.current()
+    history.record_event((CREATED, 'mcp', request['created_at'], request['caller'], request['connection'],
+                          request['query'], None, json.dumps(payload, default=str), workspace), workspace)
 
 
 def decide(request_id, approve, actor, via, reason=None):

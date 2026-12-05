@@ -421,7 +421,8 @@
               "quota_nearly_used",
               "audit_chain_broken",
               "audit_delivery_behind",
-              "secret_provider_failing"
+              "secret_provider_failing",
+              "webhook_failing"
             ],
             "type": "string"
           },
@@ -2919,6 +2920,163 @@
         ],
         "type": "object"
       },
+      "Job": {
+        "properties": {
+          "caller": {
+            "description": "An administrator's view of another caller's job: whose.",
+            "type": "string"
+          },
+          "cancel_requested": {
+            "type": "boolean"
+          },
+          "connection": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "error": {
+            "description": "Once failed: `{error, code}` - `detail` too for ad-hoc SQL.",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "detail": {
+                "type": "string"
+              },
+              "error": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "finished_at": {
+            "nullable": true,
+            "type": "string"
+          },
+          "format": {
+            "enum": [
+              "json",
+              "ndjson",
+              "csv",
+              "tsv",
+              "parquet"
+            ],
+            "type": "string"
+          },
+          "id": {
+            "description": "`job_` and 128 random bits.",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "saved",
+              "adhoc"
+            ],
+            "type": "string"
+          },
+          "query": {
+            "description": "The saved query; null for ad-hoc SQL.",
+            "nullable": true,
+            "type": "string"
+          },
+          "request": {
+            "description": "Its caller's only: the query string and body it was sent with.",
+            "properties": {
+              "body": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "query_string": {
+                "items": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          "result_bytes": {
+            "description": "The result as stored, gzipped.",
+            "type": "integer"
+          },
+          "result_expires_at": {
+            "description": "Once succeeded: when the result is forgotten (then 410).",
+            "nullable": true,
+            "type": "string"
+          },
+          "result_url": {
+            "description": "Once succeeded.",
+            "type": "string"
+          },
+          "rows": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "started_at": {
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "description": "The version that runs.",
+            "nullable": true,
+            "type": "integer"
+          },
+          "writes": {
+            "description": "Its statement writes: a write is never run again after a stopped process (`job_interrupted`).",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "query",
+          "kind",
+          "version",
+          "connection",
+          "format",
+          "writes",
+          "created_at",
+          "started_at",
+          "finished_at",
+          "rows",
+          "cancel_requested"
+        ],
+        "type": "object"
+      },
+      "JobList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Job"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "description": "null on the last page.",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "type": "object"
+      },
       "MaskRule": {
         "properties": {
           "action": {
@@ -4965,6 +5123,213 @@
           "tables"
         ],
         "type": "object"
+      },
+      "Webhook": {
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "as_key": {
+            "description": "An API key whose view of the log it gets; null: every event of the workspace.",
+            "nullable": true,
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "delivery": {
+            "properties": {
+              "attempts": {
+                "type": "integer"
+              },
+              "delivered": {
+                "type": "integer"
+              },
+              "dropped": {
+                "description": "Events that aged out of the log undelivered.",
+                "type": "integer"
+              },
+              "failing": {
+                "description": "Nothing acknowledged for 24 hours: the `webhook_failing` alert.",
+                "type": "boolean"
+              },
+              "failing_since": {
+                "nullable": true,
+                "type": "string"
+              },
+              "last_attempt_at": {
+                "nullable": true,
+                "type": "string"
+              },
+              "last_delivered_at": {
+                "nullable": true,
+                "type": "string"
+              },
+              "last_error": {
+                "description": "A status, or the connection's reason - never the response body.",
+                "nullable": true,
+                "type": "string"
+              },
+              "last_error_at": {
+                "nullable": true,
+                "type": "string"
+              },
+              "last_event_id": {
+                "description": "The cursor: the newest event it is past.",
+                "nullable": true,
+                "type": "integer"
+              },
+              "next_attempt_at": {
+                "nullable": true,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": {
+            "nullable": true,
+            "type": "string"
+          },
+          "filters": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The event stream's filters: query, connection, status (success, error), kind (saved, adhoc).",
+            "type": "object"
+          },
+          "name": {
+            "type": "string"
+          },
+          "previous_expires_at": {
+            "description": "Until when the secret before the last rotation also signs.",
+            "nullable": true,
+            "type": "string"
+          },
+          "types": {
+            "items": {
+              "enum": [
+                "query.run",
+                "job.finished",
+                "write_request.created",
+                "live.changed"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "url": {
+            "description": "https:// - http:// only to localhost with QUERYAPIGATE_WEBHOOK_ALLOW_HTTP.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "url",
+          "types",
+          "filters",
+          "active",
+          "as_key",
+          "created_at",
+          "updated_at",
+          "previous_expires_at",
+          "delivery"
+        ],
+        "type": "object"
+      },
+      "WebhookInput": {
+        "properties": {
+          "active": {
+            "default": true,
+            "type": "boolean"
+          },
+          "as_key": {
+            "nullable": true,
+            "type": "string"
+          },
+          "description": {
+            "nullable": true,
+            "type": "string"
+          },
+          "filters": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "name": {
+            "description": "Create only.",
+            "type": "string"
+          },
+          "types": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "WebhookList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Webhook"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "WebhookTest": {
+        "properties": {
+          "delivered": {
+            "type": "boolean"
+          },
+          "error": {
+            "description": "Why there was no 2xx: a status, a refused target, the reason.",
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "description": "The receiver's status.",
+            "nullable": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status",
+          "error",
+          "delivered"
+        ],
+        "type": "object"
+      },
+      "WebhookWithSecret": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Webhook"
+          },
+          {
+            "properties": {
+              "secret": {
+                "description": "`whsec_` and 32 random bytes in base64: what each POST is signed with. Shown only here, never again.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "secret"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "Workspace": {
         "properties": {
@@ -11134,6 +11499,379 @@
         ]
       }
     },
+    "/api/v1/jobs": {
+      "get": {
+        "description": "**Experimental** - may change in any minor release, noted in the changelog. Any caller - a key, a signed-in user, an administrator - for their own jobs. Started by a call to /q/ or /execute_sql sent with `Prefer: respond-async`. 404 `jobs_disabled` with QUERYAPIGATE_JOBS off.",
+        "operationId": "list_jobs",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "queued",
+                "running",
+                "succeeded",
+                "failed",
+                "cancelled"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "mine",
+            "required": false,
+            "schema": {
+              "description": "An administrator's own jobs only.",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not an administrator (admin_only), or not one whose role may (role_forbidden)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not found"
+          }
+        },
+        "summary": "List the caller's async jobs, newest first - every job of the workspace for an administrator with `jobs.read`",
+        "tags": [
+          "Management API v1"
+        ],
+        "x-experimental": true
+      }
+    },
+    "/api/v1/jobs/{id}": {
+      "delete": {
+        "description": "**Experimental** - may change in any minor release, noted in the changelog. The caller's own, or any of the workspace's with `jobs.cancel` (audited as `cancel_job`). A write already committed stays committed.",
+        "operationId": "cancel_job",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            },
+            "description": "Cancel asked of the running job"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not an administrator (admin_only), or not one whose role may (role_forbidden)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Already ended (`job_finished`)"
+          }
+        },
+        "summary": "Cancel an async job: a queued one never runs, a running one stops at its next row",
+        "tags": [
+          "Management API v1"
+        ],
+        "x-experimental": true
+      },
+      "get": {
+        "description": "**Experimental** - may change in any minor release, noted in the changelog. 404 `job_not_found` for another caller's job, as for one that never existed - but an administrator with `jobs.read` sees its status (never its `request` or rows). `Retry-After` while it is queued or running.",
+        "operationId": "get_job",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not an administrator (admin_only), or not one whose role may (role_forbidden)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not found"
+          }
+        },
+        "summary": "Get an async job: its status, and where its result is once it has one",
+        "tags": [
+          "Management API v1"
+        ],
+        "x-experimental": true
+      }
+    },
+    "/api/v1/jobs/{id}/result": {
+      "get": {
+        "description": "**Experimental** - may change in any minor release, noted in the changelog.",
+        "operationId": "get_job_result",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {},
+              "application/vnd.apache.parquet": {},
+              "application/x-ndjson": {},
+              "text/csv": {},
+              "text/tab-separated-values": {}
+            },
+            "description": "The result, in the format the job asked for (gzipped as stored to a client that accepts gzip)"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not an administrator (admin_only), or not one whose role may (role_forbidden)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "No result: not succeeded (`job_not_succeeded`)"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Forgotten after QUERYAPIGATE_JOB_RETENTION_HOURS (`job_result_expired`)"
+          }
+        },
+        "summary": "An async job's result, as the call would have sent it - its caller's alone",
+        "tags": [
+          "Management API v1"
+        ],
+        "x-experimental": true
+      }
+    },
     "/api/v1/mcp/status": {
       "get": {
         "operationId": "mcp_status",
@@ -13749,6 +14487,694 @@
         "tags": [
           "Management API v1"
         ]
+      }
+    },
+    "/api/v1/webhooks": {
+      "get": {
+        "description": "**Experimental** - may change in any minor release, noted in the changelog.",
+        "operationId": "list_webhooks",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not an administrator (admin_only), or not one whose role may (role_forbidden)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not found"
+          }
+        },
+        "summary": "List the workspace's webhooks and how their delivery stands (never a secret)",
+        "tags": [
+          "Management API v1"
+        ],
+        "x-experimental": true
+      },
+      "post": {
+        "description": "**Experimental** - may change in any minor release, noted in the changelog. 409 `webhook_exists` for a name taken. 400 `invalid_url`, or `webhook_target_refused` for an address that is not public. Audited as `create_webhook`, without the secret. Works with QUERYAPIGATE_WEBHOOKS off: the webhook waits until it is on.",
+        "operationId": "create_webhook",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookWithSecret"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "Send back as If-Match to make a change conditional.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not an administrator (admin_only), or not one whose role may (role_forbidden)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Already exists"
+          }
+        },
+        "summary": "Create a webhook, with a new signing secret shown this once",
+        "tags": [
+          "Management API v1"
+        ],
+        "x-experimental": true
+      }
+    },
+    "/api/v1/webhooks/{name}": {
+      "delete": {
+        "description": "**Experimental** - may change in any minor release, noted in the changelog.",
+        "operationId": "delete_webhook",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The query's ETag from a previous read; the change is refused with 412 if it changed.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not an administrator (admin_only), or not one whose role may (role_forbidden)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Changed since read (If-Match)"
+          }
+        },
+        "summary": "Remove it",
+        "tags": [
+          "Management API v1"
+        ],
+        "x-experimental": true
+      },
+      "get": {
+        "description": "**Experimental** - may change in any minor release, noted in the changelog.",
+        "operationId": "get_webhook",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Webhook"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "Send back as If-Match to make a change conditional.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not an administrator (admin_only), or not one whose role may (role_forbidden)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not found"
+          }
+        },
+        "summary": "Get a webhook",
+        "tags": [
+          "Management API v1"
+        ],
+        "x-experimental": true
+      },
+      "patch": {
+        "description": "**Experimental** - may change in any minor release, noted in the changelog.",
+        "operationId": "update_webhook",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The query's ETag from a previous read; the change is refused with 412 if it changed.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Webhook"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "Send back as If-Match to make a change conditional.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not an administrator (admin_only), or not one whose role may (role_forbidden)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Changed since read (If-Match)"
+          }
+        },
+        "summary": "Change its url, types, filters, active, as_key or description",
+        "tags": [
+          "Management API v1"
+        ],
+        "x-experimental": true
+      }
+    },
+    "/api/v1/webhooks/{name}/previous": {
+      "delete": {
+        "description": "**Experimental** - may change in any minor release, noted in the changelog.",
+        "operationId": "end_webhook_previous_secret",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Webhook"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "Send back as If-Match to make a change conditional.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not an administrator (admin_only), or not one whose role may (role_forbidden)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not found"
+          }
+        },
+        "summary": "Stop signing with the old secret now, before its grace period ends",
+        "tags": [
+          "Management API v1"
+        ],
+        "x-experimental": true
+      }
+    },
+    "/api/v1/webhooks/{name}/rotate": {
+      "post": {
+        "description": "**Experimental** - may change in any minor release, noted in the changelog. Both signatures are sent, space-separated, until then. Audited as `rotate_webhook_secret`.",
+        "operationId": "rotate_webhook",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "grace_minutes": {
+                    "default": 1440,
+                    "description": "How long the old secret also signs; 0 stops it at once.",
+                    "maximum": 10080,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookWithSecret"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "Send back as If-Match to make a change conditional.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not an administrator (admin_only), or not one whose role may (role_forbidden)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "The secret before the last rotation still signs (`webhook_rotation_pending`) - end it first"
+          }
+        },
+        "summary": "Reissue the webhook's secret: a new one, shown this once, and the old one also signing for `grace_minutes`",
+        "tags": [
+          "Management API v1"
+        ],
+        "x-experimental": true
+      }
+    },
+    "/api/v1/webhooks/{name}/test": {
+      "post": {
+        "description": "**Experimental** - may change in any minor release, noted in the changelog. 404 `webhooks_disabled` with QUERYAPIGATE_WEBHOOKS off: nothing is sent. Audited as `test_webhook`.",
+        "operationId": "test_webhook",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookTest"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not an administrator (admin_only), or not one whose role may (role_forbidden)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not found"
+          }
+        },
+        "summary": "Send it a `webhook.test` event now, under the same rules as any delivery",
+        "tags": [
+          "Management API v1"
+        ],
+        "x-experimental": true
       }
     },
     "/api/v1/workspaces": {

@@ -244,6 +244,22 @@ def ingest(source_name, headers, body, workspace=None):
 
 # ---- running a live query (blocking: called in a worker thread) ----
 
+CHANGED = 'live.changed'
+
+
+def record_changed(workspace, key_name, name, connection, occurred_at):
+    """The `live.changed` event (ADR 0035 §5): a live query's result changed and was pushed - which query, for whom;
+    never its rows or parameters, which its subscribers already have. For a webhook to tell a backend to fetch."""
+    from . import history
+    payload = {'type': CHANGED, 'source': 'live', 'occurred_at': occurred_at, 'kind': 'saved', 'query': name,
+               'connection_name': connection}
+    try:
+        history.record_event((CHANGED, 'live', occurred_at, key_name, connection, name, None,
+                              json.dumps(payload), workspace), workspace)
+    except Exception:  # noqa: BLE001 - the push already went out; the event log is told when it can be
+        log.warning('Live queries: could not record a live.changed event', exc_info=True)
+
+
 def _context(flask_app, permission, name, params):
     from flask import g
 
@@ -492,6 +508,8 @@ class LiveQueries:
             self.pushed += 1
             for queue in list(group.subscribers):
                 _offer(queue, group.body)
+            await asyncio.to_thread(record_changed, group.workspace, group.permission.name, group.name,
+                                    group.connection, group.result['refreshed_at'])
 
     def metrics_lines(self):
         lines = ['# HELP queryapigate_live_subscriptions Live query subscriptions open right now.',

@@ -99,6 +99,20 @@ def logged_sql(sql):
     return sql if config.history_adhoc_sql() == 'text' else f'(text not logged; sha256 {_sql_hash(sql)})'
 
 
+def check_sql(sql, connection_name, allow_writes=True, allowed_write_ops=None, database=None, allowed_tables=None,
+              mask=None):
+    """What execute_sql() and stream_sql() check before anything runs - the statement against the caller's writes,
+    write operations and tables, and that masking can follow it - for a call that runs later: a job (jobs.py), refused
+    at submission as the call itself would be. The connection's database is asked nothing but, with masking rules, its
+    schema."""
+    details = with_database(_sql_connection(connection_name), database)
+    default_catalog, default_schema = _table_defaults(details)
+    sql = validate_sql(sql, dialect=details['db'], allow_writes=config.allow_writes() and allow_writes,
+                       allowed_write_ops=allowed_write_ops, allowed_tables=allowed_tables,
+                       default_catalog=default_catalog, default_schema=default_schema)
+    masking.prepare(mask, sql, connection_name, details['db'], database)
+
+
 def execute_sql(sql, connection_name, limit, offset, params=None, timeout=None, allow_writes=True, key_name='-',
                 allowed_write_ops=None, database=None, allowed_tables=None, mask=None, query_limits=None,
                 keyset=None):

@@ -487,7 +487,7 @@ tag.
   object's own field (`connection_name`). "Role" is two things, always said apart: an API key's *role*, a template of
   grants (`/api/v1/roles`), and an administrator's `role`, what they may do (owner, admin, developer, auditor). The
   routes outside `/api/v1` keep their original snake_case (`/execute_sql`).
-- **Lists that grow are paged** - `/history`, `/audit`, `/write-requests`: `limit`, and the response's
+- **Lists that grow are paged** - `/history`, `/audit`, `/write-requests`, `/jobs`: `limit`, and the response's
   `next_cursor`, sent back as `cursor` for the next page (`null` on the last). Every other list is complete in one
   answer - what an administrator configures (queries, connections, deleted connections, keys, roles), or a window
   with its own `limit` (an export's newest `runs`). Paging may be added to one later, opt-in: without `limit`, still
@@ -2356,6 +2356,166 @@ the last reported change.
 `queryapigate events` runs the queries itself, so it needs the main server's database drivers and network access;
 and on a `jdbc` or `h2` connection a change to any table re-runs every live query on it.
 
+## Async jobs
+
+> **Experimental** - new in this release ([ADR 0035](adr/0035-async-jobs-and-webhooks.md)): `Prefer: respond-async`,
+> the `/api/v1/jobs` routes, a job's fields, the `job.finished` event and the settings may change. Off unless
+> `QUERYAPIGATE_JOBS` is on ([what experimental means](../CHANGELOG.md#versioning-and-compatibility)).
+
+A query that takes minutes - a month-end report, a large aggregation on a warehouse - can still be an API. Send the
+call with `Prefer: respond-async` (RFC 7240) and it isn't run in the request: it is answered `202 Accepted` with a
+`Location` to poll, and run in the background.
+
+```http
+POST /q/month_end_report HTTP/1.1
+Prefer: respond-async
+X-API-Key: ...
+
+{"params": {"month": "2026-11"}, "format": "csv"}
+```
+
+```http
+HTTP/1.1 202 Accepted
+Location: /api/v1/jobs/job_8f2c1a9e04b7d3e15c6a2b9f0d4e7a31
+Preference-Applied: respond-async
+Retry-After: 2
+
+{"id": "job_8f2c1a9e04b7d3e15c6a2b9f0d4e7a31", "status": "queued", "query": "month_end_report", "kind": "saved", ...}
+```
+
+- **Where:** `/q/<name>` (GET or POST) and `/execute_sql`. A MongoDB saved query, an MCP tool call and a live query
+  ignore the preference, as RFC 7240 allows, and so does a server with jobs off: the answer is the synchronous one,
+  with no `Preference-Applied` - that's how a client tells.
+- **Checked before the 202:** everything a synchronous call checks - the caller's grants and the query's reach, the
+  parameters against their rules, the statement against `allowed_tables`, writes and `allowed_write_ops`, masking, the
+  body's size, rate limits and the usage quota. A call that would be refused is refused the same way, at once. The
+  job counts as a call when it's accepted; its rows count as they're produced.
+- **The whole result:** a job runs the query as `?stream=true` does (`QUERYAPIGATE_STREAM_MAX_ROWS` caps it), in
+  `json`, `ndjson`, `csv`, `tsv` or `parquet`. `page`, `page_size` and `cursor` are `400 invalid_paging`; another
+  format is `400 invalid_format`.
+- **Writes** may be jobs, under the same rules as the call; a write runs as the paged call does, in a page as large as
+  the server allows. `Idempotency-Key` applies when it's sent: a retried submit gets the same job back
+  (`Idempotent-Replayed: true`), for a read or a write.
+- **At most `QUERYAPIGATE_JOB_MAX_QUEUED`** (default 10) jobs queued or running per caller: more is
+  `429 too_many_jobs`.
+
+**Running.** Each `queryapigate serve` process runs `QUERYAPIGATE_JOB_WORKERS` jobs at a time (default 2), on threads
+of their own - never the request threads - oldest first, from a queue in the store that every instance shares. A job
+runs as its caller **as they are when it starts**: a key revoked, deactivated or expired while it waited, an
+administrator removed, a role deleted fails it with `unauthorized`. It runs through the same code as the call, so
+masking, `max_concurrent`, the query's own limits, history (`transport: "job"`) and tracing apply.
+`QUERYAPIGATE_JOB_TIMEOUT` (default an hour) is its time limit, in place of `QUERYAPIGATE_QUERY_TIMEOUT`; a key's own
+`query_timeout`, and a `timeout` the call asked for, still bound it.
+
+A job whose server process stopped while it ran is run again once, by any instance, once its lease lapses (a minute);
+a second stop fails it with `job_interrupted`. A write is never run again: it may have committed, so it fails with
+`job_interrupted` at once, saying so.
+
+### The job resource
+
+| Route | What |
+|---|---|
+| `GET /api/v1/jobs/{id}` | The job: `status` (`queued`, `running`, `succeeded`, `failed`, `cancelled`), its times, `rows`, and `result_url` once succeeded, or `error` (`{error, code}`) once failed. `Retry-After` while queued or running. Its caller also sees `request` - the query string and body it was sent with. |
+| `GET /api/v1/jobs/{id}/result` | The result, as the call would have sent it (`Content-Type`, `Content-Disposition`, `X-Row-Count`). Sent gzipped as it's stored to a client that accepts gzip. `409 job_not_succeeded` before it has one; `410 job_result_expired` once it's gone. |
+| `DELETE /api/v1/jobs/{id}` | Cancel. A queued job never runs (`200`, `cancelled`). A running one is stopped at its next row (`202`, `cancel_requested: true`), on whichever instance runs it - a statement that hasn't produced a row yet runs until it does or its time limit ends it. A write already committed stays committed. `409 job_finished` for a job that already ended. |
+| `GET /api/v1/jobs` | The caller's jobs, newest first: `limit` (default 50, at most 200), `cursor` (the last page's `next_cursor`), `status`, `query`. |
+
+- **A job is its caller's.** Another key or user gets `404 job_not_found` for it, as for one that never existed - and
+  a new key given a deleted key's name doesn't get the old key's jobs. An administrator whose role has `jobs.read`
+  (owners and admins) sees every job of the workspace in the list (`?mine=true` for their own) and by id, with its
+  `caller` - never its `request` (parameter values can be personal data) or its result. With `jobs.cancel` they may
+  cancel one, which is audited (`cancel_job`).
+- **Results are kept** gzipped in the store for `QUERYAPIGATE_JOB_RETENTION_HOURS` (default 24), up to
+  `QUERYAPIGATE_JOB_RESULT_MAX_BYTES` compressed (default 64 MiB). A larger result fails the job with
+  `job_result_too_large`: deliver it with an [export](#exports-to-object-storage) instead. The job itself is kept a
+  week.
+- **IDs** are `job_` and 128 random bits.
+- **`/metrics`** gains `queryapigate_jobs{status}` (queued and running, across instances),
+  `queryapigate_jobs_oldest_queued_seconds` and `queryapigate_jobs_running_here`.
+
+**Hearing it finished.** When a job ends, a `job.finished` event goes to the event log - `job`, `status`, `query`,
+`version`, `connection_name`, `rows`, `result_url`, and `error` for a failed one; never rows. Its `status` filter is
+`success` for a succeeded job and `error` for a failed or cancelled one. A key sees its own on
+[`/events`](#live-events-server-sent-events) (`?type=job.finished`), so an app holding a stream hears its job is done,
+and a [webhook](#webhooks) can POST it to a backend. The app then fetches `result_url` with its own credentials.
+
+## Webhooks
+
+> **Experimental** - new in this release ([ADR 0035](adr/0035-async-jobs-and-webhooks.md)): the `/api/v1/webhooks`
+> routes, the event types and filters, the payload and the settings may change, and it has a security review to pass
+> before it graduates. Off unless `QUERYAPIGATE_WEBHOOKS` is on - webhooks can be set up before, and wait
+> ([what experimental means](../CHANGELOG.md#versioning-and-compatibility)).
+
+A webhook is a subscription to a workspace's event log, delivered by POST - so a CRM, a ticketing system or a
+serverless function hears of a run, a finished job, an agent's write waiting for approval or a live query's change
+without holding a connection open.
+
+```json
+POST /api/v1/webhooks
+{"name": "crm-sync", "url": "https://crm.example.com/hooks/queryapigate",
+ "types": ["job.finished", "query.run"], "filters": {"query": "new_signups", "status": "success"}}
+```
+
+The answer holds `secret` - `whsec_` and 32 random bytes - shown this once: the receiver checks each POST's signature
+with it. It's stored encrypted like a connection password (`queryapigate rekey` moves it to a new key).
+
+| Field | What |
+|---|---|
+| `url` | `https://` only. `http://` only to `localhost`, with `QUERYAPIGATE_WEBHOOK_ALLOW_HTTP=1`, for development. No credentials in it. |
+| `types` | Which events: `query.run` (a run, saved or ad-hoc), `job.finished` ([Async jobs](#async-jobs)), `write_request.created` (an agent's write waiting for approval, ADR 0008 - never its arguments), `live.changed` (a [live query](#live-queries)'s result changed - the query, never its rows). |
+| `filters` | The event stream's: `query`, `connection`, `status` (`success` or `error`), `kind` (`saved` or `adhoc`). They narrow, never widen. |
+| `as_key` | An API key's name: the webhook gets what that key sees on `/events` - its own runs and jobs. Without it, every event of the workspace. |
+| `active` | `false` pauses it; switched back on, it resumes from where it stopped. |
+| `description` | For people. |
+
+**The request** follows the [Standard Webhooks](https://www.standardwebhooks.com) specification, so a receiver can
+use its libraries: one event per POST, the body `{"id", "type", "occurred_at", "data"}` - `data` the event as the stream
+sends it - with these headers:
+
+- `webhook-id`: the event's id, the same on every retry - a receiver drops a repeat;
+- `webhook-timestamp`: seconds since the epoch;
+- `webhook-signature`: `v1,` and the base64 HMAC-SHA256 of `<webhook-id>.<webhook-timestamp>.<body>`, keyed by the
+  secret's bytes (base64-decoded, without `whsec_`).
+
+`POST /api/v1/webhooks/{name}/rotate` makes a new secret, shown once; the old one signs too for `grace_minutes`
+(default a day, `0` stops it at once), each signature space-separated in `webhook-signature`, so the receiver can roll
+over without refusing one. `DELETE .../previous` ends that early.
+
+**Delivery.** At least once, in event order, per webhook: each has a cursor - the last event acknowledged - and a
+lease in the store, so one instance delivers it at a time. A `2xx` within 10 seconds acknowledges; anything else - a
+status, a timeout, a refused connection, a redirect (never followed) - is retried after 10 s, 1 min, 10 min, 1 h, then
+every 6 h. An event that is about to age out of the log (`QUERYAPIGATE_EVENTS_RETENTION_HOURS`) before it's delivered
+is skipped and counted as **dropped** - on the webhook's `delivery.dropped`, and in `/metrics` - never silently. A
+webhook that has acknowledged nothing for 24 hours is `failing`, and raises the `webhook_failing` alert. One request
+at a time keeps the order: a receiver that takes 100 ms caps a webhook at about 10 events a second - for every run
+of a busy server, the [run store](DEPLOYMENT.md#a-clickhouse-run-store) or `/events` is the tool.
+
+`GET /api/v1/webhooks/{name}` shows how delivery stands: `delivery.last_event_id`, `delivered`, `dropped`,
+`last_delivered_at`, `attempts`, `next_attempt_at`, `last_error` (a status or the connection's reason - never the
+response's body), `failing_since` and `failing`. `POST .../test` sends a `webhook.test` event at once and answers with
+the status it got.
+
+**Where a webhook may point.** It makes the server send requests to a URL an administrator chose, so:
+
+- the host is resolved when each request is made, and every address it resolves to must be a public one - loopback,
+  private (RFC 1918, RFC 4193), link-local (which includes the cloud metadata service at `169.254.169.254`), CGNAT,
+  multicast and unspecified addresses are refused, unless the host is listed in `QUERYAPIGATE_WEBHOOK_ALLOWED_HOSTS`
+  (comma-separated, for a receiver inside your network on purpose);
+- the connection goes to the address checked, so the name can't be rebound between the check and the connect - TLS
+  still checks the certificate against the name;
+- no redirect is followed, and at most 4 KiB of the response is read, then discarded;
+- with `HTTPS_PROXY` set, the request goes through the proxy (`CONNECT host:port`), after the same check - the proxy is
+  then your egress control (`NO_PROXY` is honoured).
+
+| Route | Capability |
+|---|---|
+| `GET /api/v1/webhooks`, `GET /api/v1/webhooks/{name}` | `webhooks.read` - owners, admins, developers |
+| `POST /api/v1/webhooks`, `PATCH`/`DELETE /api/v1/webhooks/{name}`, `POST .../rotate`, `DELETE .../previous`, `POST .../test` | `webhooks.write` - owners and admins; audited |
+
+A webhook belongs to one workspace and sees only its events. Configuration as code manages them as the `webhooks`
+kind, and the Console's **Delivery -> Webhooks** screen lists them with their delivery, creates, tests, rotates and
+removes them. **Delivery -> Jobs** lists the workspace's jobs for a role with `jobs.read`, and cancels one.
+
 ## Alerts
 
 > **Stable** since 0.20, under the compatibility promise ([what that means](../CHANGELOG.md#versioning-and-compatibility)). New kinds and fields may still be added - a
@@ -2406,6 +2566,7 @@ already reported or dismissed. `target` names what to fix: a `key`, `query`, `co
 | `writes_awaiting_approval` | warning | AI agents' writes are waiting for a person to approve them; each expires unapproved after `QUERYAPIGATE_WRITE_APPROVAL_MINUTES` |
 | `sso_unreachable` | critical | Console sign-in through SSO is on, but the identity provider's metadata can't be fetched - nobody can sign in that way; open sessions keep working |
 | `agent_unusual_volume` | warning | An AI agent read at least `QUERYAPIGATE_ALERT_AGENT_ROWS` rows over MCP in the last hour, and ten times its own average hour - see [Agent usage](#agent-usage) |
+| `webhook_failing` | warning | A [webhook](#webhooks) has acknowledged nothing for 24 hours (experimental); it keeps retrying every 6 hours, and events that age out meanwhile are counted as dropped |
 
 | Variable | Default | Effect |
 |----------|---------|--------|
@@ -3176,6 +3337,17 @@ An error with no more specific code gets the one for its status: `invalid_reques
 | `result_shape_changed` | 500 | An export's value doesn't fit its column's described type: the query's result has changed shape - describe it again |
 | `query_busy` | 429 | The saved query already has its own `max_concurrent` runs in progress, across every caller; retry when one finishes (`Retry-After: 1`) |
 | `query_share` | 503 | The saved query is slow right now and already holds its share of this server process's request threads (`QUERYAPIGATE_QUERY_SHARE`); retry when one of its runs finishes (`Retry-After: 1`) |
+| `jobs_disabled`, `webhooks_disabled` | 404 | [Async jobs](#async-jobs) are off on this server (`QUERYAPIGATE_JOBS`); a webhook's test send while [webhooks](#webhooks) are off (`QUERYAPIGATE_WEBHOOKS`) - they can be set up, and wait |
+| `too_many_jobs` | 429 | The caller already has `QUERYAPIGATE_JOB_MAX_QUEUED` jobs queued or running; retry when one ends |
+| `job_not_found` | 404 | No such job - or it's another caller's |
+| `job_not_succeeded` | 409 | The job has no result: it is still queued or running, failed or was cancelled (`job_status` says which) |
+| `job_result_expired` | 410 | The job's result was kept `QUERYAPIGATE_JOB_RETENTION_HOURS` and is gone: run it again |
+| `job_finished` | 409 | Cancelling a job that already ended (`job_status` says how) |
+| `job_timeout`, `job_interrupted`, `job_result_too_large` | - | Never answered: a failed job's `error.code` - it ran past `QUERYAPIGATE_JOB_TIMEOUT`; its server process stopped while it ran (a write, or a read for the second time); its result was over `QUERYAPIGATE_JOB_RESULT_MAX_BYTES` |
+| `webhook_not_found`, `webhook_exists` | 404, 409 | No webhook of that name; one of that name already exists |
+| `invalid_url` | 400 | A webhook's URL isn't `https://host/path` (or `http://localhost` with `QUERYAPIGATE_WEBHOOK_ALLOW_HTTP=1`), or holds credentials or a fragment |
+| `webhook_target_refused` | 400 | A webhook's host resolves to an address that isn't public, and isn't in `QUERYAPIGATE_WEBHOOK_ALLOWED_HOSTS` |
+| `webhook_rotation_pending` | 409 | The webhook's previous secret is still in its grace period: end it (`DELETE .../previous`) before rotating again |
 | `query_failed` | 500 | The database rejected the query (`detail` has why, where shown) |
 | `driver_missing` | 500 | The database driver isn't installed on the server, or is too old (DuckDB before 1.2) |
 | `connection_misconfigured` | 400, 500 | The connection's settings are incomplete (no database file, a missing environment variable, JDBC fields) |

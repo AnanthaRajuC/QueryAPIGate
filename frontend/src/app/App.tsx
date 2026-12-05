@@ -85,6 +85,10 @@ const ExportsPage = lazy(() =>
   import('@/features/exports/ExportsPage').then((m) => ({ default: m.ExportsPage })),
 );
 
+const JobsPage = lazy(() => import('@/features/webhooks/JobsPage').then((m) => ({ default: m.JobsPage })));
+const WebhooksPage = lazy(() =>
+  import('@/features/webhooks/WebhooksPage').then((m) => ({ default: m.WebhooksPage })),
+);
 const CdcSourcesPage = lazy(() =>
   import('@/features/cdcsources/CdcSourcesPage').then((m) => ({ default: m.CdcSourcesPage })),
 );
@@ -210,6 +214,22 @@ export function App() {
             element={
               <Suspense fallback={<Loading />}>
                 <DestinationsPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="jobs"
+            element={
+              <Suspense fallback={<Loading />}>
+                <JobsPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="webhooks"
+            element={
+              <Suspense fallback={<Loading />}>
+                <WebhooksPage />
               </Suspense>
             }
           />
