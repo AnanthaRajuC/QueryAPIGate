@@ -154,6 +154,15 @@ fn whole(value: Option<String>) -> Result<Option<i128>, ()> {
     text.parse::<i128>().map(Some).map_err(|_| ())
 }
 
+/// Whether config.py's float() reads `value` where str::parse can't follow it exactly - `1_0`, other scripts' digits -
+/// or reads it as a limit only Python can apply (infinity): the data plane then leaves every call to Python.
+fn seconds_only_python_reads(value: &Option<String>) -> bool {
+    value.as_deref().is_some_and(|v| {
+        let text = v.trim();
+        !text.is_ascii() || text.contains('_') || text.parse::<f64>().is_ok_and(f64::is_infinite)
+    })
+}
+
 /// A positive number of seconds as config.py reads one: `default` when unset, invalid or negative, None for 0.
 fn seconds(value: Option<String>, default: f64) -> Option<f64> {
     match value.map(|v| v.trim().parse::<f64>()) {
@@ -196,6 +205,9 @@ impl Settings {
         let redis_url = get("QUERYAPIGATE_REDIS_URL")
             .map(|v| v.trim().to_string())
             .filter(|url| ratelimit::readable(url));
+        // config.max_page_size(): max(1, int(value)), 1000 when it isn't a number
+        let max_page_size = whole(get("QUERYAPIGATE_MAX_PAGE_SIZE"))
+            .map(|n| n.map_or(1000, |n| i64::try_from(n.max(1)).unwrap_or(i64::MAX)));
         let forward_everything = if client_limit.is_some_and(|limit| limit.is_none()) {
             Some("QUERYAPIGATE_RATE_LIMIT is a limit only Python reads")
         } else if burst.is_err() || (client_limit.is_none() && burst.is_ok_and(|b| b.is_some())) {
@@ -211,6 +223,10 @@ impl Settings {
             Some("QUERYAPIGATE_TRUST_PROXY is a number only Python reads") // int() may read it otherwise
         } else if hsts_max_age.is_err() {
             Some("QUERYAPIGATE_HSTS_MAX_AGE is a number only Python reads")
+        } else if seconds_only_python_reads(&get("QUERYAPIGATE_QUERY_TIMEOUT")) {
+            Some("QUERYAPIGATE_QUERY_TIMEOUT is a number only Python reads") // the limit must never be weaker here
+        } else if max_page_size.is_err() {
+            Some("QUERYAPIGATE_MAX_PAGE_SIZE is a number only Python reads")
         } else {
             None
         };
@@ -245,10 +261,7 @@ impl Settings {
                 .map(|k| k.trim().as_bytes().to_vec())
                 .filter(|k| !k.is_empty()),
             query_timeout: seconds(get("QUERYAPIGATE_QUERY_TIMEOUT"), 30.0),
-            max_page_size: get("QUERYAPIGATE_MAX_PAGE_SIZE")
-                .and_then(|v| v.trim().parse::<i64>().ok())
-                .map(|v| v.max(1))
-                .unwrap_or(1000),
+            max_page_size: max_page_size.unwrap_or(1000),
             log_requests: !off(get("QUERYAPIGATE_LOG_REQUESTS")),
             access_log: !off(get("QUERYAPIGATE_ACCESS_LOG")),
             sql_text_logged: get("QUERYAPIGATE_HISTORY_ADHOC_SQL")
@@ -1018,7 +1031,10 @@ impl App {
             return Forward(Some(capture));
         }
         // A limited key's budget, and a cached query's entries, are Redis's: without a connection to it here, Python's
-        if (ready.rate_limit.is_some() || plan.query_limits.is_some() || plan.cache.is_some())
+        if (self.settings.client_limit.is_some()
+            || ready.rate_limit.is_some()
+            || plan.query_limits.is_some()
+            || plan.cache.is_some())
             && self.limiter.is_none()
         {
             return Forward(None);
@@ -1278,7 +1294,21 @@ impl App {
                     respond::not_modified(&entry.etag, cached.ttl, &request_id)
                 } else {
                     match respond::cache_hit(&entry, cached.ttl, &request_id, gzip) {
-                        Some(response) => response,
+                        // A keyset page's link to the next is this call's own URL, as a run writes it: never the
+                        // query string of the call that stored the entry (graduation review, 2026-12-04)
+                        Some(response) => match entry
+                            .headers
+                            .iter()
+                            .find(|(name, _)| name.eq_ignore_ascii_case("x-next-cursor"))
+                        {
+                            Some((_, token)) => respond::next_page(
+                                response,
+                                token,
+                                parts.uri.path(),
+                                &cursor::next_query(parts.uri.query(), token),
+                            ),
+                            None => response,
+                        },
                         None => return counted.forward(),
                     }
                 };
@@ -1535,7 +1565,6 @@ impl App {
                     ("x-row-count", "X-Row-Count"),
                     ("x-has-more", "X-Has-More"),
                     ("x-next-cursor", "X-Next-Cursor"),
-                    ("link", "Link"),
                 ]
                 .iter()
                 .filter_map(|(lower, python)| {
@@ -2358,6 +2387,42 @@ mod tests {
         let limited =
             Settings::from(|name| (name == "QUERYAPIGATE_RATE_LIMIT").then(|| "10/minute".into()));
         assert!(limited.forward_everything.is_some());
+    }
+
+    #[test]
+    fn a_time_limit_or_page_cap_only_python_reads_leaves_every_call_to_python() {
+        // float() and int() read these, str::parse doesn't: served here, the default would be a weaker limit
+        let read = |name: &'static str, value: &'static str| {
+            Settings::from(move |n| (n == name).then(|| value.to_string()))
+        };
+        for (name, value) in [
+            ("QUERYAPIGATE_QUERY_TIMEOUT", "1_0"),
+            ("QUERYAPIGATE_QUERY_TIMEOUT", "１０"),
+            ("QUERYAPIGATE_QUERY_TIMEOUT", "inf"),
+            ("QUERYAPIGATE_MAX_PAGE_SIZE", "5_00"),
+            ("QUERYAPIGATE_MAX_PAGE_SIZE", "５００"),
+        ] {
+            assert!(
+                read(name, value).forward_everything.is_some(),
+                "{name}={value}"
+            );
+        }
+        // what both read the same way
+        for (name, value, timeout, cap) in [
+            ("QUERYAPIGATE_QUERY_TIMEOUT", " 12.5 ", Some(12.5), 1000),
+            ("QUERYAPIGATE_QUERY_TIMEOUT", "1e1", Some(10.0), 1000),
+            ("QUERYAPIGATE_QUERY_TIMEOUT", "soon", Some(30.0), 1000), // float() raises: the default
+            ("QUERYAPIGATE_MAX_PAGE_SIZE", " 250 ", Some(30.0), 250),
+            ("QUERYAPIGATE_MAX_PAGE_SIZE", "2.5", Some(30.0), 1000), // int() raises: the default
+        ] {
+            let settings = read(name, value);
+            assert!(settings.forward_everything.is_none(), "{name}={value}");
+            assert_eq!(
+                (settings.query_timeout, settings.max_page_size),
+                (timeout, cap),
+                "{name}={value}"
+            );
+        }
     }
 
     #[test]

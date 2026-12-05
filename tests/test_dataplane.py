@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from queryapigate import __version__, apikeys, create_app, dataplane, db, runners, runstore, schema, sqltools
+from queryapigate import __version__, apikeys, app, create_app, dataplane, db, runners, runstore, schema, sqltools
 from tests.helpers import save_query, write_connections
 
 ADMIN = {'X-API-Key': 'admin-key'}
@@ -345,8 +345,9 @@ class WhyNoPlanTests(PlanTestCase):
             self.assertEqual(res.headers['X-Cache'], 'MISS')
             self.assertEqual(plan['cache'], {
                 'ttl': 60, 'fields': [],
+                # the caller's allowed_tables too: callers held to different tables never share an answer
                 'key': {'name': 'cached', 'version': 1, 'connection': 'pg', 'format': 'json', 'mask': None,
-                        'workspace': 'default'},
+                        'workspace': 'default', 'tables': None},
                 'meta': {'name': 'cached', 'version': 1, 'connection': 'pg', 'format': 'json',
                          'workspace': 'default'}})
             # the call's own parts added, the key of the entry Python stored for it
@@ -540,10 +541,30 @@ class ClientAddressTests(unittest.TestCase):
                 self.assertEqual(self.get('/catalog', peer=peer).status_code, 403)
 
     def test_without_the_secret_a_client_s_x_qag_peer_is_ignored(self):
-        for secret in (None, 'wrong'):
-            with self.subTest(secret=secret):
-                # the real peer, loopback, decides - a client can't claim another address, nor lose its own
-                self.assertEqual(self.get('/catalog', peer='203.0.113.9', secret=secret).status_code, 200)
+        # the real peer, loopback, decides - a client can't claim another address, nor lose its own
+        self.assertEqual(self.get('/catalog', peer='203.0.113.9', secret=None).status_code, 200)
+
+    def test_a_secret_that_does_not_match_fails_closed(self):
+        """A data plane with another secret relays every client over loopback: they must not pass for local ones
+        (graduation review, 2026-12-04) - open access refused them nothing, and allowed_ips judged 127.0.0.1."""
+        app._unpaired_said.clear()
+        self.addCleanup(app._unpaired_said.clear)
+        with self.assertLogs('queryapigate', 'ERROR') as logs:
+            for peer in ('203.0.113.9', '127.0.0.1', None):
+                with self.subTest(peer=peer):
+                    res = self.get('/catalog', peer=peer, secret='wrong-secret-of-another-data-plane')
+                    self.assertEqual((res.status_code, res.get_json()['code']), (403, 'open_access_remote'))
+        said = [line for line in logs.output if 'QUERYAPIGATE_DATAPLANE_SECRET' in line]
+        self.assertEqual(len(said), 1, logs.output)  # once per process
+        self.assertIn('its callers are treated as remote', said[0])
+
+    def test_a_server_with_no_secret_treats_a_data_plane_s_callers_as_remote(self):
+        app._unpaired_said.clear()
+        self.addCleanup(app._unpaired_said.clear)
+        with mock.patch.dict(os.environ, {'QUERYAPIGATE_DATAPLANE_SECRET': ''}), \
+                self.assertLogs('queryapigate', 'ERROR') as logs:
+            self.assertEqual(self.get('/catalog', peer='127.0.0.1').status_code, 403)
+        self.assertIn('(this server has none set)', logs.output[0])
 
     def test_a_key_s_allowed_ips_judge_the_client(self):
         key = apikeys.create_key('office', connections=[], allowed_ips=['10.0.0.0/8'])

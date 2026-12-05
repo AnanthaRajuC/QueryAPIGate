@@ -2,10 +2,12 @@
 
 Never applies to ad-hoc ``/execute_sql`` (there is no stable name to hang a TTL off), and the caller
 (``run_saved`` in ``app.py``) only ever consults this cache for a saved query whose SQL is read-only -
-serving a cached response in place of a write would silently skip that write. Cache keys already include
-the resolved parameter values, connection, format and page, so entries are shared across API keys that can
-both use the same connection - that reveals nothing a scoped key could not already see by running the
-query itself.
+serving a cached response in place of a write would silently skip that write. Cache keys include the
+resolved parameter values, connection, format and page, and everything about the caller that changes what the
+query may return: its masking rules and its allowed_tables (app.py). Entries are shared only across callers held
+to the same of both, so a hit reveals nothing such a caller couldn't see by running the query itself - the cache
+is looked up before the table guard runs, so a key limited to other tables must never share one (graduation
+review, 2026-12-04).
 
 Like ``ratelimit.RateLimiter``, one instance lives per Flask app (``app.extensions['queryapigate_cache']``) so
 tests get a clean cache instead of leaking entries between them; a multi-process deployment would need a

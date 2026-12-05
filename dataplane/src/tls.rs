@@ -63,6 +63,10 @@ pub struct PgTls {
     pub crl: Option<PathBuf>,
     /// The client certificate and its key
     pub client: Option<(PathBuf, PathBuf)>,
+    /// Each of those files' modified time and size, read with the rest on every call: one that changes - a new CA, a
+    /// CRL that revokes the server's certificate - makes the target another, so its pool is opened again and reads it,
+    /// as libpq reads them on every connection (graduation review, 2026-12-04)
+    pub stamps: Vec<(Option<std::time::SystemTime>, u64)>,
 }
 
 impl PgTls {
@@ -72,6 +76,7 @@ impl PgTls {
         root_cert: None,
         crl: None,
         client: None,
+        stamps: Vec::new(),
     };
 
     /// Whether this connection goes through a [`Bridge`]: sqlx's TLS can't verify a certificate as libpq does.
@@ -99,7 +104,8 @@ const DEFAULT_FILES: [(&str, &str); 4] = [
 
 /// The environment variables libpq reads TLS settings from (and sqlx reads some of): where one is set, a connection
 /// is left to Python - the data plane reads only the connection's own settings.
-pub const LIBPQ_TLS_ENV: [&str; 13] = [
+/// PGCHANNELBINDING among them: sqlx never binds SCRAM to the TLS channel, which libpq can be told to require.
+pub const LIBPQ_TLS_ENV: [&str; 14] = [
     "PGSSLMODE",
     "PGREQUIRESSL",
     "PGSSLROOTCERT",
@@ -113,6 +119,7 @@ pub const LIBPQ_TLS_ENV: [&str; 13] = [
     "PGSSLMINPROTOCOLVERSION",
     "PGSERVICE",
     "PGSERVICEFILE",
+    "PGCHANNELBINDING",
 ];
 
 /// A connection's TLS settings as libpq reads them, `home` the directory its `~/.postgresql/` defaults are in - or
@@ -142,12 +149,23 @@ pub fn postgres(details: &Map<String, Json>, home: Option<&Path>) -> Result<PgTl
             }
         }
     }
-    let existing = |path: Option<&str>| path.map(PathBuf::from).filter(|p| p.exists());
+    // A file the connection names but this process can't see may be in Python's container (Helm's extraVolumeMounts
+    // are Python's alone): its libpq would verify with it, or check revocation, or present it - a connection read
+    // without it would be weaker here, so it is Python's (graduation review, 2026-12-04)
+    let existing = |key: &str, path: Option<&str>| -> Result<Option<PathBuf>, String> {
+        match path.map(PathBuf::from) {
+            Some(path) if !path.exists() => Err(format!(
+                "its {key} {} isn't there for the data plane; Python's libpq may read it",
+                path.display()
+            )),
+            path => Ok(path),
+        }
+    };
     let root_cert = match text(details, "sslrootcert")? {
         Some("system") => {
             return Err("its sslrootcert is system, which the data plane doesn't serve yet".into());
         }
-        path => existing(path),
+        path => existing("sslrootcert", path)?,
     };
     // libpq checks a server's certificate whenever it finds a root certificate, whatever the mode: `require` and
     // `prefer` then verify its chain, as verify-ca does
@@ -161,8 +179,18 @@ pub fn postgres(details: &Map<String, Json>, home: Option<&Path>) -> Result<PgTl
         }
         (verify, _) => verify,
     };
-    let crl = existing(text(details, "sslcrl")?).filter(|_| verify != Verify::Nothing);
-    let client = match existing(text(details, "sslcert")?) {
+    // libpq binds a SCRAM login to the TLS channel (channel_binding=prefer), so a man-in-the-middle can't relay it;
+    // sqlx never does. Where nothing verifies the server, that binding is all that stops one - Python's connection has
+    // it, the data plane's wouldn't (graduation review, 2026-12-04). `prefer` can be stripped of TLS for Python too.
+    if mode == PgMode::Require && verify == Verify::Nothing {
+        return Err(
+            "its sslmode is require with no root certificate: Python's libpq binds the login to the TLS channel, which \
+             the data plane can't - verify-full, with an sslrootcert, has it served here"
+                .into(),
+        );
+    }
+    let crl = existing("sslcrl", text(details, "sslcrl")?)?.filter(|_| verify != Verify::Nothing);
+    let client = match existing("sslcert", text(details, "sslcert")?)? {
         None => None,
         Some(cert) => {
             let key =
@@ -174,12 +202,26 @@ pub fn postgres(details: &Map<String, Json>, home: Option<&Path>) -> Result<PgTl
             Some((cert, key))
         }
     };
+    let stamps = [root_cert.as_ref(), crl.as_ref()]
+        .into_iter()
+        .chain(
+            client
+                .iter()
+                .flat_map(|(cert, key)| [Some(cert), Some(key)]),
+        )
+        .flatten()
+        .map(|path| match std::fs::metadata(path) {
+            Ok(found) => (found.modified().ok(), found.len()),
+            Err(_) => (None, 0),
+        })
+        .collect();
     Ok(PgTls {
         mode,
         verify,
         root_cert,
         crl,
         client,
+        stamps,
     })
 }
 
@@ -290,8 +332,10 @@ pub fn client_config(tls: &PgTls) -> Result<ClientConfig, String> {
                     crls.push(crl.map_err(|e| format!("its CRL {}: {e}", path.display()))?);
                 }
             }
+            // A CRL past its nextUpdate is refused, as OpenSSL (libpq) refuses it, rather than trusted forever
             let full = WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider)
                 .with_crls(crls)
+                .enforce_revocation_expiration()
                 .build()
                 .map_err(|e| e.to_string())?;
             if tls.verify == Verify::Full {
@@ -552,11 +596,11 @@ mod tests {
             read(serde_json::json!({"sslmode": "disable", "sslrootcert": ca})).unwrap(),
             PgTls::PLAIN
         );
-        assert_eq!(
+        // Nothing verifies the server: Python's login is bound to the channel, the data plane's couldn't be
+        assert!(
             read(serde_json::json!({"sslmode": "require"}))
-                .unwrap()
-                .verify,
-            Verify::Nothing
+                .unwrap_err()
+                .contains("binds the login to the TLS channel")
         );
         // A root certificate makes require (and prefer) verify the chain, as verify-ca
         let required = read(serde_json::json!({"sslmode": "require", "sslrootcert": ca})).unwrap();
@@ -575,13 +619,13 @@ mod tests {
                 .verify,
             Verify::Full
         );
-        // A root certificate named but not there: none, as libpq finds none
-        assert_eq!(
-            read(serde_json::json!({"sslmode": "require", "sslrootcert": dir.join("missing.pem")}))
-                .unwrap()
-                .verify,
-            Verify::Nothing
-        );
+        // A file named but not there for the data plane may be there for Python's libpq: the connection is Python's
+        for key in ["sslrootcert", "sslcrl", "sslcert"] {
+            let why = read(serde_json::json!({"sslmode": "require", "sslrootcert": ca,
+                                              key: dir.join("missing.pem")}))
+            .unwrap_err();
+            assert!(why.contains(key) && why.contains("isn't there"), "{why}");
+        }
         for (json, why) in [
             (
                 serde_json::json!({"sslmode": "verify-ca"}),
@@ -617,6 +661,26 @@ mod tests {
             read(serde_json::json!({"sslmode": "disable"})).unwrap(),
             PgTls::PLAIN
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_changed_root_certificate_is_another_target() {
+        // its pool opens again and reads the new file, as libpq reads it on every connection
+        let dir = std::env::temp_dir().join(format!("qag-tls-stamp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ca = dir.join("ca.pem");
+        std::fs::write(&ca, "first").unwrap();
+        let read = || {
+            postgres(
+                &details(serde_json::json!({"sslmode": "verify-ca", "sslrootcert": ca})),
+                None,
+            )
+        };
+        let before = read().unwrap();
+        assert_eq!(read().unwrap(), before);
+        std::fs::write(&ca, "replaced, longer").unwrap();
+        assert_ne!(read().unwrap(), before);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

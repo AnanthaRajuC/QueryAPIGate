@@ -133,7 +133,7 @@ pub struct Entry {
     pub body: Vec<u8>,
     pub content_type: String,
     /// The response's own headers, replayed on a hit: render()'s X-Page, X-Page-Size, X-Row-Count and X-Has-More,
-    /// and a keyset page's X-Next-Cursor and Link
+    /// and a keyset page's X-Next-Cursor (REPLAYED)
     pub headers: Vec<(String, String)>,
     pub etag: String,
 }
@@ -197,25 +197,48 @@ pub async fn lookup(
             });
         }
     }
-    let text = |name: &str| -> Result<String, String> {
-        let bytes = raw
-            .get(name)
-            .ok_or_else(|| format!("an entry without {name}"))?;
-        String::from_utf8(bytes.clone()).map_err(|e| e.to_string())
-    };
-    let headers: Vec<(String, String)> =
-        serde_json::from_str(&text("headers")?).map_err(|e| e.to_string())?;
+    // An entry this can't serve as Python wrote it is a miss, not Redis failing: the call runs and stores a good one
+    // over it, and other calls still use Redis (graduation review, 2026-12-04)
     Ok(Found {
-        entry: Some(Entry {
-            body: raw
-                .get("body")
-                .cloned()
-                .ok_or("an entry without its body")?,
-            content_type: text("content_type")?,
-            headers,
-            etag: text("etag")?,
-        }),
+        entry: entry(&raw),
         generations,
+    })
+}
+
+/// app.CACHED_HEADERS: the only headers an entry is stored with, and the only ones a hit replays - so an entry planted
+/// in Redis can't add a cookie, a weaker policy or a framing header to a response. A keyset page's Link isn't one: a
+/// hit writes its own, from its own URL and the stored X-Next-Cursor.
+pub const REPLAYED: [&str; 6] = [
+    "x-page",
+    "x-page-size",
+    "x-row-count",
+    "x-has-more",
+    "x-next-cursor",
+    "content-disposition",
+];
+
+/// An entry as RedisResponseCache.set() writes one for a JSON page, or None: a field missing or not UTF-8, headers
+/// that aren't a JSON list of pairs, an ETag that isn't a SHA-256 in hex, a type other than JSON (the data plane
+/// serves only `format=json`).
+fn entry(raw: &HashMap<String, Vec<u8>>) -> Option<Entry> {
+    let text = |name: &str| String::from_utf8(raw.get(name)?.clone()).ok();
+    let headers: Vec<(String, String)> = serde_json::from_str(&text("headers")?).ok()?;
+    let etag = text("etag")?;
+    let content_type = text("content_type")?;
+    if etag.len() != 64
+        || !etag.bytes().all(|b| b.is_ascii_hexdigit())
+        || content_type != "application/json"
+    {
+        return None;
+    }
+    Some(Entry {
+        body: raw.get("body")?.clone(),
+        content_type,
+        headers: headers
+            .into_iter()
+            .filter(|(name, _)| REPLAYED.contains(&name.to_ascii_lowercase().as_str()))
+            .collect(),
+        etag,
     })
 }
 
@@ -322,6 +345,60 @@ mod tests {
         assert_eq!(
             key(&plan, &values, 1, 10, None).unwrap(),
             "6a7a6c211f8a4cd36f80c6673e2add224d2f673a00de36210dd459f9c8179b2c"
+        );
+    }
+
+    #[test]
+    fn an_entry_is_served_only_as_python_writes_one_and_replays_only_its_own_headers() {
+        let good = |field: &str, value: &str| {
+            let mut raw: HashMap<String, Vec<u8>> = [
+                ("body", "[{\"id\": 1}]"),
+                ("content_type", "application/json"),
+                ("etag", &"ab".repeat(32)),
+                (
+                    "headers",
+                    r#"[["X-Page", "1"], ["Set-Cookie", "s=1"], ["link", "<x>"], ["Content-Security-Policy", "none"]]"#,
+                ),
+            ]
+            .into_iter()
+            .map(|(name, value)| (name.to_string(), value.as_bytes().to_vec()))
+            .collect();
+            if value.is_empty() {
+                raw.remove(field);
+            } else {
+                raw.insert(field.to_string(), value.as_bytes().to_vec());
+            }
+            entry(&raw)
+        };
+        let served = good("body", "[{\"id\": 1}]").unwrap();
+        // a stored Link isn't replayed either: a hit writes its own
+        assert_eq!(served.headers, [("X-Page".to_string(), "1".to_string())]);
+        // a planted ETag no header can carry, another type, headers that aren't pairs, a field missing: a miss
+        for (field, value) in [
+            ("etag", "\"\r\nX: 1"),
+            ("etag", "abc"),
+            ("content_type", "text/html"),
+            ("headers", "{}"),
+            ("headers", ""),
+            ("body", ""),
+        ] {
+            assert!(good(field, value).is_none(), "{field}={value:?}");
+        }
+    }
+
+    #[test]
+    fn a_key_held_to_tables_as_python_makes_it() {
+        // ... the same, but mask=None, tables=['orders', 'zoë'] and values={'id': 5}: callers held to different
+        // tables never share an entry (the plan carries the caller's, sorted)
+        let plan = plan(
+            json!({"connection": "shop", "format": "json", "mask": null, "name": "q",
+                               "tables": ["orders", "zoë"], "version": 2, "workspace": "default"}),
+        );
+        let mut values = HashMap::new();
+        values.insert("id".to_string(), Supplied::Value(Param::Int(5)));
+        assert_eq!(
+            key(&plan, &values, 1, 10, None).unwrap(),
+            "ffb12998ca8a14e301649abb7c799ba8d7503864aa68335c1f38eb3ccd94d574"
         );
     }
 

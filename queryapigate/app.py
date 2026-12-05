@@ -219,8 +219,27 @@ class _CapturePeer:
             if rate_counted is not None and is_paired:
                 environ['queryapigate.rate_counted'] = dataplane.counted(rate_counted)
             environ['REMOTE_ADDR'] = peer if dataplane.is_address(peer) else ''
+        elif supplied is not None:
+            # A data plane whose secret isn't this server's - or this server has none. Its socket is loopback, so left
+            # as it is every client it relays would pass for a local one (open access's rule, allowed_ips, the
+            # per-client rate limit): the caller is one this server can't place instead (graduation review, 2026-12-04)
+            environ['REMOTE_ADDR'] = ''
+            _unpaired_secret_said()
         environ['queryapigate.peer_addr'] = environ.get('REMOTE_ADDR')
         return self.app(environ, start_response)
+
+
+_unpaired_said = threading.Event()
+
+
+def _unpaired_secret_said():
+    """Log, once per process, that a data plane's secret didn't match: none of its calls gets a plan, and every
+    client it relays counts as remote - nothing else shows it."""
+    if not _unpaired_said.is_set():
+        _unpaired_said.set()
+        log.error('A request came through a data plane whose QUERYAPIGATE_DATAPLANE_SECRET is not this server\'s%s: '
+                  'its callers are treated as remote and it gets no plans until both have the same secret',
+                  '' if config.dataplane_secret() else ' (this server has none set)')
 
 
 def _peer_is_local():
@@ -989,6 +1008,15 @@ def _client_cache_control(ttl):
     return f'private, max-age={ttl}'
 
 
+# A cached answer's own headers: its page's, a keyset page's next cursor, an export's file name - all this server
+# writes before it stores one. Only these are stored, and only these replayed: an entry planted in Redis can't add a
+# cookie, a weaker policy or a framing header to a response (graduation review, 2026-12-04). A keyset page's Link
+# isn't one: it holds the URL of the call that stored the entry, so a hit writes its own. The data plane keeps the
+# same list (dataplane/src/cache.rs, REPLAYED).
+CACHED_HEADERS = ('X-Page', 'X-Page-Size', 'X-Row-Count', 'X-Has-More', 'X-Next-Cursor', 'Content-Disposition')
+_CACHED_HEADER_NAMES = frozenset(name.lower() for name in CACHED_HEADERS)
+
+
 def cache_lookup(cache_key, ttl, fields=()):
     """(response or None, generations): a live entry rendered as a response (304 if the client already has it), or
     None on a miss; and ``fields``' generation counters now (live.cache_fields()), for cache_store() to keep - read
@@ -1003,7 +1031,10 @@ def cache_lookup(cache_key, ttl, fields=()):
     else:
         response = Response(body, content_type=content_type)
         for name, value in headers:
-            response.headers[name] = value
+            if name.lower() in _CACHED_HEADER_NAMES:
+                response.headers[name] = value
+        if response.headers.get('X-Next-Cursor'):  # this call's own link to the next page, as a run writes it
+            response.headers.add('Link', f'<{_next_page_url(response.headers["X-Next-Cursor"])}>; rel="next"')
     response.headers['ETag'] = quoted
     response.headers['Cache-Control'] = _client_cache_control(ttl)
     response.headers['X-Cache'] = 'HIT'
@@ -1015,7 +1046,7 @@ def cache_store(cache_key, response, ttl, meta=None, generations=None):
     (name/version/connection/format/page) is never consulted to serve a hit - it exists purely for the
     admin UI's cache browser, see cache.py's ResponseCache.set() docstring."""
     replay_headers = [(name, value) for name, value in response.headers.items()
-                      if name.lower() not in ('content-type', 'content-length')]
+                      if name.lower() in _CACHED_HEADER_NAMES]
     etag = current_app.extensions['queryapigate_cache'].set(cache_key, response.get_data(), response.content_type,
                                                        replay_headers, ttl, meta, generations)
     response.headers['ETag'] = f'"{etag}"'
@@ -1266,11 +1297,13 @@ def _run_saved(ref, body, url_params, url_lists=None):
         details = store.get_connection(connection_name)
         dialect = details['db']
         if sqltools.is_read_only(sql, dialect):
-            # Callers with different masking rules get different responses, so they never share one.
-            cache_key = cache.ResponseCache.key(name=ref, version=number, connection=connection_name,
-                                                values=values, format=output_format, page=page, page_size=limit,
-                                                mask=masking.fingerprint(effective_mask),
-                                                workspace=scope.current(), cursor=token)
+            # Callers with different masking rules get different responses, so they never share one. Nor do callers
+            # held to different tables: a key limited to some is refused a query that reads others, and must never be
+            # handed an answer another key's run stored (on PostgreSQL its search_path is pinned too, engine.py)
+            key_parts = {'name': ref, 'version': number, 'connection': connection_name, 'format': output_format,
+                         'mask': masking.fingerprint(effective_mask), 'workspace': scope.current(),
+                         'tables': None if g.permission.allowed_tables is None else sorted(g.permission.allowed_tables)}
+            cache_key = cache.ResponseCache.key(**key_parts, values=values, page=page, page_size=limit, cursor=token)
             cache_meta = {'name': path, 'version': number, 'connection': connection_name,
                          'format': output_format, 'page': page, 'workspace': scope.current()}
             # With live queries on, a signal on its tables makes the entry a miss (live.cache_fields(), ADR 0033)
@@ -1332,8 +1365,7 @@ def _run_saved(ref, body, url_params, url_lists=None):
         # page and cursor - which the data plane adds (ADR 0036)
         cached = None if cache_key is None else {
             'ttl': ttl, 'fields': list(fields),
-            'key': {'name': ref, 'version': number, 'connection': connection_name, 'format': output_format,
-                    'mask': masking.fingerprint(effective_mask), 'workspace': scope.current()},
+            'key': key_parts,
             'meta': {name: value for name, value in cache_meta.items() if name != 'page'}}
         plan = dataplane.build(g.dataplane_record, g.permission, query_name, number, saved, connection_name, result,
                                config.allow_writes() and effective_allow_writes, cached=cached)

@@ -644,3 +644,62 @@ class SetCacheTtlEndpointTests(AppTestCase):
                              headers={'X-API-Key': 'admin-key'}).get_json()['secret']
         res = self.set_ttl({'cache_ttl': 30}, client=client, headers={'X-API-Key': scoped})
         self.assertEqual(res.status_code, 403)
+
+
+class AllowedTablesTests(unittest.TestCase):
+    """Callers held to different tables never share a cached answer (graduation review, 2026-12-04). The cache is looked
+    up before the table guard runs, and its key left allowed_tables out: a key limited to `t` was refused a query that
+    reads `secret` - until a key without the limit ran it, after which the limited key got its cached rows."""
+
+    def setUp(self):
+        from tests.helpers import create_key, secret_of
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        data = os.path.join(self.tmp.name, 'data.db')
+        conn = sqlite3.connect(data)
+        conn.execute('CREATE TABLE t (id INTEGER)')
+        conn.execute('CREATE TABLE secret (pw TEXT)')
+        conn.execute("INSERT INTO secret VALUES ('hunter2')")
+        conn.commit()
+        conn.close()
+        patcher = mock.patch.dict(os.environ, {'QUERYAPIGATE_HOME': self.tmp.name, 'QUERYAPIGATE_API_KEY': 'admin-key'})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        os.environ.pop('QUERYAPIGATE_REDIS_URL', None)
+        write_connections({'lite': {'db': 'sqlite', 'database': data, 'active': True}})
+        self.client = create_app().test_client()
+        admin = {'X-API-Key': 'admin-key'}
+        res = save_query(self.client, {'author': 'a', 'description': 'd', 'filename': 'pw', 'connection_name': 'lite',
+                                       'sql_query': 'SELECT pw FROM secret', 'cache_ttl': 60}, headers=admin)
+        self.assertEqual(res.status_code, 201, res.get_data(as_text=True))
+        self.keys = {name: {'X-API-Key': secret_of(create_key(self.client, admin, name=name, queries=['pw'], **grant))}
+                     for name, grant in (('full', {}), ('narrow', {'allowed_tables': ['t']}),
+                                         ('wide', {'allowed_tables': ['secret', 't']}),
+                                         ('wide_reordered', {'allowed_tables': ['t', 'secret']}),
+                                         ('nothing', {'allowed_tables': []}))}
+
+    def call(self, key):
+        res = self.client.get('/q/pw', headers=self.keys[key])
+        return res.status_code, res.headers.get('X-Cache')
+
+    def test_a_key_held_to_other_tables_is_refused_even_once_another_key_cached_the_answer(self):
+        self.assertEqual(self.call('narrow')[0], 403)
+        self.assertEqual(self.call('full'), (200, 'MISS'))
+        self.assertEqual(self.call('full'), (200, 'HIT'))
+        for key in ('narrow', 'nothing'):  # an empty list allows no table: it isn't "no limit"
+            res = self.client.get('/q/pw', headers=self.keys[key])
+            self.assertEqual(res.status_code, 403, (key, res.get_data(as_text=True)))
+            self.assertNotIn('hunter2', res.get_data(as_text=True))
+
+    def test_keys_held_to_the_same_tables_share_answers_in_any_order(self):
+        self.assertEqual(self.call('wide'), (200, 'MISS'))
+        self.assertEqual(self.call('wide_reordered'), (200, 'HIT'))
+        self.assertEqual(self.call('full'), (200, 'MISS'))  # no limit is not the same as a limit that allows it
+        self.assertEqual(self.call('full'), (200, 'HIT'))
+
+    def test_the_key_names_the_tables_sorted(self):
+        parts = {'name': 'pw', 'version': 1, 'connection': 'lite', 'format': 'json', 'mask': None,
+                 'workspace': 'default', 'values': {}, 'page': 1, 'page_size': 10, 'cursor': None}
+        self.assertNotEqual(cache.ResponseCache.key(**parts, tables=None), cache.ResponseCache.key(**parts, tables=[]))
+        self.assertNotEqual(cache.ResponseCache.key(**parts, tables=None),
+                            cache.ResponseCache.key(**parts, tables=['secret', 't']))

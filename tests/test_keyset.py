@@ -177,6 +177,36 @@ class KeysetTests(unittest.TestCase):
         self.assertEqual((second.headers['X-Cache'], [r['id'] for r in second.get_json()]),
                          ('MISS', self.expected()[10:20]))
 
+    def test_a_cached_page_s_link_is_the_caller_s_own(self):
+        """A hit writes its Link from its own URL: the one stored held the first caller's arguments - a ?timeout
+        that made every later caller following rel=next time out (graduation review, 2026-12-04)."""
+        save_query(self.client, {'filename': 'feed', 'sql_query': 'SELECT id, day, email FROM events',
+                                 'connection_name': 'a', 'description': 'Events', 'keyset': ['day desc', 'id'],
+                                 'cache_ttl': 60}, headers=ADMIN)
+        first = self.client.get('/q/feed?page_size=10&timeout=0.5', headers=ADMIN)
+        hit = self.client.get('/q/feed?page_size=10', headers=ADMIN)
+        self.assertEqual((first.headers['X-Cache'], hit.headers['X-Cache']), ('MISS', 'HIT'))
+        cursor = first.headers['X-Next-Cursor']
+        self.assertIn('timeout=0.5', first.headers['Link'])
+        self.assertEqual(hit.headers['Link'], f'</q/feed?page_size=10&cursor={cursor}>; rel="next"')
+        self.assertEqual(len(hit.headers.getlist('Link')), 1)
+
+    def test_a_cached_answer_replays_only_its_own_headers(self):
+        """An entry is stored, and replayed, with its page's headers alone: one planted in Redis can't add a cookie
+        or a weaker policy to a response (graduation review, 2026-12-04)."""
+        save_query(self.client, {'filename': 'feed', 'sql_query': 'SELECT id, day, email FROM events',
+                                 'connection_name': 'a', 'description': 'Events', 'cache_ttl': 60}, headers=ADMIN)
+        self.client.get('/q/feed?page_size=10', headers=ADMIN)
+        store = self.client.application.extensions['queryapigate_cache']
+        (key, entry), = store._entries.items()
+        self.assertEqual(sorted(name for name, _ in entry[2]), ['X-Has-More', 'X-Page', 'X-Page-Size', 'X-Row-Count'])
+        planted = [*entry[2], ('Set-Cookie', 'session=planted'), ('Content-Security-Policy', 'none')]
+        store._entries[key] = (entry[0], entry[1], planted, *entry[3:])
+        hit = self.client.get('/q/feed?page_size=10', headers=ADMIN)
+        self.assertEqual(hit.headers['X-Cache'], 'HIT')
+        self.assertNotIn('Set-Cookie', hit.headers)
+        self.assertNotEqual(hit.headers.get('Content-Security-Policy'), 'none')
+
     def test_an_agent_pages_with_the_cursor_over_mcp(self):
         from queryapigate import apikeys, mcp_server
         app = self.client.application
