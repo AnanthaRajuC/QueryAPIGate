@@ -61,6 +61,18 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ## [Unreleased]
 
+## [0.57.0] - 2026-12-06
+
+The data plane gets ready to graduate in 0.58. It answers cached queries itself, and a security review of it as it ships
+closes three gaps: a cached answer that bypassed `allowed_tables`, relayed clients taken for local ones when its secret
+differs from Python's, and PostgreSQL connections it made less safely than Python. A saved query now gets at most half
+of the data plane's pool and of Python's threads (`QUERYAPIGATE_QUERY_SHARE`; set it to `1` for the old behaviour).
+Three experimental features are new: async jobs (`Prefer: respond-async`), webhooks, and an importer for Spring Data
+repositories. Two fixes stand out. On MySQL, a query with parameters now keeps every `%` in its SQL, so `DATE_FORMAT`
+with `'%H:%i:%s'` works. A busy SQLite store no longer loses other workers' history. The metadata store moves to schema
+23 when it first starts. A data plane whose Redis user has a restricted ACL needs the cache's keys and commands to serve
+cached queries.
+
 ### Added
 
 - **The data plane serves cached queries** (ADR 0036). With Redis, a saved query with a `cache_ttl` is answered by the
@@ -4359,7 +4371,8 @@ First public release, restructured from the original single-file application.
 - JSON column order is preserved; Decimal, date and driver-specific number types serialise correctly.
 - Concurrent saves can no longer lose a version.
 
-[Unreleased]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.56.0...HEAD
+[Unreleased]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.57.0...HEAD
+[0.57.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.56.0...v0.57.0
 [0.56.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.55.0...v0.56.0
 [0.55.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.54.0...v0.55.0
 [0.54.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.53.0...v0.54.0
