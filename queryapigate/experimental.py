@@ -136,6 +136,13 @@ FEATURES: dict[str, dict[str, Any]] = {
         'operations': (('post', '/api/v1/connections/{name}/generate-queries'),),
         'docs': ('documentation/API.md', 'Generated queries'),
     },
+    'spring_import': {
+        'name': 'Spring Data repository import',
+        'why': 'new in 0.57: which methods are imported, the SQL a derived name or a JPQL query becomes, the names '
+               'and types of its parameters, and the report may change before it graduates',
+        'operations': (('post', '/api/v1/connections/{name}/import-spring-repository'),),
+        'docs': ('documentation/API.md', 'Spring Data repositories, imported'),
+    },
 }
 
 DB_TYPES = frozenset(t for f in FEATURES.values() for t in f.get('db_types', ()))

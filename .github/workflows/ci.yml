@@ -160,7 +160,7 @@ jobs:
       - name: Every database against its real server - none may skip
         run: |
           set -o pipefail  # the tests' own result, not tee's
-          python -m unittest tests.test_integration -v 2>&1 | tee /tmp/integration.log
+          python -m unittest tests.test_integration tests.test_spring_import -v 2>&1 | tee /tmp/integration.log
           ! grep -E "skipped '(QUERYAPIGATE_IT_[A-Z0-9_]+ not set|the 'duckdb' package)" /tmp/integration.log
       # Started here rather than as services: neither image can be given its command that way.
       - name: Start an S3-compatible store (SeaweedFS), for exports and files on S3
