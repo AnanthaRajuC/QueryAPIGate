@@ -61,6 +61,13 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ## [Unreleased]
 
+## [0.58.0] - 2026-12-06
+
+The Rust data plane graduates: from this release it's stable, under the compatibility promise. That covers its
+settings, the Helm chart's `dataplane` values, `X-QAG-Served-By`, and its rule that a call it serves is answered and
+recorded as Python would answer and record it. Which calls it serves may still grow. Nothing changes on upgrade: no
+schema change, no setting to change, and `QUERYAPIGATE_DATAPLANE_SECRET` no longer logs a warning at startup.
+
 ### Changed
 
 - **The Rust data plane graduates: it's stable** ([ADR 0030](documentation/adr/0030-shipping-the-data-plane.md)),
@@ -73,7 +80,6 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   now written down ([DEPLOYMENT.md](documentation/DEPLOYMENT.md#a-rust-data-plane-in-front-of-q)): PostgreSQL, MySQL
   and MariaDB reads with a scoped key in the `default` workspace, from the second call on; nothing served with tracing
   on; not in the PyPI package or for FIPS 140; about 17,000 recorded runs a second per pod without a run store.
-
 - **CI:** the upgrade fixtures from 0.57.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.57.0.
 
@@ -4387,7 +4393,8 @@ First public release, restructured from the original single-file application.
 - JSON column order is preserved; Decimal, date and driver-specific number types serialise correctly.
 - Concurrent saves can no longer lose a version.
 
-[Unreleased]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.57.0...HEAD
+[Unreleased]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.58.0...HEAD
+[0.58.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.57.0...v0.58.0
 [0.57.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.56.0...v0.57.0
 [0.56.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.55.0...v0.56.0
 [0.55.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.54.0...v0.55.0
