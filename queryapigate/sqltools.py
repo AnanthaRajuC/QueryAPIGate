@@ -337,20 +337,10 @@ def placeholder_names(sql, dialect=None):
 _MARKERS = {'qmark': lambda name: '?', 'format': lambda name: '%s', 'pyformat': lambda name: f'%({name})s'}
 
 
-def bind_parameters(sql, params, style, dialect=None):
-    """Rewrite ``:name`` markers into a driver's paramstyle and return ``(sql, args)``.
-
-    ``style`` is 'qmark' (``?``, positional), 'format' (``%s``, positional) or 'pyformat'
-    (``%(name)s``, mapping). Values never become part of the SQL text. Returns ``(sql, None)``
-    when the statement has no parameters, so drivers do not apply ``%`` formatting to it.
-
-    A list parameter's value (a tuple: params.resolve()) is one marker per item - ``IN (:ids)`` becomes
-    ``IN (%s, %s, %s)`` - named ``<i>_<name>`` for pyformat, which no parameter's own name can be (none starts
-    with a digit).
-    """
+def _bound_markers(sql, params, dialect):
+    """The ``:name`` markers ``sql`` binds, each with its values - ``[(match, values)]`` - once every value is
+    checked. A list parameter's value (a tuple: params.resolve()) is one value per item."""
     matches = [m for m in _param_re(dialect).finditer(sql) if m.group('name')]
-    if not matches:
-        return sql, None
     names = [m.group('name') for m in matches]
     missing = sorted(set(names) - set(params))
     if missing:
@@ -365,21 +355,57 @@ def bind_parameters(sql, params, style, dialect=None):
         else:
             _check_value(name, value, dialect)
 
-    def bound(name):
-        """(marker names, values) for one marker."""
+    def values(name):
         value = params[name]
-        if isinstance(value, tuple):
-            return [f'{i}_{name}' for i in range(len(value))], list(value)
-        return [name], [value]
+        return list(value) if isinstance(value, tuple) else [value]
+    return [(match, values(match.group('name'))) for match in matches]
 
+
+def bind_parameters(sql, params, style, dialect=None):
+    """Rewrite ``:name`` markers into a driver's paramstyle and return ``(sql, args)``.
+
+    ``style`` is 'qmark' (``?``, positional), 'format' (``%s``, positional) or 'pyformat'
+    (``%(name)s``, mapping). Values never become part of the SQL text. Returns ``(sql, None)``
+    when the statement has no parameters, so drivers do not apply ``%`` formatting to it.
+    MySQL uses inline_parameters() instead.
+
+    A list parameter's value (a tuple: params.resolve()) is one marker per item - ``IN (:ids)`` becomes
+    ``IN (%s, %s, %s)`` - named ``<i>_<name>`` for pyformat, which no parameter's own name can be (none starts
+    with a digit).
+    """
+    bound = _bound_markers(sql, params, dialect)
+    if not bound:
+        return sql, None
     escape = (lambda text: text.replace('%', '%%')) if style in ('format', 'pyformat') else (lambda text: text)
     pieces, position, keyed, positional = [], 0, {}, []
-    for match in matches:
+    for match, values in bound:
         pieces.append(escape(sql[position:match.start()]))
-        markers, values = bound(match.group('name'))
+        name = match.group('name')
+        markers = [f'{i}_{name}' for i in range(len(values))] if isinstance(params[name], tuple) else [name]
         pieces.append(', '.join(_MARKERS[style](marker) for marker in markers))
         keyed.update(zip(markers, values, strict=True))
         positional.extend(values)
         position = match.end()
     pieces.append(escape(sql[position:]))
     return ''.join(pieces), keyed if style == 'pyformat' else positional
+
+
+def inline_parameters(sql, params, dialect, literals, encoding):
+    """``sql`` as bytes in ``encoding``, each ``:name`` marker replaced by ``literals(values)`` - the driver's own
+    SQL literal for each value, as bytes - for a driver that would put them into the text itself anyway.
+
+    mysql-connector does: it finds its ``%s`` markers in the statement with a regex, which can't tell one from the
+    ``%s`` in ``DATE_FORMAT(d, '%H:%i:%s')`` (9.3 alone lets ``%%s`` escape one, then turns every ``%%s`` in the
+    statement, values included, into ``%s``). Given the statement whole, with no parameters, it sends it as it is -
+    but for 9.3's last step, which runners._mysql_statement() undoes. A statement with no markers is ``sql`` itself.
+    """
+    bound = _bound_markers(sql, params, dialect)
+    if not bound:
+        return sql
+    pieces, position = [], 0
+    for match, values in bound:
+        pieces.append(sql[position:match.start()].encode(encoding))
+        pieces.append(b', '.join(literals(values)))
+        position = match.end()
+    pieces.append(sql[position:].encode(encoding))
+    return b''.join(pieces)
