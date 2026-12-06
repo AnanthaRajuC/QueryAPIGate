@@ -1,6 +1,7 @@
 # ADR 0035: Async jobs and outbound webhooks: a long query answered later, and events pushed to a URL
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-05) - both phases built together, each experimental. Built as decided below, with
+  the differences in "As built".
 - **Date:** 2026-12-01
 - **Backlog:** #108. Closes the last gap of #107's check against common API practice, and the use case parked on
   2026-11-10: a call starts work in the backend, and its result reaches the user's app when it's ready.
@@ -112,7 +113,7 @@ Preference-Applied: respond-async
 |---|---|
 | `GET /api/v1/jobs/{id}` | Status, times, the call (never parameter values for another caller), rows, and `result_url` once succeeded, or the error (`{error, code}`) once failed. `Retry-After` while queued or running. |
 | `GET /api/v1/jobs/{id}/result` | The result, in the format asked for, with the headers a synchronous call sends (`X-Row-Count`, `Content-Disposition`). Compressed like any response. |
-| `DELETE /api/v1/jobs/{id}` | Cancel: a queued job never runs. A running one is cancelled the way a timeout is - the statement is interrupted. A write already committed stays committed. |
+| `DELETE /api/v1/jobs/{id}` | Cancel: a queued job never runs. A running one is stopped at its next row (see "As built"). A write already committed stays committed. |
 | `GET /api/v1/jobs` | The caller's jobs, newest first, cursor-paged, filtered by `status` and `query`. |
 
 - **A job, and its result, are its caller's.** Another key, or another user, gets `404 job_not_found`, the same as for
@@ -280,12 +281,35 @@ database itself.
   - **The SSRF rules are where a mistake would hurt most.** They're tested against a resolver that answers a private
     address on the second lookup, and reviewed before either phase graduates.
 
-## Decisions needed before building
+## Decisions (2026-12-05)
 
-1. **Phase order:** jobs first, then webhooks (recommended), or both together?
-2. **Results:** kept in the store with a 64 MiB cap, larger ones pointed at exports (recommended); or also an option
-   to write a job's result straight to a destination?
-3. **Webhook event types in the first release:** `query.run`, `job.finished`, `write_request.created` and
-   `live.changed` (recommended), or fewer?
-4. **Private network targets:** refused unless allowlisted by host (recommended), or allowed by default with a
-   setting to refuse?
+1. **Phase order:** both together, each experimental and off by default.
+2. **Results:** in the store, capped at 64 MiB compressed; larger ones fail and point at exports.
+3. **Event types:** all four - `query.run`, `job.finished`, `write_request.created`, `live.changed`.
+4. **Private network targets:** refused unless the host is allowlisted.
+
+## As built
+
+- **Job routes** are their own blueprint (`jobs.py`), not the Management API's: every caller - a key, a user, an
+  administrator - reaches their own jobs there; `jobs.read` and `jobs.cancel` are checked in the routes.
+- **A job replays the call** through the same view (`run_named_query()`, `execute_sql_endpoint()`) in a request
+  context of its own, with the saved query's version pinned to the one checked at submission. A read streams (JSON
+  as NDJSON, joined into an array as it's stored); a write runs as the paged call does, a page as large as the server
+  allows - the stream path is read-only.
+- **Formats:** `json`, `ndjson`, `csv`, `tsv` and `parquet` - the streamable ones, and JSON. XML, YAML and XLSX are
+  `400 invalid_format` as a job.
+- **Cancelling a running job stops it at its next row,** not mid-statement: the renewer thread sees the request (a
+  column, so on any instance) and the runner closes the stream, which ends the statement. The engines have no
+  interrupt callable from another thread, so a statement that hasn't produced a row runs until it does or its time
+  limit ends it.
+- **A signed-in user's token** isn't checked again when the job starts - its expiry was checked at submission; their
+  role is looked up again from the stored claims. A key is matched by its creation time too, so a new key given a
+  deleted key's name doesn't inherit its jobs.
+- **`job.finished`'s `status`** is the job's (`succeeded`, `failed`, `cancelled`); the stream's `status` filter reads
+  it as `success` or `error`.
+- **Webhook drops** are decided by the deliverer: an event of its types still undelivered within ten minutes of
+  leaving the log is skipped and counted. On PostgreSQL only events older than five seconds are delivered, so the
+  cursor never passes an id whose transaction hasn't committed yet.
+- **Configuration as code:** a webhook's `secret` may be left out of a file - the server makes one, seen by rotating
+  it - or given as a `${VAR}`.
+

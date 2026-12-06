@@ -867,6 +867,112 @@ SCHEMAS = {
             'server_name': _NULLABLE_STRING,
         },
     },
+    'Job': {
+        'type': 'object',
+        'required': ['id', 'status', 'query', 'kind', 'version', 'connection', 'format', 'writes', 'created_at',
+                     'started_at', 'finished_at', 'rows', 'cancel_requested'],
+        'properties': {
+            'id': {'type': 'string', 'description': '`job_` and 128 random bits.'},
+            'status': {'type': 'string', 'enum': ['queued', 'running', 'succeeded', 'failed', 'cancelled']},
+            'query': {'type': 'string', 'nullable': True, 'description': 'The saved query; null for ad-hoc SQL.'},
+            'kind': {'type': 'string', 'enum': ['saved', 'adhoc']},
+            'version': {'type': 'integer', 'nullable': True, 'description': 'The version that runs.'},
+            'connection': {'type': 'string'},
+            'format': {'type': 'string', 'enum': ['json', 'ndjson', 'csv', 'tsv', 'parquet']},
+            'writes': {'type': 'boolean', 'description': 'Its statement writes: a write is never run again after a '
+                                                         'stopped process (`job_interrupted`).'},
+            'created_at': {'type': 'string'}, 'started_at': _NULLABLE_STRING, 'finished_at': _NULLABLE_STRING,
+            'rows': {'type': 'integer', 'nullable': True},
+            'cancel_requested': {'type': 'boolean'},
+            'result_url': {'type': 'string', 'description': 'Once succeeded.'},
+            'result_expires_at': {'type': 'string', 'nullable': True,
+                                  'description': 'Once succeeded: when the result is forgotten (then 410).'},
+            'result_bytes': {'type': 'integer', 'description': 'The result as stored, gzipped.'},
+            'error': {'type': 'object', 'description': 'Once failed: `{error, code}` - `detail` too for ad-hoc SQL.',
+                      'properties': {'error': {'type': 'string'}, 'code': {'type': 'string'},
+                                     'detail': {'type': 'string'}}},
+            'request': {'type': 'object', 'description': "Its caller's only: the query string and body it was sent "
+                                                         'with.',
+                        'properties': {'query_string': {'type': 'array', 'items': {'type': 'array',
+                                                                                  'items': {'type': 'string'}}},
+                                       'body': {'type': 'object', 'additionalProperties': True}}},
+            'caller': {'type': 'string', 'description': "An administrator's view of another caller's job: whose."},
+        },
+    },
+    'JobList': {
+        'type': 'object', 'required': ['items', 'next_cursor'],
+        'properties': {'items': {'type': 'array', 'items': _ref('Job')},
+                       'next_cursor': {**_NULLABLE_STRING, 'description': 'null on the last page.'}},
+    },
+    'Webhook': {
+        'type': 'object',
+        'required': ['name', 'url', 'types', 'filters', 'active', 'as_key', 'created_at', 'updated_at',
+                     'previous_expires_at', 'delivery'],
+        'properties': {
+            'name': {'type': 'string'},
+            'url': {'type': 'string', 'description': 'https:// - http:// only to localhost with '
+                                                     'QUERYAPIGATE_WEBHOOK_ALLOW_HTTP.'},
+            'types': {'type': 'array', 'items': {'type': 'string', 'enum': ['query.run', 'job.finished',
+                                                                             'write_request.created',
+                                                                             'live.changed']}},
+            'filters': {'type': 'object', 'description': 'The event stream\'s filters: query, connection, status '
+                                                         '(success, error), kind (saved, adhoc).',
+                        'additionalProperties': {'type': 'string'}},
+            'active': {'type': 'boolean'},
+            'as_key': {'type': 'string', 'nullable': True,
+                       'description': "An API key whose view of the log it gets; null: every event of the "
+                                      'workspace.'},
+            'description': _NULLABLE_STRING,
+            'created_at': {'type': 'string'}, 'updated_at': {'type': 'string'},
+            'previous_expires_at': {'type': 'string', 'nullable': True,
+                                    'description': 'Until when the secret before the last rotation also signs.'},
+            'delivery': {
+                'type': 'object',
+                'properties': {
+                    'last_event_id': {'type': 'integer', 'nullable': True,
+                                      'description': 'The cursor: the newest event it is past.'},
+                    'delivered': {'type': 'integer'}, 'dropped': {'type': 'integer',
+                                                                  'description': 'Events that aged out of the log '
+                                                                                 'undelivered.'},
+                    'last_delivered_at': _NULLABLE_STRING, 'last_attempt_at': _NULLABLE_STRING,
+                    'next_attempt_at': _NULLABLE_STRING, 'attempts': {'type': 'integer'},
+                    'last_error': {'type': 'string', 'nullable': True,
+                                   'description': 'A status, or the connection\'s reason - never the response body.'},
+                    'last_error_at': _NULLABLE_STRING, 'failing_since': _NULLABLE_STRING,
+                    'failing': {'type': 'boolean', 'description': 'Nothing acknowledged for 24 hours: the '
+                                                                  '`webhook_failing` alert.'}}},
+        },
+    },
+    'WebhookWithSecret': {
+        'allOf': [_ref('Webhook'), {
+            'type': 'object', 'required': ['secret'],
+            'properties': {'secret': {'type': 'string',
+                                      'description': '`whsec_` and 32 random bytes in base64: what each POST is signed '
+                                                     'with. Shown only here, never again.'}}}],
+    },
+    'WebhookList': {
+        'type': 'object', 'required': ['items'],
+        'properties': {'items': {'type': 'array', 'items': _ref('Webhook')}},
+    },
+    'WebhookInput': {
+        'type': 'object',
+        'properties': {
+            'name': {'type': 'string', 'description': 'Create only.'},
+            'url': {'type': 'string'},
+            'types': {'type': 'array', 'items': {'type': 'string'}},
+            'filters': {'type': 'object', 'additionalProperties': {'type': 'string'}},
+            'active': {'type': 'boolean', 'default': True},
+            'as_key': _NULLABLE_STRING,
+            'description': _NULLABLE_STRING,
+        },
+    },
+    'WebhookTest': {
+        'type': 'object', 'required': ['status', 'error', 'delivered'],
+        'properties': {'status': {'type': 'integer', 'nullable': True, 'description': "The receiver's status."},
+                       'error': {'type': 'string', 'nullable': True,
+                                 'description': 'Why there was no 2xx: a status, a refused target, the reason.'},
+                       'delivered': {'type': 'boolean'}},
+    },
     'Export': {
         'type': 'object', 'required': ['name', 'query', 'params', 'format', 'destination', 'path', 'skip_empty',
                                        'watermark', 'running', 'created_at', 'updated_at'],
@@ -1901,6 +2007,88 @@ PATHS = {
         'delete': _op('Stop the old secret now, before its grace period ends',
                       {'200': _ok(_ref('CdcSource'), etag=True)}, parameters=[_NAME]),
     },
+    '/api/v1/jobs': {
+        'get': _op("List the caller's async jobs, newest first - every job of the workspace for an administrator "
+                   'with `jobs.read`', {'200': _ok(_ref('JobList'))},
+                   parameters=[{'name': n, 'in': 'query', 'required': False, 'schema': schema}
+                               for n, schema in (('status', {'type': 'string', 'enum': ['queued', 'running',
+                                                                                        'succeeded', 'failed',
+                                                                                        'cancelled']}),
+                                                 ('query', {'type': 'string'}),
+                                                 ('limit', {'type': 'integer', 'minimum': 1, 'maximum': 200,
+                                                            'default': 50}),
+                                                 ('cursor', {'type': 'string'}),
+                                                 ('mine', {'type': 'boolean',
+                                                           'description': "An administrator's own jobs only."}))],
+                   description='Any caller - a key, a signed-in user, an administrator - for their own jobs. Started '
+                               'by a call to /q/ or /execute_sql sent with `Prefer: respond-async`. 404 '
+                               '`jobs_disabled` with QUERYAPIGATE_JOBS off.'),
+    },
+    '/api/v1/jobs/{id}': {
+        'get': _op('Get an async job: its status, and where its result is once it has one',
+                   {'200': _ok(_ref('Job'))}, parameters=[_ID],
+                   description='404 `job_not_found` for another caller\'s job, as for one that never existed - but '
+                               'an administrator with `jobs.read` sees its status (never its `request` or rows). '
+                               '`Retry-After` while it is queued or running.'),
+        'delete': _op('Cancel an async job: a queued one never runs, a running one stops at its next row',
+                      {'200': _ok(_ref('Job')), '202': _ok(_ref('Job'), 'Cancel asked of the running job'),
+                       '409': {'description': 'Already ended (`job_finished`)', **_json(_ref('V1Error'))}},
+                      parameters=[_ID],
+                      description="The caller's own, or any of the workspace's with `jobs.cancel` (audited as "
+                                  '`cancel_job`). A write already committed stays committed.'),
+    },
+    '/api/v1/jobs/{id}/result': {
+        'get': _op("An async job's result, as the call would have sent it - its caller's alone",
+                   {'200': {'description': 'The result, in the format the job asked for (gzipped as stored to a '
+                                           'client that accepts gzip)',
+                            'content': {'application/json': {}, 'application/x-ndjson': {}, 'text/csv': {},
+                                        'text/tab-separated-values': {}, 'application/vnd.apache.parquet': {}}},
+                    '409': {'description': 'No result: not succeeded (`job_not_succeeded`)', **_json(_ref('V1Error'))},
+                    '410': {'description': 'Forgotten after QUERYAPIGATE_JOB_RETENTION_HOURS (`job_result_expired`)',
+                            **_json(_ref('V1Error'))}},
+                   parameters=[_ID]),
+    },
+    '/api/v1/webhooks': {
+        'get': _op("List the workspace's webhooks and how their delivery stands (never a secret)",
+                   {'200': _ok(_ref('WebhookList'))}),
+        'post': _op('Create a webhook, with a new signing secret shown this once',
+                    {'201': _ok(_ref('WebhookWithSecret'), etag=True), **_CONFLICT}, body=_ref('WebhookInput'),
+                    description='409 `webhook_exists` for a name taken. 400 `invalid_url`, or '
+                                '`webhook_target_refused` for an address that is not public. Audited as '
+                                '`create_webhook`, without the secret. Works with QUERYAPIGATE_WEBHOOKS off: '
+                                'the webhook waits until it is on.'),
+    },
+    '/api/v1/webhooks/{name}': {
+        'get': _op('Get a webhook', {'200': _ok(_ref('Webhook'), etag=True)}, parameters=[_NAME]),
+        'patch': _op('Change its url, types, filters, active, as_key or description',
+                     {'200': _ok(_ref('Webhook'), etag=True), **_PRECONDITION},
+                     parameters=[_NAME, _IF_MATCH], body=_ref('WebhookInput')),
+        'delete': _op('Remove it', {'204': {'description': 'Removed'}, **_PRECONDITION},
+                      parameters=[_NAME, _IF_MATCH]),
+    },
+    '/api/v1/webhooks/{name}/rotate': {
+        'post': _op("Reissue the webhook's secret: a new one, shown this once, and the old one also signing for "
+                    '`grace_minutes`', {'200': _ok(_ref('WebhookWithSecret'), etag=True),
+                                        '409': {'description': 'The secret before the last rotation still signs '
+                                                               '(`webhook_rotation_pending`) - end it first',
+                                                **_json(_ref('V1Error'))}},
+                    parameters=[_NAME],
+                    body={'type': 'object', 'properties': {'grace_minutes': {
+                        'type': 'integer', 'minimum': 0, 'maximum': 10080, 'default': 1440,
+                        'description': 'How long the old secret also signs; 0 stops it at once.'}}},
+                    description='Both signatures are sent, space-separated, until then. Audited as '
+                                '`rotate_webhook_secret`.'),
+    },
+    '/api/v1/webhooks/{name}/previous': {
+        'delete': _op('Stop signing with the old secret now, before its grace period ends',
+                      {'200': _ok(_ref('Webhook'), etag=True)}, parameters=[_NAME]),
+    },
+    '/api/v1/webhooks/{name}/test': {
+        'post': _op('Send it a `webhook.test` event now, under the same rules as any delivery',
+                    {'200': _ok(_ref('WebhookTest'))}, parameters=[_NAME],
+                    description='404 `webhooks_disabled` with QUERYAPIGATE_WEBHOOKS off: nothing is sent. Audited '
+                                'as `test_webhook`.'),
+    },
     '/api/v1/exports': {
         'get': _op('List exports - saved queries delivered to destinations', {'200': _ok(_ref('ExportList'))}),
         'post': _op('Create an export', {'201': _ok(_ref('Export'), etag=True), **_CONFLICT}, body=_ref('ExportInput')),
@@ -2053,3 +2241,4 @@ PATHS = {
 }
 PATHS['/api/v1/connections/{name}/descriptions/import']['post']['requestBody']['required'] = False
 PATHS['/api/v1/write-requests/{id}/reject']['post']['requestBody']['required'] = False
+PATHS['/api/v1/webhooks/{name}/rotate']['post']['requestBody']['required'] = False

@@ -21,10 +21,11 @@ SETTINGS = ('QUERYAPIGATE_HISTORY_LIMIT', 'QUERYAPIGATE_HISTORY_ADHOC_LIMIT', 'Q
             'QUERYAPIGATE_AUDIT_LOG_EXPORT_FILE', 'QUERYAPIGATE_AUDIT_SYSLOG_URL', 'QUERYAPIGATE_AUDIT_OTLP',
             'QUERYAPIGATE_SSO_SESSION_HOURS', 'QUERYAPIGATE_ACCESS_LOG_QUERY', 'QUERYAPIGATE_JSON_LOGS',
             'QUERYAPIGATE_REDIS_URL', 'OTEL_EXPORTER_OTLP_ENDPOINT', 'QUERYAPIGATE_ENCRYPTION_KEY',
-            'QUERYAPIGATE_MCP_MAX_ROWS', 'QUERYAPIGATE_MASK_KEY', 'QUERYAPIGATE_HISTORY_FLUSH_INTERVAL')
+            'QUERYAPIGATE_MCP_MAX_ROWS', 'QUERYAPIGATE_MASK_KEY', 'QUERYAPIGATE_HISTORY_FLUSH_INTERVAL',
+            'QUERYAPIGATE_JOB_RETENTION_HOURS')
 # Every way data leaves the process - each must have a row under "Where data is sent".
 FLOWS = ('The log (stdout)', 'The access log', 'Traces', '`/metrics`', "The audit log's copies", 'Live events',
-         'AI agents (MCP)', 'Exports (destinations)', 'Secret providers')
+         'AI agents (MCP)', 'Exports (destinations)', 'Secret providers', 'Webhooks')
 
 
 def read_page():
@@ -140,9 +141,9 @@ class ForgetTests(unittest.TestCase):
     def test_a_persons_runs_and_usage_go_and_no_one_elses(self):
         # the month's count was never written: counted all the same, whether a background write came first or not
         self.assertEqual(history.forget(self.PERSON, 'owner', dry_run=True),
-                         {'runs': 2, 'events': 2, 'usage_periods': 2})
+                         {'runs': 2, 'events': 2, 'usage_periods': 2, 'jobs': 0})
         self.assertEqual(self.runs(self.PERSON), 2)  # a dry run deletes nothing
-        self.assertEqual(history.forget(self.PERSON, 'owner'), {'runs': 2, 'events': 2, 'usage_periods': 2})
+        self.assertEqual(history.forget(self.PERSON, 'owner'), {'runs': 2, 'events': 2, 'usage_periods': 2, 'jobs': 0})
         self.assertEqual((self.runs(self.PERSON), self.periods(self.PERSON)), (0, 0))
         self.assertEqual((self.runs('jwt:bob@example.com'), self.runs('partner-key')), (1, 1))
         self.assertEqual(self.periods('jwt:bob@example.com'), 1)
@@ -175,7 +176,7 @@ class ForgetTests(unittest.TestCase):
         entry = self.audit()[-1]
         self.assertEqual((entry['action'], entry['actor'], entry['target']), ('forget_caller', 'owner', 'history'))
         self.assertEqual(entry['changes'], {'caller_sha256': hashlib.sha256(self.PERSON.encode()).hexdigest(),
-                                            'runs': 2, 'events': 2, 'usage_periods': 2})
+                                            'runs': 2, 'events': 2, 'usage_periods': 2, 'jobs': 0})
         self.assertNotIn('alice', json.dumps(self.audit()))
 
     def test_through_the_api_owners_only(self):
@@ -186,7 +187,8 @@ class ForgetTests(unittest.TestCase):
         refused = client.delete(f'/api/v1/history?caller={self.PERSON}', headers=ops)
         self.assertEqual((refused.status_code, refused.get_json()['code']), (403, 'role_forbidden'))
         answer = client.delete(f'/api/v1/history?caller={self.PERSON}', headers={'X-API-Key': 'owner'})
-        self.assertEqual((answer.status_code, answer.get_json()), (200, {'runs': 2, 'events': 2, 'usage_periods': 2}))
+        self.assertEqual((answer.status_code, answer.get_json()),
+                         (200, {'runs': 2, 'events': 2, 'usage_periods': 2, 'jobs': 0}))
         self.assertEqual(client.delete('/api/v1/history', headers={'X-API-Key': 'owner'}).get_json()['code'],
                          'invalid_body')
 

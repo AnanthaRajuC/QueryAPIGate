@@ -238,9 +238,10 @@ def record(name, version, entry, sample=True, live=True):
 
 
 def record_event(columns, workspace):
-    """Queue one event that isn't a run - live.py's `table.changed` - for the event log only: no history row, never
-    sampled out. ``columns``: the event's row, as events.INSERT takes it."""
-    row = (None, None, columns[2], '{}', None, None, False, columns, workspace)
+    """Queue one event that isn't a run - live.py's `table.changed`, jobs.py's `job.finished` - for the event log only:
+    no history row, never sampled out. ``columns``: the event's row, as events.INSERT takes it - its query's name too,
+    which a run store's row takes from the run's place (runstore.write())."""
+    row = (columns[5], None, columns[2], '{}', None, None, False, columns, workspace)
     target = db.current_target()
     if config.history_flush_interval() == 0:
         write([row], target)
@@ -293,10 +294,11 @@ def forget(caller, actor, dry_run=False):
     """Delete every run by `caller` - a person signed in as `jwt:alice@example.com`, or a key - their events and their
     usage counts (ADR 0016) - in every workspace: erasing a person is the server's business, not one team's. Recorded
     in the audit log by the caller's SHA-256, not their name, so the record of the
-    erasure keeps nothing of what was erased. Returns {'runs': n, 'events': n, 'usage_periods': n}."""
+    erasure keeps nothing of what was erased. Their async jobs go too - each holds its parameter values and result
+    (ADR 0035 §7). Returns {'runs': n, 'events': n, 'usage_periods': n, 'jobs': n}."""
     import hashlib
 
-    from . import quotas, store
+    from . import jobs, quotas, store
     if not isinstance(caller, str) or not caller.strip():
         raise ApiError('Name the caller to forget: a key, or jwt:<subject>', code='invalid_body')
     flush()  # runs still queued are written first, so none is missed
@@ -306,9 +308,10 @@ def forget(caller, actor, dry_run=False):
         if dry_run:
             return {'runs': runs, 'events': erased,
                     'usage_periods': db.connection().execute('SELECT COUNT(*) FROM usage_counters WHERE caller = ?',
-                                                             (caller,)).fetchone()[0]}
+                                                             (caller,)).fetchone()[0],
+                    'jobs': jobs.count(caller)}
         periods = quotas.forget(caller)
-        found = {'runs': runs, 'events': erased, 'usage_periods': periods}
+        found = {'runs': runs, 'events': erased, 'usage_periods': periods, 'jobs': jobs.forget(caller)}
         store.record_audit(actor, 'forget_caller', 'history',
                            {'caller_sha256': hashlib.sha256(caller.encode()).hexdigest(), **found})
         return found
@@ -317,12 +320,12 @@ def forget(caller, actor, dry_run=False):
         runs = conn.execute('SELECT COUNT(*) FROM execution_history WHERE key_name = ?', (caller,)).fetchone()[0]
         found = conn.execute('SELECT COUNT(*) FROM events WHERE key_name = ?', (caller,)).fetchone()[0]
         periods = conn.execute('SELECT COUNT(*) FROM usage_counters WHERE caller = ?', (caller,)).fetchone()[0]
-        return {'runs': runs, 'events': found, 'usage_periods': periods}
+        return {'runs': runs, 'events': found, 'usage_periods': periods, 'jobs': jobs.count(caller)}
     with db.transaction() as tx:
         runs = tx.execute('DELETE FROM execution_history WHERE key_name = ?', (caller,)).rowcount
         erased = tx.execute('DELETE FROM events WHERE key_name = ?', (caller,)).rowcount  # ADR 0020
     periods = quotas.forget(caller)
-    found = {'runs': runs, 'events': erased, 'usage_periods': periods}
+    found = {'runs': runs, 'events': erased, 'usage_periods': periods, 'jobs': jobs.forget(caller)}
     store.record_audit(actor, 'forget_caller', 'history',
                        {'caller_sha256': hashlib.sha256(caller.encode()).hexdigest(), **found})
     return found

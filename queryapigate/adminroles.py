@@ -37,6 +37,10 @@ CAPABILITIES = {
     'history.forget': "delete a person's runs and usage counts, on request (ADR 0016)",
     'workspaces.read': 'list every workspace and its members (ADR 0023)',
     'workspaces.write': 'create and remove workspaces, and give administrators roles in any of them',
+    'jobs.read': "see every async job's status in the workspace - never its parameters or rows (ADR 0035)",
+    'jobs.cancel': "cancel anyone's async job",
+    'webhooks.read': 'read webhooks (their secrets never) and how their delivery stands',
+    'webhooks.write': 'create, change, rotate, test and delete webhooks',
 }
 
 # What only a server-wide role gives (ADR 0023 §3): the server itself, and the people who run it. A role from a
@@ -50,7 +54,7 @@ _EVERYONE = {'queries.read', 'connections.read', 'observe', 'self'}
 ROLES = {
     'owner': set(CAPABILITIES),
     'admin': set(CAPABILITIES) - {'admins.read', 'admins.write', 'secrets.rotate', 'config.apply', 'history.forget'},
-    'developer': _EVERYONE | {'queries.write', 'exports.read', 'exports.run'},
+    'developer': _EVERYONE | {'queries.write', 'exports.read', 'exports.run', 'webhooks.read'},
     'auditor': _EVERYONE | {'access.read', 'settings.read', 'exports.read', 'workspaces.read'},
 }
 ROLES['admin'] -= {'workspaces.write'}  # like administrators: who belongs where is an owner's to decide
@@ -83,6 +87,10 @@ OPERATIONS = {
     'v1.create_cdc_source': 'connections.write', 'v1.update_cdc_source': 'connections.write',
     'v1.rotate_cdc_source': 'connections.write', 'v1.end_cdc_source_previous_secret': 'connections.write',
     'v1.delete_cdc_source': 'connections.write',
+    'v1.list_webhooks': 'webhooks.read', 'v1.get_webhook': 'webhooks.read',
+    'v1.create_webhook': 'webhooks.write', 'v1.update_webhook': 'webhooks.write', 'v1.rotate_webhook': 'webhooks.write',
+    'v1.end_webhook_previous_secret': 'webhooks.write', 'v1.test_webhook': 'webhooks.write',
+    'v1.delete_webhook': 'webhooks.write',
     'v1.list_api_keys': 'access.read', 'v1.get_api_key': 'access.read', 'v1.list_roles': 'access.read',
     'v1.get_role': 'access.read', 'v1.security_posture': 'access.read',
     'v1.create_api_key': 'access.write', 'v1.update_api_key': 'access.write', 'v1.delete_api_key': 'access.write',

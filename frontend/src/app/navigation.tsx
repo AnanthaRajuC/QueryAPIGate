@@ -220,7 +220,7 @@ export const NAV_GROUPS: NavGroup[] = [
       label: 'Delivery',
       path: '/delivery',
       description:
-        'Saved queries written out as files - the exports, and the buckets and folders they go to.',
+        'Results that leave on their own: exports written out as files and where they go, async jobs, and webhooks that tell your systems.',
       icon: svg(
         <>
           <path d="M12 3v12" />
@@ -255,6 +255,33 @@ export const NAV_GROUPS: NavGroup[] = [
             <path d="M4 7h16v12H4z" />
             <path d="M4 7l2-3h12l2 3" />
             <path d="M9 12h6" />
+          </>,
+        ),
+      },
+      {
+        tab: 'jobs',
+        path: '/jobs',
+        group: 'Delivery',
+        label: 'Jobs',
+        needs: 'jobs.read',
+        icon: svg(
+          <>
+            <circle cx="12" cy="12" r="8" />
+            <path d="M12 8v4l3 2" />
+          </>,
+        ),
+      },
+      {
+        tab: 'webhooks',
+        path: '/webhooks',
+        group: 'Delivery',
+        label: 'Webhooks',
+        needs: 'webhooks.read',
+        icon: svg(
+          <>
+            <path d="M5 12h9" />
+            <path d="M11 7l5 5-5 5" />
+            <path d="M19 5v14" />
           </>,
         ),
       },

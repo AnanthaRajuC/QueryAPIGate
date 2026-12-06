@@ -29,14 +29,15 @@ import time
 
 from . import config
 
-SCHEMA_VERSION = 22  # 3: execution_history.status/key_name; 4: saved_queries.published_version;
+SCHEMA_VERSION = 23  # 3: execution_history.status/key_name; 4: saved_queries.published_version;
 #                    5: ad-hoc runs in execution_history (query_name/version nullable); 6: instances;
 #                    7: administrators and admin_tokens; 8: destinations, exports, server_secrets;
 #                    9: descriptions; 10: admin_sessions, sso_logins; 11: write_requests;
 #                    12: api_keys.previous_hash/previous_expires_at; 13: usage_counters;
 #                    14: audit_log.seq/prev_hash/hash, audit_chain, audit_delivery; 15: config_managed, config_applied;
 #                    16: events; 17: workspaces; 18: run_store, run_writer_leases; 19: cdc_sources;
-#                    20: query_result_columns; 21: idempotency_keys; 22: query_run_hours - see _upgrade()
+#                    20: query_result_columns; 21: idempotency_keys; 22: query_run_hours;
+#                    23: jobs, webhooks, webhook_deliveries - see _upgrade()
 
 _local = threading.local()
 _savepoints = itertools.count(1)  # names for nested transactions' savepoints - see transaction()
@@ -405,6 +406,47 @@ CREATE TABLE IF NOT EXISTS run_writer_leases (
   holder TEXT NOT NULL,
   expires_at REAL NOT NULL
 );
+
+-- Async jobs (jobs.py, ADR 0035, schema 23): a call to /q/ or /execute_sql sent with `Prefer: respond-async`, run later
+-- by a runner thread that claims it under a lease. Its result is kept here, gzipped, for
+-- QUERYAPIGATE_JOB_RETENTION_HOURS; the job itself for a week.
+CREATE TABLE IF NOT EXISTS jobs (
+  id TEXT PRIMARY KEY,             -- job_ and 128 random bits
+  workspace TEXT NOT NULL DEFAULT 'default',
+  caller TEXT NOT NULL,            -- whose it is, as history names a caller: a key, an administrator, jwt:<subject>
+  status TEXT NOT NULL,            -- queued, running, succeeded, failed, cancelled
+  query_name TEXT,                 -- NULL for ad-hoc SQL
+  created_at TEXT NOT NULL,
+  started_at TEXT,
+  finished_at TEXT,
+  lease_until REAL,                -- running: epoch seconds its runner holds it until, renewing as it works
+  attempts INTEGER NOT NULL DEFAULT 0,
+  cancel_requested INTEGER NOT NULL DEFAULT 0,
+  details_json TEXT NOT NULL,      -- the call, who made it (resolved again when it runs), rows, error, headers
+  result BLOB,                     -- succeeded: the body, gzipped; NULL once forgotten
+  result_expires_at REAL           -- epoch seconds
+);
+CREATE INDEX IF NOT EXISTS idx_jobs_queue ON jobs(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_jobs_caller ON jobs(workspace, caller, created_at);
+-- Outbound webhooks (webhooks.py, ADR 0035, schema 23): a workspace's subscriptions to its event log, POSTed.
+CREATE TABLE IF NOT EXISTS webhooks (
+  workspace TEXT NOT NULL DEFAULT 'default',
+  name TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  details_json TEXT NOT NULL,      -- url, types, filters, active, as_key, secret (encrypted), previous secret
+  PRIMARY KEY (workspace, name)
+);
+-- Where each webhook's delivery stands: its cursor - the newest event id it is past - and the lease of the one instance
+-- delivering it, as audit_delivery's.
+CREATE TABLE IF NOT EXISTS webhook_deliveries (
+  workspace TEXT NOT NULL DEFAULT 'default',
+  name TEXT NOT NULL,
+  last_event_id INTEGER NOT NULL,
+  lease_until REAL,
+  details_json TEXT NOT NULL,      -- instance, attempts, next attempt, last error, counts, since when it has failed
+  PRIMARY KEY (workspace, name)
+);
 """
 
 
@@ -735,6 +777,40 @@ CREATE TABLE IF NOT EXISTS run_writer_leases (
   holder TEXT COLLATE "C" NOT NULL,
   expires_at DOUBLE PRECISION NOT NULL
 );
+CREATE TABLE IF NOT EXISTS jobs (
+  id TEXT COLLATE "C" PRIMARY KEY,
+  workspace TEXT COLLATE "C" NOT NULL DEFAULT 'default',
+  caller TEXT COLLATE "C" NOT NULL,
+  status TEXT COLLATE "C" NOT NULL,
+  query_name TEXT COLLATE "C",
+  created_at TEXT NOT NULL,
+  started_at TEXT,
+  finished_at TEXT,
+  lease_until DOUBLE PRECISION,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  cancel_requested INTEGER NOT NULL DEFAULT 0,
+  details_json TEXT NOT NULL,
+  result BYTEA,
+  result_expires_at DOUBLE PRECISION
+);
+CREATE INDEX IF NOT EXISTS idx_jobs_queue ON jobs(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_jobs_caller ON jobs(workspace, caller, created_at);
+CREATE TABLE IF NOT EXISTS webhooks (
+  workspace TEXT COLLATE "C" NOT NULL DEFAULT 'default',
+  name TEXT COLLATE "C" NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  details_json TEXT NOT NULL,
+  PRIMARY KEY (workspace, name)
+);
+CREATE TABLE IF NOT EXISTS webhook_deliveries (
+  workspace TEXT COLLATE "C" NOT NULL DEFAULT 'default',
+  name TEXT COLLATE "C" NOT NULL,
+  last_event_id BIGINT NOT NULL,
+  lease_until DOUBLE PRECISION,
+  details_json TEXT NOT NULL,
+  PRIMARY KEY (workspace, name)
+);
 """
 # Text columns use the "C" collation so ORDER BY name sorts byte-wise, exactly as SQLite does - a database's
 # default locale collation would otherwise reorder every list the API and UI return.
@@ -1043,7 +1119,10 @@ def _upgrade(conn, postgres):
         ignores it, and runs a retried write again, as it always has.
     22: query_run_hours (runcounts.py) - a new table, made by CREATE TABLE IF NOT EXISTS, and seeded from the runs
         history holds (_seed_run_hours()), so a query's figures don't start from nothing. Additive: a 0.54 process
-        doesn't count its runs there, so a query's counts miss them until every instance is upgraded."""
+        doesn't count its runs there, so a query's counts miss them until every instance is upgraded.
+    23: jobs, webhooks and webhook_deliveries (ADR 0035) - new tables, made by CREATE TABLE IF NOT EXISTS; additive: a
+        0.56 process ignores them, answers `Prefer: respond-async` at once (as RFC 7240 lets a server that doesn't
+        apply a preference), and delivers no webhook."""
     if 'entry_json' not in _columns(conn, 'execution_history', postgres):
         _replace_placeholder_history(conn, postgres)
     if 'status' not in _columns(conn, 'execution_history', postgres):
@@ -1530,6 +1609,13 @@ _MIGRATED_TABLES = (
                 'status', 'payload_json'), 'id'),
     # Where runs are kept (ADR 0029); its leases are a running process's, not data
     ('run_store', ('kind', 'location', 'first_id', 'since', 'history_copied'), 'first_id'),
+    # Async jobs and webhooks (ADR 0035): a job queued before the move runs after it, a result is still fetched, and
+    # each webhook goes on from its cursor - an event id, copied with the events above
+    ('jobs', ('id', 'workspace', 'caller', 'status', 'query_name', 'created_at', 'started_at', 'finished_at',
+              'lease_until', 'attempts', 'cancel_requested', 'details_json', 'result', 'result_expires_at'),
+     'created_at, id'),
+    ('webhooks', ('workspace', 'name', 'created_at', 'updated_at', 'details_json'), 'workspace, name'),
+    ('webhook_deliveries', ('workspace', 'name', 'last_event_id', 'lease_until', 'details_json'), 'workspace, name'),
 )
 
 

@@ -447,6 +447,12 @@ const DOCS = [
     path: 'how-to/69-move-a-spring-data-repository.md',
     group: 'How-to guides',
   },
+  {
+    id: 'howto-70',
+    title: 'Run a slow query as a job',
+    path: 'how-to/70-run-a-slow-query-as-a-job.md',
+    group: 'How-to guides',
+  },
 ];
 
 type Doc = (typeof DOCS)[number];

@@ -35,8 +35,11 @@ class SettingsTests(unittest.TestCase):
 
     def test_lists_every_setting_with_where_its_value_comes_from(self):
         rows = self.rows()
-        self.assertEqual(len(rows), 109)  # two rows have no variable of their own
+        self.assertEqual(len(rows), 118)  # two rows have no variable of their own
         self.assertEqual(rows['QUERYAPIGATE_LIVE_QUERIES']['value'], 'off')  # live queries (ADR 0033)
+        self.assertEqual(rows['QUERYAPIGATE_JOBS']['value'], 'off')  # async jobs and webhooks (ADR 0035)
+        self.assertEqual(rows['QUERYAPIGATE_WEBHOOKS']['value'], 'off')
+        self.assertEqual(rows['QUERYAPIGATE_JOB_TIMEOUT']['value'], '3600 s')
         self.assertEqual(rows['QUERYAPIGATE_CDC_SOURCES']['value'], '0 source(s)')
         self.assertIsNone(rows['QUERYAPIGATE_CDC_SOURCES']['env_value'])  # a secret: never shown
         if not TEST_DATABASE_URL:  # a suite run against Postgres (tests/__init__.py) reports that backend here

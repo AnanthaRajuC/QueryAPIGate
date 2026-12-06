@@ -2,8 +2,9 @@
 timeout or a dropped connection - not knowing whether it ran - gets the first answer back instead of a second write.
 Before, only an AI agent's insert over MCP had this (agentwrites.py's idempotency_key).
 
-It applies to a statement that writes - a saved query's (`/q/`) or ad-hoc (`/execute_sql`) - sent with the header.
-A read ignores it: running a read again changes nothing.
+It applies to a statement that writes - a saved query's (`/q/`) or ad-hoc (`/execute_sql`) - sent with the header,
+and to any call sent as a job (`Prefer: respond-async`, jobs.py): a retried submit gets the same job back, not a
+second one. A read run at once ignores it: running a read again changes nothing.
 
 - **First use:** the key is claimed (a store row, `running`), the write runs, and its answer is kept for a day.
 - **The same key again, the same request:** that answer, replayed - `Idempotent-Replayed: true`, nothing run.
@@ -40,7 +41,8 @@ REPLAYED = 'Idempotent-Replayed'
 KEPT_SECONDS = 24 * 3600
 MAX_KEPT_BYTES = 1024 * 1024
 _KEY_RE = re.compile(r'^[\x21-\x7e]{1,255}$')  # visible ASCII, as a structured-field string holds
-_KEPT_HEADERS = ('Content-Type', 'Content-Disposition', 'X-Page', 'X-Page-Size', 'X-Row-Count', 'X-Has-More')
+_KEPT_HEADERS = ('Content-Type', 'Content-Disposition', 'X-Page', 'X-Page-Size', 'X-Row-Count', 'X-Has-More',
+                 'Location', 'Preference-Applied', 'Retry-After')  # the last three: a job's 202 (jobs.py)
 _PRUNE_EVERY = 600.0
 _last_pruned = 0.0
 

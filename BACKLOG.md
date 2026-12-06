@@ -3367,7 +3367,8 @@ them); outbound webhooks and async jobs (202, then poll) - an ADR first: ADR 003
 
 ## 108. Async jobs and outbound webhooks
 
-**Status: proposed in [ADR 0035](documentation/adr/0035-async-jobs-and-webhooks.md) (2026-12-01).** The last gap of
+**Status: built, experimental, in [ADR 0035](documentation/adr/0035-async-jobs-and-webhooks.md) - Accepted
+2026-12-05, both phases; unreleased.** The last gap of
 #107's check against common API practice, and the use case parked on 2026-11-10 - a call starts work in the backend,
 and the result reaches the user's app when it's ready.
 
@@ -3378,7 +3379,8 @@ and the result reaches the user's app when it's ready.
   may point.
 
 **Who it helps:** anyone with a query too slow for one request, and every system that wants to be told rather than
-poll. **Notes:** jobs first, then webhooks, each experimental; four decisions are listed at the end of the ADR.
+poll. **Notes:** both built at once, each experimental and off by default (`QUERYAPIGATE_JOBS`,
+`QUERYAPIGATE_WEBHOOKS`); the ADR's four decisions took its recommended answers - see its Decisions and As built.
 
 ## 109. Mobile and offline sync: what a sync API for phones on weak networks needs
 

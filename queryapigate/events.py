@@ -71,7 +71,9 @@ _LAG_BUCKETS = (0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 300.0)  # seconds; occurre
 _LATE_WINDOW = 30           # seconds of a run store's event log checked again for late events (see above)
 _LATE_EVERY = 1.0           # seconds between those checks
 
-RUN = 'query.run'  # the event type of a run, saved or ad-hoc - the only type written so far
+RUN = 'query.run'  # the event type of a run, saved or ad-hoc
+# Others: live.py's `table.changed` and `live.changed`, jobs.py's `job.finished`, agentwrites.py's
+# `write_request.created`
 TIME_FORMAT = '%Y-%m-%d %H:%M:%S'
 INSERT = ('INSERT INTO events (type, source, occurred_at, key_name, connection_name, query_name, status, '
           'payload_json, workspace) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
@@ -125,10 +127,23 @@ def parse_filters(get):
     return filters
 
 
+# An event that isn't a run says how it went in its own words: a job's `succeeded`, `failed` or `cancelled`. The
+# `status` filter - and the column it reads - speaks a run's: `success` or `error`.
+_STATUS = {'succeeded': 'success', 'failed': 'error', 'cancelled': 'error'}
+
+
+def status_of(payload):
+    """An event's `success` or `error`, as the `status` filter compares it - a run's entry's, else its own mapped."""
+    entry = payload.get('entry')
+    if isinstance(entry, dict):
+        return entry.get('status')
+    return _STATUS.get(payload.get('status'))
+
+
 def fields(payload):
     """What filters compare, from an event's payload: (type, kind, query, connection, status)."""
     return (payload.get('type'), payload.get('kind'), payload.get('query'), payload.get('connection_name'),
-            (payload.get('entry') or {}).get('status'))
+            status_of(payload))
 
 
 def matches(filters, event_fields):
