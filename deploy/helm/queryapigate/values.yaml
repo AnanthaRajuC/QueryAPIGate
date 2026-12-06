@@ -103,7 +103,7 @@ mcp:
     requests: {cpu: 100m, memory: 192Mi}
     limits: {memory: 1Gi}
 
-# The Rust data plane in front of the API server (ADR 0030, experimental): a second container in each API server pod,
+# The Rust data plane in front of the API server (ADR 0030): a second container in each API server pod,
 # from the same image, serving saved-query reads itself and passing everything else to Python on 127.0.0.1:5001 - the
 # Service and the ingress reach it. 3-9x the calls a second per core on the calls it serves (how-to/64). Without the
 # run store (QUERYAPIGATE_RUN_STORE_URL), one Python worker records about 17,000 runs a second: keep the data plane's

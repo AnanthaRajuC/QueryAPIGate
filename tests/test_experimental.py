@@ -82,7 +82,8 @@ class MarkedEverywhereTests(unittest.TestCase):
                                       '0.30'),
                                      ('documentation/DEPLOYMENT.md', 'Kubernetes (Helm)', '0.30'),
                                      ('documentation/DEPLOYMENT.md', 'A ClickHouse run store', '0.49'),
-                                     (api, 'Tracing (OpenTelemetry)', '0.50')):
+                                     (api, 'Tracing (OpenTelemetry)', '0.50'),
+                                     ('documentation/DEPLOYMENT.md', 'A Rust data plane in front of /q/', '0.58')):
             with self.subTest(heading=heading):
                 text = read(path)
                 match = re.search(rf'^#+ {re.escape(heading)}\n+(.+)', text, re.M)

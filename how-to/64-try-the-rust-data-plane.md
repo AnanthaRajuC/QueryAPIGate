@@ -1,15 +1,16 @@
-# How to try the Rust data plane in front of `/q/` (experimental)
+# How to try the Rust data plane in front of `/q/`
 
 **Time:** 10 minutes. **You'll end up with:** the data plane on your public port, serving your saved-query reads
 itself, Python behind it doing everything else, and a way to see which calls it served.
 
 The data plane is a second process, `queryapigate-dataplane`, in the Docker image beside Python. For the calls it
 serves, it measured 3 to 9 times the calls a second per core of Python on its own, with p99 2 to 20 times lower
-([Performance, v5](../documentation/PERFORMANCE_V5.md)). It is **experimental**
-([ADR 0028](../documentation/adr/0028-rust-data-plane-prototype.md),
-[ADR 0030](../documentation/adr/0030-shipping-the-data-plane.md)): what it serves, its settings and its headers may
-change in a minor release. It isn't in the PyPI package, and it isn't for a deployment that needs FIPS 140 - its
-cryptography isn't a validated module.
+([Performance, v5](../documentation/PERFORMANCE_V5.md)). It is **stable** since 0.58
+([ADR 0030](../documentation/adr/0030-shipping-the-data-plane.md)): its settings, the chart's values and
+`X-QAG-Served-By` are under the compatibility promise, and a call it serves is answered as Python would answer it.
+Which calls it serves may grow in a later release. It isn't in the PyPI package, and it isn't for a deployment that
+needs FIPS 140 - its cryptography isn't a validated module. Its limits are in
+[DEPLOYMENT.md](../documentation/DEPLOYMENT.md#a-rust-data-plane-in-front-of-q).
 
 ## What it serves, and what it leaves to Python
 

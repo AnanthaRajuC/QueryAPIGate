@@ -839,8 +839,8 @@ def mask_key():
 
 def dataplane_secret():
     """QUERYAPIGATE_DATAPLANE_SECRET: what a Rust data plane in front of this server sends to have its forwarded `/q/`
-    calls answered with a plan (dataplane.py, ADR 0028), or None - then no request gets one. A prototype setting:
-    shared by the two processes only, never by a client."""
+    calls answered with a plan (dataplane.py, ADR 0028), or None - then no request gets one. Shared by the two
+    processes only, never by a client."""
     return os.environ.get('QUERYAPIGATE_DATAPLANE_SECRET', '').strip() or None
 
 

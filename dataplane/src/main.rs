@@ -1,4 +1,4 @@
-//! QueryAPIGate's data plane (ADR 0028, a prototype): listens on the public port in front of the Python server,
+//! QueryAPIGate's data plane (ADR 0028, ADR 0030): listens on the public port in front of the Python server,
 //! serves `/q/<name>` reads itself from the plans Python gives it (serve.rs), and forwards every other request to it
 //! unchanged - the Console, the Management API, MCP, `/events`, everything.
 //!

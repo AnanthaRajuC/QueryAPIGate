@@ -254,7 +254,7 @@ promised. Until then it stays a prototype, built from the repository.
   session's `sql_mode` has `NO_BACKSLASH_ESCAPES`, on a `utf8mb4` connection. The differential test includes hostile
   strings for exactly this.
 - The data plane gets an entry in THREAT_MODEL.md before any benchmark is published. *Done:*
-  [the Rust data plane](../THREAT_MODEL.md#the-rust-data-plane-adr-0028-a-prototype).
+  [the Rust data plane](../THREAT_MODEL.md#the-rust-data-plane-adr-0028-adr-0030).
 
 ### 8. Where it lives
 

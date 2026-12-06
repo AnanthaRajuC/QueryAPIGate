@@ -24,7 +24,7 @@
 <p align="center">
   <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/queryapigate-architecture.gif">
     <img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/queryapigate-architecture.gif"
-         alt="One governed gate between your databases and everything that asks them for data: apps and partners, dashboards, AI agents, people and pipelines come in through five front doors - REST endpoints (with an experimental Rust data plane), live events, the MCP server, the Management API, exports and the CLI - and every call passes the same governed core (identity, policy, execution) before it reaches PostgreSQL, MySQL, SQLite, DuckDB, ClickHouse, MongoDB, the experimental Trino, H2 and JDBC, files through DuckDB, or deliveries to object storage. The core asks an identity provider, a secret provider and shared state for keys, limits and credentials, and reports counts, timings and audit entries to logs, traces, metrics, audit sinks and the run store" width="820">
+         alt="One governed gate between your databases and everything that asks them for data: apps and partners, dashboards, AI agents, people and pipelines come in through five front doors - REST endpoints (with a Rust data plane), live events, the MCP server, the Management API, exports and the CLI - and every call passes the same governed core (identity, policy, execution) before it reaches PostgreSQL, MySQL, SQLite, DuckDB, ClickHouse, MongoDB, the experimental Trino, H2 and JDBC, files through DuckDB, or deliveries to object storage. The core asks an identity provider, a secret provider and shared state for keys, limits and credentials, and reports counts, timings and audit entries to logs, traces, metrics, audit sinks and the run store" width="820">
   </a>
   <br>
   <sub>Every front door runs the same checks, so an AI agent's call is governed exactly like an app's. Write the SQL once; it's a REST endpoint, an MCP tool, a live event stream and a scheduled export.</sub>
@@ -147,8 +147,8 @@ safely". Use cases, how it compares to PostgREST, Hasura and others, and the thi
   PostgreSQL, MySQL and MariaDB, SQLite, DuckDB, ClickHouse and MongoDB, with YugabyteDB, PgBouncer and FerretDB tested
   as what they stand in for; Trino for Iceberg, Delta and Hive tables, H2 and JDBC (experimental); Parquet, CSV and JSON
   on S3, GCS, R2 or disk.
-- **[A Rust data plane](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/DEPLOYMENT.md#a-rust-data-plane-in-front-of-q)** (experimental) - in the
-  image and the Helm chart, in front of `/q/`: serves saved-query reads, cached ones included, at 3-9 times Python's
+- **[A Rust data plane](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/DEPLOYMENT.md#a-rust-data-plane-in-front-of-q)** - in the image
+  and the Helm chart, in front of `/q/`: serves saved-query reads, cached ones included, at 3-9 times Python's
   calls a second per core, under the same keys, limits and history, and hands Python everything else.
 - **[Eight output formats, and streaming](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/API.md#streaming-exports)** - JSON, NDJSON, XML, YAML, CSV,
   TSV, Excel and Parquet; whole results streamed from the database cursor.

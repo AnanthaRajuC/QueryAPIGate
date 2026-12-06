@@ -457,7 +457,7 @@ within one database must hold *across catalogs*. Reviewed for its introduction (
 What remains before tier 1 is a release of unchanged shape and real-deployment use; agent writes (ADR 0008) are not
 offered on Trino, and the schema browser not showing keys or DDL is a capability gap, not a security one.
 
-### The Rust data plane (ADR 0028, a prototype)
+### The Rust data plane (ADR 0028, ADR 0030)
 
 A second process, `dataplane/`, can listen on the public port in front of the Python server. It serves `/q/<name>`
 reads itself from *plans* Python gives it, and forwards everything else unchanged

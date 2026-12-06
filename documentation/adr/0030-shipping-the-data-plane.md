@@ -5,12 +5,13 @@
   checked by a test, as the chart's is; Python moves with a new setting, `QUERYAPIGATE_BIND`; Python's check in the pod
   runs inside its container; the data plane serves only what its forwarding headers say plainly, and a scheme of `http`
   or `https`; and building it found gunicorn trusting a client's forwarding headers behind the data plane, fixed here
-  (sections 1, 2, 4, 5 and 7, *as built*). Shipped in 0.47.0.
+  (sections 1, 2, 4, 5 and 7, *as built*). Shipped in 0.47.0. **Graduated in 0.58.0,** after a security review of
+  the shipped form and a release, 0.57.0, that carried it as it graduates (section 8, *Graduated*).
 - **Date:** 2026-10-30
 - **Backlog:** #102, *Next: shipping it*. The follow-up [ADR 0028](0028-rust-data-plane-prototype.md#result-go)
   promised: packaging, the Docker image, the Helm chart, and which of what it forwards to move. Since
   [ADR 0029](0029-clickhouse-run-store.md), shipping it also ships the run store's direct writes. It stays
-  experimental: this ADR makes it deployable, not stable.
+  experimental: this ADR makes it deployable, not stable. Stable since 0.58 (section 8, *Graduated*).
 
 ## Context
 
@@ -252,6 +253,32 @@ Python workload alone, pinned to one core, ran 29-34% slower with the image's in
 official `python:3.12-slim` image links Python against a shared `libpython`, where the laptop's is linked statically.
 That's how the image has always run, with or without the data plane; a faster interpreter in the image is BACKLOG
 #104, not a condition of this ADR.
+
+#### Graduated in 0.58 (decided 2026-12-04)
+
+ADR 0017's terms (`experimental.GRADUATION`), and what meets each:
+
+1. **Tested for real in CI.** The data plane's job runs its Rust tests and the differential gate - the same calls
+   sent to Python directly and through the data plane, compared whole - against PostgreSQL 16, PostgreSQL over TLS,
+   PgBouncer, MySQL 8.4 and MariaDB 11.4, with its runs written to a ClickHouse 24.8 run store, and its rate limits and
+   cached answers counted and kept in Redis 7, Valkey 8, Dragonfly 2.1 and Garnet. None of its tests may skip. The
+   image's smoke test serves a call through it in front of Python, the arm64 image's binary is started under QEMU
+   when the image is published, and the chart on kind serves a call through it behind the ingress.
+2. **A security review of the shipped form:** 2026-12-04, everything changed since shipping it, in three parts. Its
+   ten findings were fixed in 0.57.0 (THREAT_MODEL, *Reviewed for graduating it*). Earlier reviews: 0.44's and
+   section 7's.
+3. **Its shape unchanged for a release:** 0.57.0 released it as it graduates, with cached answers
+   ([ADR 0036](0036-dataplane-response-cache-and-pool-shares.md)), a query's share of the pool and the review's
+   fixes, and nothing in it has changed since. No change is planned. Serving more calls isn't a change of shape: a
+   call is answered the same whichever process answers it.
+4. **Gaps closed or written down as limits:** in DEPLOYMENT.md's section, with guide 64's list of the calls it
+   forwards. Moving more of ADR 0028's forwarded rows isn't a condition (above).
+5. **The dependency versions it allows are tested:** its crates are locked in `Cargo.lock` and built with the pinned
+   toolchain, so the versions tested are the ones shipped, and `cargo audit` checks them on every CI run. The databases
+   and Redis-compatible servers are those in 1.
+6. **What may still be added:** settings, chart values and calls it serves, in the same section. What passes between
+   it and Python - the `X-QAG-` headers it adds, its plans, the `/internal/` routes - is private to one release and may
+   change in any.
 
 ## Consequences
 

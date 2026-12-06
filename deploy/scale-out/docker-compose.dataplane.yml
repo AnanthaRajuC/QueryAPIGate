@@ -1,4 +1,4 @@
-# The Rust data plane in front of each instance (ADR 0030, experimental) - on top of docker-compose.yml:
+# The Rust data plane in front of each instance (ADR 0030) - on top of docker-compose.yml:
 #
 #   docker compose -f docker-compose.yml -f docker-compose.dataplane.yml up -d
 #
