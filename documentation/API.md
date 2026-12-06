@@ -2491,9 +2491,13 @@ at a time keeps the order: a receiver that takes 100 ms caps a webhook at about 
 of a busy server, the [run store](DEPLOYMENT.md#a-clickhouse-run-store) or `/events` is the tool.
 
 `GET /api/v1/webhooks/{name}` shows how delivery stands: `delivery.last_event_id`, `delivered`, `dropped`,
-`last_delivered_at`, `attempts`, `next_attempt_at`, `last_error` (a status or the connection's reason - never the
-response's body), `failing_since` and `failing`. `POST .../test` sends a `webhook.test` event at once and answers with
-the status it got.
+`last_delivered_at`, `attempts`, `next_attempt_at`, `last_error` (a status, or why there was none in fixed words -
+`connection refused`, `no answer within 10 s`, a TLS or SSRF refusal; never the response's body, and never an
+exception's own text, which is in the server's log), `failing_since` and `failing`. `POST .../test` sends a
+`webhook.test` event at once and answers with the status it got.
+
+**Connecting.** A name that resolves to several addresses - `localhost` to `::1` and `127.0.0.1`, a receiver with IPv6
+and IPv4 - is tried address by address, in the resolver's order, until one answers; each was checked first.
 
 **Where a webhook may point.** It makes the server send requests to a URL an administrator chose, so:
 

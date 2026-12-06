@@ -432,38 +432,71 @@ def _secrets(details):
 # --------------------------------------------------------------------------------------
 
 class Refused(Exception):
-    """A target the SSRF rules don't allow."""
+    """A target the SSRF rules don't allow: ``kind`` one of _REFUSED's keys, the message the detail for the log."""
+
+    def __init__(self, kind, detail):
+        super().__init__(detail)
+        self.kind = kind
+
+
+# What a delivery's `last_error` and a test send's `error` say: fixed words, never an exception's own text, which can
+# carry a resolver's or the TLS library's internals - the detail goes to the server's log
+_REFUSED = {
+    'http': 'refused: http:// is allowed only to localhost, with QUERYAPIGATE_WEBHOOK_ALLOW_HTTP=1',
+    'scheme': 'refused: not an https:// URL',
+    'unresolved': 'refused: the host could not be resolved',
+    'private': 'refused: the host resolves to an address that is not public - list the host in '
+               'QUERYAPIGATE_WEBHOOK_ALLOWED_HOSTS to allow it',
+    'no_address': 'refused: the host has no address',
+}
+
+
+def _reason(error):
+    """Why a request got no answer, in fixed words (see _REFUSED)."""
+    if isinstance(error, ssl.SSLCertVerificationError):
+        return "TLS: the receiver's certificate is not valid for its host"
+    if isinstance(error, ssl.SSLError):
+        return 'TLS: the handshake failed'
+    if isinstance(error, ConnectionRefusedError):
+        return 'connection refused'
+    if isinstance(error, (TimeoutError, socket.timeout)):
+        return f'no answer within {TIMEOUT:g} s'
+    if isinstance(error, ConnectionResetError):
+        return 'connection reset'
+    if isinstance(error, http.client.HTTPException):
+        return 'not an HTTP answer'
+    return 'connection failed'
 
 
 def target(url, resolve=None):
-    """(scheme, host, port, path, the address to connect to) for ``url`` - resolved now, and every address checked.
-    ``resolve``: getaddrinfo's stand-in, for tests. Raises Refused."""
+    """(scheme, host, port, path, the addresses to connect to, in order) for ``url`` - resolved now, and every address
+    checked. ``resolve``: getaddrinfo's stand-in, for tests. Raises Refused."""
     parts = urllib.parse.urlsplit(url)
     host = (parts.hostname or '').lower()
     port = parts.port or (443 if parts.scheme == 'https' else 80)
     if parts.scheme == 'http' and not (config.webhook_allow_http() and host in _LOOPBACK_NAMES):
-        raise Refused('http:// is allowed only to localhost, with QUERYAPIGATE_WEBHOOK_ALLOW_HTTP=1')
+        raise Refused('http', f'http://{host} is not localhost, or QUERYAPIGATE_WEBHOOK_ALLOW_HTTP is off')
     if parts.scheme not in ('https', 'http'):
-        raise Refused('not an https:// URL')
+        raise Refused('scheme', f'{parts.scheme}:// is not https://')
     try:
         found = (resolve or socket.getaddrinfo)(host, port, 0, socket.SOCK_STREAM)
     except (OSError, UnicodeError) as error:
-        raise Refused(f'{host} could not be resolved: {error}') from None
+        raise Refused('unresolved', f'{host} could not be resolved: {error}') from None
     addresses = []
     for family, _type, _proto, _name, sockaddr in found:
         if family not in (socket.AF_INET, socket.AF_INET6):
             continue
         address = ipaddress.ip_address(sockaddr[0].split('%', 1)[0])
         if not _allowed_address(address, host):
-            raise Refused(f'{host} resolves to {address}, which is not a public address - list the host in '
-                          'QUERYAPIGATE_WEBHOOK_ALLOWED_HOSTS to allow it')
-        addresses.append(str(address))
+            raise Refused('private', f'{host} resolves to {address}, which is not a public address')
+        if str(address) not in addresses:
+            addresses.append(str(address))
     if not addresses:
-        raise Refused(f'{host} has no address')
+        raise Refused('no_address', f'{host} has no address')
     path = parts.path or '/'
     if parts.query:
         path += '?' + parts.query
-    return parts.scheme, host, port, path, addresses[0]
+    return parts.scheme, host, port, path, tuple(addresses)
 
 
 def _proxy():
@@ -475,26 +508,39 @@ def _proxy():
     return (parts.hostname, parts.port or 8080) if parts.hostname else None
 
 
-class _PinnedHTTPS(http.client.HTTPSConnection):
-    """An HTTPS connection to ``address`` - the one checked - whose TLS names ``host``: the certificate is checked
-    against the name, the socket goes to the address."""
+def _connect_pinned(addresses, port, timeout):
+    """A socket to the first of ``addresses`` - the ones checked, in the resolver's order - that answers, as
+    socket.create_connection() tries each address a name has: a receiver on IPv4 only is still reached when its name
+    resolves to an IPv6 address first."""
+    error = None
+    for address in addresses:
+        try:
+            return socket.create_connection((address, port), timeout)
+        except OSError as failed:
+            error = failed
+    raise error if error is not None else OSError('no address to connect to')
 
-    def __init__(self, host, port, address, **kwargs):
+
+class _PinnedHTTPS(http.client.HTTPSConnection):
+    """An HTTPS connection to ``addresses`` - the ones checked - whose TLS names ``host``: the certificate is checked
+    against the name, the socket goes to a checked address."""
+
+    def __init__(self, host, port, addresses, **kwargs):
         super().__init__(host, port, **kwargs)
-        self._address = address
+        self._addresses = addresses
 
     def connect(self):
-        sock = socket.create_connection((self._address, self.port), self.timeout)
+        sock = _connect_pinned(self._addresses, self.port, self.timeout)
         self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
 
 
 class _PinnedHTTP(http.client.HTTPConnection):
-    def __init__(self, host, port, address, **kwargs):
+    def __init__(self, host, port, addresses, **kwargs):
         super().__init__(host, port, **kwargs)
-        self._address = address
+        self._addresses = addresses
 
     def connect(self):
-        self.sock = socket.create_connection((self._address, self.port), self.timeout)
+        self.sock = _connect_pinned(self._addresses, self.port, self.timeout)
 
 
 def _ssl_context():
@@ -509,9 +555,10 @@ def post(url, body, headers, resolve=None):
     """POST ``body`` to ``url`` under the SSRF rules: (status, None) for an answer, or (None, reason) for none. Reads at
     most MAX_RESPONSE bytes of the answer, and keeps none of it."""
     try:
-        scheme, host, port, path, address = target(url, resolve)
+        scheme, host, port, path, addresses = target(url, resolve)
     except Refused as error:
-        return None, f'refused: {error}'
+        log.info('Webhook to %s refused: %s', url, error)
+        return None, _REFUSED.get(error.kind, 'refused')
     default_port = 443 if scheme == 'https' else 80
     headers = {'Host': host if port == default_port else f'{host}:{port}', 'Content-Type': 'application/json',
                'User-Agent': f'QueryAPIGate/{__version__} (webhooks)', **headers}
@@ -521,9 +568,9 @@ def post(url, body, headers, resolve=None):
             conn = http.client.HTTPSConnection(proxy[0], proxy[1], timeout=TIMEOUT, context=_ssl_context())
             conn.set_tunnel(host, port)
         elif scheme == 'https':
-            conn = _PinnedHTTPS(host, port, address, timeout=TIMEOUT, context=_ssl_context())
+            conn = _PinnedHTTPS(host, port, addresses, timeout=TIMEOUT, context=_ssl_context())
         else:
-            conn = _PinnedHTTP(host, port, address, timeout=TIMEOUT)
+            conn = _PinnedHTTP(host, port, addresses, timeout=TIMEOUT)
         try:
             conn.request('POST', path, body=body, headers=headers)
             response = conn.getresponse()
@@ -532,7 +579,8 @@ def post(url, body, headers, resolve=None):
         finally:
             conn.close()
     except (OSError, http.client.HTTPException, ssl.SSLError) as error:
-        return None, f'{type(error).__name__}: {error}'[:300]
+        log.info('Webhook to %s got no answer: %s: %s', url, type(error).__name__, error)
+        return None, _reason(error)
 
 
 def _no_proxy(host):

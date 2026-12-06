@@ -9,7 +9,7 @@ import time
 import unittest
 from unittest import mock
 
-from queryapigate import create_app, db, jobs
+from queryapigate import create_app, db, history, jobs, runstore
 from tests.helpers import create_key, save_query, secret_of, write_connections
 
 ADMIN = {'X-API-Key': 'admin-key'}
@@ -48,6 +48,15 @@ class JobsTests(unittest.TestCase):
 
     def submit(self, headers=None, path='/q/orders?upto=3', **kwargs):
         return self.client.get(path, headers={**(headers or self.reader), **ASYNC}, **kwargs)
+
+    def finished_event(self):
+        """The job.finished event, from whichever store keeps the event log - a run store's, when one is set."""
+        sql = "SELECT key_name, query_name, status, payload_json FROM events WHERE type = 'job.finished'"
+        if runstore.enabled():
+            history.flush()
+            rows = runstore.query(sql)
+            return rows[0] if rows else None
+        return db.connection().execute(sql).fetchone()
 
     def run_all(self):
         ran = 0
@@ -281,8 +290,7 @@ class JobsTests(unittest.TestCase):
         runs = self.client.get('/api/v1/queries/orders/history', headers=ADMIN).get_json()['items']
         self.assertEqual(runs[0]['transport'], 'job')
         self.assertEqual(runs[0]['key_name'], 'reader')
-        row = db.connection().execute("SELECT key_name, query_name, status, payload_json FROM events "
-                                      "WHERE type = 'job.finished'").fetchone()
+        row = self.finished_event()
         self.assertEqual((row['key_name'], row['query_name'], row['status']), ('reader', 'orders', 'success'))
         payload = json.loads(row['payload_json'])
         self.assertEqual((payload['job'], payload['status'], payload['rows']), (job_id, 'succeeded', 3))
@@ -298,7 +306,7 @@ class JobsTests(unittest.TestCase):
         self.assertEqual(job['status'], 'failed')
         self.assertTrue(job['error']['code'])
         self.assertNotIn('detail', job['error'])  # a saved query's caller doesn't get the database's text
-        row = db.connection().execute("SELECT status FROM events WHERE type = 'job.finished'").fetchone()
+        row = self.finished_event()
         self.assertEqual(row['status'], 'error')
 
     def test_a_result_too_large_to_keep_fails_the_job(self):

@@ -14,7 +14,7 @@ import time
 import unittest
 from unittest import mock
 
-from queryapigate import alerts, create_app, db, jobs, live, scope, webhooks
+from queryapigate import alerts, create_app, db, jobs, live, runstore, scope, webhooks
 from tests.helpers import create_key, save_query, secret_of, write_connections
 
 ADMIN = {'X-API-Key': 'admin-key'}
@@ -27,6 +27,7 @@ class _Receiver(http.server.ThreadingHTTPServer):
         self.received, self.status, self.location = [], 200, None
         super().__init__(('127.0.0.1', 0), _Handler)
         if tls_context is not None:
+            tls_context.minimum_version = ssl.TLSVersion.TLSv1_2
             self.socket = tls_context.wrap_socket(self.socket, server_side=True)
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
@@ -85,9 +86,10 @@ class WebhooksTests(unittest.TestCase):
         for module in (webhooks, jobs):
             module.AUTO_START = False
             self.addCleanup(setattr, module, 'AUTO_START', True)
-        settle = mock.patch.object(webhooks, 'SETTLE', 0.0)  # on PostgreSQL, events are sent at once here (see below)
-        settle.start()
-        self.addCleanup(settle.stop)
+        for module, name in ((webhooks, 'SETTLE'), (runstore, 'SETTLE_SECONDS')):  # events go at once here (see below)
+            settle = mock.patch.object(module, name, 0.0)
+            settle.start()
+            self.addCleanup(settle.stop)
         write_connections({'shop': {'db': 'sqlite', 'database': self.path, 'active': True}})
         self.app = create_app()
         self.client = self.app.test_client()
@@ -447,7 +449,24 @@ class SsrfTests(unittest.TestCase):
 
     def test_a_public_address_is_allowed(self):
         found = webhooks.target('https://hooks.example.com:8443/x?a=1', _resolver('93.184.216.34'))
-        self.assertEqual(found, ('https', 'hooks.example.com', 8443, '/x?a=1', '93.184.216.34'))
+        self.assertEqual(found, ('https', 'hooks.example.com', 8443, '/x?a=1', ('93.184.216.34',)))
+
+    def test_each_checked_address_is_tried_in_order(self):
+        # localhost is ::1 first on GitHub's runners, and a receiver may listen on IPv4 only: the next address answers
+        receiver = _Receiver()
+        self.addCleanup(receiver.server_close)
+        self.addCleanup(receiver.shutdown)
+
+        def resolve(host, port, *_args):
+            return [(socket.AF_INET6, socket.SOCK_STREAM, 6, '', ('::1', port, 0, 0)),
+                    (socket.AF_INET, socket.SOCK_STREAM, 6, '', ('127.0.0.1', port))]
+        with mock.patch.dict(os.environ, {'QUERYAPIGATE_WEBHOOK_ALLOW_HTTP': '1'}), \
+                mock.patch.object(webhooks.socket, 'create_connection', wraps=socket.create_connection) as connect:
+            self.assertEqual(webhooks.target(f'http://localhost:{receiver.port}/in', resolve)[4], ('::1', '127.0.0.1'))
+            status, error = webhooks.post(f'http://localhost:{receiver.port}/in', b'{}', {}, resolve)
+        self.assertEqual((status, error), (200, None))
+        self.assertEqual([call.args[0][0] for call in connect.call_args_list], ['::1', '127.0.0.1'])
+        self.assertEqual(len(receiver.received), 1)
 
     def test_one_private_address_among_public_ones_refuses(self):
         def resolve(host, port, *_args):
@@ -458,7 +477,7 @@ class SsrfTests(unittest.TestCase):
 
     def test_an_allowed_host_may_be_inside_the_network(self):
         with mock.patch.dict(os.environ, {'QUERYAPIGATE_WEBHOOK_ALLOWED_HOSTS': 'Receiver.internal.'}):
-            self.assertEqual(webhooks.target('https://receiver.internal/x', _resolver('10.0.0.9'))[4], '10.0.0.9')
+            self.assertEqual(webhooks.target('https://receiver.internal/x', _resolver('10.0.0.9'))[4], ('10.0.0.9',))
             with self.assertRaises(webhooks.Refused):
                 webhooks.target('https://other.internal/x', _resolver('10.0.0.9'))
 
@@ -466,14 +485,24 @@ class SsrfTests(unittest.TestCase):
         with self.assertRaises(webhooks.Refused):
             webhooks.target('http://localhost:9/x', _resolver('127.0.0.1'))
         with mock.patch.dict(os.environ, {'QUERYAPIGATE_WEBHOOK_ALLOW_HTTP': '1'}):
-            self.assertEqual(webhooks.target('http://localhost:9/x', _resolver('127.0.0.1'))[4], '127.0.0.1')
+            self.assertEqual(webhooks.target('http://localhost:9/x', _resolver('127.0.0.1'))[4], ('127.0.0.1',))
             with self.assertRaises(webhooks.Refused):
                 webhooks.target('http://example.com/x', _resolver('93.184.216.34'))
 
     def test_a_refused_target_is_a_failed_delivery_not_a_request(self):
-        status, error = webhooks.post('https://hooks.example.com/x', b'{}', {}, _resolver('169.254.169.254'))
+        with self.assertLogs('queryapigate', 'INFO') as logged:
+            status, error = webhooks.post('https://hooks.example.com/x', b'{}', {}, _resolver('169.254.169.254'))
         self.assertIsNone(status)
-        self.assertIn('refused', error)
+        self.assertEqual(error, webhooks._REFUSED['private'])  # fixed words; the address is in the server's log only
+        self.assertIn('169.254.169.254', '\n'.join(logged.output))
+
+    def test_a_failure_is_said_in_fixed_words_never_the_exception(self):
+        with socket.socket() as unused:
+            unused.bind(('127.0.0.1', 0))
+            port = unused.getsockname()[1]
+        with mock.patch.dict(os.environ, {'QUERYAPIGATE_WEBHOOK_ALLOW_HTTP': '1'}):
+            status, error = webhooks.post(f'http://localhost:{port}/in', b'{}', {}, _resolver('127.0.0.1'))
+        self.assertEqual((status, error), (None, 'connection refused'))
 
     def test_the_connection_goes_to_the_address_checked_with_tls_to_the_name(self):
         """The resolver answers the allowed receiver first and a private address after: one lookup is made, and the
@@ -504,8 +533,7 @@ class SsrfTests(unittest.TestCase):
                                           'SSL_CERT_FILE': cert}):
             status, error = webhooks.post(f'https://receiver.test:{receiver.port}/in', b'{}', {},
                                           _resolver('127.0.0.1'))
-        self.assertIsNone(status)
-        self.assertIn('SSL', error)
+        self.assertEqual((status, error), (None, "TLS: the receiver's certificate is not valid for its host"))
         self.assertEqual(receiver.received, [])
 
     def test_signing_matches_the_standard_webhooks_example(self):
