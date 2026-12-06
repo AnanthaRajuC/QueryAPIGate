@@ -14,7 +14,8 @@ tested against real receivers (ADR 0019); live events, and secrets from files an
 stay, until tested against AWS. The connection types have their own terms (databases.GRADUATION): MongoDB met them
 in 0.37, with streaming exports (ADR 0022). The ClickHouse run store graduated in 0.49 (ADR 0029), once upgrades from
 each release that had it were tested; tracing in 0.50 (ADR 0010), once OpenTelemetry's database conventions were
-stable and its spans were tested against a real Collector.
+stable and its spans were tested against a real Collector; the Rust data plane in front of /q/ in 0.58 (ADR 0030),
+once its shipped form had a security review and 0.57 had released it as it is.
 """
 from typing import Any
 
@@ -64,13 +65,6 @@ FEATURES: dict[str, dict[str, Any]] = {
                'reference forms and settings may change as they meet real AWS (ADR 0021)',
         'settings': ('QUERYAPIGATE_AWS_REGION', 'QUERYAPIGATE_AWS_SECRET_PREFIXES', 'QUERYAPIGATE_AWS_RDS_HOSTS'),
         'docs': ('documentation/API.md', 'Secrets and credentials from AWS'),
-    },
-    'dataplane': {
-        'name': 'The Rust data plane in front of /q/',
-        'why': 'decided go in 0.44 (ADR 0028) and shipped in the image and the chart (ADR 0030); what it serves, its '
-               'settings and its headers may change before it graduates',
-        'settings': ('QUERYAPIGATE_DATAPLANE_SECRET',),
-        'docs': ('documentation/DEPLOYMENT.md', 'A Rust data plane in front of /q/'),
     },
     'live_queries': {
         'name': 'Live queries',

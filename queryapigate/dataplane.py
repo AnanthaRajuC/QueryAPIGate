@@ -1,4 +1,4 @@
-"""queryapigate.dataplane - the plans a Rust data plane in front of this server applies (ADR 0028, a prototype).
+"""queryapigate.dataplane - the plans a Rust data plane in front of this server applies (ADR 0028, ADR 0030).
 
 The data plane serves `/q/<name>` calls itself when it holds a plan for them, and forwards every other request here
 unchanged. A forwarded call carrying the data plane's secret (QUERYAPIGATE_DATAPLANE_SECRET, X-QAG-Dataplane) is served

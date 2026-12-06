@@ -151,7 +151,7 @@ nothing that isn't listed here.
 | `QUERYAPIGATE_WEBHOOK_ALLOWED_HOSTS` | unset - none | Hosts a webhook may reach though they resolve to a private, loopback or link-local address - a receiver inside your network, on purpose. Comma-separated. |
 | `QUERYAPIGATE_WEBHOOK_ALLOW_HTTP` | off | For development: a webhook may be `http://` to `localhost`. |
 
-**The Rust data plane** (experimental - [DEPLOYMENT.md](DEPLOYMENT.md#a-rust-data-plane-in-front-of-q))
+**The Rust data plane** ([DEPLOYMENT.md](DEPLOYMENT.md#a-rust-data-plane-in-front-of-q))
 
 | Variable | Default | Effect |
 |----------|---------|--------|

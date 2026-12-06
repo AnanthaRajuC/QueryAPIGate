@@ -3211,13 +3211,14 @@ and test that nothing breaks there (Fernet's AES-128-CBC and HMAC-SHA256 are FIP
 
 ## 102. A Rust data plane for `/q/`
 
-**Status: decided go (0.44); in the image and the chart (ADR 0030, 0.47.0), experimental; limited keys served
-(ADR 0032 and a key's own time and row limits, 0.48.0).**
+**Status: decided go (0.44); in the image and the chart (ADR 0030, 0.47.0); limited keys served (ADR 0032 and a
+key's own time and row limits, 0.48.0); cached queries served (ADR 0036, 0.57.0). Graduated in 0.58 (unreleased),**
+after a security review of the shipped form, with its limits written down in DEPLOYMENT.md.
 [ADR 0028](documentation/adr/0028-rust-data-plane-prototype.md): `dataplane/`,
 a Rust process on the public port that serves saved-query reads from the plans Python computes and forwards
 everything else; runs it serves are reported to Python and recorded there. Gated by a differential test against
 Python, in CI against real PostgreSQL and MySQL. Measured in [Performance, v5](documentation/PERFORMANCE_V5.md):
-3.2-9.4x the calls a second per gateway core on lookups, about 8x on the same 8 cores. Guide 64. Experimental.
+3.2-9.4x the calls a second per gateway core on lookups, about 8x on the same 8 cores. Guide 64. Stable since 0.58.
 
 **Impact:** the profiles in v4 and MySQL v2 put most of a call's CPU in Python's per-request work - Flask, the store
 reads, rendering - not the database. One gateway core serving several times the calls is fewer containers for the same

@@ -31,10 +31,10 @@ is a minor release, called out under **Breaking** - never a patch.
 release still never breaks them), and every such change is noted here. Each is marked where you meet it - a
 callout in its documentation, `x-experimental: true` on its operations in `/openapi.json`, an "experimental" tag on
 its rows in the Console's Settings, and a warning in the log at startup while one is in use. Today: H2, JDBC and Trino
-connections, workspaces, secrets and credentials from AWS (`${aws-sm:...}`, `aws-rds-iam`), semantic search (embed parameters), the Rust data plane in front of /q/
-(`QUERYAPIGATE_DATAPLANE_SECRET`), live queries (`QUERYAPIGATE_LIVE_QUERIES`), typed result columns (ADR 0034), list
-parameters, query plan checks, generated queries, Spring Data repository import, async jobs (`QUERYAPIGATE_JOBS`)
-and webhooks (`QUERYAPIGATE_WEBHOOKS`, ADR 0035). The list is `queryapigate/experimental.py`.
+connections, workspaces, secrets and credentials from AWS (`${aws-sm:...}`, `aws-rds-iam`), semantic search (embed
+parameters), live queries (`QUERYAPIGATE_LIVE_QUERIES`), typed result columns (ADR 0034), list parameters, query plan
+checks, generated queries, Spring Data repository import, async jobs (`QUERYAPIGATE_JOBS`) and webhooks
+(`QUERYAPIGATE_WEBHOOKS`, ADR 0035). The list is `queryapigate/experimental.py`.
 
 **Graduating.** A feature leaves that list - and comes under the promise - when it's tested for real in CI against
 what it works with; has had a security review, if it guards access or data; hasn't changed shape for a release, with
@@ -62,6 +62,17 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 ## [Unreleased]
 
 ### Changed
+
+- **The Rust data plane graduates: it's stable** ([ADR 0030](documentation/adr/0030-shipping-the-data-plane.md)),
+  under the compatibility promise from this release. That covers the `queryapigate-dataplane` binary in the image, its
+  settings (`QUERYAPIGATE_DATAPLANE_*` and `QUERYAPIGATE_BIND`), the Helm chart's `dataplane` values,
+  `X-QAG-Served-By`, and its rule: a call it serves is answered as Python would answer it and recorded as Python
+  records it. Which calls it serves is not part of the promise: a later release may serve more, and a call it forwards
+  is answered by Python as before. What passes between it and Python stays private to one release. Nothing about it
+  changes on upgrade, and setting `QUERYAPIGATE_DATAPLANE_SECRET` no longer logs a warning at startup. Its limits are
+  now written down ([DEPLOYMENT.md](documentation/DEPLOYMENT.md#a-rust-data-plane-in-front-of-q)): PostgreSQL, MySQL
+  and MariaDB reads with a scoped key in the `default` workspace, from the second call on; nothing served with tracing
+  on; not in the PyPI package or for FIPS 140; about 17,000 recorded runs a second per pod without a run store.
 
 - **CI:** the upgrade fixtures from 0.57.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.57.0.
@@ -1406,7 +1417,7 @@ the chart.
   `QUERYAPIGATE_DATAPLANE_SECRET` setting both processes share (at least 16 characters, checked at startup), and the
   internal endpoint it reports served runs to, which Python records in run history, the event log and `/metrics`.
   [Try the Rust data plane](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/how-to/64-try-the-rust-data-plane.md) builds and runs it; the threat model has
-  [its entry](documentation/THREAT_MODEL.md#the-rust-data-plane-adr-0028-a-prototype).
+  [its entry](documentation/THREAT_MODEL.md#the-rust-data-plane-adr-0028-adr-0030).
 - **The differential test** (`dataplane/tests/test_differential.py`): random calls, including hostile parameters and
   keys revoked and re-granted mid-run, sent to Python directly and through the data plane, compared response for
   response and history row for history row. CI runs it against real PostgreSQL and MySQL, with the data plane's own

@@ -451,10 +451,20 @@ Plain manifests of the PostgreSQL shape, kept in step with the chart by a test:
 
 ## A Rust data plane in front of /q/
 
-> **Experimental** - outside the compatibility promise ([what that means](../CHANGELOG.md#versioning-and-compatibility)):
-> decided go in 0.44 ([ADR 0028](adr/0028-rust-data-plane-prototype.md)) and shipped in the image and the chart
-> ([ADR 0030](adr/0030-shipping-the-data-plane.md)); what it serves, its settings and its headers may change before it
-> graduates.
+> **Stable** since 0.58, under the compatibility promise ([what that means](../CHANGELOG.md#versioning-and-compatibility)):
+> the `queryapigate-dataplane` binary in the image, its settings (`QUERYAPIGATE_DATAPLANE_*` and `QUERYAPIGATE_BIND`),
+> the Helm chart's `dataplane` values, `X-QAG-Served-By`, and its rule: a call it serves is answered as Python would
+> answer it, header for header, and recorded as Python records it
+> ([ADR 0030](adr/0030-shipping-the-data-plane.md)). Which calls it serves is not part of the promise: a later release
+> may serve more, and any call it forwards is answered by Python as before. What passes between it and Python - the
+> `X-QAG-` headers it adds, its plans, the `/internal/` routes - is private to one release. Settings and chart values
+> may still be added; none is removed or renamed except through the deprecation process. Limits: it serves reads of
+> saved queries on PostgreSQL, MySQL and MariaDB, with a scoped key in the `default` workspace, from the second call
+> with that key on, and forwards everything else to Python
+> ([which calls](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/how-to/64-try-the-rust-data-plane.md#what-it-serves-and-what-it-leaves-to-python));
+> with tracing on it serves nothing; it isn't in the PyPI package, and isn't for FIPS 140; without a run store, one
+> pod records about 17,000 of its runs a second; a data plane and a Python from different releases serve nothing
+> through it.
 
 A second process, `queryapigate-dataplane` in the image, can take the public port and serve saved-query reads itself,
 from plans the Python server gives it, forwarding everything else to Python unchanged. For the calls it serves it
