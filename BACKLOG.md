@@ -192,9 +192,12 @@ documentation. #99 workspaces only if asked for.
     parameters), a query's own limits through Redis, `${VAR}` passwords and TLS connections, and says why when it
     doesn't; list parameters for `IN (:ids)`, query plan checks and generated queries, experimental; how-to 69 moves a
     Spring Data repository. (0.56.0, 2026-12-04.)
-45. **1.0.0-rc1:** freeze; invite external users to upgrade real stores and report back. AWS against AWS graduates
+45. **0.57: The data plane, ready to graduate; async jobs and webhooks** - the data plane answers cached queries and
+    its security review is closed; a query's share of the pool and of the threads; async jobs, webhooks (ADR 0035) and
+    a Spring Data repository importer, experimental; MySQL keeps every `%` in a query's SQL. (0.57.0, 2026-12-06.)
+46. **1.0.0-rc1:** freeze; invite external users to upgrade real stores and report back. AWS against AWS graduates
     `aws_secrets` whenever an account to test it in exists - it doesn't hold up the freeze.
-46. **1.0.0.**
+47. **1.0.0.**
 
 ## 1. Per-key API permissions
 
