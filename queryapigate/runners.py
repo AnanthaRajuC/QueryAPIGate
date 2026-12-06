@@ -286,7 +286,7 @@ def _set_mysql_timeout(cursor, session, timeout):
 
 class _MySQL(_Driver):
     DIALECT = 'mysql'
-    PARAM_STYLE = 'format'
+    PARAM_STYLE = 'mysql'
 
     def connect(self, details, read_only):
         """A read-only connection is read-only per transaction, not only per session (ADR 0027): it opens one with
@@ -341,7 +341,7 @@ class _MySQL(_Driver):
             wrap = None
             _set_mysql_timeout(cursor, session, timeout)
         try:
-            result = _fetch_page(cursor, sql, params, 'format', limit, offset, self.DIALECT, wrap=wrap)
+            result = _fetch_page(cursor, sql, params, 'mysql', limit, offset, self.DIALECT, wrap=wrap)
         except mysql.connector.Error as error:
             if getattr(error, 'errno', None) in _MYSQL_TIMEOUT_ERRNOS:
                 raise _timed_out(timeout) from None
@@ -366,7 +366,7 @@ class _MySQL(_Driver):
         session.state['timeout'] = object()
         _set_mysql_timeout(self._cursor(session), session, timeout)
         try:
-            yield from _stream_cursor(conn.cursor(buffered=False), sql, params, 'format', self.DIALECT)
+            yield from _stream_cursor(conn.cursor(buffered=False), sql, params, 'mysql', self.DIALECT)
         except mysql.connector.Error as error:
             if getattr(error, 'errno', None) in _MYSQL_TIMEOUT_ERRNOS:
                 raise _timed_out(timeout) from None
@@ -1263,7 +1263,7 @@ def _write_mysql(details, sql, params, ceiling, timeout=None, pool=None):
             try:
                 _set_mysql_timeout(cursor, session, timeout)
                 try:
-                    return _write(cursor, sql, params, 'format', 'mysql')
+                    return _write(cursor, sql, params, 'mysql', 'mysql')
                 except mysql.connector.Error as error:
                     if getattr(error, 'errno', None) in _MYSQL_TIMEOUT_ERRNOS:
                         raise _timed_out(timeout) from None

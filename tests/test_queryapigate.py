@@ -1,4 +1,5 @@
 """Tests for QueryAPIGate. Run from the repository root:  python -m unittest discover -s tests -t ."""
+import importlib.util
 import json
 import logging
 import os
@@ -1540,6 +1541,51 @@ class ParameterTests(ApiTestCase):
                          ("SELECT * FROM t WHERE a = %(a)s AND b LIKE '50%%' AND c = %(a)s", {'a': 1}))
         # no parameters: statement is untouched so drivers do not apply % formatting to it
         self.assertEqual(sqltools.bind_parameters("SELECT '50%'", {}, 'format'), ("SELECT '50%'", None))
+
+    def test_the_mysql_style_leaves_a_percent_alone_unless_an_s_follows(self):
+        """mysql-connector reads %s as a marker unless a % comes before it, then turns %%s into %s everywhere -
+        any other % is sent as written, so doubling it (psycopg2's 'format') changed '%Y-%m' and LIKE 'a%'."""
+        def bind(sql, params=None):
+            return sqltools.bind_parameters(sql, params or {}, 'mysql', 'mysql')
+        self.assertEqual(bind("SELECT DATE_FORMAT(d, '%Y-%m') FROM t WHERE b LIKE '50%' AND a = :a", {'a': 1}),
+                         ("SELECT DATE_FORMAT(d, '%Y-%m') FROM t WHERE b LIKE '50%' AND a = %s", [1]))
+        self.assertEqual(bind("SELECT '%s', '%%s', 'a%%%sb' AS x, :a", {'a': 1}),
+                         ("SELECT '%%s', '%%%s', 'a%%%%sb' AS x, %s", [1]))
+        self.assertEqual(bind('SELECT 7%:a, 7 % :a', {'a': 2}), ('SELECT 7% %s, 7 % %s', [2, 2]))
+        self.assertEqual(bind("SELECT '50%', '%%s'"), ("SELECT '50%', '%%%s'", None))
+        self.assertEqual(bind('SELECT :a, :b, :c, :ids', {'a': '%s', 'b': '1%%s%', 'c': b'%%s', 'ids': ('%%s', 5)}),
+                         ('SELECT %s, %s, %s, %s, %s', ['%%s', '1%%%s%', b'%%%s', '%%%s', 5]))
+        # psycopg2 reads 'format' as Python's % operator: every % doubled, as before
+        self.assertEqual(sqltools.bind_parameters("SELECT '%Y', :a", {'a': '%%s'}, 'format', 'postgres'),
+                         ("SELECT '%%Y', %s", ['%%s']))
+
+    @unittest.skipUnless(importlib.util.find_spec('mysql'), 'mysql-connector not installed')
+    def test_the_mysql_style_comes_back_unchanged_from_the_drivers_substitution(self):
+        """Random SQL and values through mysql-connector's own two steps: the statement MySQL gets is the SQL with
+        the values in place, whatever run of % and s either holds."""
+        import random
+
+        from mysql.connector.cursor import RE_PY_PARAM
+
+        def quote(value):
+            return b"'" + value.encode() + b"'"
+        rng = random.Random(57)
+        for _ in range(3000):
+            texts = [''.join(rng.choice('%%s a') for _ in range(rng.randrange(6))) for _ in range(rng.randrange(1, 4))]
+            names = [f'p{i}' for i in range(len(texts) - 1)]
+            values = {name: ''.join(rng.choice('%%sb') for _ in range(rng.randrange(5))) for name in names}
+            pieces = list(zip(texts, [*names, None], strict=True))  # text, then the marker after it (none last)
+            sql = ''.join(text + (f':{name})' if name else '') for text, name in pieces)
+            statement, args = sqltools.bind_parameters(sql, values, 'mysql', 'mysql')
+            sent = statement.encode()
+            if args is not None:
+                given = iter(args)
+                sent = RE_PY_PARAM.sub(lambda match: quote(next(given)), sent)  # noqa: B023 - used within the loop
+                self.assertIsNone(next(given, None), sql)
+            sent = sent.replace(b'%%s', b'%s')
+            expected = ''.join(text + (' ' if name and text.endswith('%') else '') +
+                               (f"'{values[name]}')" if name else '') for text, name in pieces)
+            self.assertEqual(sent.decode(), expected, sql)
 
     def test_a_nul_in_a_string_parameter_is_refused_for_postgresql_only(self):
         """psycopg2 can't send one (PostgreSQL text can't hold it), so it is the caller's 400, not a failed query's

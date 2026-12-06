@@ -334,15 +334,39 @@ def placeholder_names(sql, dialect=None):
     return list(dict.fromkeys(named_parameters(sql, dialect) + _BRACE_RE.findall(sql)))
 
 
-_MARKERS = {'qmark': lambda name: '?', 'format': lambda name: '%s', 'pyformat': lambda name: f'%({name})s'}
+_MARKERS = {'qmark': lambda name: '?', 'format': lambda name: '%s', 'pyformat': lambda name: f'%({name})s',
+            'mysql': lambda name: '%s'}
+
+# mysql-connector (9.x, the C extension and pure Python alike) does not read the format paramstyle as Python's %
+# operator, as psycopg2 does. It replaces each %s that no % comes before with the next value, then turns every %%s
+# left in the whole statement - its values included - into %s; any other % stays as written. So '%Y-%m' and
+# LIKE 'a%' must reach it unchanged (doubled, as for psycopg2, they stay doubled), and only a run of % before an s
+# needs one more % - in the text, so it isn't read as a marker, and in a value, so the last step gives it back.
+_MYSQL_PERCENT_S = re.compile(r'%+s')
+_MYSQL_PERCENT_S_BYTES = re.compile(rb'%+s')
+
+
+def _mysql_text(text):
+    """``text`` (SQL between markers, or a str value) such that mysql-connector sends it unchanged."""
+    return _MYSQL_PERCENT_S.sub(lambda m: '%' + m.group(0), text)
+
+
+def _mysql_value(value):
+    if isinstance(value, str):
+        return _mysql_text(value)
+    if isinstance(value, (bytes, bytearray)):
+        return _MYSQL_PERCENT_S_BYTES.sub(lambda m: b'%' + m.group(0), bytes(value))
+    return value
 
 
 def bind_parameters(sql, params, style, dialect=None):
     """Rewrite ``:name`` markers into a driver's paramstyle and return ``(sql, args)``.
 
-    ``style`` is 'qmark' (``?``, positional), 'format' (``%s``, positional) or 'pyformat'
-    (``%(name)s``, mapping). Values never become part of the SQL text. Returns ``(sql, None)``
-    when the statement has no parameters, so drivers do not apply ``%`` formatting to it.
+    ``style`` is 'qmark' (``?``, positional), 'format' (``%s``, positional, psycopg2's reading of ``%``),
+    'mysql' (``%s``, positional, mysql-connector's reading: see _mysql_text) or 'pyformat' (``%(name)s``,
+    mapping). Values never become part of the SQL text. Returns ``(sql, None)`` when the statement has no
+    parameters, so drivers do not apply ``%`` formatting to it - mysql-connector still turns ``%%s`` into ``%s``
+    then, so for 'mysql' that text is escaped all the same.
 
     A list parameter's value (a tuple: params.resolve()) is one marker per item - ``IN (:ids)`` becomes
     ``IN (%s, %s, %s)`` - named ``<i>_<name>`` for pyformat, which no parameter's own name can be (none starts
@@ -350,7 +374,7 @@ def bind_parameters(sql, params, style, dialect=None):
     """
     matches = [m for m in _param_re(dialect).finditer(sql) if m.group('name')]
     if not matches:
-        return sql, None
+        return (_mysql_text(sql) if style == 'mysql' else sql), None
     names = [m.group('name') for m in matches]
     missing = sorted(set(names) - set(params))
     if missing:
@@ -372,11 +396,20 @@ def bind_parameters(sql, params, style, dialect=None):
             return [f'{i}_{name}' for i in range(len(value))], list(value)
         return [name], [value]
 
-    escape = (lambda text: text.replace('%', '%%')) if style in ('format', 'pyformat') else (lambda text: text)
+    if style == 'mysql':
+        escape, convert = _mysql_text, _mysql_value
+    elif style in ('format', 'pyformat'):
+        escape, convert = (lambda text: text.replace('%', '%%')), (lambda value: value)
+    else:
+        escape = convert = lambda text: text
     pieces, position, keyed, positional = [], 0, {}, []
     for match in matches:
-        pieces.append(escape(sql[position:match.start()]))
+        text = escape(sql[position:match.start()])
+        if style == 'mysql' and text.endswith('%'):
+            text += ' '  # 7%:x - as %%s the marker wouldn't be read as one
+        pieces.append(text)
         markers, values = bound(match.group('name'))
+        values = [convert(value) for value in values]
         pieces.append(', '.join(_MARKERS[style](marker) for marker in markers))
         keyed.update(zip(markers, values, strict=True))
         positional.extend(values)

@@ -141,6 +141,14 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   - **Under gunicorn** (4 cores, 1,000-row answers), the longest wait another writer had for the lock fell from
     104-330 ms to 79-229 ms. Throughput didn't change.
   - **PostgreSQL** is unchanged: it doesn't hold a single write lock across a batch.
+- **On MySQL and MariaDB, a query with parameters changed every `%` written in its SQL.** Each `%` was doubled for
+  the driver, as psycopg2 needs, but mysql-connector sends a `%` as written. So `DATE_FORMAT(added, '%Y-%m')` gave the
+  text `%Y-%m`, `'50%'` became `'50%%'`, and `7%:n` (modulo, no space) was a 500. A `LIKE` pattern mostly
+  worked, because `%%` matches the same rows as `%`.
+  - **Now only a run of `%` before an `s` is escaped**, since that is all mysql-connector reads.
+  - **A value holding `%%s` no longer loses a `%`.** The driver turns `%%s` into `%s` across the whole statement,
+    values included, with or without parameters.
+  - **The data plane binds on the server and was not affected.** PostgreSQL still doubles every `%`.
 
 ### Security
 
