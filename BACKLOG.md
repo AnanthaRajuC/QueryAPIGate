@@ -195,9 +195,11 @@ documentation. #99 workspaces only if asked for.
 45. **0.57: The data plane, ready to graduate; async jobs and webhooks** - the data plane answers cached queries and
     its security review is closed; a query's share of the pool and of the threads; async jobs, webhooks (ADR 0035) and
     a Spring Data repository importer, experimental; MySQL keeps every `%` in a query's SQL. (0.57.0, 2026-12-06.)
-46. **1.0.0-rc1:** freeze; invite external users to upgrade real stores and report back. AWS against AWS graduates
+46. **0.58: The data plane graduates** - the Rust data plane in front of `/q/` is stable, under the compatibility
+    promise, with its limits written down (ADR 0030). (0.58.0, 2026-12-06.)
+47. **1.0.0-rc1:** freeze; invite external users to upgrade real stores and report back. AWS against AWS graduates
     `aws_secrets` whenever an account to test it in exists - it doesn't hold up the freeze.
-47. **1.0.0.**
+48. **1.0.0.**
 
 ## 1. Per-key API permissions
 
@@ -3212,7 +3214,7 @@ and test that nothing breaks there (Fernet's AES-128-CBC and HMAC-SHA256 are FIP
 ## 102. A Rust data plane for `/q/`
 
 **Status: decided go (0.44); in the image and the chart (ADR 0030, 0.47.0); limited keys served (ADR 0032 and a
-key's own time and row limits, 0.48.0); cached queries served (ADR 0036, 0.57.0). Graduated in 0.58 (unreleased),**
+key's own time and row limits, 0.48.0); cached queries served (ADR 0036, 0.57.0). Graduated in 0.58.0,**
 after a security review of the shipped form, with its limits written down in DEPLOYMENT.md.
 [ADR 0028](documentation/adr/0028-rust-data-plane-prototype.md): `dataplane/`,
 a Rust process on the public port that serves saved-query reads from the plans Python computes and forwards
