@@ -624,27 +624,39 @@ class MySQLTests(DriverReadOnlyMixin, IntegrationBase, unittest.TestCase):
     def run_ro(self, sql, the_pool, timeout=None):
         return runners.RUNNERS['mysql'](self.details, sql, None, 10, 0, True, timeout, the_pool)
 
-    PERCENT_SQL = ("SELECT DATE_FORMAT(added, '%Y-%m') AS ym, '50%' AS pct, '%s' AS s1, '%%s' AS s2, 7%:three AS m, "
-                   ":v AS v, CONCAT('a%', :v) AS c, 'x' LIKE '%' AS l FROM queryapigate_it WHERE id = :id")
-    PERCENT_ROW = {'ym': '2024-01', 'pct': '50%', 's1': '%s', 's2': '%%s', 'm': 1, 'v': '1%%s%s%', 'c': 'a%1%%s%s%',
-                   'l': 1}
+    PERCENT_SQL = ("SELECT DATE_FORMAT(added, '%Y-%m %H:%i:%s') AS t, '50%' AS pct, '%s' AS s1, '%%s' AS s2, "
+                   "7%:three AS m, :v AS v, CONCAT('a%', :v) AS c, 'x' LIKE '%' AS l "
+                   'FROM queryapigate_it WHERE id = :id')
+    PERCENT_ROW = {'t': '2024-01 10:00:00', 'pct': '50%', 's1': '%s', 's2': '%%s', 'm': 1, 'v': '1%%s%s%',
+                   'c': 'a%1%%s%s%', 'l': 1}
 
-    def test_a_literal_percent_and_one_in_a_value_reach_mysql_as_written(self):
-        """mysql-connector sends a % as written unless an s follows: doubled for it as for psycopg2, '%Y-%m' came
-        back as the text '%Y-%m', and a value's %%s lost a % (sqltools._mysql_text)."""
+    def test_every_percent_in_the_text_and_the_values_reaches_mysql_as_written(self):
+        """mysql-connector finds its %s markers with a regex: from 9.4 the %s in '%H:%i:%s' was taken for one, and
+        '%Y-%m' - doubled for it, as for psycopg2 - came back as the text '%Y-%m' (runners._mysql_statement)."""
+        self.check_percent()
+
+    def test_every_percent_reaches_mysql_as_written_through_the_pure_python_driver(self):
+        """The same through mysql-connector's pure-Python connection, whose values are quoted by its cursor."""
+        import mysql.connector
+        connect = mysql.connector.connect
+        runners.close_pooled_connections()
+        self.addCleanup(runners.close_pooled_connections)
+        with mock.patch.object(mysql.connector, 'connect', lambda **kwargs: connect(use_pure=True, **kwargs)):
+            self.check_percent()
+
+    def check_percent(self):
         params = {'three': 3, 'v': '1%%s%s%', 'id': 2}
         self.assertEqual(self.query(self.PERCENT_SQL, params=params).get_json(), [self.PERCENT_ROW])
         res = self.query(self.PERCENT_SQL, '?stream=true&format=ndjson', params=params)
         self.assertEqual([json.loads(line) for line in res.get_data(as_text=True).splitlines()], [self.PERCENT_ROW])
-        # with no parameters the driver still turns %%s into %s
-        self.assertEqual(self.query("SELECT '%%s' AS s, DATE_FORMAT('2026-12-06', '%Y') AS y").get_json(),
-                         [{'s': '%%s', 'y': '2026'}])
+        self.assertEqual(self.query("SELECT '%s %%s' AS s, DATE_FORMAT('2026-12-06', '%Y') AS y").get_json(),
+                         [{'s': '%s %%s', 'y': '2026'}])
         with mock.patch.dict(os.environ, {'QUERYAPIGATE_ALLOW_WRITES': '1'}):
-            res = self.query("UPDATE queryapigate_it SET name = CONCAT(DATE_FORMAT(added, '%Y'), '%%s', :v) "
-                             'WHERE id = :id', params={'v': '%s%%s', 'id': 3})
+            res = self.query("UPDATE queryapigate_it SET name = CONCAT(DATE_FORMAT(added, '%Y %s'), '%%s', :v) "
+                             'WHERE id = :id', params={'v': "%s%%s'é", 'id': 3})
             self.assertLess(res.status_code, 300, res.get_data(as_text=True))
         self.assertEqual(self.query('SELECT name FROM queryapigate_it WHERE id = 3').get_json(),
-                         [{'name': '2024%%s%s%%s'}])
+                         [{'name': "2024 00%%s%s%%s'é"}])
 
     def test_a_stored_function_cant_turn_a_pooled_connection_writable(self):
         self.flip_function()

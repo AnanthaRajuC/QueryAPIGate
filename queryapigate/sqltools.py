@@ -334,47 +334,13 @@ def placeholder_names(sql, dialect=None):
     return list(dict.fromkeys(named_parameters(sql, dialect) + _BRACE_RE.findall(sql)))
 
 
-_MARKERS = {'qmark': lambda name: '?', 'format': lambda name: '%s', 'pyformat': lambda name: f'%({name})s',
-            'mysql': lambda name: '%s'}
-
-# mysql-connector (9.x, the C extension and pure Python alike) does not read the format paramstyle as Python's %
-# operator, as psycopg2 does. It replaces each %s that no % comes before with the next value, then turns every %%s
-# left in the whole statement - its values included - into %s; any other % stays as written. So '%Y-%m' and
-# LIKE 'a%' must reach it unchanged (doubled, as for psycopg2, they stay doubled), and only a run of % before an s
-# needs one more % - in the text, so it isn't read as a marker, and in a value, so the last step gives it back.
-_MYSQL_PERCENT_S = re.compile(r'%+s')
-_MYSQL_PERCENT_S_BYTES = re.compile(rb'%+s')
+_MARKERS = {'qmark': lambda name: '?', 'format': lambda name: '%s', 'pyformat': lambda name: f'%({name})s'}
 
 
-def _mysql_text(text):
-    """``text`` (SQL between markers, or a str value) such that mysql-connector sends it unchanged."""
-    return _MYSQL_PERCENT_S.sub(lambda m: '%' + m.group(0), text)
-
-
-def _mysql_value(value):
-    if isinstance(value, str):
-        return _mysql_text(value)
-    if isinstance(value, (bytes, bytearray)):
-        return _MYSQL_PERCENT_S_BYTES.sub(lambda m: b'%' + m.group(0), bytes(value))
-    return value
-
-
-def bind_parameters(sql, params, style, dialect=None):
-    """Rewrite ``:name`` markers into a driver's paramstyle and return ``(sql, args)``.
-
-    ``style`` is 'qmark' (``?``, positional), 'format' (``%s``, positional, psycopg2's reading of ``%``),
-    'mysql' (``%s``, positional, mysql-connector's reading: see _mysql_text) or 'pyformat' (``%(name)s``,
-    mapping). Values never become part of the SQL text. Returns ``(sql, None)`` when the statement has no
-    parameters, so drivers do not apply ``%`` formatting to it - mysql-connector still turns ``%%s`` into ``%s``
-    then, so for 'mysql' that text is escaped all the same.
-
-    A list parameter's value (a tuple: params.resolve()) is one marker per item - ``IN (:ids)`` becomes
-    ``IN (%s, %s, %s)`` - named ``<i>_<name>`` for pyformat, which no parameter's own name can be (none starts
-    with a digit).
-    """
+def _bound_markers(sql, params, dialect):
+    """The ``:name`` markers ``sql`` binds, each with its values - ``[(match, values)]`` - once every value is
+    checked. A list parameter's value (a tuple: params.resolve()) is one value per item."""
     matches = [m for m in _param_re(dialect).finditer(sql) if m.group('name')]
-    if not matches:
-        return (_mysql_text(sql) if style == 'mysql' else sql), None
     names = [m.group('name') for m in matches]
     missing = sorted(set(names) - set(params))
     if missing:
@@ -389,30 +355,57 @@ def bind_parameters(sql, params, style, dialect=None):
         else:
             _check_value(name, value, dialect)
 
-    def bound(name):
-        """(marker names, values) for one marker."""
+    def values(name):
         value = params[name]
-        if isinstance(value, tuple):
-            return [f'{i}_{name}' for i in range(len(value))], list(value)
-        return [name], [value]
+        return list(value) if isinstance(value, tuple) else [value]
+    return [(match, values(match.group('name'))) for match in matches]
 
-    if style == 'mysql':
-        escape, convert = _mysql_text, _mysql_value
-    elif style in ('format', 'pyformat'):
-        escape, convert = (lambda text: text.replace('%', '%%')), (lambda value: value)
-    else:
-        escape = convert = lambda text: text
+
+def bind_parameters(sql, params, style, dialect=None):
+    """Rewrite ``:name`` markers into a driver's paramstyle and return ``(sql, args)``.
+
+    ``style`` is 'qmark' (``?``, positional), 'format' (``%s``, positional) or 'pyformat'
+    (``%(name)s``, mapping). Values never become part of the SQL text. Returns ``(sql, None)``
+    when the statement has no parameters, so drivers do not apply ``%`` formatting to it.
+    MySQL uses inline_parameters() instead.
+
+    A list parameter's value (a tuple: params.resolve()) is one marker per item - ``IN (:ids)`` becomes
+    ``IN (%s, %s, %s)`` - named ``<i>_<name>`` for pyformat, which no parameter's own name can be (none starts
+    with a digit).
+    """
+    bound = _bound_markers(sql, params, dialect)
+    if not bound:
+        return sql, None
+    escape = (lambda text: text.replace('%', '%%')) if style in ('format', 'pyformat') else (lambda text: text)
     pieces, position, keyed, positional = [], 0, {}, []
-    for match in matches:
-        text = escape(sql[position:match.start()])
-        if style == 'mysql' and text.endswith('%'):
-            text += ' '  # 7%:x - as %%s the marker wouldn't be read as one
-        pieces.append(text)
-        markers, values = bound(match.group('name'))
-        values = [convert(value) for value in values]
+    for match, values in bound:
+        pieces.append(escape(sql[position:match.start()]))
+        name = match.group('name')
+        markers = [f'{i}_{name}' for i in range(len(values))] if isinstance(params[name], tuple) else [name]
         pieces.append(', '.join(_MARKERS[style](marker) for marker in markers))
         keyed.update(zip(markers, values, strict=True))
         positional.extend(values)
         position = match.end()
     pieces.append(escape(sql[position:]))
     return ''.join(pieces), keyed if style == 'pyformat' else positional
+
+
+def inline_parameters(sql, params, dialect, literals, encoding):
+    """``sql`` as bytes in ``encoding``, each ``:name`` marker replaced by ``literals(values)`` - the driver's own
+    SQL literal for each value, as bytes - for a driver that would put them into the text itself anyway.
+
+    mysql-connector does: it finds its ``%s`` markers in the statement with a regex, which can't tell one from the
+    ``%s`` in ``DATE_FORMAT(d, '%H:%i:%s')`` (9.3 alone lets ``%%s`` escape one, then turns every ``%%s`` in the
+    statement, values included, into ``%s``). Given the statement whole, with no parameters, it sends it as it is -
+    but for 9.3's last step, which runners._mysql_statement() undoes. A statement with no markers is ``sql`` itself.
+    """
+    bound = _bound_markers(sql, params, dialect)
+    if not bound:
+        return sql
+    pieces, position = [], 0
+    for match, values in bound:
+        pieces.append(sql[position:match.start()].encode(encoding))
+        pieces.append(b', '.join(literals(values)))
+        position = match.end()
+    pieces.append(sql[position:].encode(encoding))
+    return b''.join(pieces)

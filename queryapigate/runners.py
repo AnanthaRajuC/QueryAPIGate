@@ -7,9 +7,11 @@ Each network database is a small ``_Driver`` subclass. ``_make_runner`` turns it
 ``RUNNERS``, which either opens a connection for the single call or borrows one from the pool.
 """
 import atexit
+import functools
 import logging
 import math
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -19,7 +21,7 @@ from pathlib import Path
 from . import config, duckfiles, store
 from .errors import ApiError
 from .pool import Session, close_pooled_connections
-from .sqltools import bind_parameters, is_paginated, paginate
+from .sqltools import bind_parameters, inline_parameters, is_paginated, paginate
 
 log = logging.getLogger('queryapigate')
 
@@ -100,22 +102,70 @@ def _keep_description(cursor=None, clickhouse=None):
                        'clickhouse': clickhouse, 'duckdb': None}
 
 
+def _window(sql, params, limit, offset, dialect):
+    """(sql, sliced): the statement with the requested window (LIMIT/OFFSET) on it, where the database can apply
+    it, and whether it did."""
+    window = 0 if _describing() else limit + 1
+    if is_paginated(sql, dialect):
+        return paginate(sql, window, offset, params, dialect), True
+    return sql, False
+
+
 def _prepare(sql, params, style, limit, offset, dialect):
     """Return (sql, args, sliced) - the statement to send, its bound arguments and whether the
     database already applied the requested window (LIMIT/OFFSET) for us."""
-    window = 0 if _describing() else limit + 1
-    if is_paginated(sql, dialect):
-        sql, sliced = paginate(sql, window, offset, params, dialect), True
-    else:
-        sliced = False
+    sql, sliced = _window(sql, params, limit, offset, dialect)
     sql, args = bind_parameters(sql, params or {}, style, dialect)
     return sql, args, sliced
 
 
+_PERCENT_S = re.compile(r'%+s')
+_PERCENT_S_BYTES = re.compile(rb'%+s')
+
+
+@functools.cache
+def _mysql_unescapes():
+    """Whether this mysql-connector turns every %%s in a statement into %s, even one sent without parameters - 9.3
+    alone, which let %%s escape its %s markers. Every other release takes each %s as a marker, and changes nothing
+    else."""
+    from mysql.connector import cursor
+    return b'(?<!%)' in cursor.RE_PY_PARAM.pattern
+
+
+def _mysql_statement(cursor, sql, params, dialect):
+    """What _MySQL sends: the statement - as bytes when it has values, each in place as mysql-connector's own
+    literal for it (sqltools.inline_parameters) - executed with no parameters, so a %s in its text isn't taken for
+    a marker."""
+    connection = cursor._connection  # to quote each value as its own execute() would, for its charset and sql_mode
+
+    def literals(values):
+        prepare = getattr(connection, 'prepare_for_mysql', None)  # the C extension's; pure Python's is the cursor's
+        quoted = prepare(values) if prepare is not None else cursor._process_params(values)
+        return [bytes(value) if isinstance(value, (bytes, bytearray)) else str(value).encode() for value in quoted]
+    statement = inline_parameters(sql, params or {}, dialect, literals, connection.python_charset)
+    if _mysql_unescapes():  # one more % before each run's s: its last step takes it off again
+        if isinstance(statement, bytes):
+            statement = _PERCENT_S_BYTES.sub(lambda match: b'%' + match.group(0), statement)
+        else:
+            statement = _PERCENT_S.sub(lambda match: '%' + match.group(0), statement)
+    return statement
+
+
+def _bind(cursor, sql, params, style, dialect):
+    """(statement, args) for cursor.execute(): args None for a statement with none, or with its values in place."""
+    if style == 'mysql':
+        return _mysql_statement(cursor, sql, params, dialect), None
+    return bind_parameters(sql, params or {}, style, dialect)
+
+
 def _fetch_page(cursor, sql, params, style, limit, offset, dialect, wrap=None):
     """One page of rows. ``wrap`` rewrites the final statement - after paging, before it's sent - for a driver that
-    sends its own statements in the same message, or puts a hint on the query (ADR 0027)."""
-    sql, args, sliced = _prepare(sql, params, style, limit, offset, dialect)
+    sends its own statements in the same message, or puts a hint on the query (ADR 0027). MySQL's goes on before
+    the values: the rewrite reads the text."""
+    sql, sliced = _window(sql, params, limit, offset, dialect)
+    if wrap is not None and style == 'mysql':
+        sql, wrap = wrap(sql), None
+    sql, args = _bind(cursor, sql, params, style, dialect)
     if wrap is not None:
         sql = wrap(sql)
     if args is None:
@@ -158,7 +208,7 @@ _STREAM_BATCH = 1000
 
 
 def _stream_cursor(cursor, sql, params, style, dialect):
-    sql, args = bind_parameters(sql, params or {}, style, dialect)
+    sql, args = _bind(cursor, sql, params, style, dialect)
     if args is None:
         cursor.execute(sql)
     else:
@@ -1202,8 +1252,7 @@ class TooManyRowsAffected(Exception):
 def _write(cursor, sql, params, style, dialect, count_row=False):
     """Execute and report: (columns, rows, affected). `count_row`: the database answers a data change with one
     "Count" row instead of a rowcount (DuckDB) - unless the statement returns rows of its own."""
-    import re
-    statement, args = bind_parameters(sql, params or {}, style, dialect)
+    statement, args = _bind(cursor, sql, params, style, dialect)
     if args is None:
         cursor.execute(statement)
     else:

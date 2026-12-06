@@ -1,5 +1,4 @@
 """Tests for QueryAPIGate. Run from the repository root:  python -m unittest discover -s tests -t ."""
-import importlib.util
 import json
 import logging
 import os
@@ -1542,50 +1541,42 @@ class ParameterTests(ApiTestCase):
         # no parameters: statement is untouched so drivers do not apply % formatting to it
         self.assertEqual(sqltools.bind_parameters("SELECT '50%'", {}, 'format'), ("SELECT '50%'", None))
 
-    def test_the_mysql_style_leaves_a_percent_alone_unless_an_s_follows(self):
-        """mysql-connector reads %s as a marker unless a % comes before it, then turns %%s into %s everywhere -
-        any other % is sent as written, so doubling it (psycopg2's 'format') changed '%Y-%m' and LIKE 'a%'."""
-        def bind(sql, params=None):
-            return sqltools.bind_parameters(sql, params or {}, 'mysql', 'mysql')
-        self.assertEqual(bind("SELECT DATE_FORMAT(d, '%Y-%m') FROM t WHERE b LIKE '50%' AND a = :a", {'a': 1}),
-                         ("SELECT DATE_FORMAT(d, '%Y-%m') FROM t WHERE b LIKE '50%' AND a = %s", [1]))
-        self.assertEqual(bind("SELECT '%s', '%%s', 'a%%%sb' AS x, :a", {'a': 1}),
-                         ("SELECT '%%s', '%%%s', 'a%%%%sb' AS x, %s", [1]))
-        self.assertEqual(bind('SELECT 7%:a, 7 % :a', {'a': 2}), ('SELECT 7% %s, 7 % %s', [2, 2]))
-        self.assertEqual(bind("SELECT '50%', '%%s'"), ("SELECT '50%', '%%%s'", None))
-        self.assertEqual(bind('SELECT :a, :b, :c, :ids', {'a': '%s', 'b': '1%%s%', 'c': b'%%s', 'ids': ('%%s', 5)}),
-                         ('SELECT %s, %s, %s, %s, %s', ['%%s', '1%%%s%', b'%%%s', '%%%s', 5]))
-        # psycopg2 reads 'format' as Python's % operator: every % doubled, as before
-        self.assertEqual(sqltools.bind_parameters("SELECT '%Y', :a", {'a': '%%s'}, 'format', 'postgres'),
-                         ("SELECT '%%Y', %s", ['%%s']))
+    def test_mysql_gets_its_values_in_place_and_every_percent_as_written(self):
+        """mysql-connector finds its %s markers with a regex that can't tell one from the %s in '%H:%i:%s' (and 9.3
+        alone escapes them with %%s): _MySQL hands it the statement whole, each value as the driver's own literal."""
+        def literals(values):
+            return [repr(value).encode() for value in values]
 
-    @unittest.skipUnless(importlib.util.find_spec('mysql'), 'mysql-connector not installed')
-    def test_the_mysql_style_comes_back_unchanged_from_the_drivers_substitution(self):
-        """Random SQL and values through mysql-connector's own two steps: the statement MySQL gets is the SQL with
-        the values in place, whatever run of % and s either holds."""
+        def inline(sql, params=None):
+            statement = sqltools.inline_parameters(sql, params or {}, 'mysql', literals, 'utf-8')
+            return statement.decode() if params else statement  # str as it was, with no markers
+        self.assertEqual(inline("SELECT DATE_FORMAT(d, '%H:%i:%s'), '50%', '%%s', 7%:a FROM t WHERE b IN (:ids)",
+                                {'a': 2, 'ids': ('x', '%s')}),
+                         "SELECT DATE_FORMAT(d, '%H:%i:%s'), '50%', '%%s', 7%2 FROM t WHERE b IN ('x', '%s')")
+        self.assertEqual(inline("SELECT '%s', ':a'"), "SELECT '%s', ':a'")
+        self.assertEqual(inline("SELECT 'é', :a", {'a': 'é'}), "SELECT 'é', 'é'")
+        with self.assertRaises(ApiError) as caught:
+            inline('SELECT :a, :b', {'a': 1})
+        self.assertEqual(caught.exception.code, 'param_required')
+        with self.assertRaises(ApiError) as caught:
+            inline('SELECT :ids', {'ids': ()})
+        self.assertEqual(caught.exception.code, 'param_invalid')
+
+    def test_mysql_connector_9_3_gets_each_percent_s_escaped_once_more(self):
+        """9.3 turns every %%s in a statement into %s, even one sent without parameters: each run of % before an s
+        gets one more, so that step gives the statement back as it was."""
         import random
-
-        from mysql.connector.cursor import RE_PY_PARAM
-
-        def quote(value):
-            return b"'" + value.encode() + b"'"
+        connection = mock.Mock(python_charset='utf8', prepare_for_mysql=lambda values: [b"'v'" for _ in values])
+        cursor = mock.Mock(_connection=connection)
         rng = random.Random(57)
-        for _ in range(3000):
-            texts = [''.join(rng.choice('%%s a') for _ in range(rng.randrange(6))) for _ in range(rng.randrange(1, 4))]
-            names = [f'p{i}' for i in range(len(texts) - 1)]
-            values = {name: ''.join(rng.choice('%%sb') for _ in range(rng.randrange(5))) for name in names}
-            pieces = list(zip(texts, [*names, None], strict=True))  # text, then the marker after it (none last)
-            sql = ''.join(text + (f':{name})' if name else '') for text, name in pieces)
-            statement, args = sqltools.bind_parameters(sql, values, 'mysql', 'mysql')
-            sent = statement.encode()
-            if args is not None:
-                given = iter(args)
-                sent = RE_PY_PARAM.sub(lambda match: quote(next(given)), sent)  # noqa: B023 - used within the loop
-                self.assertIsNone(next(given, None), sql)
-            sent = sent.replace(b'%%s', b'%s')
-            expected = ''.join(text + (' ' if name and text.endswith('%') else '') +
-                               (f"'{values[name]}')" if name else '') for text, name in pieces)
-            self.assertEqual(sent.decode(), expected, sql)
+        for unescapes in (True, False):
+            with mock.patch.object(runners, '_mysql_unescapes', return_value=unescapes):
+                for _ in range(2000):
+                    sql = ''.join(rng.choice(['%', '%', 's', ' ', 'a', ':x ']) for _ in range(rng.randrange(12)))
+                    statement = runners._mysql_statement(cursor, sql, {'x': 1}, 'mysql')
+                    statement = statement if isinstance(statement, bytes) else statement.encode()
+                    expected = sql.replace(':x', "'v'").encode()
+                    self.assertEqual(statement.replace(b'%%s', b'%s') if unescapes else statement, expected, sql)
 
     def test_a_nul_in_a_string_parameter_is_refused_for_postgresql_only(self):
         """psycopg2 can't send one (PostgreSQL text can't hold it), so it is the caller's 400, not a failed query's
