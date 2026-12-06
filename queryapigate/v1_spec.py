@@ -1098,6 +1098,34 @@ SCHEMAS = {
                                      'table with no key to page by.'},
         },
     },
+    'ImportedSpringRepository': {
+        'type': 'object', 'required': ['queries', 'methods', 'notes'],
+        'properties': {
+            'queries': {'type': 'array', 'items': _ref('QueryCreateInput'),
+                        'description': "A configuration file's queries: save each with POST /api/v1/queries, or "
+                                       'apply them as a file.'},
+            'methods': {'type': 'array', 'description': "Every method of every repository: the query it became, or "
+                                                        "why it didn't.", 'items': {
+                'type': 'object',
+                'required': ['repository', 'method', 'signature', 'kind', 'status', 'query', 'reason', 'notes',
+                             'problems'],
+                'properties': {
+                    'repository': {'type': 'string'}, 'method': {'type': 'string'},
+                    'signature': {'type': 'string', 'description': 'As the interface declares it.'},
+                    'kind': {'type': 'string', 'enum': ['derived', 'native', 'jpql', 'other'],
+                             'description': 'derived: from its name (findBy...); native or jpql: its @Query.'},
+                    'status': {'type': 'string', 'enum': ['imported', 'skipped']},
+                    'query': {'type': 'string', 'nullable': True, 'description': "The query's name, if imported."},
+                    'reason': {'type': 'string', 'nullable': True, 'description': 'Why it was skipped.'},
+                    'notes': {'type': 'array', 'items': {'type': 'string'},
+                              'description': 'What differs from the method: a renamed parameter, paging, a type '
+                                             'taken from the column.'},
+                    'problems': {'type': 'array', 'items': {'type': 'string'},
+                                 'description': "What the connection doesn't have: a table or a column."}}}},
+            'notes': {'type': 'array', 'items': {'type': 'string'},
+                      'description': 'A file that could not be read, a check that could not be made.'},
+        },
+    },
     'QueryPlanCheck': {
         'type': 'object',
         'required': ['query', 'version', 'dialect', 'checked_at', 'rows', 'values', 'findings', 'plan', 'error'],
@@ -2215,6 +2243,33 @@ PATHS = {
                         'schema': {'type': 'string', 'nullable': True,
                                    'description': "The tables' schema (PostgreSQL) or database (MySQL); else the "
                                                   "connection's search path or database."}}}),
+    },
+    '/api/v1/connections/{name}/import-spring-repository': {
+        'post': _op("Import Spring Data repositories' query methods (experimental): native and JPQL @Query, findBy... "
+                    'names, as queries on the connection - nothing is saved',
+                    {'200': _ok(_ref('ImportedSpringRepository'))}, parameters=[_NAME],
+                    body={'type': 'object', 'required': ['sources'], 'properties': {
+                        'sources': {'type': 'array', 'minItems': 1, 'maxItems': 1000,
+                                    'description': 'Java source files: the repository interfaces and their entity '
+                                                   'classes (and embeddables, enums, projections).',
+                                    'items': {'type': 'object', 'required': ['name', 'text'], 'properties': {
+                                        'name': {'type': 'string', 'description': 'The file, for messages.'},
+                                        'text': {'type': 'string', 'maxLength': 2000000}}}},
+                        'names': {'type': 'string', 'enum': ['column', 'camel'], 'default': 'column',
+                                  'description': "camel: each column under its field's name (created_at AS "
+                                                 '"createdAt"), as the entity\'s JSON had it.'},
+                        'naming': {'type': 'string', 'enum': ['spring', 'standard'], 'default': 'spring',
+                                   'description': "Where @Column and @Table don't say: spring is Spring Boot's "
+                                                  'default (assetCode is asset_code), standard is as written.'},
+                        'prefix': {'type': 'string', 'nullable': True,
+                                   'description': "Before each query's name: app_ gives app_asset_findByAssetCode."},
+                        'collection': _NULLABLE_STRING,
+                        'schema': {'type': 'string', 'nullable': True,
+                                   'description': "The tables' schema (PostgreSQL) or database (MySQL), where @Table "
+                                                  "doesn't name one."},
+                        'check': {'type': 'boolean', 'default': True,
+                                  'description': "Look each query's tables and columns up on the connection, and "
+                                                 'type its parameters from them; false: the Java alone.'}}}),
     },
     '/api/v1/connections/{name}/descriptions': {
         'get': _op("What a connection's tables and columns mean", {'200': _ok(_ref('DescriptionList'))},

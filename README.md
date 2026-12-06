@@ -161,9 +161,11 @@ safely". Use cases, how it compares to PostgREST, Hasura and others, and the thi
 - **[Observability](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/API.md#observability)** - Prometheus metrics, OpenTelemetry tracing, alerts that
   clear themselves, a Grafana dashboard, a [security posture](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/API.md#security-posture) page, and a
   [ClickHouse run store](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/DEPLOYMENT.md#a-clickhouse-run-store) for billions of runs.
-- **[Query plan checks](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/API.md#query-plan-checks)** and
-  **[generated queries](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/API.md#generated-queries)** (experimental) - a full scan found when a query is
-  published, not under load; a table's list and lookups written from its indexes - the way to
+- **[Query plan checks](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/API.md#query-plan-checks)**,
+  **[generated queries](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/API.md#generated-queries)** and
+  **[Spring Data import](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/API.md#spring-data-repositories-imported)** (experimental) - a full scan
+  found when a query is published, not under load; a table's list and lookups written from its indexes; a repository's
+  `findBy...` methods and `@Query`s read from its Java source - the way to
   [move a Spring Data repository](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/how-to/69-move-a-spring-data-repository.md).
 - **[Configuration as code](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/API.md#configuration-as-code)** and
   **[secrets from files, Vault, OpenBao and AWS](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/API.md#secrets-from-files-and-secrets-managers)**.

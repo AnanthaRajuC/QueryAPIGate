@@ -33,8 +33,8 @@ callout in its documentation, `x-experimental: true` on its operations in `/open
 its rows in the Console's Settings, and a warning in the log at startup while one is in use. Today: H2, JDBC and Trino
 connections, workspaces, secrets and credentials from AWS (`${aws-sm:...}`, `aws-rds-iam`), semantic search (embed parameters), the Rust data plane in front of /q/
 (`QUERYAPIGATE_DATAPLANE_SECRET`), live queries (`QUERYAPIGATE_LIVE_QUERIES`), typed result columns (ADR 0034), list
-parameters, query plan checks, generated queries, async jobs (`QUERYAPIGATE_JOBS`) and webhooks
-(`QUERYAPIGATE_WEBHOOKS`, ADR 0035). The list is `queryapigate/experimental.py`.
+parameters, query plan checks, generated queries, Spring Data repository import, async jobs (`QUERYAPIGATE_JOBS`)
+and webhooks (`QUERYAPIGATE_WEBHOOKS`, ADR 0035). The list is `queryapigate/experimental.py`.
 
 **Graduating.** A feature leaves that list - and comes under the promise - when it's tested for real in CI against
 what it works with; has had a security review, if it guards access or data; hasn't changed shape for a release, with
@@ -101,6 +101,18 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   the name is resolved once and the connection pinned to the address checked, so a DNS answer can't swap in an
   internal one; `QUERYAPIGATE_WEBHOOK_ALLOWED_HOSTS` lets in named internal hosts. Off, webhooks can be set up and
   wait; `QUERYAPIGATE_WEBHOOKS=on` sends. The Console has **Delivery -> Jobs** and **Delivery -> Webhooks**.
+- **Spring Data repositories are imported from their Java source** (experimental). `queryapigate
+  import-spring-repository` and `POST /api/v1/connections/{name}/import-spring-repository` read repository interfaces
+  and the entities they name - no Java toolchain, nothing compiled - and write each query method as a configuration
+  file's queries: a native `@Query` as written, its `:name` and `?1` markers parameters; a `findBy...`, `countBy...` or
+  `existsBy...` name as SQL, with Spring Data JPA's keywords (`Between`, `In`, `Containing`, `IgnoreCase`, `OrderBy`,
+  `Top`, ...); and a JPQL `@Query` that reads one entity's fields. Tables and columns come from the entity's
+  annotations and Spring Boot's naming, and are checked on the connection's catalogue, which also types each
+  parameter - the imported SQL is never run. Every method is in the report: the query it became, or why it was
+  skipped (a write, a join, SpEL, JPQL beyond the subset). Generated queries made a repository's lookups by key; this
+  makes the rest that are reads. Needs `connections.read`, as generate-queries does
+  ([Spring Data repositories, imported](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/API.md#spring-data-repositories-imported),
+  [how-to 69](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/how-to/69-move-a-spring-data-repository.md)).
 
 ### Changed
 

@@ -888,6 +888,52 @@ def _generate_queries(args):
     return 0
 
 
+def _import_spring_repository(args):
+    """`queryapigate import-spring-repository CONNECTION PATH ...` (experimental): the query methods of the Spring Data
+    repositories in the Java files (or folders of them) as a configuration file, and a line for every method - the
+    query it became, or why it didn't."""
+    from . import springimport
+    if not _settings_ok('import-spring-repository'):
+        return 2
+    try:
+        sources = springimport.read_sources(args.paths)
+        result = springimport.import_repositories(args.connection, sources, args.names, args.prefix, args.collection,
+                                                  args.schema, args.naming, not args.no_check)
+    except ApiError as error:
+        print(f'queryapigate import-spring-repository: {error.message}', file=sys.stderr)
+        return 1
+    methods = result['methods']
+    lines = [f"# Imported from the Spring Data repositories in {', '.join(args.paths)} for {args.connection} - read "
+             'it, change what the API should not show, then: queryapigate config diff FILE; queryapigate config '
+             'apply FILE']
+    for method in methods:
+        where = f"{method['repository']}.{method['method']}"
+        if method['status'] == 'imported':
+            lines.append(f"# {where}: {method['query']}")
+            lines += [f'#   problem: {problem}' for problem in method['problems']]
+        else:
+            lines.append(f"# {where}: skipped - {method['reason']}")
+        lines += [f'#   note: {note}' for note in method['notes']]
+    lines += [f'# Note: {note}' for note in result['notes']]
+    doc = {'format': configcode.FORMAT, 'format_version': configcode.FORMAT_VERSION, 'queries': result['queries']}
+    _write_text('\n'.join(lines) + '\n' + configcode.dump(doc), args.out)
+    for method in methods:
+        where = f"{method['repository']}.{method['method']}"
+        if method['status'] != 'imported':
+            print(f"Skipped {where}: {method['reason']}", file=sys.stderr)
+        for problem in method['problems']:
+            print(f'Problem in {where}: {problem}', file=sys.stderr)
+    for note in result['notes']:
+        print(f'Note: {note}', file=sys.stderr)
+    skipped = sum(1 for m in methods if m['status'] != 'imported')
+    troubled = sum(1 for m in methods if m['problems'])
+    repositories = len({m['repository'] for m in methods})
+    print(f"{len(result['queries'])} quer{'y' if len(result['queries']) == 1 else 'ies'} from {len(methods)} "
+          f"method(s) of {repositories} repositor{'y' if repositories == 1 else 'ies'}: {skipped} skipped, "
+          f"{troubled} with problems.", file=sys.stderr)
+    return 0
+
+
 def _positive_int(text):
     """argparse type: a whole number of at least 1."""
     if not text.isdigit() or int(text) < 1:
@@ -1269,6 +1315,31 @@ def build_parser():
     generate_parser.add_argument('--out', help='write to this file instead of stdout')
     generate_parser.set_defaults(func=_generate_queries)
 
+    spring_parser = commands.add_parser(
+        'import-spring-repository', help="experimental: import Spring Data repositories' query methods - native and "
+                                         'JPQL @Query, findBy... names - from Java source, as a configuration file '
+                                         'for config diff and config apply, with every method that was not imported '
+                                         'and why')
+    spring_parser.add_argument('connection', help='the connection the queries run on')
+    spring_parser.add_argument('paths', nargs='+', metavar='PATH',
+                               help='Java files, or folders read for *.java: the repositories and their entities')
+    spring_parser.add_argument('--names', choices=('column', 'camel'), default='column',
+                               help="camel: each column under its field's name, as the entity's JSON had it "
+                                    '(created_at AS "createdAt")')
+    spring_parser.add_argument('--naming', choices=('spring', 'standard'), default='spring',
+                               help="how fields and entities become columns and tables where @Column and @Table "
+                                    "don't say: spring is Spring Boot's default (assetCode is asset_code); standard "
+                                    'is as written')
+    spring_parser.add_argument('--prefix', default='', help="before each query's name: app_ gives "
+                                                             'app_asset_findByAssetCode')
+    spring_parser.add_argument('--collection', help='the collection the queries go in')
+    spring_parser.add_argument('--schema', help="the tables' schema (PostgreSQL) or database (MySQL), where @Table "
+                                                "doesn't name one")
+    spring_parser.add_argument('--no-check', action='store_true',
+                               help="don't look the tables and columns up on the connection - the Java alone")
+    spring_parser.add_argument('--out', help='write to this file instead of stdout')
+    spring_parser.set_defaults(func=_import_spring_repository)
+
     check_plans_parser = commands.add_parser(
         'check-plans', help='experimental: EXPLAIN published saved queries (PostgreSQL, MySQL, MariaDB) and list where '
                             'a plan reads or sorts a big table - nothing is run or saved')
@@ -1310,12 +1381,13 @@ def build_parser():
 
     for sub in (serve, init, export, collection_export, collection_import, examples_load, examples_unload,
                 examples_status, admins_create, admins_token, admins_list, exports_run, exports_list, rekey_parser,
-                audit_verify, describe_parser, check_plans_parser, generate_parser):
+                audit_verify, describe_parser, check_plans_parser, generate_parser, spring_parser):
         sub.add_argument('--home', help='folder holding queryapigate.db '
                                         '(default: $QUERYAPIGATE_HOME or the current directory)')
     # What a workspace owns (ADR 0023): these act in one. `config diff` and `config apply` take theirs from the file.
     for sub in (export, collection_export, collection_import, config_export, examples_load, examples_unload,
-                examples_status, exports_run, exports_list, describe_parser, check_plans_parser, generate_parser):
+                examples_status, exports_run, exports_list, describe_parser, check_plans_parser, generate_parser,
+                spring_parser):
         sub.add_argument('--workspace', metavar='NAME',
                          help='experimental, with workspaces: the workspace whose queries, connections, keys and '
                               'exports this acts on (default: default)')

@@ -500,6 +500,26 @@ def generate_queries(name):
                                      body.get('prefix') or '')), 200
 
 
+@bp.route('/connections/<name>/import-spring-repository', methods=['POST'])
+def import_spring_repository(name):
+    """Spring Data repositories' query methods, imported (experimental): native and JPQL @Query, findBy... names, as a
+    configuration file's queries - nothing is saved - and every method's outcome. {"sources": [{"name", "text"}],
+    "names", "naming", "prefix", "collection", "schema", "check"}."""
+    from . import springimport
+    connections.load(name)
+    body = get_json_body()
+    unknown = set(body) - {'sources', 'names', 'naming', 'collection', 'schema', 'prefix', 'check'}
+    if unknown:
+        raise ApiError(f"Unknown field(s): {', '.join(sorted(unknown))}", code='unknown_field')
+    for field in ('names', 'naming', 'collection', 'schema', 'prefix'):
+        if body.get(field) is not None and not isinstance(body[field], str):
+            raise ApiError(f'{field} must be a string', code='invalid_body')
+    return jsonify(springimport.import_repositories(
+        name, body.get('sources'), body.get('names') or 'column', body.get('prefix') or '',
+        body.get('collection') or None, body.get('schema') or None, body.get('naming') or 'spring',
+        body.get('check', True))), 200
+
+
 @bp.route('/connections/<name>/descriptions', methods=['GET'])
 def list_descriptions(name):
     return jsonify(description_service.list_for(name)), 200

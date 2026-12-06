@@ -301,6 +301,24 @@ experimental: generate tables' read queries - each one's list and its lookups by
 | `--home` `HOME` | folder holding queryapigate.db (default: $QUERYAPIGATE_HOME or the current directory) |
 | `--workspace` `NAME` | experimental, with workspaces: the workspace whose queries, connections, keys and exports this acts on (default: default) |
 
+### `queryapigate import-spring-repository`
+
+experimental: import Spring Data repositories' query methods - native and JPQL @Query, findBy... names - from Java source, as a configuration file for config diff and config apply, with every method that was not imported and why
+
+| Argument | Meaning |
+|---|---|
+| `connection` | the connection the queries run on |
+| `PATH` | Java files, or folders read for *.java: the repositories and their entities (several) |
+| `--names` `NAMES` | camel: each column under its field's name, as the entity's JSON had it (created_at AS "createdAt") (one of `column`, `camel`; default `column`) |
+| `--naming` `NAMING` | how fields and entities become columns and tables where @Column and @Table don't say: spring is Spring Boot's default (assetCode is asset_code); standard is as written (one of `spring`, `standard`; default `spring`) |
+| `--prefix` `PREFIX` | before each query's name: app_ gives app_asset_findByAssetCode (default ``) |
+| `--collection` `COLLECTION` | the collection the queries go in |
+| `--schema` `SCHEMA` | the tables' schema (PostgreSQL) or database (MySQL), where @Table doesn't name one |
+| `--no-check` | don't look the tables and columns up on the connection - the Java alone |
+| `--out` `OUT` | write to this file instead of stdout |
+| `--home` `HOME` | folder holding queryapigate.db (default: $QUERYAPIGATE_HOME or the current directory) |
+| `--workspace` `NAME` | experimental, with workspaces: the workspace whose queries, connections, keys and exports this acts on (default: default) |
+
 ### `queryapigate check-plans`
 
 experimental: EXPLAIN published saved queries (PostgreSQL, MySQL, MariaDB) and list where a plan reads or sorts a big table - nothing is run or saved

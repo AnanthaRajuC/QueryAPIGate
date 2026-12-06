@@ -2832,6 +2832,101 @@
         ],
         "type": "object"
       },
+      "ImportedSpringRepository": {
+        "properties": {
+          "methods": {
+            "description": "Every method of every repository: the query it became, or why it didn't.",
+            "items": {
+              "properties": {
+                "kind": {
+                  "description": "derived: from its name (findBy...); native or jpql: its @Query.",
+                  "enum": [
+                    "derived",
+                    "native",
+                    "jpql",
+                    "other"
+                  ],
+                  "type": "string"
+                },
+                "method": {
+                  "type": "string"
+                },
+                "notes": {
+                  "description": "What differs from the method: a renamed parameter, paging, a type taken from the column.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "problems": {
+                  "description": "What the connection doesn't have: a table or a column.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "query": {
+                  "description": "The query's name, if imported.",
+                  "nullable": true,
+                  "type": "string"
+                },
+                "reason": {
+                  "description": "Why it was skipped.",
+                  "nullable": true,
+                  "type": "string"
+                },
+                "repository": {
+                  "type": "string"
+                },
+                "signature": {
+                  "description": "As the interface declares it.",
+                  "type": "string"
+                },
+                "status": {
+                  "enum": [
+                    "imported",
+                    "skipped"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "repository",
+                "method",
+                "signature",
+                "kind",
+                "status",
+                "query",
+                "reason",
+                "notes",
+                "problems"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "notes": {
+            "description": "A file that could not be read, a check that could not be made.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "queries": {
+            "description": "A configuration file's queries: save each with POST /api/v1/queries, or apply them as a file.",
+            "items": {
+              "$ref": "#/components/schemas/QueryCreateInput"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "queries",
+          "methods",
+          "notes"
+        ],
+        "type": "object"
+      },
       "Instance": {
         "properties": {
           "host": {
@@ -9801,6 +9896,154 @@
           }
         },
         "summary": "Generate tables' read queries (experimental): each table's list and its lookups by each index, with named columns and typed parameters - nothing is saved",
+        "tags": [
+          "Management API v1"
+        ],
+        "x-experimental": true
+      }
+    },
+    "/api/v1/connections/{name}/import-spring-repository": {
+      "post": {
+        "description": "**Experimental** - may change in any minor release, noted in the changelog.",
+        "operationId": "import_spring_repository",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "check": {
+                    "default": true,
+                    "description": "Look each query's tables and columns up on the connection, and type its parameters from them; false: the Java alone.",
+                    "type": "boolean"
+                  },
+                  "collection": {
+                    "nullable": true,
+                    "type": "string"
+                  },
+                  "names": {
+                    "default": "column",
+                    "description": "camel: each column under its field's name (created_at AS \"createdAt\"), as the entity's JSON had it.",
+                    "enum": [
+                      "column",
+                      "camel"
+                    ],
+                    "type": "string"
+                  },
+                  "naming": {
+                    "default": "spring",
+                    "description": "Where @Column and @Table don't say: spring is Spring Boot's default (assetCode is asset_code), standard is as written.",
+                    "enum": [
+                      "spring",
+                      "standard"
+                    ],
+                    "type": "string"
+                  },
+                  "prefix": {
+                    "description": "Before each query's name: app_ gives app_asset_findByAssetCode.",
+                    "nullable": true,
+                    "type": "string"
+                  },
+                  "schema": {
+                    "description": "The tables' schema (PostgreSQL) or database (MySQL), where @Table doesn't name one.",
+                    "nullable": true,
+                    "type": "string"
+                  },
+                  "sources": {
+                    "description": "Java source files: the repository interfaces and their entity classes (and embeddables, enums, projections).",
+                    "items": {
+                      "properties": {
+                        "name": {
+                          "description": "The file, for messages.",
+                          "type": "string"
+                        },
+                        "text": {
+                          "maxLength": 2000000,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "text"
+                      ],
+                      "type": "object"
+                    },
+                    "maxItems": 1000,
+                    "minItems": 1,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "sources"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportedSpringRepository"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not an administrator (admin_only), or not one whose role may (role_forbidden)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not found"
+          }
+        },
+        "summary": "Import Spring Data repositories' query methods (experimental): native and JPQL @Query, findBy... names, as queries on the connection - nothing is saved",
         "tags": [
           "Management API v1"
         ],

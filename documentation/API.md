@@ -3159,6 +3159,131 @@ reads the catalogue, as the schema browser does; saving what it made needs `quer
 as a file. [How-to 69](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/how-to/69-move-a-spring-data-repository.md)
 moves a repository end to end.
 
+## Spring Data repositories, imported
+
+> **Experimental**: new in 0.57 (the rest of a production test's repository methods - the ones a table's keys don't
+> make); which methods are imported, the SQL a derived name or a JPQL query becomes, the names and types of its
+> parameters, and the report may change before it graduates.
+
+[Generated queries](#generated-queries) start from the table. A repository says more than its table: the `@Query`s
+someone wrote, the `findBy...` names Spring Data turns into SQL, their order and their limits. **Importing** reads
+those from the Java source - repository interfaces and the entity classes they name, with no Java toolchain and
+nothing compiled - and writes each query method as a [configuration file](#configuration-as-code)'s `queries`.
+Nothing is saved until you choose:
+
+~~~bash
+queryapigate import-spring-repository shop src/main/java/com/acme --names camel --out imported.yaml
+queryapigate config diff imported.yaml
+queryapigate config apply imported.yaml
+~~~
+
+The command line reads `.java` files and folders (every `.java` file under them); the route takes the files' text:
+
+~~~bash
+jq -n --rawfile repo AssetRepository.java --rawfile entity Asset.java \
+  '{sources: [{name: "AssetRepository.java", text: $repo}, {name: "Asset.java", text: $entity}]}' |
+curl -X POST -H "X-API-Key: $KEY" -H "Content-Type: application/json" -d @- \
+  http://localhost:8000/api/v1/connections/shop/import-spring-repository
+~~~
+
+~~~json
+{"queries": [
+  {"name": "asset_findByOwnerIdAndStatus", "connection_name": "shop",
+   "description": "Assets of one owner, by status. (AssetRepository.findByOwnerIdAndStatus)",
+   "sql": "SELECT \"id\", \"asset_code\", ... FROM \"asset\" WHERE \"owner_id\" = :ownerId AND \"status\" = :status",
+   "parameters": {"ownerId": {"type": "int", "description": "asset.owner_id (bigint)"},
+                  "status": {"type": "str", "enum": ["ACTIVE", "RETIRED"], "max_length": 16,
+                             "description": "asset.status (varchar(16))"}},
+   "keyset": ["\"id\""]},
+  {"name": "asset_codesOf", "connection_name": "shop", "description": "AssetRepository.codesOf",
+   "sql": "SELECT a.id, a.asset_code FROM asset a WHERE a.owner_id = :ownerId",
+   "parameters": {"ownerId": {"type": "int", "description": "asset.owner_id (bigint)"}}}],
+ "methods": [
+  {"repository": "AssetRepository", "method": "findByOwnerIdAndStatus",
+   "signature": "List<Asset> findByOwnerIdAndStatus(Long ownerId, AssetStatus status)", "kind": "derived",
+   "status": "imported", "query": "asset_findByOwnerIdAndStatus", "reason": null, "notes": [], "problems": []},
+  {"repository": "AssetRepository", "method": "codesOf", "signature": "List<Object[]> codesOf(Long ownerId)",
+   "kind": "native", "status": "imported", "query": "asset_codesOf", "reason": null, "notes": [], "problems": []},
+  {"repository": "AssetRepository", "method": "softDelete", "signature": "int softDelete(Long id)", "kind": "jpql",
+   "status": "skipped", "query": null, "reason": "it writes (@Modifying, INSERT/UPDATE/DELETE): ...",
+   "notes": [], "problems": []}],
+ "notes": ["The CRUD methods a repository inherits (findAll, findById, ...) are not imported: ..."]}
+~~~
+
+Every method of every repository (an interface extending `Repository`, `CrudRepository`, `JpaRepository` and their
+kin, or one with `@RepositoryDefinition`) has an entry in `methods`: `imported` with the query it became, or `skipped`
+with the `reason`. Its `kind` is `native`, `jpql`, `derived` or `other`. A query is named `<repository>_<method>` -
+`AssetRepository.findByStatus` is `asset_findByStatus` - and its description is the method's Javadoc, if it has one,
+and the method.
+
+What is imported:
+
+- **Native `@Query`s** (`nativeQuery = true`, or `@NativeQuery`), as written. `:name` and `?1` become parameters,
+  named by `@Param` or the Java parameter, and typed from the Java type. When the query reads one table and compares a
+  column with the marker (`owner_id = :ownerId`), the type comes from the column instead. `IN :ids` with a collection
+  becomes a list parameter. A query given as a constant (`value = Queries.BY_OWNER`), joined with `+`, or written as a
+  text block is read as Java would read it.
+- **Derived queries** - `findBy`, `readBy`, `getBy`, `queryBy`, `searchBy`, `streamBy`, `countBy`, `existsBy` - with
+  Spring Data JPA's keywords for a column: `Is`/`Equals`, `Not`, `LessThan`, `LessThanEqual`, `GreaterThan`,
+  `GreaterThanEqual`, `Before`, `After`, `Between`, `In`, `NotIn`, `IsNull`, `IsNotNull`, `True`, `False`, `Like`,
+  `NotLike`, `StartingWith`, `EndingWith`, `Containing`, `NotContaining`, `IgnoreCase` and `AllIgnoreCase`, `And`,
+  `Or`, `OrderBy...Asc/Desc`, `First`/`Top<n>` and `Distinct`. As in Spring, the caller's value for `StartingWith`,
+  `EndingWith` and `Containing` is text, never a pattern: `50%` finds `50%`, not everything starting with `50`.
+- **JPQL `@Query`s** that read one entity's columns: `SELECT a FROM Asset a WHERE a.x = :x AND (a.y > ?2 OR a.z IS
+  NULL) ORDER BY a.x DESC`, with `SELECT DISTINCT`, `SELECT COUNT(a)`, `SELECT a.x, a.y`, `LIKE`, `IN`, `BETWEEN`,
+  `IS [NOT] NULL` and `TRUE`/`FALSE`.
+
+The entity's table and columns come from its annotations - `@Entity(name)`, `@Table(name, schema)`, `@Column`,
+`@Id`, `@EmbeddedId`, `@Embedded` and `@AttributeOverride`, a `@ManyToOne` or `@OneToOne`'s join column (so
+`findByOwnerId` compares `owner_id`), `@Enumerated`, and the fields a `@MappedSuperclass` adds. A name with none is
+Spring Boot's physical naming (`assetCode` is `asset_code`); `naming: "standard"` keeps names as written, for an
+application that sets Hibernate's own strategy. An `@Enumerated(STRING)` parameter takes the enum's constants, an
+`ORDINAL` one their numbers.
+
+Rows come back as the entity's columns, named (never `*`), or a projection's: an interface of getters, a record, or a
+class with one constructor. A method returning many entities with no order of its own and no `First`/`Top` pages by a
+cursor on the `@Id` ([`keyset`](#cursor-pagination)). `countBy` returns one row, `count`; `existsBy` one row,
+`exists`. A `Pageable` or `Sort` parameter is dropped: QueryAPIGate pages every call itself, and the order is the
+method's - a caller can't choose another.
+
+What is skipped, with its reason - none of it guessed at:
+
+- Writes: `@Modifying`, a native or JPQL `INSERT`, `UPDATE` or `DELETE`, `deleteBy` and `removeBy`, and the CRUD
+  writes. A saved query can write
+  ([how-to 10](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/how-to/10-allow-a-saved-query-to-write-data.md)),
+  but the importer makes only reads.
+- Joins: a path through an association (`findByOwnerName`), a JPQL `JOIN`, a projection or return type that is
+  another entity, `IsEmpty` on a collection.
+- What runs as Java: SpEL (`#{...}`), a `default` or `static` method, a custom implementation's method, a dynamic
+  projection (`Class<T>`), an open projection (`@Value`), a `@Procedure` call, a named query.
+- JPQL beyond the subset: a function, a subquery, `GROUP BY`, `CASE`, `SELECT NEW`.
+- What QueryAPIGate reads differently: a bare `?` (number it `?1` or name it `:name`) and `{name}` in a native query.
+- The CRUD reads a repository inherits (`findAll`, `findById`): generate-queries makes those from the table's keys,
+  and a note says so.
+
+| Field | Default | What it does |
+| --- | --- | --- |
+| `sources` | - | 1 to 1000 `{"name", "text"}` objects: the repositories' and entities' Java source, each up to 2,000,000 characters |
+| `names` | `column` | `camel`: each column under its field's name (`asset_code AS "assetCode"`), as the entity's JSON had it |
+| `naming` | `spring` | `standard`: table and column names as written in the Java, not Spring Boot's `snake_case` |
+| `prefix` | - | Before each query's name: `legacy_` gives `legacy_asset_findByStatus` |
+| `collection` | - | The collection the queries go in |
+| `schema` | the connection's, or `@Table(schema)` | The tables' schema (PostgreSQL) or database (MySQL) |
+| `check` | `true` | `false`: don't look the tables up - types come from the Java alone |
+
+With `check`, each query's tables and columns are looked up in the connection's catalogue - read as the schema browser
+reads it; the imported SQL is never run - and a parameter compared with a column takes the column's type, its length
+as `max_length`, and an `ENUM` column's values. A table or column that isn't there is a `problem` on the method; the
+query is still made, for you to fix the mapping or the table. A catalogue that can't be read turns the check off with a
+note. A parameter is named as in the Java; one whose name QueryAPIGate reserves (`page`, `page_size`, `cursor`, ...) is
+renamed with a `Value` suffix, and the method's `notes` say so.
+
+On MySQL and MariaDB, a boolean field is compared with `1` and `0`, and `StartingWith`, `EndingWith` and
+`Containing` use `LOCATE` and `INSTR` rather than `LIKE`, so a `%` or `_` in the caller's value is only text.
+PostgreSQL, MySQL, MariaDB and SQLite; another connection type is a `400 unsupported_operation`. A file that can't be
+read as Java is left out with a note naming the file and line, and the methods that needed its types are skipped. The
+route needs `connections.read`, as generate-queries does; saving what it made needs `queries.write`.
+
 ## Client SDKs
 
 `/openapi.json` is a complete, valid OpenAPI 3.0 document (checked in CI against the official validator), so a typed
