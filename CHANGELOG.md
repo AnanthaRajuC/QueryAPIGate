@@ -61,6 +61,11 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ## [Unreleased]
 
+### Changed
+
+- **CI:** the upgrade fixtures from 0.57.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
+  rolling-upgrade and Helm checks now start from 0.57.0.
+
 ## [0.57.0] - 2026-12-06
 
 The data plane gets ready to graduate in 0.58. It answers cached queries itself, and a security review of it as it ships
