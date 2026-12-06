@@ -56,6 +56,16 @@ SELECT_PG = ('SELECT "id", "asset_code", "name", "serial_no", "owner_id", "statu
 
 
 class JavaSourceTests(unittest.TestCase):
+    def test_a_javadoc_built_to_be_slow_is_read_in_linear_time(self):
+        # unclosed {@code and < tags, repeated: the old patterns rescanned to the end from each one (CodeQL ReDoS)
+        import time
+        for body in ('{@code ' * 20000, '<' * 100000, '{@code ' + ' ' * 100000):
+            started = time.monotonic()
+            javasource._javadoc('/** ' + body + ' */')
+            self.assertLess(time.monotonic() - started, 0.5, body[:10])
+        self.assertEqual(javasource._javadoc('/** Returns {@code  x  } and <b>bold</b>, {@link Foo#bar}. */'),
+                         'Returns x and bold, Foo#bar.')
+
     def test_text_blocks_concatenation_and_comments(self):
         source = r'''
             package p;

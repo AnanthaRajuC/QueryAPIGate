@@ -21,7 +21,7 @@ from typing import Any
 class JavaSyntaxError(ValueError):
     def __init__(self, message, line):
         super().__init__(f'line {line}: {message}')
-        self.line = line
+        self.line, self.reason = line, message
 
 
 # ---- Tokens ----
@@ -103,8 +103,9 @@ def _javadoc(text):
             continue
         paragraph.append(ln.strip())
     summary = ' '.join(paragraph)
-    summary = re.sub(r'\{@(?:code|link|linkplain|literal)\s+([^}]*)\}', r'\1', summary)
-    return re.sub(r'<[^>]+>', '', summary).strip() or None
+    # [^{}] and [^<>]: a scan stops at the next tag's start, so an unclosed one can't make it quadratic (ReDoS)
+    summary = re.sub(r'\{@(?:code|link|linkplain|literal)\s([^{}]*)\}', lambda m: m.group(1).strip(), summary)
+    return re.sub(r'<[^<>]+>', '', summary).strip() or None
 
 
 def tokenize(source):

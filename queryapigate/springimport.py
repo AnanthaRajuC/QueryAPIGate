@@ -194,7 +194,7 @@ class _Sources:
             try:
                 self.types += javasource.all_types(javasource.parse(source['text'], source['name']))
             except javasource.JavaSyntaxError as error:
-                notes.append(f"{source['name']}: not read - {error}")
+                notes.append(f"{source['name']}: not read - line {error.line}: {error.reason}")
         self.by_name: dict[str, list[TypeDecl]] = {}
         for decl in self.types:
             self.by_name.setdefault(decl.name, []).append(decl)
