@@ -61,6 +61,27 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ## [Unreleased]
 
+### Added
+
+- **`QUERYAPIGATE_DUCKDB_MEMORY_LIMIT`**, such as `2GB`: the most memory one DuckDB may use before it spills to disk.
+  It applies to each DuckDB connection and to each export being written. Unset, it's DuckDB's own: 80% of the
+  machine's memory, or the container's.
+
+### Fixed
+
+- **A DuckDB query over files can spill to disk in the Docker image.** A sort, join or aggregation too big for memory
+  failed with `Failed to create directory ".tmp"`, because DuckDB spills to the working directory, which the image's
+  user can't write to. Connections with `database: ":memory:"`, and exports, now spill to a private folder in `TMPDIR`
+  (or `/tmp`). See [Memory and disk](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/DATABASE_CONNECTION_CONFIGURATION.md#memory-and-disk).
+- **A `":memory:"` DuckDB connection's pooled sessions share one DuckDB.** Each had its own, and each could take 80% of
+  the memory and a thread per core. Measured on eight sessions running one aggregation over a
+  6-million-row Parquet file: a peak of 2.2 GB and about 100 threads, where it was 3.9 GB and about 800, and slightly
+  faster.
+- **The time limit of a streamed DuckDB query covers the whole query.** It stopped counting once the first rows were
+  ready, so `?stream=true` or an export could run on without end. A stream that needs more of DuckDB's time than its
+  limit now fails with `query_timeout`, as on other databases; the time a slow client takes to read doesn't count. An
+  export that relied on this may need a higher `QUERYAPIGATE_QUERY_TIMEOUT`.
+
 ### Changed
 
 - **CI:** the upgrade fixtures from 0.58.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the

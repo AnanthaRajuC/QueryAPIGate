@@ -21,14 +21,24 @@ S3-compatible server could resolve `..` in a key too, so the credentials' own pe
 Credentials for object storage reuse the connection's `user` (access key id) and `password` (secret), so the secret
 is masked, encrypted at rest and `${VAR}`-capable like any password. `views` ({name: SELECT ...}) are created as
 temporary views on each new connection, giving the schema browser and `allowed_tables` names to work with.
+
+Connections over files - `database: ":memory:"` - with the same settings are connections to one DuckDB
+(`memory_database()`), as connections to one database file are. Each DuckDB has its own memory limit (80% of the
+machine's, unless QUERYAPIGATE_DUCKDB_MEMORY_LIMIT is set), a thread per core and a cache of the files it has read: one
+per pooled connection let eight of them ask for over six times the machine's memory.
 """
+import atexit
 import hashlib
+import hmac
 import json
 import logging
 import os
 import re
+import tempfile
 import threading
+import uuid
 
+from . import config
 from .errors import ApiError
 
 REMOTE_SCHEMES = ('s3://', 'gs://', 'gcs://', 'r2://', 'http://', 'https://')
@@ -126,6 +136,83 @@ def _create_secret(conn, details):
     conn.execute(f"CREATE OR REPLACE SECRET queryapigate_storage ({', '.join(parts)})")
 
 
+# ---- one DuckDB for a connection's sessions ----
+
+_NAME_KEY = os.urandom(32)  # a name is made from a connection's settings, its password among them: nothing to guess by
+_replaced: dict[str, int] = {}  # how many times a database was replaced, after an error broke it
+
+
+def _memory_key(details, read_only):
+    blob = json.dumps([details, bool(read_only)], sort_keys=True, default=str).encode()
+    return hmac.new(_NAME_KEY, blob, hashlib.sha256).hexdigest()
+
+
+def memory_database(details, read_only):
+    """The name of the in-memory DuckDB that connections with exactly these settings share. DuckDB opens it with the
+    first connection and drops it with the last; changed settings are another name, so another DuckDB. Sessions that
+    may write have their own, as they have their own pool: a table or macro one makes is never in a reader's."""
+    key = _memory_key(details, read_only)
+    return f':memory:queryapigate-{key}-{_replaced.get(key, 0)}'
+
+
+def replace_memory_database(details, read_only, broken):
+    """After a fatal error DuckDB refuses everything on that database until its last connection is closed - which, on
+    a busy server, may be never. The next connection opens a fresh one instead; `broken` is the name that failed, so
+    that connections finding it broken at once replace it once."""
+    with _fingerprints_lock:
+        if memory_database(details, read_only) == broken:
+            key = _memory_key(details, read_only)
+            _replaced[key] = _replaced.get(key, 0) + 1
+
+
+# ---- memory, and spilling to disk ----
+
+_spill_roots: dict[int, str] = {}  # by process: a forked worker makes its own
+_spill_lock = threading.Lock()
+
+
+def _remove_if_empty(folder):
+    try:
+        os.rmdir(folder)
+    except OSError:
+        pass
+
+
+def _spill_directory():
+    """A folder for one DuckDB to spill to, which DuckDB makes when it first needs it and removes when it closes - or
+    None where nothing can be written. One each, in a folder only this process's user can open: DuckDB lets a locked
+    connection read its own temporary folder, so another's must not be in it."""
+    pid = os.getpid()
+    with _spill_lock:
+        root = _spill_roots.get(pid)
+        if root is None or not os.path.isdir(root):
+            try:
+                root = tempfile.mkdtemp(prefix='queryapigate-duckdb-')
+            except OSError as error:
+                logging.getLogger('queryapigate').warning(
+                    'DuckDB has nowhere to spill to, so a query that needs more memory than its limit will fail: %s. '
+                    'Set TMPDIR to a folder the server can write to.', error)
+                return None
+            _spill_roots[pid] = root
+            atexit.register(_remove_if_empty, root)
+    return os.path.join(root, uuid.uuid4().hex)
+
+
+def set_resources(conn):
+    """Before an in-memory DuckDB is locked: its memory limit, and where it spills what doesn't fit. DuckDB's own
+    choice of folder is `.tmp` in the working directory, which the Docker image's user can't write to."""
+    set_memory_limit(conn)
+    folder = _spill_directory()
+    if folder:
+        conn.execute(f'SET temp_directory = {_quote(folder)}')
+
+
+def set_memory_limit(conn):
+    limit = config.duckdb_memory_limit()
+    if limit:
+        conn.execute(f'SET memory_limit = {_quote(limit)}')
+
+
 # DuckDB keeps settings and secrets per database, not per connection: every connection this process opens to the same
 # file shares them. So a file is locked once, by the first connection to it, and a later connection to the same file
 # must want exactly the same - or it would silently get the first one's paths and credentials.
@@ -141,17 +228,17 @@ def _fingerprint(details):
 def lock_down(conn, details):
     """Set up a freshly opened DuckDB connection - credentials, views - then restrict it to its allowed_paths."""
     database = details.get('database')
-    shared = database != ':memory:'
+    in_file = database != ':memory:'
     with _fingerprints_lock:
         locked = conn.execute("SELECT current_setting('lock_configuration')").fetchone()[0]
-        if locked and shared:
-            if _fingerprints.get(database) != _fingerprint(details):
+        if locked:  # an in-memory one is shared only by connections with the same settings: memory_database()
+            if in_file and _fingerprints.get(database) != _fingerprint(details):
                 raise ApiError(f"Another connection to '{database}' on this server has different allowed_paths or "
                                "storage credentials - DuckDB shares them per database file, so connections to the "
                                'same file must agree', 500, code='connection_misconfigured')
         else:
             _configure(conn, details)
-            if shared:
+            if in_file:
                 _fingerprints[database] = _fingerprint(details)
     written = details.get('views') or {}
     automatic = auto_views(conn, details) if details.get('auto_views') else {}
@@ -211,6 +298,10 @@ def _ca_files(conn):
 
 def _configure(conn, details):
     require_supported_duckdb()
+    if details.get('database') == ':memory:':
+        set_resources(conn)
+    else:  # a database file spills beside itself, where DuckDB is already writing
+        set_memory_limit(conn)
     paths = [_resolve_local(p) for p in details.get('allowed_paths') or []]
     conn.execute('SET allow_persistent_secrets = false')  # never the host's own ~/.duckdb secrets
     certificates = []

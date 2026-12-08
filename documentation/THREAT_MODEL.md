@@ -348,7 +348,8 @@ This is the part worth being the most precise about, because it's also the part 
   default - because each connection's configuration is locked as it opens (`enable_external_access = false`, the
   allowed paths, `lock_configuration`): no SQL can reach another file, URL or extension, or change the setting back.
   Object-storage prefixes are a second lock behind the credentials' own permissions, since an S3-compatible server
-  could resolve `..` in a key; web addresses must name files for the same reason.
+  could resolve `..` in a key; web addresses must name files for the same reason. DuckDB also lets a connection read
+  the folder it spills to, so each in-memory one has its own, inside a folder only the server's user can open.
 - **A local-folder destination is off unless the operator turns it on** (`QUERYAPIGATE_EXPORT_DIRS`), can only be a
   folder inside one listed there, and is never the server's home - so an administrator can't write a file over the
   store, or anywhere else the process can reach, through an export. Object-storage destinations need no such list: the
