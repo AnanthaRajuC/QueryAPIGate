@@ -35,7 +35,8 @@ class SettingsTests(unittest.TestCase):
 
     def test_lists_every_setting_with_where_its_value_comes_from(self):
         rows = self.rows()
-        self.assertEqual(len(rows), 118)  # two rows have no variable of their own
+        self.assertEqual(len(rows), 119)  # two rows have no variable of their own
+        self.assertEqual(rows['QUERYAPIGATE_DUCKDB_MEMORY_LIMIT']['value'], "DuckDB's own")
         self.assertEqual(rows['QUERYAPIGATE_LIVE_QUERIES']['value'], 'off')  # live queries (ADR 0033)
         self.assertEqual(rows['QUERYAPIGATE_JOBS']['value'], 'off')  # async jobs and webhooks (ADR 0035)
         self.assertEqual(rows['QUERYAPIGATE_WEBHOOKS']['value'], 'off')

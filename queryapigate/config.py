@@ -319,6 +319,16 @@ def pool_idle_timeout():
     return value if value > 0 else DEFAULT_POOL_IDLE_TIMEOUT
 
 
+_DUCKDB_SIZE_RE = re.compile(r'[1-9]\d*(\.\d+)? ?([KMGT]i?B)', re.IGNORECASE)
+
+
+def duckdb_memory_limit():
+    """The most memory each DuckDB this server opens may use before it spills to disk (QUERYAPIGATE_DUCKDB_MEMORY_LIMIT,
+    such as 2GB), or None for DuckDB's own: 80% of the machine's, or the container's."""
+    raw = os.environ.get('QUERYAPIGATE_DUCKDB_MEMORY_LIMIT', '').strip()
+    return raw if _DUCKDB_SIZE_RE.fullmatch(raw) else None
+
+
 def cors_origins():
     """Origins allowed to call the API from a browser (QUERYAPIGATE_CORS_ORIGINS): None (off), '*' or a frozenset.
 
@@ -460,6 +470,8 @@ CHECKED_NUMBERS = {
                                           'a number of seconds (0 turns the warning off)'),
     'QUERYAPIGATE_POOL_SIZE': (lambda raw: _whole(raw, 0), 'a whole number of connections (0 turns pooling off)'),
     'QUERYAPIGATE_POOL_IDLE_TIMEOUT': (lambda raw: _number_in(raw, lambda v: v > 0), 'a number of seconds above 0'),
+    'QUERYAPIGATE_DUCKDB_MEMORY_LIMIT': (lambda raw: _DUCKDB_SIZE_RE.fullmatch(raw) is not None,
+                                         'a size such as 2GB or 512MiB'),
     'QUERYAPIGATE_METADATA_CACHE_TTL': (lambda raw: _number_in(raw, lambda v: v >= 0),
                                         'a number of seconds (0 reads the store on every request)'),
     'QUERYAPIGATE_TRUST_PROXY': (lambda raw: _whole(raw, 0),
@@ -1816,6 +1828,9 @@ def describe_settings():
                 'QUERYAPIGATE_POOL_SIZE', str(pool_size())),
             row('Idle timeout', 'How long an idle pooled connection is kept before it is closed.',
                 'QUERYAPIGATE_POOL_IDLE_TIMEOUT', _seconds(pool_idle_timeout())),
+            row('DuckDB memory', 'The most memory one DuckDB connection, or one export, may use before it spills to '
+                "disk. Unset, DuckDB's own: 80% of the machine's.", 'QUERYAPIGATE_DUCKDB_MEMORY_LIMIT',
+                duckdb_memory_limit() or "DuckDB's own"),
             row('Metadata cache', 'How long a key, saved query or connection read from the store is reused. '
                 '0 reads them on every request.', 'QUERYAPIGATE_METADATA_CACHE_TTL',
                 _seconds(metadata_cache_ttl() or None) or 'off')]},

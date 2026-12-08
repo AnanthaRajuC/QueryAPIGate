@@ -200,8 +200,8 @@ def _fetch_page(cursor, sql, params, style, limit, offset, dialect, wrap=None):
 # cursor, a named/server-side PostgreSQL cursor, ClickHouse's execute_iter) additionally
 # keeps *this process's* memory use flat regardless of result size; the others (SQLite,
 # DuckDB, H2/JDBC) still bound it to one batch at a time even where the underlying engine
-# or driver computes the full result before the first fetch - see runners.py driver
-# docstrings and DATABASE_CONNECTION_CONFIGURATION.md for which is which.
+# or driver holds more than that - see runners.py driver docstrings and
+# DATABASE_CONNECTION_CONFIGURATION.md for which is which.
 # --------------------------------------------------------------------------------------
 
 _STREAM_BATCH = 1000
@@ -590,6 +590,54 @@ class _ClickHouse(_Driver):
             raise
 
 
+class _WorkLimit:
+    """Calls `interrupt` once the work done inside `with limit:` has taken `timeout` seconds in all - over a stream's
+    many fetches, leaving out the time between them. One watching thread for the whole stream, started with the first
+    piece of work; `close()` ends it. No `timeout`, no limit."""
+
+    def __init__(self, interrupt, timeout):
+        self._interrupt = interrupt
+        self._left = timeout or None  # seconds, not counting the work going on now
+        self._since = None  # when that began, or None between pieces
+        self._wake = threading.Condition()
+        self._closed = False
+        self._watcher = None
+        self.expired = False
+
+    def __enter__(self):
+        if self._left is None:
+            return
+        with self._wake:
+            self._since = time.monotonic()
+        if self._watcher is None:
+            self._watcher = threading.Thread(target=self._watch, name='queryapigate-duckdb-limit', daemon=True)
+            self._watcher.start()
+
+    def __exit__(self, *_):
+        if self._left is None:
+            return
+        with self._wake:
+            self._left -= time.monotonic() - self._since
+            self._since = None
+            if self._left <= 0:
+                self.expired = True
+
+    def _watch(self):
+        with self._wake:
+            while not (self._closed or self.expired):
+                left = self._left - (time.monotonic() - self._since if self._since is not None else 0)
+                if left > 0:  # between pieces of work too: the limit can't be reached sooner than this
+                    self._wake.wait(left)
+                else:
+                    self.expired = True
+                    self._interrupt()  # under the lock, so it can't outlast the work and hit a later statement
+
+    def close(self):
+        with self._wake:
+            self._closed = True
+            self._wake.notify()
+
+
 class _DuckDB(_Driver):
     """DuckDB: an embedded analytical database (own storage, own `.db` file, no server process) that can
     also query flat files directly - a saved query's own SQL can call `read_csv('data.csv')` or
@@ -613,10 +661,23 @@ class _DuckDB(_Driver):
     PARAM_STYLE = 'qmark'
 
     def connect(self, details, read_only):
-        """`database: ":memory:"` is a database of nothing but views and files (BACKLOG #75). Either way the connection
-        is locked to its allowed_paths before anyone's SQL runs on it - see duckfiles.py."""
+        """`database: ":memory:"` is a database of nothing but views and files (BACKLOG #75), shared by the connections
+        with these settings. Either way the connection is locked to its allowed_paths before anyone's SQL runs on it -
+        see duckfiles.py."""
         import duckdb
-        database = ':memory:' if details.get('database') == ':memory:' else _resolve_db_file(details, 'DuckDB')
+        if details.get('database') != ':memory:':
+            return self._open(_resolve_db_file(details, 'DuckDB'), details)
+        database = duckfiles.memory_database(details, read_only)
+        try:
+            return self._open(database, details)
+        except duckdb.FatalException:  # broken by an earlier query, and still open in other connections
+            log.warning('An in-memory DuckDB was broken by an earlier error; opening another', exc_info=True)
+            duckfiles.replace_memory_database(details, read_only, database)
+            return self._open(duckfiles.memory_database(details, read_only), details)
+
+    @staticmethod
+    def _open(database, details):
+        import duckdb
         conn = duckdb.connect(database)
         try:
             duckfiles.lock_down(conn, details)
@@ -660,35 +721,38 @@ class _DuckDB(_Driver):
         return result
 
     def stream(self, session, sql, params, timeout):
-        """The timer only wraps execute(), not the fetchmany() loop after it: DuckDB's engine computes the
-        whole result relation during execute() (see the class docstring - its own kind of buffering, not
-        specific to streaming), so that is the only phase that can actually run long; fetchmany() calls
-        afterwards just read pages of an already-computed relation and are not a timeout candidate."""
+        """DuckDB computes a streamed result as it is fetched, so the time limit covers every fetch as well as
+        execute(): the time DuckDB has worked, not the time a slow client takes to read (_WorkLimit)."""
         import duckdb
         conn = session.conn
-        timer = threading.Timer(timeout, conn.interrupt) if timeout else None
-        if timer:
-            timer.daemon = True
-            timer.start()
+        limit = _WorkLimit(conn.interrupt, timeout)
+
+        def work(call, *args):
+            try:
+                with limit:
+                    result = call(*args)
+            except duckdb.InterruptException:
+                raise _timed_out(timeout) from None
+            except duckdb.PermissionException as error:
+                raise duckfiles.not_allowed(error) from None
+            if limit.expired:  # interrupted with nothing raised: what came back may not be all of it
+                raise _timed_out(timeout)
+            return result
+
         try:
             sql, args = bind_parameters(sql, params or {}, 'qmark', self.DIALECT)
-            conn.execute(sql) if args is None else conn.execute(sql, args)
-        except duckdb.InterruptException:
-            raise _timed_out(timeout) from None
-        except duckdb.PermissionException as error:
-            raise duckfiles.not_allowed(error) from None
-        finally:
-            if timer:
-                timer.cancel()
-        if not conn.description:
-            yield ()
-            return
-        yield tuple(d[0] for d in conn.description)
-        while True:
-            batch = conn.fetchmany(_STREAM_BATCH)
-            if not batch:
+            work(conn.execute, sql, *([] if args is None else [args]))
+            if not conn.description:
+                yield ()
                 return
-            yield from batch
+            yield tuple(d[0] for d in conn.description)
+            while True:
+                batch = work(conn.fetchmany, _STREAM_BATCH)
+                if not batch:
+                    return
+                yield from batch
+        finally:
+            limit.close()
 
 
 def _attach_thread_as_daemon():
