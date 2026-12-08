@@ -13,8 +13,10 @@ import { useTableControls, type Column } from '@/components/useTableControls';
 import { ActivitySpark } from '@/features/access/KeyActivity';
 import { useConnectionActivity } from '@/features/access/activity';
 import { PageTitle } from '@/components/PageTitle';
+import type { ConnectionPreset } from '@/features/integrations/catalog';
 
 import { GenerateQueriesForm } from './GenerateQueries';
+import { JDBC_VENDORS, JdbcFields, vendorOf } from './JdbcFields';
 
 /** The connection types queries are generated from (querygen.DIALECTS). */
 const GENERATES_FROM = ['postgres', 'mysql', 'sqlite'];
@@ -26,7 +28,7 @@ const GENERATES_FROM = ['postgres', 'mysql', 'sqlite'];
 type Connection = Schemas['Connection'];
 type ConnectionInput = Schemas['ConnectionInput'];
 
-const DB_TYPES = ['mysql', 'postgres', 'clickhouse', 'sqlite', 'h2', 'duckdb', 'mongo', 'trino'];
+const DB_TYPES = ['mysql', 'postgres', 'clickhouse', 'sqlite', 'h2', 'duckdb', 'mongo', 'trino', 'jdbc'];
 // Outside the compatibility promise (queryapigate/experimental.py) - labelled where an admin picks one.
 /** The Console's name for a DuckDB connection made only of files (database ':memory:', auto_views on). */
 const FILES = 'files';
@@ -404,8 +406,9 @@ function reportError(showError: ReturnType<typeof useFeedback>['showError'], err
   }
 }
 
-/** New / Edit connection (ui.py openConnectionForm): same fields, Load databases…, Test connection. */
-export function ConnectionForm({ name }: { name?: string }) {
+/** New / Edit connection (ui.py openConnectionForm): same fields, Load databases…, Test connection. A new one may start
+ * from a `preset` (the Integrations screen). */
+export function ConnectionForm({ name, preset }: { name?: string; preset?: ConnectionPreset }) {
   const isEdit = Boolean(name);
   const client = useQueryClient();
   const { closeDrawer, showError, toast } = useFeedback();
@@ -421,6 +424,7 @@ export function ConnectionForm({ name }: { name?: string }) {
   return (
     <ConnectionFormFields
       name={name}
+      preset={preset}
       existing={existing.data?.data}
       etag={existing.data?.etag ?? null}
       onSaved={(saved) => {
@@ -435,11 +439,13 @@ export function ConnectionForm({ name }: { name?: string }) {
 
 function ConnectionFormFields({
   name,
+  preset,
   existing,
   etag,
   onSaved,
 }: {
   name?: string;
+  preset?: ConnectionPreset;
   existing?: Schemas['ConnectionDetail'];
   etag: string | null;
   onSaved: (name: string) => void;
@@ -449,12 +455,14 @@ function ConnectionFormFields({
   const [connName, setConnName] = useState(name ?? '');
   // "Files" is DuckDB with no database of its own - only the files it may read, each one a view (auto_views).
   const [kind, setKind] = useState(
-    existing?.db === 'duckdb' && existing.database === ':memory:' ? FILES : (existing?.db ?? 'mysql'),
+    existing?.db === 'duckdb' && existing.database === ':memory:'
+      ? FILES
+      : (existing?.db ?? preset?.kind ?? 'mysql'),
   );
   const isFiles = kind === FILES;
   const db = isFiles ? 'duckdb' : kind;
   const [host, setHost] = useState(existing?.host ?? '');
-  const [port, setPort] = useState(existing?.port != null ? String(existing.port) : '');
+  const [port, setPort] = useState(existing?.port != null ? String(existing.port) : (preset?.port ?? ''));
   const [user, setUser] = useState(existing?.user ?? '');
   const [password, setPassword] = useState(isEdit ? (existing?.password ?? '') : '');
   const [showPassword, setShowPassword] = useState(false);
@@ -467,7 +475,8 @@ function ConnectionFormFields({
   // DuckDB's file access (BACKLOG #75): which files and URLs it may read, object-storage settings, views over files.
   const opts = (existing?.options ?? {}) as Record<string, unknown>;
   const [paths, setPaths] = useState(((opts.allowed_paths as string[] | undefined) ?? []).join('\n'));
-  const [storage, setStorage] = useState((opts.storage as string | undefined) ?? 's3');
+  const [storage, setStorage] = useState((opts.storage as string | undefined) ?? preset?.storage ?? 's3');
+  const [accountId, setAccountId] = useState((opts.account_id as string | undefined) ?? '');
   const [region, setRegion] = useState((opts.region as string | undefined) ?? '');
   const [endpoint, setEndpoint] = useState((opts.endpoint as string | undefined) ?? '');
   const [urlStyle, setUrlStyle] = useState((opts.url_style as string | undefined) ?? '');
@@ -479,11 +488,28 @@ function ConnectionFormFields({
   );
   const autoViews = autoViewsChoice ?? isFiles;
   const isDuck = db === 'duckdb';
+  // A JDBC connection is a driver's jar and class and the URL it takes, in place of a host, port and database.
+  const isJdbc = db === 'jdbc';
+  const [jdbc, setJdbc] = useState({
+    vendor: existing?.db === 'jdbc' ? vendorOf(opts.driver_class) : JDBC_VENDORS[0]!.id,
+    jar: (opts.jar as string | undefined) ?? '',
+    driverClass: (opts.driver_class as string | undefined) ?? JDBC_VENDORS[0]!.driverClass,
+    url: (opts.jdbc_url as string | undefined) ?? '',
+  });
 
-  /** DuckDB's file-access fields, driver options under `options`; an emptied one as `empty` (undefined to leave out,
-   * null to remove on edit). */
-  const duckFields = (empty: null | undefined) => {
-    if (!isDuck) return {};
+  /** The type's own fields, driver options under `options`; an emptied one as `empty` (undefined to leave out, null to
+   * remove on edit). */
+  const optionFields = (empty: null | undefined) => {
+    if (isJdbc)
+      return {
+        options: {
+          jar: jdbc.jar.trim() || empty,
+          driver_class: jdbc.driverClass.trim() || empty,
+          jdbc_url: jdbc.url.trim() || empty,
+        },
+      };
+    if (!isDuck)
+      return existing?.db === 'jdbc' ? { options: { jar: empty, driver_class: empty, jdbc_url: empty } } : {};
     const list = paths
       .split('\n')
       .map((p) => p.trim())
@@ -500,6 +526,7 @@ function ConnectionFormFields({
       options: {
         allowed_paths: list.length ? list : empty,
         storage: storage === 's3' ? empty : storage,
+        account_id: (storage === 'r2' && accountId.trim()) || empty,
         region: region.trim() || empty,
         endpoint: endpoint.trim() || empty,
         url_style: urlStyle || empty,
@@ -512,13 +539,13 @@ function ConnectionFormFields({
 
   const details = (): ConnectionInput => ({
     db,
-    host: host || undefined,
-    port: port ? Number(port) : undefined,
+    host: (!isJdbc && host) || undefined,
+    port: !isJdbc && port ? Number(port) : undefined,
     user: user || undefined,
     password,
-    database: isFiles ? ':memory:' : database || undefined,
+    database: isFiles ? ':memory:' : (!isJdbc && database) || undefined,
     ...(isEdit ? { name } : {}),
-    ...duckFields(undefined),
+    ...optionFields(undefined),
   });
 
   const probe = useMutation({
@@ -566,12 +593,12 @@ function ConnectionFormFields({
         const body: ConnectionInput = {
           db,
           active,
-          host: host || null,
-          port: port ? Number(port) : null,
+          host: (!isJdbc && host) || null,
+          port: !isJdbc && port ? Number(port) : null,
           user: user || null,
           password,
-          database: isFiles ? ':memory:' : database || null,
-          ...duckFields(null),
+          database: isFiles ? ':memory:' : (!isJdbc && database) || null,
+          ...optionFields(null),
         };
         unwrap(
           await api.PATCH('/api/v1/connections/{name}', {
@@ -592,6 +619,10 @@ function ConnectionFormFields({
     e.preventDefault();
     if (!isEdit && !connName.trim()) {
       showError('A connection name is required.', { errors: { name: 'This field is required' } });
+      return;
+    }
+    if (isJdbc && !(jdbc.jar.trim() && jdbc.driverClass.trim() && jdbc.url.trim())) {
+      showError('A JDBC connection needs the driver’s jar, its class and a URL.');
       return;
     }
     save.mutate();
@@ -629,7 +660,8 @@ function ConnectionFormFields({
           <option value={FILES}>Files (Parquet, CSV, JSON)</option>
         </select>
       </Field>
-      <div className="grid-host" hidden={isDuck}>
+      {isJdbc && <JdbcFields value={jdbc} onChange={setJdbc} saved={opts.jdbc_url as string | undefined} />}
+      <div className="grid-host" hidden={isDuck || isJdbc}>
         <Field id="c-host" label="Host">
           <input
             id="c-host"
@@ -694,7 +726,7 @@ function ConnectionFormFields({
           </div>
         </Field>
       </div>
-      <div hidden={isFiles}>
+      <div hidden={isFiles || isJdbc}>
         <Field
           id="c-database"
           label="Default database"
@@ -779,6 +811,17 @@ function ConnectionFormFields({
               />
             </Field>
           </div>
+          {storage === 'r2' && (
+            <Field id="c-account" label="Account ID" hint="In the Cloudflare dashboard, under R2.">
+              <input
+                id="c-account"
+                autoComplete="off"
+                spellCheck={false}
+                value={accountId}
+                onChange={(e) => setAccountId(e.target.value)}
+              />
+            </Field>
+          )}
           <div className="grid2">
             <Field
               id="c-endpoint"

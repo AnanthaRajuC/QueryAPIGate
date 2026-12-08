@@ -174,6 +174,18 @@ distinct connection setting, default 8, `0` disables pooling) and `QUERYAPIGATE_
 | `options.jar`, `options.driver_class`, `options.jdbc_url` | `db: "jdbc"` only | See [Generic JDBC connections](#generic-jdbc-connections) |
 | `options.schema` | no | Trino: the default schema. PostgreSQL: the schema an unqualified `allowed_tables` name means, `public` by default (a table-restricted key's calls run with `search_path` set to it) |
 
+### Secrets in other fields
+
+`password` is the field for a secret: it's never shown, and it's
+[encrypted at rest](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/how-to/22-encrypt-passwords-at-rest.md) when you set a key. A secret in
+another field - a password in a JDBC URL or a MongoDB URI, an option such as `trustStorePassword`, a signed URL - is
+stored as given, but shown as `********` in the API, the Console, the audit log and `config diff`. `config export`
+writes a `${VAR}` in its place.
+
+Send such a value back exactly as it was shown to keep the stored secret. If you change the rest of it - the host, say -
+type the secret again: a value with `********` in place of its secret is refused (`invalid_body`), so the stored
+one is never sent to a server it wasn't given for. Or use a `${VAR}` reference, which is shown as written.
+
 ## Experimental: h2, jdbc and trino
 
 > **Experimental** - may change in any minor release, always noted in the changelog

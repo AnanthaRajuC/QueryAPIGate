@@ -245,7 +245,7 @@ function LiveQueriesOff() {
   );
 }
 
-function SourceForm({ name }: { name?: string }) {
+export function SourceForm({ name }: { name?: string }) {
   const detail = useQuery({
     queryKey: ['cdc-sources', 'detail', name],
     queryFn: async () =>

@@ -66,6 +66,22 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 - **`QUERYAPIGATE_DUCKDB_MEMORY_LIMIT`**, such as `2GB`: the most memory one DuckDB may use before it spills to disk.
   It applies to each DuckDB connection and to each export being written. Unset, it's DuckDB's own: 80% of the
   machine's memory, or the container's.
+- **Integrations, a new page in the Console's sidebar.** It lists what the gateway is connected to - databases, files,
+  webhooks, export destinations, CDC sources, AI agents and server settings such as Redis - each with its details and,
+  where there is one, a test. Its other tabs list what can be connected: databases, files, webhooks, export
+  destinations, CDC sources and AI clients from the page itself; single sign-on, Redis, Vault, a SIEM and the rest by
+  writing the environment lines to add to the server.
+- **JDBC connections in the Console.** The connection form takes a driver's jar, class and URL, with the class filled in
+  for Oracle, SQL Server, DB2 and Snowflake. Before, they could only be set up through the API.
+
+### Security
+
+- **A password in a connection's URL or options is hidden.** Only the `password` field was. A password in a JDBC URL,
+  a MongoDB URI or an option such as `trustStorePassword` was returned by `GET /api/v1/connections/{name}` to every
+  administrator role, viewers included, kept in the audit log and written by `config export`. It's now shown as
+  `********`, and `config export` writes a `${VAR}`. **If you have one, change that password**: audit log entries
+  already written still hold it. A client that changes such a URL must send its password too
+  ([secrets in other fields](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/DATABASE_CONNECTION_CONFIGURATION.md#secrets-in-other-fields)).
 
 ### Fixed
 
@@ -84,6 +100,8 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ### Changed
 
+- **Console:** DOMPurify 3.5.1, for two advisories about its `SAFE_FOR_TEMPLATES` option. The Console wasn't affected:
+  it doesn't use that option.
 - **CI:** the upgrade fixtures from 0.58.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.58.0.
 - **Data plane:** `serde_json` 1.0.157, for RUSTSEC-2026-0649 and RUSTSEC-2026-0650. The data plane wasn't affected: both

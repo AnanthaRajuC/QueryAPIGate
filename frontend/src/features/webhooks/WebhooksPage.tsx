@@ -280,7 +280,7 @@ function WebhooksOff() {
   );
 }
 
-function WebhookForm({ name }: { name?: string }) {
+export function WebhookForm({ name }: { name?: string }) {
   const detail = useQuery({
     queryKey: ['webhooks', 'detail', name],
     queryFn: async () =>

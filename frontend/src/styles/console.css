@@ -3057,3 +3057,192 @@ a.flow-node:focus-visible {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Integrations (IntegrationsPage.tsx): what is connected as one table grouped by kind, and a tab per kind of cards - a
+   mark, a name, what it is, what's connected already, and the buttons held at the foot so a row of cards lines up. */
+.ig-line {
+  max-width: 76ch;
+  margin: 0 0 16px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+.ig-section + .ig-section {
+  margin-top: 24px;
+}
+.ig-section > h2 {
+  margin: 0 0 10px;
+  font-size: 14px;
+}
+.ig-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+.ig-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.ig-card.on {
+  border-color: var(--line-strong);
+}
+.ig-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ig-head h3 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 13.5px;
+}
+.ig-logo {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font: 600 14px var(--sans);
+}
+.ig-logo svg {
+  width: 17px;
+  height: 17px;
+  fill: currentColor;
+}
+.ig-card > p {
+  flex: 1;
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+.ig-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ig-chips button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 220px;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--ink);
+  font: 12px var(--sans);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.ig-chips button:hover {
+  border-color: var(--accent);
+}
+.ig-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ig-connected {
+  padding: 0;
+  overflow: hidden;
+}
+.ig-connected .ig-group th {
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font: 600 12px var(--sans);
+  text-align: left;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.ig-connected .ig-group .count {
+  margin-left: 4px;
+  color: var(--ink-3);
+  font-weight: 400;
+}
+.ig-connected td {
+  vertical-align: middle;
+}
+.ig-connected .dot {
+  margin-right: 5px;
+}
+.ig-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: 600 13px var(--sans);
+  text-align: left;
+  cursor: pointer;
+}
+.ig-name:hover {
+  color: var(--accent);
+}
+.ig-where {
+  max-width: 340px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ig-facts {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+}
+.ig-facts > div {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 14px;
+}
+.ig-facts dt {
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+.ig-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.ig-names {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ig-names a {
+  color: var(--accent);
+}
+.ig-label {
+  font: 500 12px var(--sans);
+  color: var(--ink-2);
+}
+.ig-warn {
+  padding: 8px 12px;
+  border-left: 3px solid var(--warn);
+  background: var(--surface-2);
+}
+.ig-current {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}

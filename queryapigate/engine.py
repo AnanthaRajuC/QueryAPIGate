@@ -4,7 +4,7 @@ import logging
 import re
 import time
 
-from . import config, limits, masking, metrics, mongotools, store, tracing
+from . import config, connsecrets, limits, masking, metrics, mongotools, store, tracing
 from .errors import ApiError
 from .formats import ResultSetDTO
 from .pool import get_pool
@@ -300,8 +300,10 @@ def _failure(error, message, details):
     reached - so callers, history and alerts (a failing connection) can tell that from bad SQL - else query_failed."""
     if is_connection_failure(error):
         return ApiError('Could not connect to the database', 502,
-                        detail=_redact_password(str(error), details.get('password')), code='connection_failed')
-    return ApiError(message, 500, detail=str(error), code='query_failed')
+                        detail=_redact_secrets(str(error), details), code='connection_failed')
+    # a JDBC driver names the URL it was given here too
+    detail = connsecrets.mask_text(str(error)) if details.get('db') == 'jdbc' else str(error)
+    return ApiError(message, 500, detail=detail, code='query_failed')
 
 
 def test_connection(details):
@@ -324,15 +326,18 @@ def test_connection(details):
         raise ApiError(f"The driver for '{details['db']}' is not installed", 500, detail=str(error),
                        code='driver_missing') from error
     except Exception as error:
-        detail = _redact_password(str(error), details.get('password'))
+        detail = _redact_secrets(str(error), details)
         raise ApiError('Could not connect', 502, detail=detail, code='connection_failed') from error
     return {'elapsed_ms': round((time.monotonic() - started) * 1000, 1)}
 
 
-def _redact_password(message, password):
+def _redact_secrets(message, details):
     """A driver's own error text sometimes echoes back the connection string it tried - never let that hand
     a real password back to whoever is testing the connection."""
-    return message.replace(str(password), '********') if password else message
+    password = details.get('password')
+    if password:
+        message = message.replace(str(password), config.PASSWORD_MASK)
+    return connsecrets.mask_text(message)
 
 
 # Every database on the server, for a dialect that actually has more than one - sqlite and duckdb are a
@@ -366,7 +371,7 @@ def list_databases(details):
             raise ApiError("The driver for 'mongo' is not installed", 500, detail=str(error),
                            code='driver_missing') from error
         except Exception as error:
-            detail = _redact_password(str(error), details.get('password'))
+            detail = _redact_secrets(str(error), details)
             raise ApiError('Could not list databases', 502, detail=detail, code='connection_failed') from error
     query = LIST_DATABASES_QUERIES.get(dialect)
     if not query:
@@ -378,7 +383,7 @@ def list_databases(details):
         raise ApiError(f"The driver for '{dialect}' is not installed", 500, detail=str(error),
                        code='driver_missing') from error
     except Exception as error:
-        detail = _redact_password(str(error), details.get('password'))
+        detail = _redact_secrets(str(error), details)
         raise ApiError('Could not list databases', 502, detail=detail, code='connection_failed') from error
     return [row[0] for row in rows]
 
@@ -392,7 +397,7 @@ def list_collections(details):
         raise ApiError("The driver for 'mongo' is not installed", 500, detail=str(error),
                        code='driver_missing') from error
     except Exception as error:
-        detail = _redact_password(str(error), details.get('password'))
+        detail = _redact_secrets(str(error), details)
         raise ApiError('Could not list collections', 502, detail=detail, code='connection_failed') from error
 
 

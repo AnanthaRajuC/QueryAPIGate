@@ -1554,7 +1554,7 @@
             "properties": {
               "options": {
                 "additionalProperties": true,
-                "description": "Driver options passed through to the connection (sslmode, jdbc_url, ...).",
+                "description": "Driver options passed through to the connection (sslmode, jdbc_url, ...). A secret in one - a JDBC URL's password - is masked as ********, as it is in host, user and database; send the value back as it is to keep it.",
                 "type": "object"
               },
               "password": {

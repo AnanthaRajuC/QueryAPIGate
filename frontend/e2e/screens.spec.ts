@@ -5,6 +5,7 @@ import { expect, open, openInSection, test } from './fixtures';
 const SCREENS: [string, string, string, string?][] = [
   // sidebar label, heading, something only that screen's data shows - and, for a section's screen, its tab
   ['Home', 'Home', 'Recent API requests'],
+  ['Integrations', 'Integrations', 'examples'],
   ['Data', 'Data', 'examples', 'Connections'],
   ['Data', 'Data', 'Saved queries with cache_ttl set', 'Caching'],
   ['API', 'API', 'examples-dashboard', 'API Repository'],

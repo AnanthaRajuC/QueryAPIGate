@@ -82,6 +82,26 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
+    label: 'Connect',
+    items: [
+      {
+        tab: 'integrations',
+        needs: 'connections.read',
+        path: '/integrations',
+        group: 'Connect',
+        label: 'Integrations',
+        // a plug
+        icon: svg(
+          <>
+            <path d="M9 2v6M15 2v6" />
+            <path d="M6 8h12v3a6 6 0 0 1-12 0z" />
+            <path d="M12 17v5" />
+          </>,
+        ),
+      },
+    ],
+  },
+  {
     label: 'Data',
     section: {
       id: 'data',

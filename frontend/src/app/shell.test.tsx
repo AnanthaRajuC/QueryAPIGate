@@ -22,7 +22,16 @@ describe('Console shell - the classic frame', () => {
     // one entry per group: a group of several screens is a section, whose page has them as tabs; a group of one is it
     expect(nav.querySelectorAll('.nav-label')).toHaveLength(0);
     const labels = [...nav.querySelectorAll('.nav-text')].map((n) => n.textContent);
-    expect(labels).toEqual(['Home', 'Data', 'API', 'MCP server', 'Delivery', 'Access', 'Observability']);
+    expect(labels).toEqual([
+      'Home',
+      'Integrations',
+      'Data',
+      'API',
+      'MCP server',
+      'Delivery',
+      'Access',
+      'Observability',
+    ]);
     expect(within(nav).getByRole('tab', { name: 'API' })).toHaveClass('active');
     // the screen's count is on its tab
     const tabs = within(screen.getByRole('navigation', { name: 'API' }));
@@ -52,7 +61,7 @@ describe('Console shell - the classic frame', () => {
     const nav = screen.getByRole('tablist', { name: 'Sections' });
     const labels = [...nav.querySelectorAll('.nav-text')].map((n) => n.textContent);
     // no Delivery: a developer may open neither of its screens (each section holds only the tabs a role may open)
-    expect(labels).toEqual(['Home', 'Data', 'API', 'MCP server', 'Access', 'Observability']);
+    expect(labels).toEqual(['Home', 'Integrations', 'Data', 'API', 'MCP server', 'Access', 'Observability']);
     expect(screen.queryByRole('tab', { name: /Settings/ })).toBeNull();
   });
 
