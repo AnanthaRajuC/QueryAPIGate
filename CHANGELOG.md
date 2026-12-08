@@ -86,6 +86,8 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 - **CI:** the upgrade fixtures from 0.58.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.58.0.
+- **Data plane:** `serde_json` 1.0.157, for RUSTSEC-2026-0649 and RUSTSEC-2026-0650. The data plane wasn't affected: both
+  need a `serde_json` feature it doesn't build with.
 
 ## [0.58.0] - 2026-12-06
 
