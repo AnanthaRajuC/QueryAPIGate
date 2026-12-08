@@ -97,6 +97,9 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   ready, so `?stream=true` or an export could run on without end. A stream that needs more of DuckDB's time than its
   limit now fails with `query_timeout`, as on other databases; the time a slow client takes to read doesn't count. An
   export that relied on this may need a higher `QUERYAPIGATE_QUERY_TIMEOUT`.
+- **Run history on SQLite: a first batch could be lost** (`Could not record 2 history entries ... no such table: events`)
+  if the history writer opened the store before its tables were created. Seen in CI; a server creates them at startup,
+  before it serves a call.
 
 ### Changed
 
