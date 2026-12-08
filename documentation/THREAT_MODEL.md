@@ -362,6 +362,10 @@ This is the part worth being the most precise about, because it's also the part 
   every file-backed type, where it would be a path past these checks (`engine.with_database()`). Before the 2026-11-20
   review of the workspace boundary it wasn't: any role that runs ad-hoc SQL could read the store through a SQLite
   connection, and with writes on make itself an owner.
+- **A secret in a connection's other fields is hidden too** - a JDBC URL's password, a MongoDB URI's, an option
+  named for one (`connsecrets.py`). Up to 0.58 only `password` was: any administrator role, viewers included, could read
+  the rest from `GET /api/v1/connections/{name}`, and it was kept in the audit log, whose entries from then still hold
+  it. It's recognised by its shape, so a secret under a name no rule knows is shown: `password` is the field for it.
 - **A `${VAR}` reference can't name one of the server's own `QUERYAPIGATE_*` settings** in a connection or
   destination - otherwise an administrator could carry the admin key or secret key out in a password sent to a host
   of theirs. **Nor a credential the server itself may run with** - `AWS_*`, `AZURE_*`, `ARM_*`, `GOOGLE_*`, `GCP_*`,

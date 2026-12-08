@@ -1,0 +1,356 @@
+import { Fragment, useState } from 'react';
+import { useNavigate, useParams } from 'react-router';
+
+import { useCan, useSettings } from '@/app/data';
+import { Loading, useFeedback } from '@/app/feedback';
+import { ExperimentalTag } from '@/components/Experimental';
+import { SourceForm } from '@/features/cdcsources/CdcSourcesPage';
+import { ConnectionForm } from '@/features/connections/ConnectionsPage';
+import { DestinationForm } from '@/features/exports/DestinationsPage';
+import { WebhookForm } from '@/features/webhooks/WebhooksPage';
+
+import { CATALOG, REPO, needsRestart, type Action, type Integration } from './catalog';
+import { useConnected, type Connected } from './connected';
+import { ConnectedDetails } from './Details';
+import { LOGOS } from './logos';
+import { McpClientForm } from './McpClientForm';
+import { SetupForm } from './SetupForm';
+
+// Integrations: everything QueryAPIGate connects to. The first tab is what is connected now, each with its details
+// (connected.ts, Details.tsx); then a tab per kind (catalog.ts) of what can be, each with a Connect button - the form the
+// Console already has for it, or the lines to add to the server's environment - and the ones connected already, by name.
+// The search looks in every tab. A role sees the buttons it may use; the integrations set in the server's environment,
+// only who may read its settings.
+
+const NEEDS: Record<Action['type'], string> = {
+  connection: 'connections.write',
+  destination: 'destinations.write',
+  cdc: 'connections.write',
+  webhook: 'webhooks.write',
+  mcp: 'observe',
+  setup: 'settings.read',
+};
+
+/** Names shown on a card; the rest are in the Connected tab. */
+const ON_CARD = 3;
+
+function Logo({ item }: { item: Integration }) {
+  const path = item.logo ? LOGOS[item.logo] : undefined;
+  return (
+    <span className="ig-logo" aria-hidden="true">
+      {path ? (
+        <svg viewBox="0 0 24 24">
+          <path d={path} />
+        </svg>
+      ) : (
+        item.name[0]
+      )}
+    </span>
+  );
+}
+
+const buttonLabel = (action: Action, again: boolean) =>
+  action.type === 'setup'
+    ? again
+      ? 'Change'
+      : 'Set up'
+    : action.type === 'connection' && action.label
+      ? action.label
+      : again && action.type !== 'mcp'
+        ? 'Add another'
+        : 'Connect';
+
+export function IntegrationsPage() {
+  const can = useCan();
+  const navigate = useNavigate();
+  const { openDrawer } = useFeedback();
+  const settings = useSettings();
+  const { list, pending } = useConnected();
+  const { tab: asked } = useParams();
+  const [q, setQ] = useState('');
+
+  const rows = settings.data?.flatMap((s) => s.rows) ?? [];
+  const tabs = CATALOG.map((c) => ({
+    ...c,
+    sections: c.sections
+      .map((s) => ({ ...s, items: s.items.filter((i) => !needsRestart(i) || can('settings.read')) }))
+      .filter((s) => s.items.length),
+  })).filter((c) => c.sections.length);
+  // with nothing connected, what there is to connect
+  const known = asked === 'connected' || tabs.some((t) => t.id === asked);
+  const tab = known ? asked! : list.length || pending ? 'connected' : tabs[0]!.id;
+
+  const show = (c: Connected) =>
+    openDrawer({
+      title: c.name,
+      kicker: c.name === c.item.name ? undefined : c.item.name,
+      content: <ConnectedDetails key={c.key} connected={c} />,
+    });
+
+  const open = (item: Integration, action: Action) => {
+    switch (action.type) {
+      case 'connection':
+        return openDrawer({
+          title: `Connect ${item.name}`,
+          kicker: 'POST /api/v1/connections',
+          content: <ConnectionForm key={item.id} preset={action.preset} />,
+        });
+      case 'destination':
+        return openDrawer({ title: 'New destination', content: <DestinationForm key="new" /> });
+      case 'cdc':
+        return openDrawer({ title: 'New CDC source', content: <SourceForm key="new" /> });
+      case 'webhook':
+        return openDrawer({ title: 'New webhook', content: <WebhookForm key="new" /> });
+      case 'mcp':
+        return openDrawer({
+          title: `Connect ${item.name}`,
+          content: (
+            <McpClientForm
+              key={item.id}
+              client={action.client}
+              port={rows.find((r) => r.env === 'QUERYAPIGATE_MCP_PORT')?.value || '5001'}
+            />
+          ),
+        });
+      case 'setup':
+        return openDrawer({
+          title: `Set up ${item.name}`,
+          content: <SetupForm key={item.id} item={item} setup={action} rows={rows} />,
+        });
+    }
+  };
+
+  const card = (item: Integration) => {
+    const connected = list.filter((c) => c.item.id === item.id);
+    const actions = item.actions.filter((a) => can(NEEDS[a.type]));
+    return (
+      <article
+        key={item.id}
+        className={connected.length ? 'ig-card on' : 'ig-card'}
+        data-integration={item.id}
+        aria-label={item.name}
+      >
+        <div className="ig-head">
+          <Logo item={item} />
+          <h3>{item.name}</h3>
+          {item.experimental && <ExperimentalTag />}
+        </div>
+        <p>{item.line}</p>
+        {connected.length > 0 && (
+          <ul className="ig-chips" aria-label="Connected">
+            {connected.slice(0, ON_CARD).map((c) => (
+              <li key={c.key}>
+                <button type="button" title={c.where} onClick={() => show(c)}>
+                  <span className={`dot ${c.state}`} /> {c.name === item.name ? c.stateText : c.name}
+                </button>
+              </li>
+            ))}
+            {connected.length > ON_CARD && (
+              <li>
+                <button type="button" onClick={() => navigate('/integrations/connected')}>
+                  {connected.length - ON_CARD} more
+                </button>
+              </li>
+            )}
+          </ul>
+        )}
+        <div className="ig-actions">
+          {actions.map((a, i) => {
+            const label = buttonLabel(a, connected.length > 0);
+            return (
+              <button
+                key={a.type + i}
+                type="button"
+                className="btn sm"
+                aria-label={`${label}: ${item.name}`}
+                onClick={() => open(item, a)}
+              >
+                {label}
+              </button>
+            );
+          })}
+          <a
+            className="btn sm ghost"
+            href={`${REPO}/${item.doc}`}
+            target="_blank"
+            rel="noreferrer"
+            aria-label={`Guide: ${item.name}`}
+          >
+            Guide
+          </a>
+        </div>
+      </article>
+    );
+  };
+
+  const needle = q.trim().toLowerCase();
+  const matches = (item: Integration) =>
+    [
+      item.name,
+      item.line,
+      item.also ?? '',
+      ...list.filter((c) => c.item.id === item.id).flatMap((c) => [c.name, c.where]),
+    ]
+      .join(' ')
+      .toLowerCase()
+      .includes(needle);
+  const section = (key: string, title: string, items: Integration[]) => (
+    <section key={key} className="ig-section">
+      <h2>{title}</h2>
+      <div className="ig-grid">{items.map(card)}</div>
+    </section>
+  );
+
+  let body;
+  if (needle) {
+    const found = tabs
+      .map((t) => ({ ...t, items: t.sections.flatMap((s) => s.items).filter(matches) }))
+      .filter((t) => t.items.length);
+    body = found.length ? (
+      found.map((t) => section(t.id, t.title, t.items))
+    ) : (
+      <div className="empty">
+        <strong>{`Nothing matches “${q.trim()}”`}</strong>
+        <button type="button" className="btn sm" onClick={() => setQ('')}>
+          Clear the search
+        </button>
+      </div>
+    );
+  } else if (tab === 'connected') {
+    body = pending ? (
+      <Loading text="Loading what’s connected…" />
+    ) : list.length ? (
+      <ConnectedTable list={list} show={show} />
+    ) : (
+      <div className="empty">
+        <strong>Nothing connected yet</strong>
+        <span>Start with a database, or a folder of files.</span>
+        <button type="button" className="btn primary" onClick={() => navigate('/integrations/data')}>
+          Connect a data source
+        </button>
+      </div>
+    );
+  } else {
+    const current = tabs.find((t) => t.id === tab)!;
+    body = (
+      <>
+        <p className="ig-line">
+          {current.line}
+          {current.sections.some((s) => s.items.some(needsRestart)) &&
+            ' “Set up” writes settings for you to add to the server, which reads them when it starts.'}
+        </p>
+        {current.sections.map((s) => section(s.title, s.title, s.items))}
+      </>
+    );
+  }
+
+  const tabButton = (id: string, label: string, n?: number) => (
+    <button
+      key={id}
+      type="button"
+      role="tab"
+      aria-selected={!needle && tab === id}
+      className={!needle && tab === id ? 'on' : undefined}
+      onClick={() => {
+        setQ('');
+        navigate(`/integrations/${id}`);
+      }}
+    >
+      {label}
+      {n === undefined ? null : <span className="count">{n}</span>}
+    </button>
+  );
+  return (
+    <>
+      <div className="page-head">
+        <div className="titles">
+          <h1>Integrations</h1>
+          <span className="sub">What this gateway is connected to, and what it can be.</span>
+        </div>
+      </div>
+      <div className="settings-tabbar">
+        <div className="subtabs" role="tablist" aria-label="Integrations">
+          {tabButton('connected', 'Connected', pending ? undefined : list.length)}
+          {tabs.map((t) => tabButton(t.id, t.title))}
+        </div>
+        <div className="settings-tools">
+          <input
+            type="search"
+            className="search"
+            aria-label="Search integrations"
+            placeholder="Search integrations…"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setQ('');
+            }}
+          />
+        </div>
+      </div>
+      <div role="tabpanel" aria-label={needle ? 'Search results' : undefined}>
+        {body}
+      </div>
+    </>
+  );
+}
+
+/** What is connected, under its kind: a row each, opening its details. */
+function ConnectedTable({ list, show }: { list: Connected[]; show: (c: Connected) => void }) {
+  const groups = CATALOG.map((c) => ({
+    title: c.title,
+    rows: list.filter((x) => c.sections.some((s) => s.items.includes(x.item))),
+  })).filter((g) => g.rows.length);
+  return (
+    <div className="panel ig-connected">
+      <div style={{ overflowX: 'auto' }}>
+        <table className="grid" id="connected-table">
+          <thead>
+            <tr>
+              {['Name', 'Integration', 'Where', 'Status', 'Activity', ''].map((t) => (
+                <th key={t}>{t}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {groups.map((g) => (
+              <Fragment key={g.title}>
+                <tr className="ig-group">
+                  <th colSpan={6} scope="colgroup">
+                    {g.title} <span className="count">{g.rows.length}</span>
+                  </th>
+                </tr>
+                {g.rows.map((c) => (
+                  <tr key={c.key}>
+                    <td>
+                      <button type="button" className="ig-name" onClick={() => show(c)}>
+                        <Logo item={c.item} /> {c.name}
+                      </button>
+                    </td>
+                    <td>{c.item.name}</td>
+                    <td className="mono ig-where" title={c.where}>
+                      {c.where || <span className="dim">—</span>}
+                    </td>
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      <span className={`dot ${c.state}`} /> {c.stateText}
+                    </td>
+                    <td className="dim">{c.activity || '—'}</td>
+                    <td style={{ textAlign: 'right' }}>
+                      <button
+                        type="button"
+                        className="btn sm"
+                        aria-label={`Details: ${c.name}`}
+                        onClick={() => show(c)}
+                      >
+                        Details
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </Fragment>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}

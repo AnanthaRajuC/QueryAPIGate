@@ -28,7 +28,7 @@ import re
 
 import yaml
 
-from . import apikeys, db, definitions, descriptions, destinations, exports, scope, store, webhooks
+from . import apikeys, connsecrets, db, definitions, descriptions, destinations, exports, scope, store, webhooks
 from . import params as param_rules
 from .errors import ApiError
 from .services import access
@@ -214,6 +214,7 @@ def _connection_from_file(where, entry, problems):
     fields.setdefault('active', True)
     problems.check(where, store.refuse_server_settings, fields)
     problems.check(where, store.refuse_store_access, fields)
+    problems.check(where, connsecrets.refuse_masks, fields)
     return {k: v for k, v in fields.items() if v is not None}
 
 
@@ -558,6 +559,15 @@ def _changes(before, after, ignore=()):
             if before.get(field) != after.get(field)}
 
 
+def _without_secrets(changes):
+    """A connection's changes with a secret in one hidden - a JDBC URL's password, say - as everywhere it's shown."""
+    out = {}
+    for field, change in changes.items():
+        shown = {way: connsecrets.mask_details({field: value})[field] for way, value in change.items()}
+        out[field] = shown if shown['from'] != shown['to'] else {'from': CHANGED, 'to': CHANGED}
+    return out
+
+
 def _key_fields(key):
     """A key flattened for comparing: its grants, `active`, `expires_at` and whether its secret changes."""
     return {**(key['grants'] or {}), 'active': key['active'], 'expires_at': key['expires_at']}
@@ -659,11 +669,14 @@ def _change(kind, name, before, after, prune_items=False):
         return {'kind': kind, 'name': name, 'action': 'update' if before else 'create', 'fields': found,
                 'notes': notes}
     if before is None:
+        found = _changes({}, after, ignore=ignore)
         return {'kind': kind, 'name': name, 'action': 'create', 'notes': notes,
-                'fields': _changes({}, after, ignore=ignore)}
+                'fields': _without_secrets(found) if kind == 'connections' else found}
     found = _changes(before, after, ignore=ignore)
     if not found:
         return None
+    if kind == 'connections':
+        found = _without_secrets(found)
     if found.get('password', {}).get('from') == SECRET and _env_ref(found['password']['to']):
         notes.append(f"the password moves out of the store: set {found['password']['to'][2:-1]} where the server "
                      'runs first')
@@ -1030,6 +1043,21 @@ def _secret(value, owner, variable, variables):
     return '${' + variable + '}'
 
 
+def _without_secret(field, value, connection, variables):
+    """A connection's field or option as the file holds it: a secret in it - a JDBC URL's password - becomes a reference
+    too, as _secret() makes one of a password. Only in text: a reference inside a list or an object isn't expanded."""
+    if not isinstance(value, str) or field in ('name', 'db', 'password'):
+        return value
+    made = []
+
+    def reference(secret):
+        made.append(secret)
+        number = (str(len(made)),) if len(made) > 1 else ()
+        return _secret(secret, f'connection {connection}', _variable(connection, field, *number), variables)
+
+    return connsecrets.mask(field, value, reference)
+
+
 def _without_defaults(grants):
     """A grant as written in a file: every field left at the API's default dropped - but `connections`, whose
     default is every connection, always kept."""
@@ -1104,6 +1132,8 @@ def export(kinds=KINDS, examples=False):
                           and k != 'password'})
             options = {k: v for k, v in sorted(details.items())
                        if k not in (*entry, *connections.TOP_FIELDS, 'created_at', 'updated_at', 'example')}
+            for fields in (entry, options):
+                fields.update({k: _without_secret(k, v, name, variables) for k, v in fields.items()})
             if options:
                 entry['options'] = options
             doc['connections'].append(entry)

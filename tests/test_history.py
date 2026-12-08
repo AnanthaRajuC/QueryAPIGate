@@ -273,6 +273,17 @@ class SqliteBatchTests(HistoryTestCase):
                              {'executed_at': f'2026-01-01 00:00:{i:02d}', 'status': 'success', 'i': i, **entry})
                 for i in range(count)]
 
+    def test_a_connection_opened_before_the_store_had_tables_writes_once_it_has(self):
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {'QUERYAPIGATE_HOME': home}):
+            with self.assertRaises(sqlite3.OperationalError):  # as the writer thread's first sweep can
+                db.connection().execute('SELECT 1 FROM events')
+            maker = threading.Thread(target=lambda: (db.init_schema(), db.close()))  # another connection makes them
+            maker.start()
+            maker.join()
+            history.write(self.rows(2, name=None), db.current_target())
+            self.assertEqual(self.stored(), 2)
+            db.close()
+
     def written(self, rows):
         """The statements history.write() runs on this thread's connection, each up to its VALUES. Python's trace
         names the outer statement again for each step of a trigger, so the same one can appear more than once."""

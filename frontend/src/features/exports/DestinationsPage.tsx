@@ -180,7 +180,7 @@ export function DestinationsPage() {
   );
 }
 
-function DestinationForm({ name }: { name?: string }) {
+export function DestinationForm({ name }: { name?: string }) {
   const detail = useQuery({
     queryKey: ['destinations', 'detail', name],
     queryFn: async () =>

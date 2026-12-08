@@ -2,8 +2,9 @@
 
 A connection is stored as its database type, active flag and a details object (host, port, user, password,
 database, plus any driver option the runner passes through - sslmode, jdbc_url, jar, ...). Passwords never leave
-the server: responses mask a literal or encrypted one, and echoing the mask back keeps the stored value. Every
-change is audited exactly as the legacy routes audit theirs (the password only ever as "changed").
+the server: responses mask a literal or encrypted one, and echoing the mask back keeps the stored value - and the same
+goes for a secret in any other field, such as a JDBC URL's (connsecrets.py). Every change is audited exactly as the
+legacy routes audit theirs (the password only ever as "changed").
 """
 import hashlib
 import json
@@ -11,7 +12,7 @@ import re
 
 from flask import g, has_request_context
 
-from .. import config, duckfiles, engine, masking, metrics, pool, schema, scope, secretrefs, store
+from .. import config, connsecrets, duckfiles, engine, masking, metrics, pool, schema, scope, secretrefs, store
 from ..db import DEFAULT_WORKSPACE
 from ..errors import ApiError
 
@@ -72,18 +73,20 @@ def audit_changes(before, after):
     diff = {k: {'from': (before or {}).get(k), 'to': (after or {}).get(k)} for k in sorted(keys)
             if (before or {}).get(k) != (after or {}).get(k)}
     diff.pop('updated_at', None)
-    if 'password' in diff:
-        diff['password'] = 'changed'
+    for key, change in diff.items():
+        shown = {way: connsecrets.mask_details({key: value})[key] for way, value in change.items()}
+        diff[key] = 'changed' if key == 'password' or shown['from'] == shown['to'] else shown
     return diff
 
 
 def _masked(name, details):
-    return store.mask_passwords({name: details})[name]
+    return connsecrets.mask_details(store.mask_passwords({name: details})[name])
 
 
 def to_item(name, details):
     """The list shape: what identifies a connection and its live usage - never credentials or driver options."""
     usage = metrics.summary_for_connection(name)
+    details = connsecrets.mask_details(details)
     return {
         'name': name, 'db': details.get('db'), 'active': bool(details.get('active', True)),
         'host': details.get('host') or None, 'port': details.get('port') or None,
@@ -152,6 +155,7 @@ def create(data, actor):
     if 'db' not in fields:
         raise ApiError(f"db is required - one of: {', '.join(config.SUPPORTED_DB_TYPES)}", code='invalid_body')
     fields.setdefault('active', True)
+    connsecrets.refuse_masks(fields)
     refuse_local_files(fields)
     secretrefs.refuse_member_references(fields)
     store.update_connections({name: fields})
@@ -163,7 +167,8 @@ def create(data, actor):
 
 def update(name, data, actor):
     """Merge the given fields into the stored connection - anything not mentioned (driver options included) is
-    kept; a field set to null is removed; the password mask keeps the stored password."""
+    kept; a field set to null is removed; a mask - the password's, or a secret's in another field sent back as it was
+    shown - keeps what is stored."""
     masking.forget_schema(name)  # its tables may differ now: masking traces against a fresh schema
     before = load(name)
     fields = _fields(data)
@@ -172,7 +177,8 @@ def update(name, data, actor):
         if value is None and key not in ('db', 'active'):
             merged.pop(key, None)
         else:
-            merged[key] = value
+            merged[key] = connsecrets.restore(key, value, before.get(key))
+    connsecrets.refuse_masks({key: merged[key] for key in fields if key in merged})
     if 'password' not in fields and 'password' in before:
         merged['password'] = config.PASSWORD_MASK  # keep the stored (possibly encrypted) value as it is
     refuse_local_files(merged, before)
@@ -197,7 +203,7 @@ def delete(name, reason, actor):
 
 def _probe_details(data):
     """Connection fields to try: given directly (a form not saved yet), or a saved connection's own when only its
-    name is given - with a masked password resolved to the stored one."""
+    name is given - with a masked password, or a masked secret in another field, resolved to the stored one."""
     if not isinstance(data, dict):
         raise ApiError('The request body must be a JSON object', code='invalid_body')
     name = data.get('name')
@@ -209,6 +215,8 @@ def _probe_details(data):
     if fields.get('password') == config.PASSWORD_MASK:
         fields['password'] = store.read_connections().get(name or '', {}).get('password', '')
     saved = store.read_connections().get(name) if name else None
+    fields = {key: connsecrets.restore(key, value, (saved or {}).get(key)) for key, value in fields.items()}
+    connsecrets.refuse_masks(fields)
     refuse_local_files(fields, saved)  # a probe opens it too
     secretrefs.refuse_member_references(fields, saved, probe=True)  # and sends its secret to the host it names
     return store.resolve_ad_hoc(fields), None
@@ -252,7 +260,7 @@ def deleted():
             continue
         if (entry.get('workspace') or DEFAULT_WORKSPACE) != workspace:
             continue
-        c = entry.get('changes') or {}
+        c = connsecrets.mask_details(entry.get('changes') or {})  # an entry written before secrets were masked, too
         out.append({'name': entry.get('target'), 'db': c.get('db'), 'host': c.get('host') or None,
                     'port': c.get('port') or None, 'database': c.get('database') if isinstance(c.get('database'), str)
                     else None, 'deleted_at': entry.get('timestamp'), 'deleted_by': entry.get('actor'),

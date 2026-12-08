@@ -1,0 +1,319 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { fakeBackend } from '@/test/fakeBackend';
+import { baseRoutes } from '@/test/fixtures';
+import { renderAt } from '@/test/renderApp';
+
+import { ALL_ITEMS, envLine, envLines } from './catalog';
+import { filesEntry } from './connected';
+import { LOGOS } from './logos';
+
+vi.mock('@/components/SqlEditor', () => ({ SqlEditor: () => <textarea aria-label="SQL" /> }));
+
+afterEach(() => vi.unstubAllGlobals());
+
+const connection = (name: string, db: string, extra: Record<string, unknown> = {}) => ({
+  name,
+  db,
+  active: true,
+  host: 'h',
+  port: 1,
+  database: 'd',
+  user: 'u',
+  example: false,
+  created_at: '2026-10-01 10:00:00',
+  updated_at: '2026-10-01 10:00:00',
+  usage: { queries: 0, errors: 0, rows: 0, avg_duration_ms: null },
+  ...extra,
+});
+const row = (env: string, value: string, source = 'default') => ({
+  label: env,
+  description: '',
+  env,
+  value,
+  source,
+  env_value: null,
+  secret: false,
+  experimental: false,
+  group: null,
+});
+const me = (capabilities: string[]) => ({
+  'GET /api/v1/me': () => ({ name: 'alice', role: 'x', via: 'token', capabilities, data_access: true }),
+});
+
+const routes = () => ({
+  ...baseRoutes(),
+  'GET /api/v1/connections': () => ({
+    items: [
+      connection('shop', 'postgres'),
+      connection('crm', 'postgres'),
+      connection('lake', 'duckdb', { database: ':memory:' }),
+    ],
+  }),
+  'GET /api/v1/connections/lake': () => ({
+    ...connection('lake', 'duckdb', { database: ':memory:' }),
+    password: null,
+    options: { allowed_paths: ['s3://lake/'], storage: 's3' },
+  }),
+  'GET /api/v1/connections/shop': () => ({
+    ...connection('shop', 'postgres'),
+    password: '********',
+    options: { sslmode: 'require', login_blob: 'hunter2' },
+  }),
+  'GET /api/v1/queries': () => ({
+    items: [
+      { name: 'orders', connection_name: 'shop' },
+      { name: 'other', connection_name: 'crm' },
+    ],
+  }),
+  'GET /api/v1/usage/agents': () => ({
+    items: [
+      {
+        agent: 'support-bot',
+        calls: 12,
+        rows: 340,
+        errors: 1,
+        last_seen: '2026-10-01 10:00:00',
+        connections: ['shop'],
+        queries: { orders: 12 },
+      },
+    ],
+  }),
+  'GET /api/v1/destinations': () => ({ items: [{ name: 'out', url: 's3://bucket/out/' }] }),
+  'GET /api/v1/cdc-sources': () => ({ items: [] }),
+  'GET /api/v1/webhooks': () => ({ items: [] }),
+  'GET /api/v1/settings': () => ({
+    items: [
+      {
+        id: 'cache',
+        area: 'performance',
+        title: 'Cache',
+        description: '',
+        rows: [
+          row('QUERYAPIGATE_REDIS_URL', 'redis (redis.internal)', 'env'),
+          row('QUERYAPIGATE_DATABASE_URL', 'SQLite'),
+          row('QUERYAPIGATE_MCP_PORT', '8765'),
+        ],
+      },
+    ],
+  }),
+});
+
+const card = (name: string) => screen.findByRole('article', { name });
+const names = () =>
+  screen.getAllByRole('button', { name: /^Details: / }).map((b) => b.getAttribute('aria-label')!.slice(9));
+const drawer = () => within(document.getElementById('drawer')!);
+
+describe('Integrations', () => {
+  it('opens on what is connected, by kind', async () => {
+    fakeBackend(routes());
+    renderAt('/');
+    await userEvent.click(
+      within(screen.getByRole('tablist', { name: 'Sections' })).getByRole('tab', { name: 'Integrations' }),
+    );
+    expect(await screen.findByRole('heading', { level: 1, name: 'Integrations' })).toBeInTheDocument();
+    await waitFor(() => expect(names()).toEqual(['crm', 'shop', 'lake', 'support-bot', 'out', 'Redis']));
+    expect(
+      [...document.querySelectorAll('#connected-table .ig-group')].map((r) => r.textContent!.trim()),
+    ).toEqual(['Data sources 3', 'AI agents 1', 'Events and delivery 1', 'Scale and monitoring 1']);
+    // the files connection is the storage its paths name
+    await waitFor(() => expect(screen.getByRole('row', { name: /^lake/ })).toHaveTextContent('Amazon S3'));
+    expect(screen.getByRole('row', { name: /^shop/ })).toHaveTextContent('h:1 / d');
+    expect(screen.getByRole('row', { name: /^shop/ })).toHaveTextContent('1 saved query');
+    expect(screen.getByRole('row', { name: /^Redis/ })).toHaveTextContent('redis (redis.internal)');
+  });
+
+  it('shows a connection in full: no secret, what uses it, and a test', async () => {
+    const { calls } = fakeBackend({
+      ...routes(),
+      'POST /api/v1/connections/test': () => ({ ok: true, elapsed_ms: 4 }),
+    });
+    renderAt('/integrations');
+    await userEvent.click(await screen.findByRole('button', { name: 'Details: shop' }));
+    expect(await drawer().findByText('Stored, not shown')).toBeInTheDocument();
+    expect(drawer().getByText('require')).toBeInTheDocument();
+    // an option the Console doesn't know is named, never shown
+    expect(drawer().getByText('login_blob')).toBeInTheDocument();
+    expect(document.getElementById('drawer')).not.toHaveTextContent('hunter2');
+    expect(drawer().getByRole('link', { name: 'orders' })).toHaveAttribute('href', '/queries/orders');
+    expect(drawer().queryByRole('link', { name: 'other' })).toBeNull();
+    await userEvent.click(drawer().getByRole('button', { name: 'Test' }));
+    expect(await drawer().findByText('✓ Connected (4 ms)')).toBeInTheDocument();
+    expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ name: 'shop' });
+    await userEvent.click(drawer().getByRole('button', { name: 'Edit' }));
+    expect(await drawer().findByLabelText('Host')).toHaveValue('h');
+  });
+
+  it('shows the details of what is not a connection too', async () => {
+    fakeBackend(routes());
+    renderAt('/integrations');
+    await userEvent.click(await screen.findByRole('button', { name: 'Details: support-bot' }));
+    expect(await drawer().findByText('340')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Details: out' }));
+    expect(await drawer().findByText('s3://bucket/out/')).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('button', { name: 'Details: Redis' }));
+    expect(await drawer().findByText('QUERYAPIGATE_REDIS_URL', { selector: 'code' })).toBeInTheDocument();
+    await userEvent.click(drawer().getByRole('button', { name: 'Change' }));
+    expect(await drawer().findByLabelText('Environment lines')).toBeInTheDocument();
+  });
+
+  it('names what is connected on its card, which opens its details', async () => {
+    fakeBackend(routes());
+    renderAt('/integrations/data');
+    const pg = within(await card('PostgreSQL'));
+    await userEvent.click(await pg.findByRole('button', { name: 'shop' }));
+    expect(await drawer().findByText('Stored, not shown')).toBeInTheDocument();
+    expect(pg.getByRole('button', { name: 'Add another: PostgreSQL' })).toBeInTheDocument();
+    // DuckDB's only connection reads files, so it isn't DuckDB's
+    expect(within(await card('DuckDB')).queryByRole('list', { name: 'Connected' })).toBeNull();
+  });
+
+  it('opens on what can be connected when nothing is', async () => {
+    fakeBackend({
+      ...routes(),
+      'GET /api/v1/connections': () => ({ items: [] }),
+      'GET /api/v1/destinations': () => ({ items: [] }),
+      'GET /api/v1/usage/agents': () => ({ items: [] }),
+      'GET /api/v1/settings': () => ({ items: [] }),
+    });
+    renderAt('/integrations');
+    expect(await card('PostgreSQL')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Data sources' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('opens the connection form filled in, and creates the connection', async () => {
+    const { calls } = fakeBackend({
+      ...routes(),
+      'POST /api/v1/connections': () => connection('events', 'clickhouse'),
+    });
+    renderAt('/integrations/data');
+    await userEvent.click(await screen.findByRole('button', { name: 'Connect: ClickHouse' }));
+    expect(drawer().getByLabelText('Database type')).toHaveValue('clickhouse');
+    expect(drawer().getByLabelText('Port')).toHaveValue(9000);
+    await userEvent.type(drawer().getByLabelText('Name'), 'events');
+    await userEvent.type(drawer().getByLabelText('Host'), 'ch.internal');
+    await userEvent.click(drawer().getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true));
+    expect(calls.find((c) => c.method === 'POST')!.body).toMatchObject({
+      name: 'events',
+      db: 'clickhouse',
+      host: 'ch.internal',
+      port: 9000,
+    });
+  });
+
+  it('starts another form afresh, not with what the last one held', async () => {
+    fakeBackend(routes());
+    renderAt('/integrations/data');
+    await userEvent.click(await screen.findByRole('button', { name: 'Connect: ClickHouse' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Connect: MongoDB' }));
+    expect(drawer().getByLabelText('Database type')).toHaveValue('mongo');
+    expect(drawer().getByLabelText('Port')).toHaveValue(27017);
+  });
+
+  it('connects Cloudflare R2, with its account ID', async () => {
+    const { calls } = fakeBackend({
+      ...routes(),
+      'POST /api/v1/connections': () => connection('r2', 'duckdb'),
+    });
+    renderAt('/integrations/data');
+    await userEvent.click(await screen.findByRole('button', { name: 'Read files: Cloudflare R2' }));
+    await userEvent.type(drawer().getByLabelText('Name'), 'r2');
+    await userEvent.type(drawer().getByLabelText('Account ID'), 'abc123');
+    await userEvent.type(drawer().getByLabelText('Allowed paths'), 'r2://lake/');
+    await userEvent.click(drawer().getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true));
+    expect(calls.find((c) => c.method === 'POST')!.body).toMatchObject({
+      db: 'duckdb',
+      database: ':memory:',
+      options: { storage: 'r2', account_id: 'abc123', allowed_paths: ['r2://lake/'] },
+    });
+  });
+
+  it('writes the environment lines of a server setting, sending nothing', async () => {
+    const { calls } = fakeBackend(routes());
+    renderAt('/integrations/security');
+    await userEvent.click(await screen.findByRole('button', { name: 'Set up: Console sign-in (SSO)' }));
+    const lines = () => drawer().getByLabelText('Environment lines').textContent;
+    const copy = drawer().getByRole('button', { name: 'Copy' });
+    expect(copy).toBeDisabled();
+    await userEvent.type(drawer().getByLabelText(/^Issuer/), 'https://idp.example.com');
+    await userEvent.type(drawer().getByLabelText(/^Client ID/), 'qag');
+    await userEvent.type(drawer().getByLabelText(/^Groups to roles/), 'owner=my team');
+    const before = calls.length;
+    expect(copy).toBeEnabled();
+    expect(lines()).toBe(
+      [
+        'QUERYAPIGATE_SSO_ISSUER=https://idp.example.com',
+        'QUERYAPIGATE_SSO_CLIENT_ID=qag',
+        'QUERYAPIGATE_SSO_CLIENT_SECRET_FILE=/run/secrets/sso_client_secret',
+        `QUERYAPIGATE_SSO_REDIRECT_URL=${window.location.origin}/auth/sso/callback`,
+        "QUERYAPIGATE_SSO_ROLES='owner=my team'",
+      ].join('\n'),
+    );
+    expect(drawer().queryByLabelText(/secret/i)).toBeNull(); // a secret is never typed here
+    await userEvent.click(copy);
+    expect(calls).toHaveLength(before);
+  });
+
+  it('shows what an AI client needs, at the port the MCP server has', async () => {
+    fakeBackend(routes());
+    renderAt('/integrations/agents');
+    await within(await card('Any MCP client')).findByRole('button', { name: 'support-bot' });
+    await userEvent.click(screen.getByRole('button', { name: 'Connect: GitHub Copilot' }));
+    const text = drawer().getByLabelText('MCP client configuration').textContent!;
+    expect(JSON.parse(text).servers.queryapigate.url).toBe('http://localhost:8765/mcp');
+  });
+
+  it('is searched in every tab, by what an entry is also called and what is connected', async () => {
+    fakeBackend(routes());
+    renderAt('/integrations');
+    const search = await screen.findByRole('searchbox', { name: 'Search integrations' });
+    const found = () => screen.getAllByRole('article').map((a) => a.getAttribute('aria-label'));
+    await userEvent.type(search, 'valkey');
+    expect(found()).toEqual(['Redis']);
+    await userEvent.clear(search);
+    await userEvent.type(search, 'mariadb');
+    expect(found()).toEqual(['MySQL and MariaDB']);
+    await userEvent.clear(search);
+    await userEvent.type(search, 'crm');
+    await waitFor(() => expect(found()).toEqual(['PostgreSQL']));
+    await userEvent.click(screen.getByRole('tab', { name: /^Connected/ }));
+    expect(search).toHaveValue('');
+    expect(await screen.findByRole('button', { name: 'Details: crm' })).toBeInTheDocument();
+  });
+
+  it('gives a role only what it may do: no forms to one that reads, no server settings to a workspace', async () => {
+    fakeBackend({ ...routes(), ...me(['connections.read']) });
+    renderAt('/integrations/data');
+    await card('PostgreSQL');
+    await waitFor(() => expect(screen.queryByRole('tab', { name: 'Sign-in and secrets' })).toBeNull());
+    expect(screen.queryByRole('button', { name: /^(Connect|Set up|Read files|Export to it): / })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Guide: PostgreSQL' })).toBeInTheDocument();
+  });
+});
+
+describe('the integrations catalog', () => {
+  it('knows a files connection by its paths', () => {
+    expect(filesEntry(['s3://b/'])).toBe('s3');
+    expect(filesEntry(['gs://b/'])).toBe('gcs');
+    expect(filesEntry(['r2://b/'])).toBe('r2');
+    expect(filesEntry(['/data'])).toBe('local-files');
+  });
+
+  const items = ALL_ITEMS;
+
+  it('names each entry once, with a mark that exists', () => {
+    expect(new Set(items.map((i) => i.id)).size).toBe(items.length);
+    for (const item of items) if (item.logo) expect(LOGOS[item.logo], item.id).toBeTruthy();
+  });
+
+  it('quotes what a shell or Compose would read as something else', () => {
+    expect(envLine('A', 'redis://h:6379/0')).toBe('A=redis://h:6379/0');
+    expect(envLine('A', 'pa$s #1')).toBe("A='pa$s #1'");
+    expect(envLine('A', "it's")).toBe("A='it'\\''s'");
+    expect(envLines([{ env: 'A', label: '', placeholder: '' }], { A: '  ' })).toEqual([]);
+  });
+});

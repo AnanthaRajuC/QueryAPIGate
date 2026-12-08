@@ -1348,7 +1348,9 @@ SCHEMAS = {
                              'description': "Masked as ******** unless it is a ${ENV_VAR} reference; send the mask "
                                             'back (or leave password out) to keep it.'},
                 'options': {'type': 'object', 'additionalProperties': True,
-                            'description': 'Driver options passed through to the connection (sslmode, jdbc_url, ...).'},
+                            'description': 'Driver options passed through to the connection (sslmode, jdbc_url, ...). '
+                                           "A secret in one - a JDBC URL's password - is masked as ********, as it is "
+                                           'in host, user and database; send the value back as it is to keep it.'},
             }}],
     },
     'ConnectionInput': {

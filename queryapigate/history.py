@@ -490,6 +490,9 @@ def _write_sqlite(target, found, adhoc, saved, touched):
     if getattr(_sqlite_ready, 'conn', None) is not conn:
         for statement in _SQLITE_BATCH:  # TEMP: this connection's own, outside the store's write lock
             conn.execute(statement)
+        # A connection that opened the store before its tables were made still believes it has none. A statement that
+        # names a missing table has SQLite look again; one whose trigger names it fails, with no look.
+        conn.execute('SELECT 1 FROM events LIMIT 0')
         _sqlite_ready.conn = conn
     runs = [[workspace, None, None, executed_at, entry_json, status, key_name]
             for workspace, executed_at, entry_json, status, key_name in adhoc]

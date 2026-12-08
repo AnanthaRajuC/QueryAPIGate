@@ -137,7 +137,7 @@ QUERYAPIGATE_ENCRYPTION_KEY must be a valid Fernet key*. The same key twice is r
 - **Doesn't protect:** a running server - it holds the key in memory - or anyone who can read its environment.
   Database-side protection still matters: give QueryAPIGate a database user with only the rights it needs.
 - **Covers connection passwords only.** API keys are never stored at all (only a SHA-256 hash). Other connection
-  fields - host, user, `options` - are stored as given.
+  fields - host, user, `options` - are stored as given, so keep a password out of a JDBC URL: give it as `password`.
 
 ## Next steps
 

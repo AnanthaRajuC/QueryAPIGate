@@ -354,4 +354,68 @@ describe('Connections', () => {
     expect(calls.find((c) => c.method === 'DELETE')!.body).toEqual({ reason: 'moved to the new cluster' });
     expect(await screen.findByText('Deleted shop')).toBeInTheDocument();
   });
+
+  it('creates a JDBC connection from its driver and URL, the class filled in for the database picked', async () => {
+    const { calls } = fakeBackend({ ...routes(), 'POST /api/v1/connections': () => conn('sales') });
+    renderAt('/connections');
+    await userEvent.click(await screen.findByRole('button', { name: 'New connection' }));
+    const drawer = within(document.getElementById('drawer')!);
+    await userEvent.type(drawer.getByLabelText('Name'), 'sales');
+    await userEvent.type(drawer.getByLabelText('Host'), 'typed-before');
+    await userEvent.selectOptions(drawer.getByLabelText('Database type'), 'jdbc');
+    expect(drawer.getByLabelText('Host')).not.toBeVisible();
+    expect(drawer.getByLabelText('Default database')).not.toBeVisible();
+    await userEvent.selectOptions(drawer.getByLabelText('Database'), 'SQL Server');
+    expect(drawer.getByLabelText('Driver class')).toHaveValue('com.microsoft.sqlserver.jdbc.SQLServerDriver');
+    await userEvent.click(drawer.getByRole('button', { name: 'Create' })); // no jar, no URL
+    expect(calls.some((c) => c.method === 'POST')).toBe(false);
+    await userEvent.type(drawer.getByLabelText('JDBC URL'), 'jdbc:sqlserver://db:1433');
+    await userEvent.type(drawer.getByLabelText('Driver jar'), '/opt/jdbc/mssql.jar');
+    await userEvent.click(drawer.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true));
+    const body = calls.find((c) => c.method === 'POST')!.body as Record<string, unknown>;
+    expect(body).toMatchObject({
+      name: 'sales',
+      db: 'jdbc',
+      options: {
+        jar: '/opt/jdbc/mssql.jar',
+        driver_class: 'com.microsoft.sqlserver.jdbc.SQLServerDriver',
+        jdbc_url: 'jdbc:sqlserver://db:1433',
+      },
+    });
+    expect(body).not.toHaveProperty('host');
+  });
+
+  it('edits a JDBC connection, sending a masked URL back as it was shown', async () => {
+    const url = 'jdbc:oracle:thin:scott/********@//db:1521/X';
+    const { calls } = fakeBackend({
+      ...routes(),
+      'GET /api/v1/connections/shop': () => ({
+        ...conn('shop', { db: 'jdbc', host: null, port: null, database: null }),
+        password: '********',
+        options: { jar: '/opt/a.jar', driver_class: 'oracle.jdbc.OracleDriver', jdbc_url: url },
+      }),
+      'PATCH /api/v1/connections/shop': () => conn('shop'),
+    });
+    renderAt('/connections');
+    await waitFor(() => expect(table().querySelector('tr[data-name="shop"]')).not.toBeNull());
+    await userEvent.click(
+      within(table().querySelector('tr[data-name="shop"]') as HTMLElement).getByRole('button', {
+        name: 'Edit',
+      }),
+    );
+    const drawer = within(document.getElementById('drawer')!);
+    expect(await drawer.findByLabelText('Database type')).toHaveValue('jdbc');
+    expect(drawer.getByLabelText('Database')).toHaveValue('oracle');
+    expect(drawer.getByText(/password in it is hidden/)).toBeInTheDocument();
+    await userEvent.clear(drawer.getByLabelText('Driver jar'));
+    await userEvent.type(drawer.getByLabelText('Driver jar'), '/opt/b.jar');
+    await userEvent.click(drawer.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true));
+    expect(calls.find((c) => c.method === 'PATCH')!.body).toMatchObject({
+      db: 'jdbc',
+      host: null,
+      options: { jar: '/opt/b.jar', driver_class: 'oracle.jdbc.OracleDriver', jdbc_url: url },
+    });
+  });
 });

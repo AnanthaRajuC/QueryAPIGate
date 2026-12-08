@@ -18,7 +18,7 @@ import logging
 
 from flask import g
 
-from . import config, tracing
+from . import config, connsecrets, tracing
 
 _PLAIN_FORMAT = '%(asctime)s %(levelname)s %(name)s [%(request_id)s key=%(key)s]: %(message)s'
 # Every attribute a plain LogRecord carries with no `extra` at all - used to spot which attributes on a
@@ -39,7 +39,17 @@ class _RequestContextFilter(logging.Filter):
         return True
 
 
-class _PlainFormatter(logging.Formatter):
+class _Formatter(logging.Formatter):
+    """A traceback without the secret in a connection's URL: a JDBC driver's error names the URL it was given."""
+
+    def formatException(self, ei):
+        text = super().formatException(ei)
+        if '://' not in text and 'jdbc:' not in text:
+            return text
+        return '\n'.join(connsecrets.mask_text(line) for line in text.split('\n'))
+
+
+class _PlainFormatter(_Formatter):
     """One event, one line: a line break in the message - a caller's SQL, a request path with %0A in it - is written
     as \\n, so it can't start what reads as a log line of its own (CodeQL py/log-injection). A traceback keeps its
     lines: it comes after the message, from the server, not a caller."""
@@ -53,7 +63,7 @@ class _PlainFormatter(logging.Formatter):
             record.message = message
 
 
-class _JsonFormatter(logging.Formatter):
+class _JsonFormatter(_Formatter):
     def format(self, record):
         payload = {
             'time': self.formatTime(record, '%Y-%m-%dT%H:%M:%S'),

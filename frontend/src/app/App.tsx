@@ -99,6 +99,10 @@ const DestinationsPage = lazy(() =>
 
 const McpPage = lazy(() => import('@/features/mcp/McpPage').then((m) => ({ default: m.McpPage })));
 
+const IntegrationsPage = lazy(() =>
+  import('@/features/integrations/IntegrationsPage').then((m) => ({ default: m.IntegrationsPage })),
+);
+
 const HelpPage = lazy(() => import('@/features/help/HelpPage').then((m) => ({ default: m.HelpPage })));
 
 export function App() {
@@ -114,6 +118,14 @@ export function App() {
           element={
             <Suspense fallback={<Loading />}>
               <HomePage />
+            </Suspense>
+          }
+        />
+        <Route
+          path="integrations/:tab?"
+          element={
+            <Suspense fallback={<Loading />}>
+              <IntegrationsPage />
             </Suspense>
           }
         />
