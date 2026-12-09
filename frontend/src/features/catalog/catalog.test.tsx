@@ -133,4 +133,57 @@ describe('API Catalog', () => {
     expect(lines[1]).toMatch(/^films,Draft pending,About films,,catalog,key:partner,lite,SQL,/);
     vi.unstubAllGlobals();
   });
+
+  it('downloads what is shown as JSON, each value as it is', async () => {
+    fakeBackend(routes());
+    renderAt('/catalog');
+    await table();
+    let blob: Blob | undefined;
+    vi.stubGlobal('URL', {
+      ...URL,
+      createObjectURL: (b: Blob) => {
+        blob = b;
+        return 'blob:catalog';
+      },
+      revokeObjectURL: () => {},
+    });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    await userEvent.click(screen.getByRole('button', { name: 'Download JSON' }));
+    expect(click).toHaveBeenCalled();
+    expect(blob!.type).toBe('application/json');
+    const items = JSON.parse(await blob!.text()) as Record<string, unknown>[];
+    expect(items).toHaveLength(2);
+    // the columns shown, in their order
+    expect(Object.keys(items[0]!)).toEqual([
+      'name',
+      'status',
+      'description',
+      'tags',
+      'collection',
+      'granted_to',
+      'connection',
+      'type',
+      'updated_at',
+      'created_at',
+      'last_used_at',
+      'mcp',
+      'has_description',
+      'has_tags',
+      'checks_passed_percent',
+    ]);
+    // lists, objects, numbers and true/false - not the CSV's text
+    expect(items[0]).toMatchObject({
+      name: 'films',
+      status: 'Draft pending',
+      tags: [],
+      collection: 'catalog',
+      granted_to: { roles: [], keys: ['partner'] },
+      connection: 'lite',
+      type: 'SQL',
+      has_description: true,
+      has_tags: false,
+    });
+    expect(typeof items[0]!.checks_passed_percent).toBe('number');
+    vi.unstubAllGlobals();
+  });
 });

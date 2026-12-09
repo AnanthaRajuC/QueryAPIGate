@@ -14,7 +14,7 @@ import { useTableControls, type Column } from '@/components/useTableControls';
 // API Catalog (the API area's third tab): every saved query - every API - as one row of a wide table, the way an API
 // catalog lists them: its status, what it says about itself, where it is filed and who is granted it, its ages, whether
 // agents can call it over MCP, and a few checks (described, tagged, filed). Search, sortable columns, a column chooser
-// (kept in this browser), a CSV of what is shown, and under each column a summary of it. From what the Console already
+// (kept in this browser), a CSV or JSON of what is shown, and under each column a summary of it. From what the Console already
 // reads - saved queries, collections and the MCP tools list.
 
 type Query = Schemas['QuerySummary'];
@@ -33,6 +33,8 @@ type CatalogColumn = Column<Row> & {
   cell: (row: Row) => ReactNode;
   /** The column in the CSV. */
   csv: (row: Row) => string;
+  /** The column in the JSON: its field's name, and its value as it is - a list, a number, true or false, or null. */
+  json: [string, (row: Row) => unknown];
   /** Under the column: a summary of what it shows. */
   foot?: (rows: Row[]) => ReactNode;
 };
@@ -72,6 +74,7 @@ const COLUMNS: CatalogColumn[] = [
       </Link>
     ),
     csv: (r) => r.name,
+    json: ['name', (r) => r.name],
   },
   {
     key: 'status',
@@ -95,6 +98,7 @@ const COLUMNS: CatalogColumn[] = [
       </span>
     ),
     csv: (r) => r.status,
+    json: ['status', (r) => r.status],
     foot: (rows) => (
       <Split
         label="Status"
@@ -117,6 +121,7 @@ const COLUMNS: CatalogColumn[] = [
     sort: (r) => r.description,
     cell: (r) => <span className="cat-desc">{r.description || <span className="dim">—</span>}</span>,
     csv: (r) => r.description,
+    json: ['description', (r) => r.description || null],
   },
   {
     key: 'tags',
@@ -136,6 +141,7 @@ const COLUMNS: CatalogColumn[] = [
         <span className="dim">—</span>
       ),
     csv: (r) => r.tags.join('; '),
+    json: ['tags', (r) => r.tags],
   },
   {
     key: 'collection',
@@ -144,6 +150,7 @@ const COLUMNS: CatalogColumn[] = [
     sort: (r) => r.collection,
     cell: (r) => r.collection ?? <span className="dim">—</span>,
     csv: (r) => r.collection ?? '',
+    json: ['collection', (r) => r.collection ?? null],
   },
   {
     key: 'grants',
@@ -170,6 +177,7 @@ const COLUMNS: CatalogColumn[] = [
         </span>
       ),
     csv: (r) => (r.grants ? [...r.grants.roles, ...r.grants.keys.map((k) => `key:${k}`)].join('; ') : ''),
+    json: ['granted_to', (r) => r.grants],
   },
   {
     key: 'connection',
@@ -178,6 +186,7 @@ const COLUMNS: CatalogColumn[] = [
     sort: (r) => r.connection_name,
     cell: (r) => <span className="mono dim">{r.connection_name ?? '—'}</span>,
     csv: (r) => r.connection_name ?? '',
+    json: ['connection', (r) => r.connection_name ?? null],
   },
   {
     key: 'type',
@@ -186,6 +195,7 @@ const COLUMNS: CatalogColumn[] = [
     sort: (r) => r.query_type,
     cell: (r) => <span className="tag">{r.query_type === 'mongo' ? 'MongoDB' : 'SQL'}</span>,
     csv: (r) => (r.query_type === 'mongo' ? 'MongoDB' : 'SQL'),
+    json: ['type', (r) => (r.query_type === 'mongo' ? 'MongoDB' : 'SQL')],
     foot: (rows) => (
       <Split
         label="Type"
@@ -203,6 +213,7 @@ const COLUMNS: CatalogColumn[] = [
     sort: (r) => r.endpoint,
     cell: (r) => <span className="mono">{r.endpoint}</span>,
     csv: (r) => r.endpoint,
+    json: ['endpoint', (r) => r.endpoint],
   },
   {
     key: 'updated',
@@ -211,6 +222,7 @@ const COLUMNS: CatalogColumn[] = [
     sort: (r) => r.updated_at,
     cell: (r) => <Time value={r.updated_at} relative />,
     csv: (r) => r.updated_at ?? '',
+    json: ['updated_at', (r) => r.updated_at ?? null],
   },
   {
     key: 'created',
@@ -219,6 +231,7 @@ const COLUMNS: CatalogColumn[] = [
     sort: (r) => r.created_at,
     cell: (r) => <Time value={r.created_at} relative />,
     csv: (r) => r.created_at ?? '',
+    json: ['created_at', (r) => r.created_at ?? null],
   },
   {
     key: 'used',
@@ -227,6 +240,7 @@ const COLUMNS: CatalogColumn[] = [
     sort: (r) => r.last_used_at,
     cell: (r) => <Time value={r.last_used_at} relative fallback={<span className="dim">never</span>} />,
     csv: (r) => r.last_used_at ?? '',
+    json: ['last_used_at', (r) => r.last_used_at ?? null],
   },
   {
     key: 'versions',
@@ -236,6 +250,7 @@ const COLUMNS: CatalogColumn[] = [
     sort: (r) => r.version_count,
     cell: (r) => <span className="mono">{r.version_count}</span>,
     csv: (r) => String(r.version_count),
+    json: ['versions', (r) => r.version_count],
   },
   {
     key: 'cache',
@@ -245,6 +260,7 @@ const COLUMNS: CatalogColumn[] = [
     cell: (r) =>
       r.cache_ttl ? <span className="mono">{r.cache_ttl} s</span> : <span className="dim">off</span>,
     csv: (r) => (r.cache_ttl ? String(r.cache_ttl) : ''),
+    json: ['cache_ttl_seconds', (r) => r.cache_ttl || null],
   },
   {
     key: 'mcp',
@@ -261,6 +277,7 @@ const COLUMNS: CatalogColumn[] = [
         <span className={r.mcp === 'Tool' ? 'cat-status ok' : 'cat-status pending'}>{r.mcp}</span>
       ),
     csv: (r) => r.mcp ?? '',
+    json: ['mcp', (r) => r.mcp],
     foot: (rows) => (
       <Split
         label="MCP"
@@ -278,6 +295,7 @@ const COLUMNS: CatalogColumn[] = [
     sort: (r) => r.example,
     cell: (r) => (r.example ? <span className="tag example">example</span> : <span className="dim">—</span>),
     csv: (r) => (r.example ? 'yes' : ''),
+    json: ['example', (r) => Boolean(r.example)],
   },
   {
     key: 'described',
@@ -286,6 +304,7 @@ const COLUMNS: CatalogColumn[] = [
     sort: (r) => r.checks.described,
     cell: (r) => passed(r.checks.described),
     csv: (r) => (r.checks.described ? 'passed' : 'failed'),
+    json: ['has_description', (r) => r.checks.described],
     foot: (rows) => <span className="cat-pct">{percent(rows, (r) => r.checks.described)}</span>,
   },
   {
@@ -295,6 +314,7 @@ const COLUMNS: CatalogColumn[] = [
     sort: (r) => r.checks.tagged,
     cell: (r) => passed(r.checks.tagged),
     csv: (r) => (r.checks.tagged ? 'passed' : 'failed'),
+    json: ['has_tags', (r) => r.checks.tagged],
     foot: (rows) => <span className="cat-pct">{percent(rows, (r) => r.checks.tagged)}</span>,
   },
   {
@@ -304,6 +324,7 @@ const COLUMNS: CatalogColumn[] = [
     sort: (r) => r.checks.filed,
     cell: (r) => passed(r.checks.filed),
     csv: (r) => (r.checks.filed ? 'passed' : 'failed'),
+    json: ['in_collection', (r) => r.checks.filed],
     foot: (rows) => <span className="cat-pct">{percent(rows, (r) => r.checks.filed)}</span>,
   },
   {
@@ -322,6 +343,7 @@ const COLUMNS: CatalogColumn[] = [
       </span>
     ),
     csv: (r) => `${Math.round((100 * checksPassed(r)) / CHECK_COUNT)}%`,
+    json: ['checks_passed_percent', (r) => Math.round((100 * checksPassed(r)) / CHECK_COUNT)],
     foot: (rows) => (
       <span className="cat-pct">
         {rows.length
@@ -347,17 +369,26 @@ function initialHidden(): Set<string> {
 
 const csvCell = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
 
-function download(columns: CatalogColumn[], rows: Row[]) {
+function save(text: string, type: string, filename: string) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 0);
+}
+
+function downloadCsv(columns: CatalogColumn[], rows: Row[]) {
   const lines = [
     columns.map((c) => csvCell(String(c.label))),
     ...rows.map((r) => columns.map((c) => csvCell(c.csv(r)))),
   ];
-  const blob = new Blob([lines.map((l) => l.join(',')).join('\n') + '\n'], { type: 'text/csv' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = 'queryapigate-apis.csv';
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 0);
+  save(lines.map((l) => l.join(',')).join('\n') + '\n', 'text/csv', 'queryapigate-apis.csv');
+}
+
+/** The same rows and columns as the CSV: an array, an object per API, each value as it is. */
+function downloadJson(columns: CatalogColumn[], rows: Row[]) {
+  const items = rows.map((r) => Object.fromEntries(columns.map((c) => [c.json[0], c.json[1](r)])));
+  save(JSON.stringify(items, null, 2) + '\n', 'application/json', 'queryapigate-apis.json');
 }
 
 export function CatalogPage() {
@@ -497,10 +528,19 @@ export function CatalogPage() {
           type="button"
           className="btn"
           disabled={!table.rows.length}
-          onClick={() => download(columns, table.rows)}
+          onClick={() => downloadCsv(columns, table.rows)}
           title="The APIs shown, with the columns shown"
         >
           Download CSV
+        </button>
+        <button
+          type="button"
+          className="btn"
+          disabled={!table.rows.length}
+          onClick={() => downloadJson(columns, table.rows)}
+          title="The APIs shown, with the columns shown - lists, numbers and true/false as they are"
+        >
+          Download JSON
         </button>
       </div>
       {body}
