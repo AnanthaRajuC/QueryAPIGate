@@ -68,12 +68,13 @@ For the whole picture, use the Access map, or reason it out from `GET /api/v1/ap
 
 ## One key: what can it reach?
 
-In the Console, **Access → API keys → (the key) → Details** is the key-centric view: the saved queries (APIs) it can
-reach and how each is granted, the connections and tables behind them, its limits and masking, and its full run
-history - clicking a query there opens its SQL. Each key on the list also carries a 30-day activity sparkline (and so
+In the Console, **Access → API keys → (the key) → Details** is the key-centric view. Its limits are at the top, and
+below them a tab each for the saved queries (APIs) it can reach and how each is granted, the databases it reaches,
+the tables and masking that apply, and its run history, which you can filter by query, result and time. Clicking a
+query on the APIs tab opens its SQL. Each key on the list also carries a 30-day activity sparkline (and so
 does each API, connection, cached query and MCP tool), so "granted but never used" shows at a glance.
 
-[![The Details page of the key acme-corp: created from role example-partner, its status, expiry, rate limit and limits; the two APIs it can reach through the examples-partner collection with activity sparklines; the examples connection, reached by saved query only; no table allow-list; and its usage history](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-21-key-details.png)](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-21-key-details.png)
+[![The Details page of the key acme-corp: created from role example-partner, its status, expiry, rate limit and limits; below them four tabs - APIs, Databases, Tables and Usage history - open on the APIs tab: the two APIs it can reach through the examples-partner collection, with activity sparklines](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-21-key-details.png)](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-21-key-details.png)
 
 *A key's Details - what it reaches, how, and what it did.*
 

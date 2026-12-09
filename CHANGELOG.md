@@ -142,6 +142,10 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ### Changed
 
+- **Console:** an API key's Details screen puts what it reaches in tabs - APIs, Databases, Tables and Usage history -
+  under its limits, instead of one long page. Usage history can be filtered to one saved query or ad-hoc SQL, to the
+  calls that succeeded or failed, and to the last hour, day, week or month, and pages back with Show more. The tab is
+  in the URL (`?tab=usage`), so a link can open it.
 - **Console:** DOMPurify 3.5.1, for two advisories about its `SAFE_FOR_TEMPLATES` option. The Console wasn't affected:
   it doesn't use that option.
 - **CI:** the upgrade fixtures from 0.58.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
