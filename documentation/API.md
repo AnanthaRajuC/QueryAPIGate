@@ -1950,6 +1950,8 @@ observe - the Console's Metrics screen. Set it wherever the server is reachable 
 keys, queries and connections. The Helm chart sets one (`metricsAuth`). Administrators are counted under one `admin`
 label, and signed-in users under one `jwt`, so no person's name is a label.
 
+- `process_start_time_seconds` - when this process started, in seconds since the Unix epoch: the name Prometheus
+  dashboards expect, so `time() - process_start_time_seconds` is its uptime.
 - `queryapigate_requests_total` - HTTP requests by method, endpoint, status and the calling key's name.
   `queryapigate_request_duration_seconds` - the same latency, by method and endpoint only (not by key, to keep
   the bucketed output from growing with the number of keys).

@@ -1394,6 +1394,64 @@ body.side-collapsed .side-toggle-icon i {
   padding: 12px;
 }
 
+/* The server (ServerCard.tsx), above the sidebar's foot: in the icon rail, its dot alone. */
+.server-card {
+  flex: none;
+  padding: 10px;
+}
+.server-card-box {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.server-card-text {
+  min-width: 0;
+}
+.server-card-status {
+  font: 600 12.5px var(--sans);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.server-card-host {
+  overflow: hidden;
+  font: 11.5px var(--mono);
+  color: var(--ink-3);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.server-card-foot {
+  padding: 6px 12px 0;
+  font-size: 11.5px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+body.side-collapsed .server-card-text,
+body.side-collapsed .server-card-foot {
+  display: none;
+}
+body.side-collapsed .server-card-box {
+  justify-content: center;
+  padding: 8px 0;
+  border-color: transparent;
+  background: none;
+}
+@media (max-width: 980px) {
+  .server-card-text,
+  .server-card-foot {
+    display: none;
+  }
+  .server-card-box {
+    justify-content: center;
+    padding: 8px 0;
+    border-color: transparent;
+    background: none;
+  }
+}
+
 /* The sidebar's foot (Sidebar.tsx): Help and docs, a nav entry with a chevron, and the account - who this tab is, as a
    button. Each opens its menu over it, as wide as the foot; in the icon rail (collapsed, or a narrow window) the
    entry is its icon and the account its dot, and the menus open beside them. */

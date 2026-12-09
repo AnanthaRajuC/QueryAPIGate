@@ -8,7 +8,7 @@ import { ChevronRightIcon, ChevronsUpDownIcon, KeyIcon, SignInIcon, SignOutIcon 
 import { MenuButton, type MenuEntry } from '@/components/Menu';
 import { useDismiss } from '@/components/useDismiss';
 
-import { useCan, useHealth, useMe } from './data';
+import { useCan, useMe } from './data';
 import { AttentionBadge } from './navCounts';
 import {
   ATTENTION,
@@ -19,6 +19,7 @@ import {
   type NavItem,
   type NavSection,
 } from './navigation';
+import { ServerCard } from './ServerCard';
 import type { SidebarCollapse } from './sidebarCollapse';
 
 // ui.py <aside class="side">, element for element - but one entry per group: a group of several screens is a section
@@ -37,7 +38,6 @@ export function Sidebar({ side }: { side: SidebarCollapse }) {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const active = activeItem(pathname);
-  const health = useHealth();
   const can = useCan();
   const shown = (item: NavItem) => !item.needs || can(item.needs);
 
@@ -120,10 +120,6 @@ export function Sidebar({ side }: { side: SidebarCollapse }) {
           Q<b>A</b>
           <i />
         </span>
-        <span className="health" id="health" title="GET /health">
-          <span className={`dot ${health.isError ? 'bad' : health.isSuccess ? 'ok' : ''}`} id="health-dot" />
-          <span id="version">{health.data ? `v${health.data.version}` : '…'}</span>
-        </span>
       </div>
       <button
         type="button"
@@ -155,6 +151,7 @@ export function Sidebar({ side }: { side: SidebarCollapse }) {
         })}
       </nav>
       <StarCard />
+      <ServerCard />
       <div className="side-foot">
         {FOOT_ITEMS.filter((item) => item.tab !== 'help' && shown(item)).map((item) => button(item, 'nav'))}
         <HelpMenu active={active?.tab === 'help'} />

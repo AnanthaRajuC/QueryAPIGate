@@ -65,6 +65,85 @@ describe('Console shell - the classic frame', () => {
     expect(screen.queryByRole('tab', { name: /Settings/ })).toBeNull();
   });
 
+  describe('the server, at the foot of the sidebar', () => {
+    const card = () => document.getElementById('server-card')!;
+    const NOW = Date.parse('2026-12-09T09:00:00Z');
+    const me = (extra = {}) => ({
+      name: 'alice',
+      role: 'developer',
+      via: 'token',
+      capabilities: ['observe', 'self'],
+      data_access: true,
+      workspace: 'default',
+      server_wide: true,
+      workspaces: {},
+      ...extra,
+    });
+    const metrics = (calls: number) =>
+      new Response(
+        `process_start_time_seconds ${NOW / 1000 - 178}\n` +
+          `queryapigate_requests_total{method="GET",endpoint="api.run_named_query",status="200",key="a"} ${calls}\n` +
+          `queryapigate_requests_total{method="GET",endpoint="api.metrics_endpoint",status="200",key="a"} 999\n`,
+        { headers: { Date: new Date(NOW).toUTCString() } },
+      );
+    const instances = (n: number) => () => ({ items: Array(n).fill({ role: 'serve' }), problems: [] });
+    const asked = (calls: { path: string }[]) => calls.filter((c) => c.path === '/metrics').length;
+
+    it('shows its calls a second, address, version and uptime', async () => {
+      let calls = 100;
+      fakeBackend({
+        ...baseRoutes(),
+        'GET /api/v1/me': () => me(),
+        'GET /api/v1/instances': instances(1),
+        'GET /metrics': () => metrics((calls += 50)),
+      });
+      renderAt('/help');
+      await waitFor(() => expect(card()).toHaveTextContent('v9.9.9, up 2m 58s'));
+      expect(card()).toHaveTextContent(window.location.host);
+      expect(card()).not.toHaveTextContent('req/s'); // not known from one reading
+      await waitFor(() => expect(card()).toHaveTextContent(/Live · (9\.\d|10) req\/s/), { timeout: 7000 });
+      expect(card()).not.toHaveTextContent('this server');
+    }, 10_000);
+
+    it("says they're one server's, where there are several", async () => {
+      fakeBackend({
+        ...baseRoutes(),
+        'GET /api/v1/me': () => me(),
+        'GET /api/v1/instances': instances(2),
+        'GET /metrics': () => metrics(1),
+      });
+      renderAt('/help');
+      await waitFor(() => expect(card()).toHaveTextContent('up 2m 58s, this server'));
+    });
+
+    it("doesn't ask for metrics the role can't read", async () => {
+      for (const extra of [{ server_wide: false }, { capabilities: ['self'] }]) {
+        const { calls } = fakeBackend({
+          ...baseRoutes(),
+          'GET /api/v1/me': () => me(extra),
+          'GET /metrics': () => metrics(1),
+        });
+        const { unmount } = renderAt('/help');
+        await waitFor(() => expect(card()).toHaveTextContent(`Live${window.location.host}v9.9.9`));
+        await screen.findByRole('button', { name: /Account: alice/ });
+        expect(card()).not.toHaveTextContent('up ');
+        expect(asked(calls)).toBe(0);
+        unmount();
+      }
+    });
+
+    it('says when it stops answering', async () => {
+      fakeBackend({
+        ...baseRoutes(),
+        'GET /api/v1/me': () => me(),
+        'GET /metrics': () => new Response('', { status: 502 }),
+      });
+      renderAt('/help');
+      await waitFor(() => expect(card()).toHaveTextContent('Not answering'), { timeout: 4000 });
+      expect(document.getElementById('health-dot')).toHaveClass('bad');
+    });
+  });
+
   it('switches between light and dark from the top right corner, as the Theme preference', async () => {
     fakeBackend(baseRoutes());
     renderAt('/queries');

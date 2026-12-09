@@ -7,6 +7,7 @@ import os
 import re
 import sqlite3
 import tempfile
+import time
 import unittest
 import uuid
 from unittest import mock
@@ -509,6 +510,14 @@ class MetricsEndpointTests(AppTestCase):
         self.assertEqual(res.status_code, 200)
         res.get_data()  # drains the generator, where the streaming row count is recorded
         self.assertEqual(self._rows_returned() - before, 3)
+
+    def test_when_the_process_started(self):
+        def started():
+            body = self.client.get('/metrics').get_data(as_text=True)
+            return float(re.search(r'^process_start_time_seconds (\d+\.\d+)$', body, re.M).group(1))
+        first = started()
+        self.assertTrue(time.time() - 86400 < first <= time.time())
+        self.assertEqual(started(), first)  # a moment, not a clock
 
     def test_active_queries_returns_to_zero_once_requests_complete(self):
         self.run_sql()

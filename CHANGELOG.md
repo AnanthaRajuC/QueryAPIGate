@@ -73,6 +73,10 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   writing the environment lines to add to the server.
 - **JDBC connections in the Console.** The connection form takes a driver's jar, class and URL, with the class filled in
   for Oracle, SQL Server, DB2 and Snowflake. Before, they could only be set up through the API.
+- **Requests a second and uptime in the Console's sidebar**, with the server's address and version: API calls over the
+  last 10 seconds, not the Console's own requests. With several instances they're those of the one that answered. They
+  come from `/metrics`, so a role that can't read it - one held only in a workspace - sees the address and version.
+- **`process_start_time_seconds` in `/metrics`**: when the process started.
 - **The audit log says which keys and roles gained a query.** A `save_query` entry for a query created in a collection
   lists them, and a `move_query` entry lists the roles as well as the keys.
 
