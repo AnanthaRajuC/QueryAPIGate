@@ -10,6 +10,12 @@ import { meAnswerFrom } from './data';
 import { Loading } from './feedback';
 
 // The API Repository carries the SQL editor - loaded on first visit, so the shell stays small.
+const NewApiPage = lazy(() =>
+  import('@/features/repository/NewApiPage').then((m) => ({ default: m.NewApiPage })),
+);
+const NewCollectionPage = lazy(() =>
+  import('@/features/repository/NewApiPage').then((m) => ({ default: m.NewCollectionPage })),
+);
 const RepositoryPage = lazy(() =>
   import('@/features/repository/RepositoryPage').then((m) => ({ default: m.RepositoryPage })),
 );
@@ -189,6 +195,22 @@ export function App() {
         </Route>
         <Route path="api" element={<SectionIndex id="api" />} />
         <Route element={<SectionLayout id="api" />}>
+          <Route
+            path="queries/new/api"
+            element={
+              <Suspense fallback={<Loading />}>
+                <NewApiPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="queries/new/collection"
+            element={
+              <Suspense fallback={<Loading />}>
+                <NewCollectionPage />
+              </Suspense>
+            }
+          />
           <Route
             path="queries/:name?"
             element={

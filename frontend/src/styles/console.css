@@ -2982,8 +2982,9 @@ a.flow-node:focus-visible {
   }
 }
 
-/* New API key (NewApiKeyPage, /api-keys/new): its grants in sections, and beside them a summary that stays in view
-   with Create under it - one column, the summary last, on a narrow screen. */
+/* New API key, New role, New API and New collection (NewApiKeyPage, NewRolePage, NewApiPage): the form in sections,
+   and beside them a summary that stays in view with Create under it - one column, the summary last, on a narrow
+   screen. */
 .newkey {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 300px;
@@ -3060,6 +3061,7 @@ a.flow-node:focus-visible {
 .newkey-actions {
   margin-top: auto;
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   justify-content: flex-end;
   padding: 12px;

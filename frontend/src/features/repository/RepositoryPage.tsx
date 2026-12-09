@@ -7,7 +7,6 @@ import { useAllQueries, useCan, useCollections, useConnections } from '@/app/dat
 import { useFeedback } from '@/app/feedback';
 import { DEFAULT_WORKSPACE, getWorkspace } from '@/auth/workspace';
 
-import { NewCollectionForm, QueryForm } from './forms';
 import { ImportCollectionForm } from './ImportCollection';
 import { QueryDetail } from './QueryDetail';
 import { QueryList } from './QueryList';
@@ -67,13 +66,7 @@ export function RepositoryPage() {
           id="new-collection"
           type="button"
           className="btn"
-          onClick={() =>
-            openDrawer({
-              title: 'New collection',
-              kicker: 'file queries under a new group',
-              content: <NewCollectionForm />,
-            })
-          }
+          onClick={() => navigate('/queries/new/collection')}
         >
           New collection
         </button>
@@ -97,9 +90,7 @@ export function RepositoryPage() {
           id="new-query"
           type="button"
           className="btn primary"
-          onClick={() =>
-            openDrawer({ title: 'New API', kicker: 'POST /api/v1/queries', content: <QueryForm /> })
-          }
+          onClick={() => navigate('/queries/new/api')}
         >
           New API
         </button>

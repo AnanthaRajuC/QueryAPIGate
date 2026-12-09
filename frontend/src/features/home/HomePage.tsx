@@ -19,8 +19,7 @@ import { BusiestApis, DataFlow, HealthBanner, LiveCharts, LiveTiles, NearLimits,
 // live from GET /events while the screen is open, with a 5s poll if the stream can't be reached - who runs near a
 // rate limit, and recent activity.
 
-// The forms open in the drawer, loaded on first use: the query form carries the SQL editor.
-const QueryForm = lazy(() => import('@/features/repository/forms').then((m) => ({ default: m.QueryForm })));
+// The connection form opens in the drawer, loaded on first use.
 const ConnectionForm = lazy(() =>
   import('@/features/connections/ConnectionsPage').then((m) => ({ default: m.ConnectionForm })),
 );
@@ -121,22 +120,7 @@ export function HomePage() {
           <button type="button" className="btn" onClick={() => navigate('/designer')}>
             API Designer
           </button>
-          <button
-            type="button"
-            className="btn primary"
-            onClick={() => {
-              navigate('/queries');
-              openDrawer({
-                title: 'New API',
-                kicker: 'POST /api/v1/queries',
-                content: (
-                  <Suspense fallback={<Loading />}>
-                    <QueryForm />
-                  </Suspense>
-                ),
-              });
-            }}
-          >
+          <button type="button" className="btn primary" onClick={() => navigate('/queries/new/api')}>
             New API
           </button>
         </div>

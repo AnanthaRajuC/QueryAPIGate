@@ -849,7 +849,7 @@ describe('API Repository - the New version drawer', () => {
     expect(saved.body).toMatchObject({ mask: [{ column: 'film.title', action: 'hash' }] });
   });
 
-  it('New API creates a query, published at once like Save always did', async () => {
+  it('New API creates a query on a screen of its own, published at once like Save always did', async () => {
     const { calls } = fakeBackend({
       ...baseRoutes(),
       'POST /api/v1/queries': () =>
@@ -861,22 +861,49 @@ describe('API Repository - the New version drawer', () => {
     });
     renderAt('/queries/films');
     await userEvent.click(await screen.findByRole('button', { name: 'New API' }));
-    const drawer = document.getElementById('drawer')!;
-    await userEvent.type(within(drawer).getByLabelText('Filename'), 'by_id');
-    await userEvent.type(within(drawer).getByLabelText('Author'), 'bob');
-    await userEvent.type(within(drawer).getByLabelText('SQL'), 'SELECT 1');
-    await userEvent.type(within(drawer).getByLabelText('Description'), 'One');
-    await userEvent.click(within(drawer).getByRole('button', { name: 'Save' }));
+    const form = await screen.findByRole('form', { name: 'New API' });
+    expect(document.getElementById('drawer')).not.toHaveClass('open');
+    // the API Repository's tab stays lit
+    expect(document.querySelector('.section-tabs [data-tab="queries"]')).toHaveClass('active');
+    const summary = document.getElementById('newapi-summary')!;
+    await userEvent.type(within(form).getByLabelText('Filename'), 'by_id');
+    await userEvent.type(within(form).getByLabelText('Author'), 'bob');
+    await userEvent.type(within(form).getByLabelText('SQL'), 'SELECT 1 WHERE 1 = :n');
+    await userEvent.type(within(form).getByLabelText('Description'), 'One');
+    expect(summary).toHaveTextContent('GET /q/by_id');
+    expect(summary).toHaveTextContent(':n');
+    await userEvent.click(within(form).getByRole('button', { name: 'Save' }));
     await waitFor(() =>
       expect(calls.some((c) => c.method === 'POST' && c.path === '/api/v1/queries')).toBe(true),
     );
     expect(calls.find((c) => c.method === 'POST' && c.path === '/api/v1/queries')!.body).toMatchObject({
       name: 'by_id',
       author: 'bob',
-      sql: 'SELECT 1',
+      sql: 'SELECT 1 WHERE 1 = :n',
       description: 'One',
       publish: true,
     });
+    // and opens the new API
+    expect(await screen.findByText('Saved by_id v1')).toBeInTheDocument();
+    expect(screen.queryByRole('form', { name: 'New API' })).toBeNull();
+  });
+
+  it('says on New API when the name is taken: saving adds a version', async () => {
+    fakeBackend(baseRoutes());
+    renderAt('/queries/new/api');
+    const form = await screen.findByRole('form', { name: 'New API' });
+    await userEvent.type(within(form).getByLabelText('Filename'), 'films');
+    expect(within(form).getByRole('list', { name: 'Worth a second look' })).toHaveTextContent(
+      'films exists already: saving adds version 3 to it.',
+    );
+  });
+
+  it('starts New API from a connection and SQL in its address', async () => {
+    fakeBackend(baseRoutes());
+    renderAt('/queries/new/api?connection=lite&sql=SELECT%20*%20FROM%20film');
+    const form = await screen.findByRole('form', { name: 'New API' });
+    expect(within(form).getByLabelText('Default connection')).toHaveValue('lite');
+    expect(within(form).getByLabelText('SQL')).toHaveValue('SELECT * FROM film');
   });
 });
 
@@ -891,13 +918,15 @@ describe('API Repository - collections and the example APIs', () => {
         ...baseRoutes(),
         'GET /api/v1/me': () => ({ name: 'a', role, via: 'token', capabilities, data_access: true }),
       });
-    const drawer = () => within(document.getElementById('drawer')!);
+    // New API and New collection are screens of their own
+    const drawer = () => within(document.querySelector('form.newkey') as HTMLElement);
     const said = () => drawer().queryByText(/takes an owner or admin/) !== null;
 
     it('by creating it', async () => {
       backend();
       renderAt('/queries/films');
       await userEvent.click(await screen.findByRole('button', { name: 'New API' }));
+      await screen.findByRole('form', { name: 'New API' });
       const save = () => drawer().getByRole('button', { name: 'Save' });
       const draft = () => drawer().getByRole('button', { name: 'Save as draft' });
       await userEvent.type(drawer().getByLabelText('Filename'), 'new_one');
@@ -924,6 +953,7 @@ describe('API Repository - collections and the example APIs', () => {
       backend();
       renderAt('/queries/films');
       await userEvent.click(await screen.findByRole('button', { name: 'New collection' }));
+      await screen.findByRole('form', { name: 'New collection' });
       await userEvent.type(drawer().getByLabelText('Name'), 'catalog');
       await userEvent.click(await drawer().findByRole('checkbox', { name: 'rentals' }));
       const create = () => drawer().getByRole('button', { name: 'Create collection' });
@@ -932,6 +962,36 @@ describe('API Repository - collections and the example APIs', () => {
       await userEvent.type(drawer().getByLabelText('Name'), '-2'); // a collection no one is granted
       expect(create()).toBeEnabled();
     });
+  });
+
+  it('creates a collection on a screen of its own, then opens it', async () => {
+    const { calls } = fakeBackend({
+      ...baseRoutes(),
+      'PATCH /api/v1/queries/rentals': () => ({ name: 'rentals', collection: 'reports' }),
+      'GET /api/v1/queries/rentals': () => jsonResponse({ ...FILMS, name: 'rentals' }, 200, { ETag: ETAG }),
+    });
+    renderAt('/queries/films');
+    await userEvent.click(await screen.findByRole('button', { name: 'New collection' }));
+    const form = await screen.findByRole('form', { name: 'New collection' });
+    expect(document.querySelector('.section-tabs [data-tab="queries"]')).toHaveClass('active');
+    const summaryList = document.getElementById('newcollection-summary')!;
+    const create = within(form).getByRole('button', { name: 'Create collection' });
+    expect(create).toBeDisabled(); // no name, no queries
+    await userEvent.type(within(form).getByLabelText('Name'), 'reports');
+    await userEvent.click(within(form).getByRole('checkbox', { name: 'rentals' }));
+    expect(summaryList).toHaveTextContent('1: rentals');
+    expect(summaryList).toHaveTextContent('No other collection');
+    await userEvent.click(within(form).getByRole('checkbox', { name: /^films/ }));
+    expect(summaryList).toHaveTextContent(/Moved from\s*catalog/);
+    expect(within(form).getByRole('list', { name: 'Worth a second look' })).toHaveTextContent(
+      'lose these queries',
+    );
+    await userEvent.click(within(form).getByRole('checkbox', { name: /^films/ }));
+    await userEvent.click(create);
+    await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true));
+    expect(calls.find((c) => c.method === 'PATCH')!.body).toEqual({ collection: 'reports' });
+    expect(await screen.findByText('Created reports with 1 query')).toBeInTheDocument();
+    expect(screen.queryByRole('form', { name: 'New collection' })).toBeNull();
   });
 
   it('renames a collection through /api/v1/collections', async () => {

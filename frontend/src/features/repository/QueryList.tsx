@@ -15,7 +15,7 @@ import { ChevronLeftIcon, FilterIcon, MoreIcon, PanelLeftIcon } from '@/componen
 import { MenuButton } from '@/components/Menu';
 import { PopoverButton } from '@/components/Popover';
 
-import { QueryForm, RenameCollectionForm } from './forms';
+import { RenameCollectionForm } from './forms';
 
 // The API Repository list: a text filter with a filters button (type, host, database, in a popover), then either the
 // collections or one collection's queries - headed by a row to go back, the collection's name and count, and a ⋯ menu
@@ -36,7 +36,6 @@ export function QueryList({
   onHide?: () => void;
 }) {
   const navigate = useNavigate();
-  const { openDrawer } = useFeedback();
   const queries = useAllQueries();
   const connections = useConnections();
   useCollections(); // loaded with the list, so collection headers' key counts are ready
@@ -128,13 +127,7 @@ export function QueryList({
       <div className="empty">
         <strong>No saved queries yet</strong>
         <span>Saved queries become GET /q/&lt;name&gt; endpoints with typed parameters.</span>
-        <button
-          type="button"
-          className="btn primary"
-          onClick={() =>
-            openDrawer({ title: 'New API', kicker: 'POST /api/v1/queries', content: <QueryForm /> })
-          }
-        >
+        <button type="button" className="btn primary" onClick={() => navigate('/queries/new/api')}>
           New API
         </button>
       </div>
