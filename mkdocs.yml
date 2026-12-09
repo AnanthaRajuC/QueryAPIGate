@@ -14,6 +14,12 @@ edit_uri: edit/main/
 # list); LANDING.md links out to the README on GitHub for that fuller picture.
 docs_dir: docs
 
+# With --strict, as CI and the deploy build it, a link to a heading or a file that isn't there fails the build.
+validation:
+  links:
+    anchors: warn
+    unrecognized_links: warn
+
 nav:
   - Home: index.md
   - Why QueryAPIGate: documentation/WHY.md

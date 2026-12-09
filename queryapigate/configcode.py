@@ -872,7 +872,7 @@ def _apply_query(change, entry, after, before, actor, digest):
         previous = store.set_collection(name, after['collection'])
         store.record_audit(actor, 'move_query', name, {
             'collection': {'from': previous, 'to': after['collection']},
-            'keys_gaining_access': access_change['keys']['gain'], 'keys_losing_access': access_change['keys']['lose']})
+            **collection_admin.audited_access(access_change)})
 
 
 def _apply_role(change, entry, after, before, actor, digest):

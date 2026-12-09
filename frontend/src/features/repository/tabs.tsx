@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 
 import { timedFetch } from '@/api/client';
 import type { ApiKeyEntry, RoleEntry } from '@/app/data';
@@ -739,10 +739,15 @@ export function CurlTab({ query, v }: { query: Query; v: QueryVersion }) {
   return (
     <>
       <pre className="curlbox">{cmd}</pre>
-      <div>
+      <div className="connect-actions">
         <button type="button" className="btn md" onClick={() => copyText(cmd, toast)}>
           Copy command
         </button>
+        {!version && (
+          <Link className="btn md ghost" to={`/integrations/app?query=${encodeURIComponent(query.name)}`}>
+            In Python, JavaScript or Java
+          </Link>
+        )}
       </div>
       {params.length > 0 && (
         <div className="hint">

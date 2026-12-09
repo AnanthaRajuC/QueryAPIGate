@@ -150,7 +150,7 @@ def list_queries():
 @bp.route('/queries', methods=['POST'])
 def create_query():
     data = get_json_body()
-    number = queries.create(data, caller_key_name())
+    number = queries.create(data, caller_key_name(), permission=g.permission)
     return _detail_response(data['name'], 201, _checked_if_published(data['name'], number, data))
 
 
@@ -176,6 +176,8 @@ def update_query(name):
         raise ApiError(f"Only 'collection' can be changed on a query (unknown: {', '.join(unknown)}) - change "
                        'anything else by adding a version', code='unknown_field')
     if 'collection' in data:
+        if data['collection'] is not None:
+            store.validate_collection_name(data['collection'])
         access = collection_admin.access_change(store.read_collection(content), data['collection'])
         adminroles.require_to_widen_access(g.permission, {k: v['gain'] for k, v in access.items()},
                                            f"Moving '{name}' to collection '{data['collection']}'")
@@ -183,8 +185,7 @@ def update_query(name):
         if previous != data['collection']:
             store.record_audit(caller_key_name(), 'move_query', name,
                                {'collection': {'from': previous, 'to': data['collection']},
-                                'keys_gaining_access': access['keys']['gain'],
-                                'keys_losing_access': access['keys']['lose']})
+                                **collection_admin.audited_access(access)})
     return _detail_response(name)
 
 

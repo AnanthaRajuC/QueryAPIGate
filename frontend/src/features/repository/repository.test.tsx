@@ -881,6 +881,59 @@ describe('API Repository - the New version drawer', () => {
 });
 
 describe('API Repository - collections and the example APIs', () => {
+  // `catalog` is granted to the key `partner`; `rentals` is in no collection
+  describe.each([
+    ['developer', ['queries.read', 'queries.write', 'self'], true],
+    ['admin', ['queries.read', 'queries.write', 'access.write', 'self'], false],
+  ])('giving a key a query, for the %s', (role, capabilities, refused) => {
+    const backend = () =>
+      fakeBackend({
+        ...baseRoutes(),
+        'GET /api/v1/me': () => ({ name: 'a', role, via: 'token', capabilities, data_access: true }),
+      });
+    const drawer = () => within(document.getElementById('drawer')!);
+    const said = () => drawer().queryByText(/takes an owner or admin/) !== null;
+
+    it('by creating it', async () => {
+      backend();
+      renderAt('/queries/films');
+      await userEvent.click(await screen.findByRole('button', { name: 'New API' }));
+      const save = () => drawer().getByRole('button', { name: 'Save' });
+      const draft = () => drawer().getByRole('button', { name: 'Save as draft' });
+      await userEvent.type(drawer().getByLabelText('Filename'), 'new_one');
+      await userEvent.type(drawer().getByLabelText('Collection'), 'catalog');
+      expect(await drawer().findByText(/will gain access/)).toHaveTextContent('partner');
+      await waitFor(() => expect(said()).toBe(refused));
+      expect(save()).toHaveProperty('disabled', refused);
+      expect(draft()).toHaveProperty('disabled', refused);
+      // a query that's there already: saving adds a version, which gives it to no one
+      await userEvent.clear(drawer().getByLabelText('Filename'));
+      await userEvent.type(drawer().getByLabelText('Filename'), 'films');
+      expect(drawer().getByText(/No key’s access changes/)).toBeInTheDocument();
+      expect(save()).toBeEnabled();
+      // no collection
+      await userEvent.clear(drawer().getByLabelText('Filename'));
+      await userEvent.type(drawer().getByLabelText('Filename'), 'new_one');
+      await userEvent.clear(drawer().getByLabelText('Collection'));
+      expect(said()).toBe(false);
+      expect(save()).toBeEnabled();
+      expect(draft()).toBeEnabled();
+    });
+
+    it('by adding it to a collection', async () => {
+      backend();
+      renderAt('/queries/films');
+      await userEvent.click(await screen.findByRole('button', { name: 'New collection' }));
+      await userEvent.type(drawer().getByLabelText('Name'), 'catalog');
+      await userEvent.click(await drawer().findByRole('checkbox', { name: 'rentals' }));
+      const create = () => drawer().getByRole('button', { name: 'Create collection' });
+      await waitFor(() => expect(create()).toHaveProperty('disabled', refused));
+      expect(said()).toBe(refused);
+      await userEvent.type(drawer().getByLabelText('Name'), '-2'); // a collection no one is granted
+      expect(create()).toBeEnabled();
+    });
+  });
+
   it('renames a collection through /api/v1/collections', async () => {
     const { calls } = fakeBackend({
       ...baseRoutes(),

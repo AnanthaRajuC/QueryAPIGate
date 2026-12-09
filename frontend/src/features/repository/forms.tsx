@@ -3,7 +3,7 @@ import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 
 import { ApiError, api, apiJson, unwrap } from '@/api/client';
-import { useAllQueries, useCollections, useConnections, type CollectionsInfo } from '@/app/data';
+import { useAllQueries, useCan, useCollections, useConnections, type CollectionsInfo } from '@/app/data';
 import { Field, FormActions, useFeedback } from '@/app/feedback';
 import { MaskRulesField } from '@/features/access/MaskRules';
 import { maskPayload, type MaskRule } from '@/features/access/maskRules';
@@ -123,6 +123,10 @@ export function QueryForm({
   );
   const refs = isMongo ? [] : sqlParams(sql);
   const nextVersion = base ? base.query.latest_version + 1 : null;
+  const named = queries.data?.find((q) => q.name === filename.trim());
+  const moves: Moves = !base && collection.trim() ? [[named?.collection ?? null, collection.trim()]] : [];
+  // a name that's taken is a new version, or an error that says what to do: neither gives anyone access
+  const blocked = useBlockedByAccess(moves, collectionsInfo.data) && !named;
 
   function submit(publish: boolean) {
     return (event?: FormEvent) => {
@@ -337,7 +341,7 @@ export function QueryForm({
           <div className="hint">
             Optional. Lowercase letters, digits, “.”, “_” and “-”. Later, use “Move…” to change it.
           </div>
-          {collection.trim() && <Impact moves={[[null, collection.trim()]]} info={collectionsInfo.data} />}
+          {moves.length > 0 && <Impact moves={moves} info={collectionsInfo.data} />}
         </div>
       )}
       <Field id="q-tags" label="Tags">
@@ -386,13 +390,13 @@ export function QueryForm({
         <button
           type="button"
           className="btn"
-          disabled={save.isPending}
+          disabled={save.isPending || blocked}
           title="Save without publishing: callers keep getting the published version"
           onClick={() => submit(false)()}
         >
           Save as draft
         </button>
-        <button type="submit" className="btn primary" disabled={save.isPending}>
+        <button type="submit" className="btn primary" disabled={save.isPending || blocked}>
           {nextVersion ? `Save as v${nextVersion}` : 'Save'}
         </button>
       </FormActions>
@@ -402,13 +406,10 @@ export function QueryForm({
 
 // ---- Who gains or loses access when queries change collection (ui.py impactNodeMany) ----
 
-export function Impact({
-  moves,
-  info,
-}: {
-  moves: [string | null, string | null][];
-  info: CollectionsInfo | undefined;
-}) {
+/** Each query's collection now, and the one it would be in. */
+export type Moves = [string | null, string | null][];
+
+function accessChange(moves: Moves, info: CollectionsInfo | undefined) {
   const reaching = (c: string | null, kind: 'keys' | 'roles') =>
     c && info?.collections[c] ? info.collections[c]![kind] : [];
   const minus = (a: string[], b: string[]) => a.filter((x) => !b.includes(x));
@@ -424,11 +425,34 @@ export function Impact({
     minus(reaching(to, 'roles'), reaching(from, 'roles')).forEach((x) => acc.rolesGain.add(x));
     minus(reaching(from, 'roles'), reaching(to, 'roles')).forEach((x) => acc.rolesLose.add(x));
   });
-  const one = moves.length === 1;
+  return acc;
+}
+
+/** Whether these moves give a key or role access that the signed-in administrator's role can't give: the server would
+ * refuse them (access.write), so the form doesn't offer to try. */
+export function useBlockedByAccess(moves: Moves, info: CollectionsInfo | undefined) {
+  const can = useCan();
+  const acc = accessChange(moves, info);
+  return (acc.keysGain.size > 0 || acc.rolesGain.size > 0) && !can('access.write');
+}
+
+/** `all`: every one of several queries makes the same move. */
+export function Impact({
+  moves,
+  info,
+  all = false,
+}: {
+  moves: Moves;
+  info: CollectionsInfo | undefined;
+  all?: boolean;
+}) {
+  const acc = accessChange(moves, info);
+  const blocked = useBlockedByAccess(moves, info);
+  const one = moves.length === 1 && !all;
   const lines: [string, string[], boolean][] = [];
   if (acc.keysGain.size)
     lines.push([
-      `Keys that will gain access to ${one ? 'this query' : 'some of these queries'}: `,
+      `Keys that will gain access to ${one ? 'this query' : all ? 'these queries' : 'some of these queries'}: `,
       [...acc.keysGain],
       true,
     ]);
@@ -457,6 +481,11 @@ export function Impact({
           <strong>{names.join(', ')}</strong>
         </div>
       ))}
+      {blocked && (
+        <div className="hint" style={{ color: 'var(--danger)' }}>
+          Giving them access takes an owner or admin.
+        </div>
+      )}
     </div>
   );
 }
@@ -472,6 +501,8 @@ export function MoveForm({ query, etag }: { query: Query; etag: string | null })
   const [newName, setNewName] = useState('');
   const target = choice === '__new__' ? newName.trim() : choice;
   const names = Object.keys(info.data?.collections ?? {}).sort();
+  const moves: Moves = [[current || null, target || null]];
+  const blocked = useBlockedByAccess(moves, info.data);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -528,11 +559,11 @@ export function MoveForm({ query, etag }: { query: Query; etag: string | null })
         {target === current ? (
           <span className="hint">No change.</span>
         ) : (
-          <Impact moves={[[current || null, target || null]]} info={info.data} />
+          <Impact moves={moves} info={info.data} />
         )}
       </div>
       <FormActions onCancel={closeDrawer}>
-        <button type="submit" className="btn primary" disabled={actions.move.isPending}>
+        <button type="submit" className="btn primary" disabled={actions.move.isPending || blocked}>
           Move
         </button>
       </FormActions>
@@ -563,10 +594,15 @@ export function NewCollectionForm() {
         ? `“${trimmed}” already exists — the ticked queries will be added to it.`
         : '';
   const chosen = [...picked];
+  const valid = COLLECTION_RE.test(trimmed) && chosen.length > 0;
+  const moves: Moves = valid
+    ? chosen.map((q) => [queries.data?.find((x) => x.name === q)?.collection ?? null, trimmed])
+    : [];
+  const blocked = useBlockedByAccess(moves, info.data);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!COLLECTION_RE.test(trimmed) || !chosen.length) return;
+    if (!valid || blocked) return;
     setBusy(true);
     let done = 0;
     for (const q of chosen) {
@@ -645,24 +681,9 @@ export function NewCollectionForm() {
           )}
         </div>
       </div>
-      {trimmed && COLLECTION_RE.test(trimmed) && chosen.length > 0 && (
-        <Impact
-          moves={chosen.map(
-            (q) =>
-              [queries.data?.find((x) => x.name === q)?.collection ?? null, trimmed] as [
-                string | null,
-                string,
-              ],
-          )}
-          info={info.data}
-        />
-      )}
+      {valid && <Impact moves={moves} info={info.data} />}
       <FormActions onCancel={closeDrawer}>
-        <button
-          type="submit"
-          className="btn primary"
-          disabled={busy || !(COLLECTION_RE.test(trimmed) && chosen.length)}
-        >
+        <button type="submit" className="btn primary" disabled={busy || !valid || blocked}>
           Create collection
         </button>
       </FormActions>

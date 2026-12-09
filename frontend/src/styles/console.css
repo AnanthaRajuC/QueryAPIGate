@@ -1394,6 +1394,148 @@ body.side-collapsed .side-toggle-icon i {
   padding: 12px;
 }
 
+.connect-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Integrations > Connect an app (ConnectApp.tsx): what to paste into what calls this server. */
+.ca-top {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 24px;
+  margin-bottom: 14px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.ca-copy-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ca-copy-field input {
+  flex: 1;
+  min-width: 0;
+}
+.ca-copy svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+}
+.ca .ig-line a,
+.ca-card > p a {
+  color: var(--accent);
+}
+.ca-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 14px;
+}
+.ca-col {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+.ca-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.ca-card .ig-head {
+  flex-wrap: wrap;
+}
+.ca-card > p {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+.ca-snippet {
+  position: relative;
+}
+.ca-snippet .curlbox {
+  padding-right: 52px;
+}
+.ca-snippet .ca-copy {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+@media (max-width: 1100px) {
+  .ca-top,
+  .ca-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The server (ServerCard.tsx), above the sidebar's foot: in the icon rail, its dot alone. */
+.server-card {
+  flex: none;
+  padding: 10px;
+}
+.server-card-box {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.server-card-text {
+  min-width: 0;
+}
+.server-card-status {
+  font: 600 12.5px var(--sans);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.server-card-host {
+  overflow: hidden;
+  font: 11.5px var(--mono);
+  color: var(--ink-3);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.server-card-foot {
+  padding: 6px 12px 0;
+  font-size: 11.5px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+body.side-collapsed .server-card-text,
+body.side-collapsed .server-card-foot {
+  display: none;
+}
+body.side-collapsed .server-card-box {
+  justify-content: center;
+  padding: 8px 0;
+  border-color: transparent;
+  background: none;
+}
+@media (max-width: 980px) {
+  .server-card-text,
+  .server-card-foot {
+    display: none;
+  }
+  .server-card-box {
+    justify-content: center;
+    padding: 8px 0;
+    border-color: transparent;
+    background: none;
+  }
+}
+
 /* The sidebar's foot (Sidebar.tsx): Help and docs, a nav entry with a chevron, and the account - who this tab is, as a
    button. Each opens its menu over it, as wide as the foot; in the icon rail (collapsed, or a narrow window) the
    entry is its icon and the account its dot, and the menus open beside them. */
@@ -3105,17 +3247,30 @@ a.flow-node:focus-visible {
   flex: none;
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 7px;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
   background: var(--surface-2);
-  color: var(--ink-2);
+  color: var(--ink);
   font: 600 14px var(--sans);
 }
+.ig-logo.letter {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
 .ig-logo svg {
-  width: 17px;
-  height: 17px;
+  width: 24px;
+  height: 24px;
   fill: currentColor;
+}
+.ig-name .ig-logo {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+}
+.ig-name .ig-logo svg {
+  width: 18px;
+  height: 18px;
 }
 .ig-card > p {
   flex: 1;

@@ -8,8 +8,11 @@ in its multiprocess mode) - nothing here does that.
 import bisect
 import hmac
 import threading
+import time
 
 from . import pool
+
+_STARTED = time.time()  # when this process loaded this module, as it starts: when the counters below began
 
 _BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0)
 
@@ -338,7 +341,8 @@ def render(cache=None):
         dataplane_kept = dict(_dataplane_kept)
         query_share_refused = dict(_query_share_refused)
 
-    lines = []
+    lines = ['# HELP process_start_time_seconds When this process started, in seconds since the Unix epoch.',
+             '# TYPE process_start_time_seconds gauge', f'process_start_time_seconds {_STARTED:.3f}']
     _render_counter(lines, 'queryapigate_requests_total', 'Total HTTP requests.',
                     ('method', 'endpoint', 'status', 'key'), request_counts)
     _render_histogram(lines, 'queryapigate_request_duration_seconds', 'HTTP request latency in seconds.',

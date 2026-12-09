@@ -23,7 +23,7 @@ curl -X PATCH http://127.0.0.1:5000/api/v1/queries/products_count -H 'X-API-Key:
   -d '{"collection": "reporting"}'
 ```
 
-Every move is written to the audit log with exactly which existing keys gain or lose reach *because of this one
+Every move is written to the audit log with exactly which existing keys and roles gain or lose reach *because of this one
 move* - and the admin UI's **Move…** shows the same before you confirm it, so you find out before, not the hard
 way:
 
@@ -31,7 +31,8 @@ way:
 curl 'http://127.0.0.1:5000/api/v1/audit?action=move_query' -H 'X-API-Key: demo-key'
 # {"items": [{"action": "move_query", "target": "products_count",
 #             "changes": {"collection": {"from": null, "to": "reporting"},
-#                         "keys_gaining_access": ["reporting-key"], "keys_losing_access": []}, ...}], ...}
+#                         "keys_gaining_access": ["reporting-key"], "keys_losing_access": [],
+#                         "roles_gaining_access": [], "roles_losing_access": []}, ...}], ...}
 ```
 
 Moving a query out again (`{"collection": null}`) works the same way, in reverse.

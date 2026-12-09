@@ -145,10 +145,10 @@ What this buys, and what it doesn't:
 - **A stolen developer token can't mint keys, change connections or create administrators** - but it can read
   every row on every connection. Roles bound *management* blast radius; for data, the database account behind
   each connection is still the backstop. Give someone a scoped API key instead when they need less data reach.
-- **Who can call what is an owner's or admin's decision.** Moving a query into a collection, or merging collections,
-  in a way that gives an API key or role new reach needs `access.write`, even for a role that may otherwise organise
-  queries. A developer still decides what saved queries *return* - a new version of a query a partner calls, a new
-  query in a partner's collection - which the audit log and drafts make reviewable, not preventable.
+- **Who can call what is an owner's or admin's decision.** Creating a query in a collection, moving or importing one
+  there, or merging collections, in a way that gives an API key or role new reach needs `access.write`, even for a role
+  that may otherwise organise queries. (Up to 0.58 creating one didn't.) A developer still decides what saved queries
+  *return* - a new version of a query a partner calls - which the audit log and drafts make reviewable, not preventable.
 - **The shared key stays an owner** (break-glass). Once an active owner exists, each use is logged, audited
   (`break_glass_used`) and alerted, so a leaked shared key in use shows up; owners can then remove it.
 - **Lock-out and reopen-by-accident are refused**: while any administrator exists, authentication stays required
@@ -363,8 +363,8 @@ This is the part worth being the most precise about, because it's also the part 
   review of the workspace boundary it wasn't: any role that runs ad-hoc SQL could read the store through a SQLite
   connection, and with writes on make itself an owner.
 - **A secret in a connection's other fields is hidden too** - a JDBC URL's password, a MongoDB URI's, an option
-  named for one (`connsecrets.py`). Up to 0.58 only `password` was: any administrator role, viewers included, could read
-  the rest from `GET /api/v1/connections/{name}`, and it was kept in the audit log, whose entries from then still hold
+  named for one (`connsecrets.py`). Up to 0.58 only `password` was: any administrator role, auditors included, could
+  read the rest from `GET /api/v1/connections/{name}`, and it was kept in the audit log, whose entries from then still hold
   it. It's recognised by its shape, so a secret under a name no rule knows is shown: `password` is the field for it.
 - **A `${VAR}` reference can't name one of the server's own `QUERYAPIGATE_*` settings** in a connection or
   destination - otherwise an administrator could carry the admin key or secret key out in a password sent to a host

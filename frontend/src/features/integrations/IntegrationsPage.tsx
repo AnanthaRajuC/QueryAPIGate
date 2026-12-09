@@ -11,13 +11,14 @@ import { WebhookForm } from '@/features/webhooks/WebhooksPage';
 
 import { CATALOG, REPO, needsRestart, type Action, type Integration } from './catalog';
 import { useConnected, type Connected } from './connected';
+import { ConnectApp } from './ConnectApp';
 import { ConnectedDetails } from './Details';
-import { LOGOS } from './logos';
+import { Logo } from './Logo';
 import { McpClientForm } from './McpClientForm';
 import { SetupForm } from './SetupForm';
 
 // Integrations: everything QueryAPIGate connects to. The first tab is what is connected now, each with its details
-// (connected.ts, Details.tsx); then a tab per kind (catalog.ts) of what can be, each with a Connect button - the form the
+// (connected.ts, Details.tsx); the second, how an app connects to this server (ConnectApp.tsx); then a tab per kind (catalog.ts) of what can be, each with a Connect button - the form the
 // Console already has for it, or the lines to add to the server's environment - and the ones connected already, by name.
 // The search looks in every tab. A role sees the buttons it may use; the integrations set in the server's environment,
 // only who may read its settings.
@@ -33,21 +34,6 @@ const NEEDS: Record<Action['type'], string> = {
 
 /** Names shown on a card; the rest are in the Connected tab. */
 const ON_CARD = 3;
-
-function Logo({ item }: { item: Integration }) {
-  const path = item.logo ? LOGOS[item.logo] : undefined;
-  return (
-    <span className="ig-logo" aria-hidden="true">
-      {path ? (
-        <svg viewBox="0 0 24 24">
-          <path d={path} />
-        </svg>
-      ) : (
-        item.name[0]
-      )}
-    </span>
-  );
-}
 
 const buttonLabel = (action: Action, again: boolean) =>
   action.type === 'setup'
@@ -77,7 +63,7 @@ export function IntegrationsPage() {
       .filter((s) => s.items.length),
   })).filter((c) => c.sections.length);
   // with nothing connected, what there is to connect
-  const known = asked === 'connected' || tabs.some((t) => t.id === asked);
+  const known = asked === 'connected' || asked === 'app' || tabs.some((t) => t.id === asked);
   const tab = known ? asked! : list.length || pending ? 'connected' : tabs[0]!.id;
 
   const show = (c: Connected) =>
@@ -131,7 +117,7 @@ export function IntegrationsPage() {
         aria-label={item.name}
       >
         <div className="ig-head">
-          <Logo item={item} />
+          <Logo name={item.name} logo={item.logo} />
           <h3>{item.name}</h3>
           {item.experimental && <ExperimentalTag />}
         </div>
@@ -230,6 +216,8 @@ export function IntegrationsPage() {
         </button>
       </div>
     );
+  } else if (tab === 'app') {
+    body = <ConnectApp settings={rows} />;
   } else {
     const current = tabs.find((t) => t.id === tab)!;
     body = (
@@ -265,12 +253,15 @@ export function IntegrationsPage() {
       <div className="page-head">
         <div className="titles">
           <h1>Integrations</h1>
-          <span className="sub">What this gateway is connected to, and what it can be.</span>
+          <span className="sub">
+            What this gateway is connected to, what it can be, and how your apps connect to it.
+          </span>
         </div>
       </div>
       <div className="settings-tabbar">
         <div className="subtabs" role="tablist" aria-label="Integrations">
           {tabButton('connected', 'Connected', pending ? undefined : list.length)}
+          {tabButton('app', 'Connect an app')}
           {tabs.map((t) => tabButton(t.id, t.title))}
         </div>
         <div className="settings-tools">
@@ -323,7 +314,7 @@ function ConnectedTable({ list, show }: { list: Connected[]; show: (c: Connected
                   <tr key={c.key}>
                     <td>
                       <button type="button" className="ig-name" onClick={() => show(c)}>
-                        <Logo item={c.item} /> {c.name}
+                        <Logo name={c.item.name} logo={c.item.logo} /> {c.name}
                       </button>
                     </td>
                     <td>{c.item.name}</td>

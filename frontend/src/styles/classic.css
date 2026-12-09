@@ -48,8 +48,6 @@
   .wordmark b, .wordmark-short b { color: var(--accent); font-weight: 700; }
   .wordmark-short { display: none; position: relative; font: 700 14px/1 var(--mono); }
   .wordmark-short i { position: absolute; right: -7px; top: -3px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
-  .health { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font: 11px/1 var(--mono); color: var(--ink-3);
-    padding: 4px 7px; border: 1px solid var(--line); border-radius: 20px; white-space: nowrap; }
   .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ink-3); flex: none; display: inline-block; }
   .dot.ok { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
   .dot.bad { background: var(--danger); box-shadow: 0 0 0 3px var(--danger-soft); }
@@ -82,7 +80,7 @@
   .side-link:hover { background: var(--surface-2); }
   .side-link span { font: 11px var(--mono); color: var(--ink-3); }
   body.side-collapsed .side-head { justify-content: center; padding: 0; }
-  body.side-collapsed .wordmark, body.side-collapsed .health, body.side-collapsed .nav-label, body.side-collapsed .nav-text,
+  body.side-collapsed .wordmark, body.side-collapsed .nav-label, body.side-collapsed .nav-text,
   body.side-collapsed #tabs .count, body.side-collapsed .side-link { display: none; }
   body.side-collapsed .wordmark-short, body.side-collapsed .nav-rule { display: block; }
   body.side-collapsed .nav-abbr { display: inline; }
@@ -475,7 +473,7 @@
   @media (max-width: 980px) {
     body { --side-w: 60px; }
     .side-head { justify-content: center; padding: 0; }
-    .wordmark, .health, .nav-label, .nav-text, #tabs .count, .side-link, .star-cta { display: none; }
+    .wordmark, .nav-label, .nav-text, #tabs .count, .side-link, .star-cta { display: none; }
     .wordmark-short, .nav-rule { display: block; }
     .nav-abbr { display: inline; }
     #tabs button, .side-foot button.nav { justify-content: center; padding: 0; }

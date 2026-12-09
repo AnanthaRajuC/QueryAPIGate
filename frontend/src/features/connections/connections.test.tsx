@@ -195,6 +195,40 @@ describe('Connections', () => {
     expect(await screen.findByText(/Saved 1 query as drafts/)).toBeInTheDocument();
   });
 
+  it.each([
+    ['developer', ['connections.read', 'queries.read', 'queries.write', 'self'], true],
+    ['admin', ['connections.read', 'queries.read', 'queries.write', 'access.write', 'self'], false],
+  ])('generated queries: what a granted collection means for the %s', async (role, capabilities, refused) => {
+    fakeBackend({
+      ...routes(),
+      'GET /api/v1/me': () => ({ name: 'a', role, via: 'token', capabilities, data_access: true }),
+      'GET /api/v1/collections': () => ({
+        items: [{ name: 'partner', queries: [], keys: ['acme'], roles: [] }],
+        uncollected: [],
+      }),
+      'GET /api/v1/connections/shop/schema': () => ({
+        tables: [{ name: 'orders', type: 'table', columns: [] }],
+        truncated: false,
+      }),
+      'POST /api/v1/connections/shop/generate-queries': () => ({
+        queries: [{ name: 'orders_list', connection_name: 'shop', description: 'd', sql: 'SELECT 1' }],
+        notes: [],
+      }),
+    });
+    renderAt('/connections');
+    await userEvent.click((await screen.findAllByRole('button', { name: 'Generate' }))[0]!);
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'orders' }));
+    await userEvent.type(screen.getByLabelText('Collection'), 'partner');
+    const said = () => screen.queryByText(/takes an owner or admin/) !== null;
+    expect(await screen.findByText(/gain access to these queries/)).toHaveTextContent('acme');
+    await waitFor(() => expect(said()).toBe(refused));
+    await userEvent.click(screen.getByRole('button', { name: 'Generate queries' }));
+    const save = await screen.findByRole('button', { name: 'Save 1 as drafts' });
+    expect(said()).toBe(refused);
+    expect(save).toHaveProperty('disabled', refused);
+    expect(screen.getByRole('button', { name: 'Download file' })).toBeEnabled();
+  });
+
   it('creates a connection from the drawer', async () => {
     const { calls } = fakeBackend({
       ...routes(),

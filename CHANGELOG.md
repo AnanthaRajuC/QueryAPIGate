@@ -70,21 +70,37 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   webhooks, export destinations, CDC sources, AI agents and server settings such as Redis - each with its details and,
   where there is one, a test. Its other tabs list what can be connected: databases, files, webhooks, export
   destinations, CDC sources and AI clients from the page itself; single sign-on, Redis, Vault, a SIEM and the rest by
-  writing the environment lines to add to the server.
+  writing the environment lines to add to the server. Each shows its brand's mark, in its colours.
+- **Integrations > Connect an app: a published query as code to paste.** A curl command, the same call in Python,
+  JavaScript or Java, the MCP command for Claude Code, Cursor or VS Code, openapi.json for Postman or typed clients,
+  and a Prometheus scrape config - for the address your app reaches the server by, with the query's parameters filled
+  in from their examples, defaults and limits, and `YOUR_API_KEY` to replace. A query's curl tab links to it.
 - **JDBC connections in the Console.** The connection form takes a driver's jar, class and URL, with the class filled in
   for Oracle, SQL Server, DB2 and Snowflake. Before, they could only be set up through the API.
+- **Requests a second and uptime in the Console's sidebar**, with the server's address and version: API calls over the
+  last 10 seconds, not the Console's own requests. With several instances they're those of the one that answered. They
+  come from `/metrics`, so a role that can't read it - one held only in a workspace - sees the address and version.
+- **`process_start_time_seconds` in `/metrics`**: when the process started.
+- **The audit log says which keys and roles gained a query.** A `save_query` entry for a query created in a collection
+  lists them, and a `move_query` entry lists the roles as well as the keys.
 
 ### Security
 
+- **Creating a query in a collection that API keys or roles are granted needs `access.write`**, as moving one there,
+  merging collections and importing one already did. A developer could otherwise give those keys a query that no owner
+  or admin had agreed to. It's refused with `403 role_forbidden`; in any other collection, or none, developers create
+  queries as before. The Console says so before you save.
 - **A password in a connection's URL or options is hidden.** Only the `password` field was. A password in a JDBC URL,
   a MongoDB URI or an option such as `trustStorePassword` was returned by `GET /api/v1/connections/{name}` to every
-  administrator role, viewers included, kept in the audit log and written by `config export`. It's now shown as
+  administrator role, auditors included, kept in the audit log and written by `config export`. It's now shown as
   `********`, and `config export` writes a `${VAR}`. **If you have one, change that password**: audit log entries
   already written still hold it. A client that changes such a URL must send its password too
   ([secrets in other fields](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/DATABASE_CONNECTION_CONFIGURATION.md#secrets-in-other-fields)).
 
 ### Fixed
 
+- **Moving a query to a `collection` that isn't text is a `400`.** `PATCH /api/v1/queries/{name}` with a list or an
+  object there answered `500`.
 - **A DuckDB query over files can spill to disk in the Docker image.** A sort, join or aggregation too big for memory
   failed with `Failed to create directory ".tmp"`, because DuckDB spills to the working directory, which the image's
   user can't write to. Connections with `database: ":memory:"`, and exports, now spill to a private folder in `TMPDIR`

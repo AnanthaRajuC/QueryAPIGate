@@ -11,7 +11,7 @@ v1 names fields for what they are, not for the file-based store they came from: 
 import hashlib
 import json
 
-from .. import definitions, history, lifecycle, mongotools, sqlflow, sqltools, store
+from .. import adminroles, collection_admin, definitions, history, lifecycle, mongotools, sqlflow, sqltools, store
 from .. import params as param_rules
 from ..errors import ApiError
 
@@ -264,8 +264,10 @@ def _record(fields, describe):
     return record
 
 
-def create(data, caller, describe=True):
-    """A new saved query with its first version - a draft unless ``publish`` is true. 409 if the name is taken."""
+def create(data, caller, describe=True, permission=None):
+    """A new saved query with its first version - a draft unless ``publish`` is true. 409 if the name is taken. In a
+    collection that keys or roles are granted it is reach they didn't have, so ``permission`` needs access.write, as for
+    moving one there; left out, the caller has decided that (a configuration file's, which is an owner's)."""
     name = data.get('name') if isinstance(data, dict) else None
     store.saved_path_for_name(name)
     if store.saved_query_exists(name):
@@ -273,6 +275,11 @@ def create(data, caller, describe=True):
                        code='query_exists')
     publish = _publish_flag(data)
     fields, collection = definitions.validate_definition(_legacy_body(data, name, caller))
+    gained = {'keys': [], 'roles': []}
+    if collection is not definitions.NO_COLLECTION_GIVEN:
+        gained = {k: v['gain'] for k, v in collection_admin.access_change(None, collection).items()}
+        if permission is not None:
+            adminroles.require_to_widen_access(permission, gained, f"Creating '{name}' in collection '{collection}'")
     record = _record(fields, describe)
     _, number = store.save_version(name, fields, collection, publish=publish)
     if record is not None:
@@ -280,7 +287,8 @@ def create(data, caller, describe=True):
         resultcolumns.save(name, number, record)
     changes = {'version': number, 'connection_name': fields.get('connection_name'), 'published': publish}
     if collection is not definitions.NO_COLLECTION_GIVEN:
-        changes['collection'] = collection  # filing it there grants it to every key on that collection
+        changes.update(collection=collection, keys_gaining_access=gained['keys'],
+                       roles_gaining_access=gained['roles'])
     store.record_audit(caller, 'save_query', name, changes)
     return number
 
