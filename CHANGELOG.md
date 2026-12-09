@@ -142,6 +142,11 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ### Changed
 
+- **Console:** the API Repository's New API and New collection are screens of their own (`/queries/new/api`,
+  `/queries/new/collection`) instead of side drawers: the fields in sections, beside a summary - the endpoint, its
+  connection and parameters, or the queries a collection will hold and where they move from - with Save or Create
+  under it. Home's New API and the Access map's New API on a table open the same screen; a new version stays in its
+  drawer.
 - **Console:** New role is a screen of its own (`/roles/new`), like New API key: the grants in sections, a summary
   beside them of what keys made from the role will be able to do, and Create role under it. Editing a role stays in
   its side panel.
