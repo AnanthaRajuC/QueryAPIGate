@@ -104,6 +104,9 @@ const WebhooksPage = lazy(() =>
 const CdcSourcesPage = lazy(() =>
   import('@/features/cdcsources/CdcSourcesPage').then((m) => ({ default: m.CdcSourcesPage })),
 );
+const NewCdcSourcePage = lazy(() =>
+  import('@/features/cdcsources/NewCdcSourcePage').then((m) => ({ default: m.NewCdcSourcePage })),
+);
 
 const DestinationsPage = lazy(() =>
   import('@/features/exports/DestinationsPage').then((m) => ({ default: m.DestinationsPage })),
@@ -192,6 +195,14 @@ export function App() {
             element={
               <Suspense fallback={<Loading />}>
                 <CdcSourcesPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="cdc-sources/new"
+            element={
+              <Suspense fallback={<Loading />}>
+                <NewCdcSourcePage />
               </Suspense>
             }
           />
