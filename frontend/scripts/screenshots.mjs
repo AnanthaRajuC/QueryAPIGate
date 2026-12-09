@@ -458,6 +458,12 @@ await go('/settings/general', '#settings-tabs');
 await wait(400);
 await shot('settings', 820);
 
+await go('/integrations/data', '.ig-logo svg');
+await shot('integrations', 900);
+// how an app calls a saved query: curl, Python, AI clients and Prometheus, filled in from the query's own parameters
+await go('/integrations/app?query=example_top_films', '.ca-grid pre');
+await shot('integrations-connect-app', 1000);
+
 await go('/help', '#help-docs');
 // How-to guides: the docs come from GitHub at the server's release tag, and the guides change least between releases
 await page.getByRole('button', { name: 'How-to guides' }).click();

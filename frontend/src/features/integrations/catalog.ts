@@ -214,6 +214,7 @@ export const CATALOG: Category[] = [
           {
             id: 'mcp',
             name: 'Any MCP client',
+            logo: 'modelcontextprotocol',
             line: 'One that speaks streamable HTTP: LangChain, the MCP SDKs, your own agent.',
             also: 'langchain sdk openai',
             doc: 'documentation/MCP.md',

@@ -1,8 +1,7 @@
+import { API_KEY as KEY } from './callSnippet';
 import type { Action } from './catalog';
 
 type Client = Extract<Action, { type: 'mcp' }>['client'];
-
-const KEY = '<a scoped API key>';
 
 /** What an AI client needs to reach the MCP server at `url`, and where it goes. */
 export function mcpSnippet(client: Client, url: string): { where: string; text: string } {

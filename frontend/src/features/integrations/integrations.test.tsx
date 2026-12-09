@@ -2,8 +2,8 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { fakeBackend } from '@/test/fakeBackend';
-import { baseRoutes } from '@/test/fixtures';
+import { fakeBackend, jsonResponse } from '@/test/fakeBackend';
+import { FILMS, baseRoutes, summary, version } from '@/test/fixtures';
 import { renderAt } from '@/test/renderApp';
 
 import { ALL_ITEMS, envLine, envLines } from './catalog';
@@ -123,6 +123,100 @@ describe('Integrations', () => {
     expect(screen.getByRole('row', { name: /^shop/ })).toHaveTextContent('h:1 / d');
     expect(screen.getByRole('row', { name: /^shop/ })).toHaveTextContent('1 saved query');
     expect(screen.getByRole('row', { name: /^Redis/ })).toHaveTextContent('redis (redis.internal)');
+  });
+
+  describe('Connect an app', () => {
+    const appRoutes = (extra = {}) => ({
+      ...routes(),
+      'GET /api/v1/queries': () => ({
+        items: [
+          summary('films', 1, 1, { last_used_at: '2026-10-01 10:00:00' }),
+          summary('drafted', null, 1),
+          summary('rentals', 2, 2),
+        ],
+      }),
+      'GET /api/v1/queries/films': () => FILMS,
+      'GET /api/v1/settings': () => ({
+        items: [
+          {
+            id: 'ops',
+            area: 'operations',
+            title: 'Operations',
+            description: '',
+            rows: [
+              row('QUERYAPIGATE_MCP_PORT', '8765'),
+              row('QUERYAPIGATE_METRICS_TOKEN', '********', 'env'),
+            ],
+          },
+        ],
+      }),
+      'GET /api/v1/queries/rentals': () => ({
+        ...FILMS,
+        ...summary('rentals', 2, 2),
+        versions: [version(2, 'published', { placeholders: [], parameters: {} })],
+      }),
+      ...extra,
+    });
+
+    it('says what to paste to call a published query, for this server', async () => {
+      fakeBackend(appRoutes());
+      renderAt('/integrations/app');
+      const curl = await screen.findByLabelText('curl command');
+      // the query run last; a draft isn't offered
+      expect(screen.getByLabelText('Query')).toHaveValue('films');
+      expect([...screen.getByLabelText('Query').querySelectorAll('option')].map((o) => o.value)).toEqual([
+        'films',
+        'rentals',
+      ]);
+      expect(curl).toHaveTextContent(`curl '${window.location.origin}/q/films?film_id=1'`);
+      expect(screen.getByLabelText('Python code')).toHaveTextContent('params={"film_id": 1}');
+      await userEvent.click(screen.getByRole('button', { name: 'Java' }));
+      expect(screen.getByLabelText('Java code')).toHaveTextContent('HttpRequest.newBuilder');
+      // another query, and the address the app reaches it by
+      await userEvent.selectOptions(screen.getByLabelText('Query'), 'rentals');
+      const address = screen.getByLabelText('Server address');
+      await userEvent.clear(address);
+      await userEvent.type(address, 'https://api.example.com/');
+      await waitFor(() =>
+        expect(screen.getByLabelText('curl command')).toHaveTextContent(
+          "curl 'https://api.example.com/q/rentals'",
+        ),
+      );
+      expect(screen.getByLabelText('MCP client configuration')).toHaveTextContent(
+        'https://api.example.com:8765/mcp',
+      );
+      expect(screen.getByLabelText('OpenAPI commands')).toHaveTextContent(
+        'https://api.example.com/openapi.json',
+      );
+      expect(screen.getByLabelText('Prometheus configuration')).toHaveTextContent('api.example.com:443');
+      expect(screen.getByLabelText('Prometheus configuration')).toHaveTextContent('credentials_file');
+      expect(screen.getByRole('link', { name: 'make one for your app' })).toHaveAttribute(
+        'href',
+        '/api-keys/new',
+      );
+    });
+
+    it("shows a developer only what's theirs", async () => {
+      fakeBackend({
+        ...appRoutes({
+          'GET /api/v1/settings': () => jsonResponse({ error: 'Forbidden', code: 'forbidden' }, 403),
+        }),
+        ...me(['queries.read', 'self']),
+      });
+      renderAt('/integrations/app?query=rentals');
+      expect(await screen.findByLabelText('curl command')).toHaveTextContent('/q/rentals');
+      expect(screen.queryByLabelText('MCP client configuration')).toBeNull();
+      expect(screen.queryByLabelText('Prometheus configuration')).toBeNull();
+      expect(screen.queryByRole('link', { name: 'make one for your app' })).toBeNull();
+    });
+
+    it('says where to start with nothing published', async () => {
+      fakeBackend(appRoutes({ 'GET /api/v1/queries': () => ({ items: [summary('drafted', null, 1)] }) }));
+      renderAt('/integrations/app');
+      expect(await screen.findByText('No published query yet')).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Write a query' })).toHaveAttribute('href', '/designer');
+      expect(screen.getByLabelText('OpenAPI commands')).toBeInTheDocument();
+    });
   });
 
   it('shows a connection in full: no secret, what uses it, and a test', async () => {

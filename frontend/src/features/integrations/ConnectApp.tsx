@@ -1,0 +1,289 @@
+import { useState, type ReactNode } from 'react';
+import { Link, useSearchParams } from 'react-router';
+
+import { useAllQueries, useCan } from '@/app/data';
+import { Field, Loading, copyText, useFeedback } from '@/app/feedback';
+import { CopyIcon } from '@/components/icons';
+import { useQueryDetail } from '@/features/repository/api';
+
+import {
+  LANGUAGES,
+  callTo,
+  curlSnippet,
+  languageSnippet,
+  openApiSnippet,
+  prometheusSnippet,
+  type Language,
+} from './callSnippet';
+import { Logo } from './Logo';
+import { mcpSnippet } from './mcpSnippet';
+
+// Integrations > Connect an app: how an application, an AI client or Prometheus reaches this server - what to paste,
+// for its address and one of its published queries. The other tabs are the other way round: what this server reaches.
+
+const MCP_CLIENTS = [
+  { id: 'claude', label: 'Claude Code' },
+  { id: 'cursor', label: 'Cursor' },
+  { id: 'vscode', label: 'VS Code' },
+  { id: 'other', label: 'Other' },
+] as const;
+
+interface Setting {
+  env: string | null;
+  value: string;
+  source: string;
+}
+
+export function ConnectApp({ settings }: { settings: Setting[] }) {
+  const can = useCan();
+  const queries = useAllQueries();
+  const [params, setParams] = useSearchParams();
+  const [typed, setTyped] = useState(window.location.origin);
+  const [language, setLanguage] = useState<Language>('python');
+  const [client, setClient] = useState<(typeof MCP_CLIENTS)[number]['id']>('claude');
+
+  const published = (queries.data ?? [])
+    .filter((q) => q.published_version !== null)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  // the one asked for, or the one run last: the likeliest to be what an app wants
+  const recent = [...published].sort((a, b) => (b.last_used_at ?? '').localeCompare(a.last_used_at ?? ''))[0];
+  const name = (published.find((q) => q.name === params.get('query')) ?? recent)?.name;
+  const detail = useQueryDetail(name);
+
+  const base = parseBase(typed);
+  const address = base ? typed.trim().replace(/\/+$/, '') : window.location.origin;
+  const url = base ?? new URL(window.location.origin);
+  const setting = (env: string) => settings.find((s) => s.env === env);
+  const mcpUrl = `${url.protocol}//${url.hostname}:${setting('QUERYAPIGATE_MCP_PORT')?.value || '5001'}/mcp`;
+  const mcp = mcpSnippet(client, mcpUrl);
+  const token = setting('QUERYAPIGATE_METRICS_TOKEN');
+  const hasToken = token !== undefined && token.source !== 'default';
+
+  const query = detail.data?.data;
+  const version = query?.versions.find((v) => v.version === query.published_version);
+  const call = query && version ? callTo(address, query, version) : null;
+  const lang = LANGUAGES.find((l) => l.id === language)!;
+
+  return (
+    <div className="ca">
+      <section className="ca-top" aria-label="Server and query">
+        <Field
+          id="ca-base"
+          label="Server address"
+          hint={base ? 'As your app reaches it.' : 'An address such as https://api.example.com.'}
+        >
+          <div className="ca-copy-field">
+            <input
+              id="ca-base"
+              className="mono"
+              autoComplete="off"
+              spellCheck={false}
+              value={typed}
+              onChange={(e) => setTyped(e.target.value)}
+            />
+            <CopyButton what="Server address" text={address} />
+          </div>
+        </Field>
+        {published.length > 0 && (
+          <Field id="ca-query" label="Query" hint="The published query the examples call.">
+            <select
+              id="ca-query"
+              value={name}
+              onChange={(e) => setParams({ query: e.target.value }, { replace: true })}
+            >
+              {published.map((q) => (
+                <option key={q.name}>{q.name}</option>
+              ))}
+            </select>
+          </Field>
+        )}
+      </section>
+      <p className="ig-line">
+        Replace <code>YOUR_API_KEY</code> with a key that may run the query.
+        {can('access.write') && (
+          <>
+            {' '}
+            A key is shown once, when it’s made: <Link to="/api-keys/new">make one for your app</Link>.
+          </>
+        )}
+        {call && call.toFill.length > 0 && (
+          <>
+            {' '}
+            Fill in{' '}
+            {call.toFill.map((x, i) => (
+              <span key={x}>
+                {i > 0 && ', '}
+                <code>{x}</code>
+              </span>
+            ))}{' '}
+            too.
+          </>
+        )}
+      </p>
+      <div className="ca-grid">
+        <div className="ca-col">
+          {queries.isPending || (name && detail.isPending) ? (
+            <Loading text="Loading your queries…" />
+          ) : call ? (
+            <>
+              <Card title="Terminal" logo="gnubash" line="Try it from here first.">
+                <Snippet what="curl command" text={curlSnippet(call)} />
+              </Card>
+              <Card
+                title="Your app"
+                logo={lang.logo}
+                line={lang.run}
+                choice={
+                  <Choice label="Language" options={LANGUAGES} value={language} onChange={setLanguage} />
+                }
+              >
+                <Snippet what={`${lang.label} code`} text={languageSnippet(language, call)} />
+              </Card>
+            </>
+          ) : (
+            <div className="empty">
+              <strong>{name ? 'That query couldn’t be read' : 'No published query yet'}</strong>
+              {!name && <span>Publish one, and what to paste into your app appears here.</span>}
+              {!name && can('queries.write') && (
+                <Link className="btn primary" to="/designer">
+                  Write a query
+                </Link>
+              )}
+            </div>
+          )}
+        </div>
+        <div className="ca-col">
+          {can('observe') && (
+            <Card
+              title="AI agents"
+              logo="modelcontextprotocol"
+              line={
+                <>
+                  Your queries as tools, from <code>queryapigate mcp</code> running beside this server.{' '}
+                  {mcp.where}:
+                </>
+              }
+              choice={<Choice label="AI client" options={MCP_CLIENTS} value={client} onChange={setClient} />}
+            >
+              <Snippet what="MCP client configuration" text={mcp.text} />
+            </Card>
+          )}
+          <Card
+            title="Postman and typed clients"
+            logo="openapiinitiative"
+            line="Import openapi.json into Postman or Insomnia, or make types from it: it describes every query the key may run."
+          >
+            <Snippet what="OpenAPI commands" text={openApiSnippet(address)} />
+          </Card>
+          {token && (
+            <Card
+              title="Prometheus"
+              logo="prometheus"
+              line={
+                hasToken ? (
+                  'In prometheus.yml. The file holds the same token as QUERYAPIGATE_METRICS_TOKEN.'
+                ) : (
+                  <>
+                    In prometheus.yml. Without a token, <code>/metrics</code> may answer only this machine:{' '}
+                    <Link to="/integrations/operations">set one up</Link>.
+                  </>
+                )
+              }
+            >
+              <Snippet what="Prometheus configuration" text={prometheusSnippet(url, hasToken)} />
+            </Card>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function parseBase(text: string): URL | null {
+  try {
+    const url = new URL(text.trim());
+    return /^https?:$/.test(url.protocol) ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+function Card({
+  title,
+  logo,
+  line,
+  choice,
+  children,
+}: {
+  title: string;
+  logo: string;
+  line: ReactNode;
+  choice?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <article className="ca-card" aria-label={title}>
+      <div className="ig-head">
+        <Logo name={title} logo={logo} />
+        <h3>{title}</h3>
+        {choice}
+      </div>
+      <p>{line}</p>
+      {children}
+    </article>
+  );
+}
+
+function Choice<T extends string>({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  options: readonly { id: T; label: string }[];
+  value: T;
+  onChange: (id: T) => void;
+}) {
+  return (
+    <div className="seg" role="group" aria-label={label}>
+      {options.map((o) => (
+        <button
+          key={o.id}
+          type="button"
+          className={o.id === value ? 'on' : undefined}
+          aria-pressed={o.id === value}
+          onClick={() => onChange(o.id)}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function Snippet({ what, text }: { what: string; text: string }) {
+  return (
+    <div className="ca-snippet">
+      <pre className="curlbox" aria-label={what}>
+        {text}
+      </pre>
+      <CopyButton what={what} text={text + '\n'} />
+    </div>
+  );
+}
+
+function CopyButton({ what, text }: { what: string; text: string }) {
+  const { toast } = useFeedback();
+  return (
+    <button
+      type="button"
+      className="btn sm ca-copy"
+      title="Copy"
+      aria-label={`Copy: ${what}`}
+      onClick={() => copyText(text, toast)}
+    >
+      <CopyIcon />
+    </button>
+  );
+}

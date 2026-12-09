@@ -183,6 +183,23 @@ SQL editor, the demo video and the architecture.
 <table>
 <tr>
 <td width="50%">
+<a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/integrations.png">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/integrations.png" alt="Integrations, Data sources tab: a card per database in its brand colours - PostgreSQL, MySQL and MariaDB, MongoDB, ClickHouse, SQLite, DuckDB, Trino, H2 and JDBC - each with the connections already made to it, Add another or Connect, and a guide; tabs above for what is connected, connecting an app, AI agents, events, sign-in and scale">
+</a>
+<br><sub>Integrations: what the gateway is connected to and what it can be, each with a form that writes the settings and a guide</sub>
+</td>
+<td width="50%">
+<a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/integrations-connect-app.png">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/integrations-connect-app.png" alt="Integrations, Connect an app tab: the server address and a published query at the top, then what to paste - a curl command, the same call in Python, JavaScript or Java, the MCP command for Claude Code, Cursor or VS Code, openapi.json for Postman and typed clients, and a Prometheus scrape config - each with its parameters filled in and YOUR_API_KEY to replace">
+</a>
+<br><sub>Connect an app: a published query as code to paste - curl, Python, JavaScript, Java, an AI client, Postman or Prometheus</sub>
+</td>
+</tr>
+</table>
+
+<table>
+<tr>
+<td width="50%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/help.png">
 <img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/help.png" alt="Help: the how-to guides browsed inside the Console, with an On this page list of the guide's sections">
 </a>

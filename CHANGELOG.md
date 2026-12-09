@@ -70,7 +70,11 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   webhooks, export destinations, CDC sources, AI agents and server settings such as Redis - each with its details and,
   where there is one, a test. Its other tabs list what can be connected: databases, files, webhooks, export
   destinations, CDC sources and AI clients from the page itself; single sign-on, Redis, Vault, a SIEM and the rest by
-  writing the environment lines to add to the server.
+  writing the environment lines to add to the server. Each shows its brand's mark, in its colours.
+- **Integrations > Connect an app: a published query as code to paste.** A curl command, the same call in Python,
+  JavaScript or Java, the MCP command for Claude Code, Cursor or VS Code, openapi.json for Postman or typed clients,
+  and a Prometheus scrape config - for the address your app reaches the server by, with the query's parameters filled
+  in from their examples, defaults and limits, and `YOUR_API_KEY` to replace. A query's curl tab links to it.
 - **JDBC connections in the Console.** The connection form takes a driver's jar, class and URL, with the class filled in
   for Oracle, SQL Server, DB2 and Snowflake. Before, they could only be set up through the API.
 - **Requests a second and uptime in the Console's sidebar**, with the server's address and version: API calls over the
