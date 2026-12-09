@@ -478,6 +478,8 @@ def create_app():
         elapsed = time.monotonic() - g.get('request_started', time.monotonic())
         endpoint = request.endpoint or 'unmatched'
         governance.observe(request.method, endpoint, response.status_code, elapsed, metrics_key_name())
+        if g.get('saved_query'):  # a saved query's call, once it was found: never a name a caller made up
+            metrics.observe_saved_query_calls(g.saved_query, response.status_code)
         cache_status = response.headers.get('X-Cache')
         if cache_status == 'HIT':
             metrics.inc_cache_hit()
@@ -1191,6 +1193,7 @@ def _run_saved(ref, body, url_params, url_lists=None):
     path = store.resolve_saved_file(ref, check_exists=False)  # load_versions() 404s the same, one read fewer
     content = store.load_versions(path, with_history=False)
     _refuse_unreachable(path, content)
+    g.saved_query = store.query_name(path)  # counted by it in /metrics (decorate()), from here on
     requested = get_int(request.args.get('version') or body.get('version'), 'version', 'invalid_version')
     if requested is not None and store.is_draft(content, requested) and not g.permission.admin:
         raise ApiError(f'Version {requested} not found', 404, code='version_not_found')
@@ -1572,6 +1575,8 @@ def dataplane_runs():
             served[hit['connection']] = served.get(hit['connection'], 0) + len(hit['seconds'])
             metrics.observe_requests(hit['method'], 'api.run_named_query', str(hit['http_status']), hit['seconds'],
                                      hit['key'] or '-')
+            if hit.get('query'):  # a data plane from before 0.59 doesn't say which query
+                metrics.observe_saved_query_calls(hit['query'], hit['http_status'], len(hit['seconds']))
         for run in runs:
             served[run['connection']] = served.get(run['connection'], 0) + 1
             if run.get('cache') == 'miss':
@@ -1583,6 +1588,12 @@ def dataplane_runs():
                 alerts.note_rate_limited('query', (scope.current(), run['query']))
         for connection, count in served.items():
             metrics.inc_dataplane_served(connection, count)
+        by_query = {}
+        for run in runs:
+            seen_query = (run['query'], str(run['http_status']))
+            by_query[seen_query] = by_query.get(seen_query, 0) + 1
+        for (query, http_status), count in by_query.items():
+            metrics.observe_saved_query_calls(query, http_status, count)
         labelled = {}
         for run in runs:
             seen = labelled.setdefault((run['connection'], run['dialect'], run['status'], run['key'], run['method'],
