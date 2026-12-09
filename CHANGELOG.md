@@ -142,6 +142,9 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ### Changed
 
+- **Console:** New role is a screen of its own (`/roles/new`), like New API key: the grants in sections, a summary
+  beside them of what keys made from the role will be able to do, and Create role under it. Editing a role stays in
+  its side panel.
 - **Console:** Access → Workspaces → Add member picks the administrator from a list - the ones who aren't members yet,
   with those holding a server-wide role listed apart - instead of a free-text name. A workspace's own owner, who can't
   list the server's administrators, still types the name.

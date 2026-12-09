@@ -437,6 +437,19 @@ await page.keyboard.press('Escape'); // close the completion popup
 await wait(700);
 await shot('guide-11-schema-columns', 820);
 
+await go('/roles', 'table.grid tbody tr');
+await page.getByRole('button', { name: 'New role' }).first().click();
+await page.waitForSelector('#r-name');
+await page.fill('#r-name', 'partner');
+await page.fill('#r-rate-limit', '100/minute');
+await blur();
+await page
+  .locator('.page-head')
+  .first()
+  .evaluate((el) => el.scrollIntoView({ block: 'start' }));
+await wait(300);
+await shot('guide-15-new-role', 900);
+
 await go('/api-keys', 'table.grid tbody tr');
 await page.getByRole('button', { name: 'New API key' }).first().click();
 await page.waitForSelector('#k-name');
