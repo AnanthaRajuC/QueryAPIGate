@@ -1931,22 +1931,9 @@ body.side-collapsed .side-foot .popover.above {
   color: var(--accent);
 }
 
-/* Home (HomePage.tsx): the health line under the title - the OK chip, or the most pressing alert's severity and title -
-   and the actions beside the title. */
+/* Home (HomePage.tsx): the actions beside the title, and links in its panels. */
 .page-head .home-actions {
   align-self: flex-start;
-}
-.health-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 10px;
-  margin-top: 4px;
-  font-size: 13px;
-  color: var(--ink-2);
-}
-.health-line .tag {
-  font-weight: 600;
 }
 .health-link {
   padding: 0;
@@ -1961,10 +1948,6 @@ body.side-collapsed .side-foot .popover.above {
 .health-link:hover {
   color: var(--ink);
 }
-.health-link.health-text-warn,
-.health-link.health-text-danger {
-  font-weight: 500;
-}
 /* the live numbers: tinted tiles without borders, sentence-case labels, stretching to fill each row */
 .home-tiles {
   display: flex;
@@ -1976,7 +1959,7 @@ body.side-collapsed .side-foot .popover.above {
   background: none;
 }
 .home-tiles .stat-tile {
-  flex: 1 1 180px;
+  flex: 1 1 150px;
   gap: 4px;
   border-radius: 8px;
   background: var(--surface-2);
@@ -1992,12 +1975,6 @@ body.side-collapsed .side-foot .popover.above {
 .home-tiles .stat-tile .value {
   font-size: 24px;
   line-height: 1.2;
-}
-.home-pool {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 16px;
 }
 .home-pool small {
   font: 400 12px var(--sans);
@@ -3400,4 +3377,456 @@ a.flow-node:focus-visible {
   background: var(--surface-2);
   font-size: 12.5px;
   overflow-wrap: anywhere;
+}
+
+/* Home's live parts (features/home/live.tsx): the health banner, the numbers' sub-lines, the data flow, the charts,
+   the busiest APIs, the server's health and who runs near a limit. */
+.health-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 14px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: 14px;
+}
+.health-banner.warn {
+  border-color: color-mix(in oklab, var(--warn) 55%, var(--line));
+  background: color-mix(in oklab, var(--warn) 7%, var(--surface));
+}
+.health-banner.danger {
+  border-color: color-mix(in oklab, var(--danger) 55%, var(--line));
+  background: var(--danger-soft);
+}
+.banner-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  font: 700 13px var(--sans);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.banner-mark.warn {
+  color: var(--warn);
+  background: color-mix(in oklab, var(--warn) 16%, transparent);
+}
+.banner-mark.danger {
+  color: var(--danger);
+  background: color-mix(in oklab, var(--danger) 14%, transparent);
+}
+.banner-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink);
+}
+.banner-title {
+  font-weight: 600;
+  color: inherit;
+}
+.stat-tile .value .unit {
+  margin-left: 2px;
+  font: 500 12.5px var(--sans);
+  color: var(--ink-3);
+}
+.stat-tile .sub {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.live-label {
+  display: inline-flex;
+  align-items: center;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.live-label .live-dot {
+  margin: 0 6px 0 0;
+}
+
+.home-flow,
+.home-charts,
+.home-panel {
+  margin-bottom: 16px;
+  padding: 14px 18px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.home-flow .home-section-head,
+.home-charts .home-section-head,
+.home-panel .home-section-head {
+  gap: 12px;
+}
+.hf-canvas {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(130px, 1fr) minmax(130px, 0.8fr) minmax(150px, 1fr) minmax(130px, 1fr);
+  column-gap: clamp(40px, 7vw, 120px);
+  align-items: center;
+  padding: 4px 2px 6px;
+  overflow-x: auto;
+}
+.hf-col {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  min-height: 100%;
+}
+.hf-heads {
+  display: grid;
+  grid-template-columns: minmax(130px, 1fr) minmax(130px, 0.8fr) minmax(150px, 1fr) minmax(130px, 1fr);
+  column-gap: clamp(40px, 7vw, 120px);
+  margin: 2px 2px 8px;
+  font: 500 11.5px var(--sans);
+  text-align: center;
+  color: var(--ink-3);
+}
+.hf-col > p {
+  margin: 0;
+  font-size: 12.5px;
+  text-align: center;
+}
+.hf-box {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 7px 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  text-decoration: none;
+  min-width: 0;
+}
+.hf-box b {
+  overflow: hidden;
+  font: 600 12.5px var(--mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hf-box small {
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+a.hf-box:hover {
+  border-color: var(--accent);
+}
+.hf-box.idle {
+  border-style: dashed;
+}
+.hf-box.warn {
+  border-color: var(--warn);
+}
+.hf-box.warn small {
+  color: var(--warn);
+}
+.hf-box.bad {
+  border-color: var(--danger);
+  background: color-mix(in oklab, var(--danger) 6%, var(--surface));
+}
+.hf-box.bad small {
+  color: var(--danger);
+}
+.hf-gateway {
+  align-items: center;
+  padding: 12px 14px;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.live-lines {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+.flow-bar .live-label {
+  align-self: flex-start;
+  margin: 2px 10px 0 auto;
+}
+.flow-canvas .live-lines {
+  z-index: 1; /* over the lanes, as their own lines are */
+}
+.live-line path {
+  fill: none;
+  stroke: color-mix(in oklab, var(--accent) 55%, transparent);
+  stroke-linecap: round;
+}
+.live-line.idle path {
+  stroke: var(--line-strong);
+  stroke-dasharray: 3 4;
+}
+.live-line.warn path {
+  stroke: color-mix(in oklab, var(--warn) 70%, transparent);
+}
+.live-line.bad path {
+  stroke: color-mix(in oklab, var(--danger) 65%, transparent);
+}
+.live-dot-moving {
+  fill: var(--accent);
+}
+.live-line.warn .live-dot-moving {
+  fill: var(--warn);
+}
+.live-line.bad .live-dot-moving {
+  fill: var(--danger);
+}
+
+.chart-title {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+.chart-title {
+  margin-bottom: 6px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.key {
+  display: inline-block;
+  width: 12px;
+  height: 3px;
+  border-radius: 2px;
+  margin-left: 6px;
+  background: var(--accent);
+}
+.key.b {
+  background: var(--syn-kw);
+}
+.key.bad {
+  background: var(--danger);
+}
+.home-charts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 14px 28px;
+  align-items: end;
+}
+.live-chart {
+  margin: 0;
+}
+.live-chart-plot {
+  position: relative;
+  height: 160px;
+}
+.live-chart-plot svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.live-chart .grid {
+  stroke: var(--line);
+  stroke-dasharray: 2 4;
+  vector-effect: non-scaling-stroke;
+}
+.live-chart .series polyline {
+  fill: none;
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+}
+.live-chart .series.a polyline {
+  stroke: var(--accent);
+}
+.live-chart .series.a .area {
+  fill: color-mix(in oklab, var(--accent) 14%, transparent);
+}
+.live-chart .series.b polyline {
+  stroke: var(--syn-kw);
+}
+.live-chart .series.bad polyline {
+  stroke: var(--danger);
+}
+.axis-y {
+  position: absolute;
+  right: 0;
+  transform: translateY(-110%);
+  font: 11px var(--mono);
+  color: var(--ink-3);
+}
+.live-chart-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+.axis-x {
+  position: relative;
+  height: 16px;
+  margin-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.axis-x span {
+  position: absolute;
+  top: 3px;
+  transform: translateX(-50%);
+  font-size: 11px;
+  color: var(--ink-3);
+}
+
+.home-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
+}
+.home-row > #home-busiest {
+  flex: 3 1 520px;
+  min-width: 0;
+}
+.home-row > #home-server {
+  flex: 2 1 320px;
+  min-width: 0;
+}
+.home-panel-empty {
+  margin: 10px 0 2px;
+  font-size: 13px;
+  color: var(--ink-3);
+}
+table.busiest td,
+table.busiest th {
+  padding-top: 7px;
+  padding-bottom: 7px;
+}
+table.busiest .bar-cell {
+  width: 18%;
+  min-width: 60px;
+}
+.bar {
+  display: block;
+  height: 5px;
+  min-width: 1px;
+  border-radius: 3px;
+  background: var(--accent);
+}
+.bar.b {
+  background: var(--danger);
+}
+.bad-text {
+  color: var(--danger);
+}
+.health-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.health-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.health-list li:last-child {
+  border-bottom: 0;
+}
+.health-list .check {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  font: 700 11px var(--sans);
+}
+.health-list .check.ok {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.health-list .check.bad {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+.health-list .check.neutral {
+  color: var(--ink-3);
+  background: var(--surface-2);
+}
+.health-list .what {
+  color: var(--ink-2);
+}
+.health-list .value {
+  margin-left: auto;
+  font-weight: 500;
+  text-align: right;
+}
+
+.home-side {
+  flex: 1 1 260px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.home-side #home-activity {
+  flex: none;
+}
+#home-limits {
+  margin: 0;
+}
+.limit-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.limit-list li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 10px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+.limit-list li:last-child {
+  border-bottom: 0;
+}
+.limit-head {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 10px;
+  font-size: 12.5px;
+}
+.limit-bar {
+  align-self: center;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.limit-bar .fill {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.limit-bar .fill.near {
+  background: var(--warn);
+}
+.limit-bar .fill.throttled {
+  background: var(--danger);
+}
+.limit-state {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--accent);
+}
+.limit-state.near {
+  color: var(--warn);
+}
+.limit-state.throttled {
+  color: var(--danger);
+}
+@media (prefers-reduced-motion: reduce) {
+  .live-label .live-dot {
+    animation: none;
+  }
 }

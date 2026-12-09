@@ -20,59 +20,114 @@ const run = (query: string, executed_at: string, duration_ms: number | null, sta
   duration_ms,
 });
 
-// Ten API calls - one a server error, one a caller's mistake - beside the Console's own requests, which the tiles leave
-// out (lib/metrics.ts isApiCall())
-const metricsText = (apiCalls = 8) =>
-  `queryapigate_requests_total{method="GET",endpoint="api.run_named_query",status="200",key="a"} ${apiCalls}\n` +
-  'queryapigate_requests_total{method="GET",endpoint="api.run_named_query",status="400",key="a"} 1\n' +
-  'queryapigate_requests_total{method="POST",endpoint="api.execute_sql_endpoint",status="500",key="a"} 1\n' +
-  'queryapigate_requests_total{method="GET",endpoint="api.console_page",status="200",key="-"} 30\n' +
-  'queryapigate_requests_total{method="GET",endpoint="api.metrics_endpoint",status="404",key="-"} 12\n' +
-  'queryapigate_requests_total{method="MCP",endpoint="mcp.http",status="200",key="-"} 5\n' +
-  'queryapigate_pool_active_connections 2\n';
+// /metrics on its nth read: `partner` calling `films` 10 times more each read - one in ten failing on the server's side
+// - and `ops` `rentals` once, beside a caller's mistake and the Console's own requests, which leave the numbers
+// (lib/metrics.ts isApiCall()); `team-b`'s names are another workspace's.
+const metricsText = (n = 0) => {
+  const films = 10 + 10 * n;
+  const failed = 1 + n;
+  return (
+    'process_start_time_seconds 1000\n' +
+    `queryapigate_requests_total{method="GET",endpoint="api.run_named_query",status="200",key="partner"} ${films - failed}\n` +
+    `queryapigate_requests_total{method="GET",endpoint="api.run_named_query",status="500",key="partner"} ${failed}\n` +
+    `queryapigate_requests_total{method="GET",endpoint="api.run_named_query",status="200",key="ops"} ${1 + n}\n` +
+    'queryapigate_requests_total{method="GET",endpoint="api.run_named_query",status="400",key="partner"} 1\n' +
+    `queryapigate_requests_total{method="GET",endpoint="api.run_named_query",status="429",key="ops"} ${n ? 2 : 0}\n` +
+    'queryapigate_requests_total{method="GET",endpoint="api.console_page",status="200",key="-"} 30\n' +
+    'queryapigate_requests_total{method="MCP",endpoint="mcp.http",status="200",key="-"} 5\n' +
+    `queryapigate_saved_query_calls_total{query="films",status="200"} ${films - failed}\n` +
+    `queryapigate_saved_query_calls_total{query="films",status="500"} ${failed}\n` +
+    `queryapigate_saved_query_calls_total{query="rentals",status="200"} ${1 + n}\n` +
+    'queryapigate_saved_query_calls_total{query="team-b/secret",status="200"} 500\n' +
+    `queryapigate_queries_total{connection="lite",dialect="sqlite",status="success",key="partner"} ${films + n}\n` +
+    `queryapigate_request_duration_seconds_bucket{method="GET",endpoint="api.run_named_query",le="0.005"} ${films}\n` +
+    `queryapigate_request_duration_seconds_bucket{method="GET",endpoint="api.run_named_query",le="0.01"} ${films + 1 + n}\n` +
+    `queryapigate_request_duration_seconds_bucket{method="GET",endpoint="api.run_named_query",le="+Inf"} ${films + 1 + n}\n` +
+    `queryapigate_rate_limit_rejections_total ${n ? 2 : 0}\n` +
+    'queryapigate_pool_active_connections 2\n'
+  );
+};
 
-const routes = () => ({
-  ...baseRoutes(),
-  'GET /metrics': () => new Response(metricsText()),
-  'GET /api/v1/api-keys': () => ({
-    items: [apiKey('old', { expires_at: '2000-01-01', expired: true })],
-  }),
-  'GET /api/v1/alerts': () => ({
-    items: [
-      {
-        id: 'key_expired:old',
-        severity: 'warning',
-        kind: 'key_expired',
-        title: "API key 'old' has expired",
-        detail: 'It expired on 2000-01-01.',
-        since: '2000-01-01',
-        target: { type: 'key', name: 'old' },
-      },
-    ],
-    checked_at: '2026-10-04 12:00:00',
-  }),
-  'GET /api/v1/audit': () => ({
-    items: [
-      {
-        timestamp: '2026-10-04 10:00:00',
-        actor: 'admin',
-        action: 'create_key',
-        target: 'old',
-        changes: null,
-      },
-    ],
-    total: 1,
-    actions: ['create_key'],
-    retention: 500,
-  }),
-  'GET /api/v1/history': (call: { search: URLSearchParams }) => ({
-    items:
-      call.search.get('limit') === '20'
-        ? [run('films', '2026-10-04 10:00:02', 5), run('rentals', '2026-10-04 10:00:01', null, 'error')]
-        : [run('films', '2026-10-04 10:00:02', 5), run('rentals', '2026-10-04 09:00:00', 90)],
-    next_cursor: null,
-  }),
-});
+const ME = {
+  name: 'alice',
+  role: 'owner',
+  via: 'token',
+  capabilities: [
+    'observe',
+    'self',
+    'settings.read',
+    'access.read',
+    'access.write',
+    'queries.read',
+    'queries.write',
+  ],
+  data_access: true,
+  workspace: 'default',
+  server_wide: true,
+  workspaces: {},
+};
+
+const routes = () => {
+  let reads = 0;
+  return {
+    ...baseRoutes(),
+    'GET /api/v1/me': () => ME,
+    'GET /metrics': () => new Response(metricsText(reads++)),
+    'GET /ready': () => ({ status: 'ready', checks: { metadata_store: 'ok' } }),
+    'GET /api/v1/api-keys': () => ({
+      items: [
+        apiKey('old', { expires_at: '2000-01-01', expired: true }),
+        apiKey('ops', { rate_limit: '60/minute' }),
+      ],
+    }),
+    'GET /api/v1/alerts': () => ({
+      items: [
+        {
+          id: 'key_expired:old',
+          severity: 'warning',
+          kind: 'key_expired',
+          title: "API key 'old' has expired",
+          detail: 'It expired on 2000-01-01.',
+          since: '2000-01-01',
+          target: { type: 'key', name: 'old' },
+        },
+      ],
+      checked_at: '2026-10-04 12:00:00',
+    }),
+    'GET /api/v1/audit': () => ({
+      items: [
+        {
+          timestamp: '2026-10-04 10:00:00',
+          actor: 'admin',
+          action: 'create_key',
+          target: 'old',
+          changes: null,
+        },
+      ],
+      total: 1,
+      actions: ['create_key'],
+      retention: 500,
+    }),
+    'GET /api/v1/history': (call: { search: URLSearchParams }) => ({
+      items:
+        call.search.get('limit') === '20'
+          ? [run('films', '2026-10-04 10:00:02', 5), run('rentals', '2026-10-04 10:00:01', null, 'error')]
+          : [run('films', '2026-10-04 10:00:02', 5), run('rentals', '2026-10-04 09:00:00', 90)],
+      next_cursor: null,
+    }),
+  };
+};
+
+/** An element by id, once it holds `text` - the live parts need two reads of /metrics, two seconds apart. */
+const holding = (id: string, text: string, timeout = 5000) =>
+  waitFor(
+    () => {
+      const el = document.getElementById(id);
+      if (!el?.textContent?.includes(text)) throw new Error(`#${id} lacks ${text}: ${el?.textContent}`);
+      return el;
+    },
+    { timeout },
+  );
 
 /** The requests panel, once the lazily loaded page has rendered it. */
 const panel = () =>
@@ -83,13 +138,10 @@ const panel = () =>
   });
 
 describe('Home', () => {
-  it('is the screen the Console opens on: tiles, health, activity and recent requests', async () => {
+  it('is the screen the Console opens on: health, live numbers, activity and recent requests', async () => {
     fakeBackend(routes());
     renderAt('/');
     expect(await screen.findByRole('heading', { name: 'Home' })).toBeInTheDocument();
-    await waitFor(() => expect(document.getElementById('home-stats')).toHaveTextContent('API calls10'));
-    expect(document.getElementById('home-stats')).toHaveTextContent('Error rate10.0%');
-    expect(document.getElementById('home-pool-active')).toHaveTextContent('2');
     expect(
       await within(document.getElementById('home-health')!).findByText("API key 'old' has expired"),
     ).toBeInTheDocument();
@@ -105,28 +157,27 @@ describe('Home', () => {
     expect(
       within(within(requests).getByText('films').closest('tr')!).getByRole('img', { name: 'Succeeded' }),
     ).toBeInTheDocument();
-  });
+    // once /metrics has been read twice: the numbers, as rates
+    await holding('home-pool-active', '2');
+    expect(await holding('home-rate', '')).not.toHaveTextContent('…');
+  }, 8000);
 
-  it('says its health in one line under the title, and starts things from beside it', async () => {
+  it('says its health in one sentence, and starts things from beside the title', async () => {
     fakeBackend(routes());
     renderAt('/');
-    const health = await waitFor(() => {
-      const el = document.getElementById('home-health');
-      if (!el?.textContent?.includes('expired')) throw new Error('not yet');
-      return el;
-    });
-    // the one alert, its severity in words, and a way to the Alerts screen
+    const health = await holding('home-health', 'expired');
+    // the one alert, its severity said, and a way to the Alerts screen
     expect(health).toHaveClass('warn');
-    expect(health).toHaveTextContent("WarningAPI key 'old' has expired");
-    expect(within(health).getByRole('button', { name: 'Open alerts' })).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'System health' })).toBeNull();
-    expect(screen.queryByRole('heading', { name: 'Quick actions' })).toBeNull();
+    expect(within(health).getByRole('img', { name: 'Warning' })).toBeInTheDocument();
+    expect(within(health).getByRole('link', { name: 'Open alerts' })).toHaveAttribute('href', '/alerts');
     for (const action of ['New connection', 'API Designer', 'New API'])
       expect(screen.getByRole('button', { name: action })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'New API' })).toHaveClass('primary');
-    await userEvent.click(within(health).getByRole('button', { name: "API key 'old' has expired" }));
+    // calls failing: how many, in the same sentence
+    await holding('home-health', 'of calls in the last 5 minutes failed');
+    await userEvent.click(within(health).getByRole('link', { name: "API key 'old' has expired" }));
     expect(await screen.findByRole('heading', { name: 'Observability', level: 1 })).toBeInTheDocument();
-  });
+  }, 8000);
 
   it('names the most pressing alert first, and how many more there are', async () => {
     const alert = (id: string, severity: string, title: string) => ({
@@ -150,25 +201,26 @@ describe('Home', () => {
       }),
     });
     renderAt('/');
-    const health = await waitFor(() => {
-      const el = document.getElementById('home-health');
-      if (!el?.textContent?.includes('Open access')) throw new Error('not yet');
-      return el;
-    });
+    const health = await holding('home-health', 'Open access');
     expect(health).toHaveClass('danger');
-    expect(health).toHaveTextContent('CriticalOpen accessand 2 more');
-    expect(within(health).getByRole('button', { name: 'All 3 alerts' })).toBeInTheDocument();
+    expect(health).toHaveTextContent('Open access');
+    expect(health).toHaveTextContent('And 2 more.');
+    expect(within(health).getByRole('link', { name: 'All 3 alerts' })).toBeInTheDocument();
   });
 
-  it('says so when all is clear, and when alerts cannot be read', async () => {
+  it('says what it is doing when all is clear, and so when alerts cannot be read', async () => {
     fakeBackend({
       ...routes(),
+      'GET /metrics': () =>
+        new Response(
+          metricsText(0).replace(/status="500",key="partner"} \d+/, 'status="500",key="partner"} 0'),
+        ),
       'GET /api/v1/alerts': () => ({ items: [], checked_at: '2026-10-04 12:00:00' }),
     });
     const first = renderAt('/');
-    await waitFor(() =>
-      expect(document.getElementById('home-health')).toHaveTextContent('OKNo issues detected.Alerts'),
-    );
+    const health = await holding('home-health', 'calls a second coming in now');
+    expect(health).toHaveTextContent('All good - 1 of 1 connection active, 0 calls a second coming in now.');
+    expect(health).toHaveClass('ok');
     first.unmount();
     fakeBackend({
       ...routes(),
@@ -176,71 +228,100 @@ describe('Home', () => {
         jsonResponse({ error: 'Forbidden', code: 'forbidden', request_id: 'r' }, 403),
     });
     renderAt('/');
-    await waitFor(() =>
-      expect(document.getElementById('home-health')).toHaveTextContent('Alerts need the admin key.'),
-    );
-  });
-
-  it('follows the 2-second poll in every tile, and counts only API calls, failures being the server-side ones', async () => {
-    let polls = 0;
-    fakeBackend({ ...routes(), 'GET /metrics': () => new Response(metricsText(8 + 10 * polls++)) });
-    renderAt('/');
-    const stats = await waitFor(() => {
-      const el = document.getElementById('home-stats');
-      if (!el?.textContent?.includes('API calls10')) throw new Error('not yet');
-      return el;
-    });
-    const tile = (label: string) =>
-      [...stats.querySelectorAll<HTMLElement>('.stat-tile')].find((t) =>
-        t.querySelector('.label')?.textContent?.startsWith(label),
-      )!;
-    // a caller's 400 isn't the server failing, nor are the Console's own requests, nor MCP's transport
-    expect(tile('Error rate')).toHaveAttribute(
-      'title',
-      expect.stringContaining("Calls that failed on the server's side (5xx): 1 of"),
-    );
-    expect(tile('Error rate').title).toContain(
-      "Refused for the caller's own mistake (4xx - a bad parameter, no key, a rate limit): 1.",
-    );
-    const first = Number(tile('API calls').querySelector('.value')!.textContent);
-    await waitFor(
-      () => expect(Number(tile('API calls').querySelector('.value')!.textContent)).toBeGreaterThan(first),
-      {
-        timeout: 4500,
-      },
-    );
+    await holding('home-health', 'Alerts need the admin key.');
   }, 8000);
 
-  it('has five live tiles - the pool as one, active and idle - and links to what is configured, with counts', async () => {
+  it('counts the numbers as rates over their windows, API calls only, failures the server-side ones', async () => {
     fakeBackend(routes());
     renderAt('/');
-    const stats = await waitFor(() => {
-      const el = document.getElementById('home-stats');
-      if (!el?.textContent?.includes('API calls10')) throw new Error('not yet');
+    const tiles = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>('.home-tiles');
+      if (!el) throw new Error('not yet');
       return el;
     });
-    expect([...stats.querySelectorAll('.stat-tile .label')].map((l) => l.textContent)).toEqual([
-      'API calls',
-      'Error rate',
+    expect([...tiles.querySelectorAll('.stat-tile .label')].map((l) => l.textContent)).toEqual([
+      'Requests',
+      'Errors, 5 min',
+      'Latency p95',
+      'Rate limited',
+      'From cache',
       'Active queries',
-      'Pool connections',
-      'Rate limit rejections',
     ]);
-    // the pool's two gauges in one tile, still polled live
-    const pool = stats.querySelectorAll('.stat-tile')[3]!;
-    expect(pool).toHaveTextContent('2 active0 idle');
-    expect(pool.querySelector('.live-dot')).toHaveAttribute('title', 'Updates every 2s');
-    expect(document.getElementById('home-pool-idle')).toHaveTextContent('0');
-    // 10% errors: the error rate warns, as before
-    expect(stats.querySelectorAll('.stat-tile .value')[1]).toHaveClass('warn');
-    const configured = within(screen.getByRole('navigation', { name: 'Configured' }));
+    const tile = (label: string) =>
+      [...tiles.querySelectorAll<HTMLElement>('.stat-tile')].find((t) =>
+        t.querySelector('.label')?.textContent?.startsWith(label),
+      )!;
+    // from the first read to the nth: 11n API calls more (10 by partner, n of them failing; 1 by ops) and ops refused
+    // twice - refused calls aren't failed ones, nor are the Console's own requests calls at all
+    await holding('home-errors', '.', 5000);
+    const failed = Number(/(\d+) failed · 2 refused/.exec(tile('Errors').textContent!)![1]);
+    expect(Number(document.getElementById('home-errors')!.textContent)).toBeCloseTo(
+      (100 * failed) / (11 * failed + 2),
+      1,
+    );
+    expect(tile('Errors').querySelector('.value')).toHaveClass('warn');
+    expect(tile('Latency p95')).toHaveTextContent('p50'); // all 11 within 10 ms
+    expect(Number(document.getElementById('home-p95')!.textContent)).toBeLessThanOrEqual(10);
+    expect(tile('Rate limited').querySelector('.value')).toHaveClass('warn');
+    expect(tile('From cache')).toHaveTextContent('No cacheable calls lately');
+    expect(tile('Requests')).toHaveTextContent('since start');
+  }, 8000);
+
+  it('draws where the traffic flows: callers, the gateway, the APIs and their connection - this workspace only', async () => {
+    fakeBackend(routes());
+    renderAt('/');
+    const flow = await holding('home-flow', 'partner');
+    const column = (name: string) =>
+      [...within(flow).getByLabelText(name).querySelectorAll('.hf-box b')].map((b) => b.textContent);
+    expect(column('Callers')).toEqual(['partner', 'ops']);
+    expect(column('APIs')).toEqual(['films', 'rentals']);
+    expect(column('Connections')).toEqual(['lite']);
+    expect(flow).not.toHaveTextContent('secret'); // team-b's
+    // films failed lately: its box says how much; ops was refused: throttled
+    expect(within(flow).getByRole('link', { name: /^films/ })).toHaveClass('bad');
+    expect(within(flow).getByRole('link', { name: /^films/ })).toHaveTextContent('% failed');
+    expect(within(flow).getByRole('link', { name: /^ops/ })).toHaveTextContent('throttled');
+    expect(within(flow).getByRole('link', { name: /^partner/ })).toHaveAttribute('href', '/api-keys/partner');
+    expect(within(flow).getByRole('link', { name: /^rentals/ })).toHaveAttribute('href', '/queries/rentals');
+  }, 8000);
+
+  it('lists the busiest APIs, the server health and who runs near a rate limit', async () => {
+    fakeBackend(routes());
+    renderAt('/');
+    const busiest = await holding('home-busiest', 'films');
+    const rows = [...busiest.querySelectorAll('tbody tr')].map((r) => r.querySelector('td')!.textContent);
+    expect(rows).toEqual(['films', 'rentals']);
+    const server = await holding('home-server', 'Answering');
+    expect(server).toHaveTextContent('Metadata storeAnswering');
+    expect(server).toHaveTextContent('Not set: limits and cache are this server’s own');
+    expect(server).toHaveTextContent('Versionv9.9.9');
+    const limits = await holding('home-limits', 'ops');
+    expect(limits).toHaveTextContent('of 60/minute at this pace');
+    expect(within(limits).getByText('Throttled')).toBeInTheDocument(); // refused in the window
+    expect(limits).not.toHaveTextContent('old'); // no limit, nothing to be near
+  }, 8000);
+
+  it('leaves the live parts out for a role that may not read /metrics', async () => {
+    fakeBackend({ ...routes(), 'GET /api/v1/me': () => ({ ...ME, server_wide: false }) });
+    renderAt('/');
+    await holding('home-health', 'expired');
+    await waitFor(() => expect(document.getElementById('home-requests-panel')).not.toBeNull());
+    expect(document.getElementById('home-flow')).toBeNull();
+    expect(document.querySelector('.home-tiles')).toBeNull();
+    expect(document.getElementById('home-limits')).toBeNull();
+  });
+
+  it('links to what is configured, with counts', async () => {
+    fakeBackend(routes());
+    renderAt('/');
+    const configured = within(await screen.findByRole('navigation', { name: 'Configured' }));
     await waitFor(() =>
-      expect(configured.getByRole('link', { name: /^API keys/ })).toHaveTextContent('API keys 1'),
+      expect(configured.getByRole('link', { name: /^API keys/ })).toHaveTextContent('API keys 2'),
     );
     expect(configured.getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
       ['Connections 1 / 1', '/connections'],
       ['APIs 2', '/queries'],
-      ['API keys 1', '/api-keys'],
+      ['API keys 2', '/api-keys'],
       ['Roles 1', '/roles'],
     ]);
     await userEvent.click(configured.getByRole('link', { name: /^APIs/ }));
