@@ -142,6 +142,9 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ### Changed
 
+- **Console:** the API Catalog downloads what it shows as JSON as well as CSV: an array with an object per API, the
+  columns shown as its fields, each value as it is - tags a list, who it is granted to an object of roles and keys,
+  versions and cache TTL numbers, the checks true or false, and anything missing null.
 - **Console:** the API Repository's New API and New collection are screens of their own (`/queries/new/api`,
   `/queries/new/collection`) instead of side drawers: the fields in sections, beside a summary - the endpoint, its
   connection and parameters, or the queries a collection will hold and where they move from - with Save or Create
