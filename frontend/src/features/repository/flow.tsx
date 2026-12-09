@@ -4,11 +4,13 @@ import { Link } from 'react-router';
 
 import { api, unwrap, type Schemas } from '@/api/client';
 import { useConnections, useHealth, type ApiKeyEntry, type RoleEntry } from '@/app/data';
+import { LiveLines, type LiveEdge } from '@/components/LiveLines';
 import { setFlowFull, useFlowFull } from '@/lib/flowFull';
 import { parseOffset } from '@/lib/time';
 import { useExports } from '@/features/exports/shared';
 
 import { useQueryFlow, useQueryStats } from './api';
+import { PASS_THROUGH, trafficCounts, trafficEdges, useLiveRunsOf } from './traffic';
 import type { Reach } from './reach';
 
 // A query's Flow tab: everything this API touches, read left to right - who can call it, the ways in, what applies on
@@ -139,6 +141,7 @@ export function FlowTab({
   });
 
   const live = useRuns24h(query.name);
+  const liveRuns = useLiveRunsOf(query.name, feedsOf(exports.data, query.name));
   // full view: ends with Esc, and whenever the tab goes (another tab, another query, another screen)
   const full = useFlowFull();
   useEffect(() => () => setFlowFull(false), []);
@@ -484,6 +487,14 @@ export function FlowTab({
       stat: live.data ? plural(counts.byDestination[d] ?? 0, 'write') : undefined,
     });
 
+  // Traffic: a line for each way its runs went - key to way in, into what applies and out of it to the API, on to its
+  // connection and its exports' destinations - as thick as the last 24 hours' runs on it, with dots while runs travel it now.
+  const drawn = new Set(laneIds([who, ways, reads]));
+  const pathCounts = published
+    ? trafficCounts({ ...counts, total: kept.total, feeds, connection: Boolean(conn || v.connection_name) })
+    : {};
+  const traffic = trafficEdges(pathCounts, liveRuns, drawn);
+
   const lanes: Lane[] = [
     { title: 'Roles', nodes: roleNodes },
     { title: 'Who calls', nodes: who, ownLines: true },
@@ -527,6 +538,24 @@ export function FlowTab({
             </>
           )}
         </p>
+        {published && (
+          <span
+            className="live-label"
+            title={
+              liveRuns.down
+                ? "The server's live runs can't be reached: the numbers are the last 24 hours'"
+                : 'A dot is a run on its way, as it happens; a red one failed'
+            }
+          >
+            {liveRuns.down ? (
+              'Live runs unavailable'
+            ) : (
+              <>
+                <span className="live-dot" /> Live
+              </>
+            )}
+          </span>
+        )}
         <button
           type="button"
           className="btn icon ghost flow-full-toggle"
@@ -546,7 +575,7 @@ export function FlowTab({
           </svg>
         </button>
       </div>
-      <FlowCanvas lanes={lanes} label={`Everything ${query.name} touches`} />
+      <FlowCanvas lanes={lanes} label={`Everything ${query.name} touches`} traffic={traffic} />
       <p className="flow-legend dim">
         <span>
           <i className="flow-key on" aria-hidden="true" />
@@ -600,17 +629,19 @@ function useRuns24h(name: string) {
   });
 }
 
-/** The runs, counted: in all, failed, p95 duration, and by key, way in and destination. */
+/** The runs, counted: in all, failed, p95 duration, and by key, way in, destination, and key and way in together. */
 function tally(runs: Run[]) {
   const byKey: Record<string, number> = {};
   const byTransport: Record<string, number> = {};
   const byDestination: Record<string, number> = {};
+  const byPath: Record<string, number> = {};
   const durations: number[] = [];
   let errors = 0;
   for (const r of runs) {
     if (r.key_name) byKey[r.key_name] = (byKey[r.key_name] ?? 0) + 1;
     const way = r.transport ?? 'rest';
     byTransport[way] = (byTransport[way] ?? 0) + 1;
+    if (r.key_name) byPath[r.key_name + '|' + way] = (byPath[r.key_name + '|' + way] ?? 0) + 1;
     if (r.destination) byDestination[r.destination] = (byDestination[r.destination] ?? 0) + 1;
     if (r.status !== 'success') errors += 1;
     if (typeof r.duration_ms === 'number') durations.push(r.duration_ms);
@@ -624,12 +655,13 @@ function tally(runs: Run[]) {
     byKey,
     byTransport,
     byDestination,
+    byPath,
   };
 }
 
 /** The lanes side by side, and lines between them: every box of a lane meets at one point, which fans out to every
  * box of the next - drawn once laid out, and again when the size changes. */
-function FlowCanvas({ lanes, label }: { lanes: Lane[]; label: string }) {
+function FlowCanvas({ lanes, label, traffic }: { lanes: Lane[]; label: string; traffic: LiveEdge[] }) {
   const canvas = useRef<HTMLDivElement>(null);
   const svg = useRef<SVGSVGElement>(null);
   const markerId = 'flow-arrow' + useId().replace(/:/g, '');
@@ -713,11 +745,13 @@ function FlowCanvas({ lanes, label }: { lanes: Lane[]; label: string }) {
     <div className="flow-scroll">
       <div className="flow-canvas" ref={canvas} role="group" aria-label={label}>
         <svg className="flow-lines" ref={svg} aria-hidden="true" />
+        <LiveLines host={canvas} edges={traffic} attr="id" level={PASS_THROUGH} />
         {lanes.map((lane) => (
           <section
             key={lane.title}
             className={lane.title === 'The API' ? 'flow-lane self' : 'flow-lane'}
             aria-label={lane.title}
+            data-id={lane.title === 'What applies' ? 'applies' : undefined}
           >
             <h3>
               <Icon name={LANE_ICON[lane.title]} />
@@ -894,3 +928,11 @@ function FlowBox({ node, applies }: { node: Node; applies?: boolean }) {
     </div>
   );
 }
+
+/** Every box id of these lanes' nodes. */
+function laneIds(lanes: Node[][]) {
+  return ['query', 'applies', ...lanes.flat().map((n) => n.id)];
+}
+
+const feedsOf = (exports: { name: string; query: string; destination: string }[] | undefined, name: string) =>
+  (exports ?? []).filter((e) => e.query === name);

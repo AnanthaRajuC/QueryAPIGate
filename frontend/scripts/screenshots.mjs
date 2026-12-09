@@ -94,6 +94,43 @@ async function mcpCall(key, name, args) {
 
 let approvalId = null;
 
+const keys = {};
+
+// Traffic as it happens, for the screens that show it live (Home, a query's Flow tab): each key at its own pace, a
+// few calls a second in all - the analyst still over its limit, the down connection still failing. Returns a stop.
+function liveTraffic() {
+  let on = true;
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms * (0.6 + Math.random() * 0.8)));
+  const pick = (from, to) => from + Math.floor(Math.random() * (to - from + 1));
+  const run = (path, k, init = {}) =>
+    fetch(BASE + path, { ...init, headers: { 'X-API-Key': k, 'Content-Type': 'application/json' } }).catch(
+      () => {},
+    );
+  const loop = async (every, call) => {
+    while (on) {
+      await call();
+      await pause(every);
+    }
+  };
+  const loops = [
+    loop(250, () => run(`/q/example_film_lookup?film_id=${pick(1, 60)}`, keys.acme)),
+    loop(400, () => run(`/q/example_top_films?top_n=${pick(3, 10)}`, keys.finance)),
+    loop(600, () => run('/q/example_kpi_active_rentals', keys.wall)),
+    loop(1500, () => run(`/q/example_monthly_revenue?months=${pick(1, 12)}`, keys.finance)),
+    loop(3000, () => run('/q/open_orders', ADMIN)),
+    loop(4000, () =>
+      run('/execute_sql', keys.analyst, {
+        method: 'POST',
+        body: JSON.stringify({ sql: 'SELECT COUNT(*) AS films FROM film', connection_name: 'examples' }),
+      }),
+    ),
+  ];
+  return async () => {
+    on = false;
+    await Promise.all(loops);
+  };
+}
+
 async function seed() {
   // More of an estate around the examples: databases listed but never connected to, and one that is down.
   const connection = (name, details) =>
@@ -146,6 +183,7 @@ async function seed() {
   }
   for (const n of [5, 10, 10, 5, 4]) await run(`/q/example_top_films?top_n=${n}`, finance);
   for (let i = 0; i < 12; i++) await run('/q/open_orders', ADMIN);
+  Object.assign(keys, { acme, finance, wall, analyst });
   for (let i = 0; i < 16; i++) {
     await fetch(BASE + '/execute_sql', {
       method: 'POST',
@@ -280,7 +318,10 @@ await shot('guide-01-api-designer', 820);
 
 await seed();
 
-await go('/', '#home-health .tag');
+// Home live: its charts drawn from what it has seen since it opened, so it watches the traffic for a while first.
+let stopTraffic = liveTraffic();
+await go('/', '#home-flow .hf-box');
+await wait(30_000);
 await shot('home', 900);
 
 await go('/alerts', '.alert-row');
@@ -302,6 +343,7 @@ await wait(900);
 await shot('saved-query-flow', 1000);
 await page.keyboard.press('Escape');
 await wait(400);
+await stopTraffic();
 
 await page.getByRole('button', { name: /^More actions/ }).click();
 await page.getByRole('menuitem', { name: 'Move…' }).click();
@@ -480,8 +522,11 @@ await context.addInitScript(() => {
     // storage unavailable
   }
 });
-await go('/', '#home-health .tag');
+stopTraffic = liveTraffic();
+await go('/', '#home-flow .hf-box');
+await wait(30_000);
 await shot('home-dark', 900);
+await stopTraffic();
 
 // Workspaces (ADR 0023) - last, since a second workspace puts the switcher in every screen's sidebar: one for the
 // payments team, its lead an owner there and nothing on the server, a developer beside her.

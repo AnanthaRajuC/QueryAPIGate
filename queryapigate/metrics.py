@@ -37,6 +37,7 @@ _events_late = 0                        # events the run store acknowledged afte
 _dataplane_served: dict[tuple, int] = {}  # (connection,) -> saved-query calls a data plane served itself (ADR 0028)
 _dataplane_kept: dict[tuple, int] = {}    # (query, reason) -> calls a data plane asked a plan for and got none
 _query_share_refused: dict[tuple, int] = {}  # (query,) -> calls refused while the query held its share (ADR 0036)
+_saved_query_calls: dict[tuple, int] = {}  # (query, status) -> calls of a saved query, by HTTP status
 
 
 def _bucket_index(elapsed):
@@ -130,6 +131,17 @@ def inc_dataplane_kept(query_name, reason):
     query_name = _in_workspace(query_name)
     with _lock:
         _dataplane_kept[(query_name, reason)] = _dataplane_kept.get((query_name, reason), 0) + 1
+
+
+def observe_saved_query_calls(query_name, status, count=1):
+    """`count` calls of the saved query `query_name` that ended with HTTP `status`: through /q/<name>, answered here,
+    by a data plane, or from either's cache, and as an MCP tool - every call the API counters count as one, by the
+    query it was for. The Console's Home draws its traffic from it. One series per saved query and status, so it grows
+    with the queries a server has, not with its callers."""
+    query_name = _in_workspace(query_name)
+    with _lock:
+        key = (query_name, str(status))
+        _saved_query_calls[key] = _saved_query_calls.get(key, 0) + count
 
 
 def inc_query_share_refused(query_name):
@@ -340,6 +352,7 @@ def render(cache=None):
         dataplane_served = dict(_dataplane_served)
         dataplane_kept = dict(_dataplane_kept)
         query_share_refused = dict(_query_share_refused)
+        saved_query_calls = dict(_saved_query_calls)
 
     lines = ['# HELP process_start_time_seconds When this process started, in seconds since the Unix epoch.',
              '# TYPE process_start_time_seconds gauge', f'process_start_time_seconds {_STARTED:.3f}']
@@ -351,6 +364,9 @@ def render(cache=None):
                     ('connection', 'dialect', 'status', 'key'), query_counts)
     _render_histogram(lines, 'queryapigate_query_duration_seconds', 'SQL query latency in seconds.',
                       ('connection', 'dialect'), query_hist, query_sum)
+    _render_counter(lines, 'queryapigate_saved_query_calls_total',
+                    'Calls of a saved query by HTTP status - through /q/<name>, a data plane or MCP, cached or not.',
+                    ('query', 'status'), saved_query_calls)
     _render_counter(lines, 'queryapigate_stream_exports_total', 'Total streaming (stream=true) exports started.',
                     ('connection', 'dialect', 'status', 'key'), stream_counts)
     _render_counter(lines, 'queryapigate_rows_returned_total', 'Total rows returned by SQL queries.',

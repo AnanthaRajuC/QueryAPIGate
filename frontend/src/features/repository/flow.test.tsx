@@ -172,6 +172,38 @@ describe('a query’s Flow tab', () => {
     expect(lane(flow, 'Reads · feeds').getByRole('link', { name: /archive/ })).toHaveTextContent('1 write');
   });
 
+  it("says it's live while the server's runs stream in, and when they can't be reached", async () => {
+    const live = new Response(
+      new ReadableStream({
+        start(controller) {
+          const run = {
+            type: 'query.run',
+            query: 'films',
+            entry: { key_name: 'partner', transport: 'rest' },
+          };
+          controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(run)}\n\n`));
+        },
+      }),
+      { headers: { 'Content-Type': 'text/event-stream' } },
+    );
+    fakeBackend({ ...routes(), 'GET /events': () => live });
+    const view = renderAt('/queries/films');
+    await openFlow();
+    expect(await screen.findByTitle(/A dot is a run on its way/)).toHaveTextContent('Live');
+    view.unmount();
+
+    fakeBackend({
+      ...routes(),
+      'GET /events': () => jsonResponse({ error: 'Busy', code: 'too_many_streams' }, 503),
+    });
+    renderAt('/queries/films');
+    await openFlow();
+    expect(await screen.findByText('Live runs unavailable')).toHaveAttribute(
+      'title',
+      expect.stringMatching(/the numbers are the last 24 hours/),
+    );
+  });
+
   it('takes its runs and errors from every run counted, and says when history kept fewer', async () => {
     const { calls } = fakeBackend({ ...routes(), 'GET /api/v1/queries/films/stats': () => stats(120, 3) });
     renderAt('/queries/films');

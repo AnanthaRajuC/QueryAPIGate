@@ -478,6 +478,36 @@ class MetricsEndpointTests(AppTestCase):
         self.assertEqual(hits - before_hits, 1)
         self.assertEqual(misses - before_misses, 1)
 
+    def _calls_of(self, query, status='200'):
+        body = self.client.get('/metrics').get_data(as_text=True)
+        match = re.search(re.escape(f'queryapigate_saved_query_calls_total{{query="{query}",status="{status}"}}')
+                          + r' (\d+)', body)
+        return int(match.group(1)) if match else 0
+
+    def test_a_saved_query_s_calls_are_counted_by_it_cached_or_not_never_by_a_made_up_name(self):
+        save_query(self.client, {'author': 'a', 'description': 'd', 'filename': 'counted',
+                                 'connection_name': 'lite', 'sql_query': 'SELECT * FROM t', 'cache_ttl': 60})
+        self.client.get('/q/counted')  # a run
+        self.client.get('/q/counted')  # from the cache
+        self.assertEqual(self.client.get('/q/counted?version=9').status_code, 404)  # the query, a version it lacks
+        self.assertEqual(self.client.get('/q/made_up_name').status_code, 404)
+        self.assertEqual(self._calls_of('counted'), 2)
+        self.assertEqual(self._calls_of('counted', '404'), 1)
+        body = self.client.get('/metrics').get_data(as_text=True)
+        self.assertIn('# TYPE queryapigate_saved_query_calls_total counter', body)
+        self.assertNotIn('made_up_name', body)  # a caller can't grow /metrics by the names it tries
+
+    def test_an_mcp_tool_call_is_counted_by_its_query(self):
+        from queryapigate import apikeys, mcp_server
+        save_query(self.client, {'author': 'a', 'description': 'd', 'filename': 'tooled',
+                                 'connection_name': 'lite', 'sql_query': 'SELECT * FROM t'})
+        with mock.patch.object(apikeys, 'auth_required', return_value=False):
+            result = mcp_server.handle_call(self.client.application, '', '', '127.0.0.1', 'tooled', {})
+            self.assertNotIn('_query', result)  # never sent to the client
+            mcp_server.handle_call(self.client.application, '', '', '127.0.0.1', 'no_such_tool', {})
+        self.assertEqual(self._calls_of('tooled'), 1)
+        self.assertNotIn('no_such_tool', self.client.get('/metrics').get_data(as_text=True))
+
     def test_a_request_with_no_x_cache_header_touches_neither_counter(self):
         before = self._cache_counts()
         self.run_sql()  # ad-hoc /execute_sql never carries X-Cache

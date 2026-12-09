@@ -748,6 +748,25 @@ class RunReportTests(PlanTestCase):
         self.assertEqual([after - was for after, was in zip(counts(), before, strict=True)], [3, 1, 1, 4])
         self.assertEqual(self.history(), [self.ENTRY])  # the miss's run, and no other
 
+    def test_its_runs_and_cache_hits_are_counted_by_query(self):
+        # The Console's Home draws traffic by API from queryapigate_saved_query_calls_total; a hit from a data plane
+        # before 0.59 names no query and is counted only where it was before
+        def calls(status):
+            text = self.client.get('/metrics', headers=ADMIN).get_data(as_text=True)
+            match = re.search(re.escape(f'queryapigate_saved_query_calls_total{{query="by_id",status="{status}"}}')
+                              + r' (\d+)', text)
+            return int(match.group(1)) if match else 0
+        before = calls('200'), calls('304')
+        res = self.client.post('/internal/dataplane/runs', headers=OWN, json={
+            'runs': [self.RUN, self.RUN], 'cache_hits': [
+                {'query': 'by_id', 'connection': 'pg', 'key': 'plain', 'method': 'GET', 'http_status': 200,
+                 'seconds': [0.001, 0.002, 0.001]},
+                {'query': 'by_id', 'connection': 'pg', 'key': 'plain', 'method': 'GET', 'http_status': 304,
+                 'seconds': [0.001]},
+                {'connection': 'pg', 'key': 'plain', 'method': 'GET', 'http_status': 200, 'seconds': [0.001]}]})
+        self.assertEqual(res.status_code, 204)
+        self.assertEqual((calls('200') - before[0], calls('304') - before[1]), (5, 1))
+
     def test_runs_it_dropped_are_counted_as_history_s_own(self):
         from queryapigate import metrics
         before = metrics.history_counts().get('dropped', 0)

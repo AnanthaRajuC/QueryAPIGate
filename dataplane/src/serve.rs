@@ -492,6 +492,8 @@ struct Refusal {
 /// method and status, as Python's after_request counts its own.
 #[derive(PartialEq, Eq, Hash)]
 struct Hit {
+    /// The saved query: Python counts its calls by it (metrics.observe_saved_query_calls()).
+    query: String,
     connection: String,
     key: String,
     method: String,
@@ -1317,6 +1319,7 @@ impl App {
                 self.hit(
                     parts,
                     &request_id,
+                    &plan.query.name,
                     &caller.name,
                     &connection_name,
                     started,
@@ -1781,6 +1784,7 @@ impl App {
         &self,
         parts: &hyper::http::request::Parts,
         rid: &str,
+        query: &str,
         key: &str,
         connection: &str,
         started: Instant,
@@ -1793,6 +1797,7 @@ impl App {
             let mut hits = self.hits.lock().expect("hits");
             let first = hits.is_empty();
             hits.entry(Hit {
+                query: query.to_string(),
                 connection: connection.to_string(),
                 key: key.to_string(),
                 method: parts.method.to_string(),
@@ -1980,7 +1985,7 @@ async fn report(app: Arc<App>, mut queue: mpsc::Receiver<Queued>) {
         let cache_hits: Vec<Json> = std::mem::take(&mut *app.hits.lock().expect("hits"))
             .into_iter()
             .map(|(hit, seconds)| {
-                json!({"connection": hit.connection, "key": hit.key, "method": hit.method,
+                json!({"query": hit.query, "connection": hit.connection, "key": hit.key, "method": hit.method,
                        "http_status": hit.status, "seconds": seconds})
             })
             .collect();
