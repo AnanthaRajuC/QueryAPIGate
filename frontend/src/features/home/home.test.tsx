@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { fakeBackend, jsonResponse } from '@/test/fakeBackend';
-import { apiKey, baseRoutes } from '@/test/fixtures';
+import { apiKey, baseRoutes, summary } from '@/test/fixtures';
 import { renderAt } from '@/test/renderApp';
 
 vi.mock('@/components/SqlEditor', () => ({ SqlEditor: () => <textarea aria-label="SQL" /> }));
@@ -21,7 +21,7 @@ const run = (query: string, executed_at: string, duration_ms: number | null, sta
 });
 
 // /metrics on its nth read: `partner` calling `films` 10 times more each read - one in ten failing on the server's side
-// - and `ops` `rentals` once, beside a caller's mistake and the Console's own requests, which leave the numbers
+// - and `ops` `rentals` once more, from its cache after the first, beside a caller's mistake and the Console's own requests, which leave the numbers
 // (lib/metrics.ts isApiCall()); `team-b`'s names are another workspace's.
 const metricsText = (n = 0) => {
   const films = 10 + 10 * n;
@@ -35,10 +35,11 @@ const metricsText = (n = 0) => {
     `queryapigate_requests_total{method="GET",endpoint="api.run_named_query",status="429",key="ops"} ${n ? 2 : 0}\n` +
     'queryapigate_requests_total{method="GET",endpoint="api.console_page",status="200",key="-"} 30\n' +
     'queryapigate_requests_total{method="MCP",endpoint="mcp.http",status="200",key="-"} 5\n' +
-    `queryapigate_saved_query_calls_total{query="films",status="200"} ${films - failed}\n` +
-    `queryapigate_saved_query_calls_total{query="films",status="500"} ${failed}\n` +
-    `queryapigate_saved_query_calls_total{query="rentals",status="200"} ${1 + n}\n` +
-    'queryapigate_saved_query_calls_total{query="team-b/secret",status="200"} 500\n' +
+    `queryapigate_saved_query_calls_total{query="films",status="200",cache="none"} ${films - failed}\n` +
+    `queryapigate_saved_query_calls_total{query="films",status="500",cache="none"} ${failed}\n` +
+    'queryapigate_saved_query_calls_total{query="rentals",status="200",cache="miss"} 1\n' +
+    `queryapigate_saved_query_calls_total{query="rentals",status="200",cache="hit"} ${n}\n` +
+    'queryapigate_saved_query_calls_total{query="team-b/secret",status="200",cache="none"} 500\n' +
     `queryapigate_queries_total{connection="lite",dialect="sqlite",status="success",key="partner"} ${films + n}\n` +
     `queryapigate_request_duration_seconds_bucket{method="GET",endpoint="api.run_named_query",le="0.005"} ${films}\n` +
     `queryapigate_request_duration_seconds_bucket{method="GET",endpoint="api.run_named_query",le="0.01"} ${films + 1 + n}\n` +
@@ -72,6 +73,10 @@ const routes = () => {
   return {
     ...baseRoutes(),
     'GET /api/v1/me': () => ME,
+    // rentals is cached for 30 s
+    'GET /api/v1/queries': () => ({
+      items: [summary('films', 1, 2), summary('rentals', 1, 1, { collection: null, cache_ttl: 30 })],
+    }),
     'GET /metrics': () => new Response(metricsText(reads++)),
     'GET /ready': () => ({ status: 'ready', checks: { metadata_store: 'ok' } }),
     'GET /api/v1/api-keys': () => ({
@@ -267,15 +272,23 @@ describe('Home', () => {
     expect(tile('Requests')).toHaveTextContent('since start');
   }, 8000);
 
-  it('draws where the traffic flows: callers, the gateway, the APIs and their connection - this workspace only', async () => {
+  it('draws where the traffic flows: callers, the gateway, the APIs, their cache and their database - this workspace only', async () => {
     fakeBackend(routes());
     renderAt('/');
     const flow = await holding('home-flow', 'partner');
     const column = (name: string) =>
-      [...within(flow).getByLabelText(name).querySelectorAll('.hf-box b')].map((b) => b.textContent);
+      [...within(flow).getByLabelText(name).querySelectorAll('.hf-box:not(.hf-gap) b')].map(
+        (b) => b.textContent,
+      );
     expect(column('Callers')).toEqual(['partner', 'ops']);
     expect(column('APIs')).toEqual(['films', 'rentals']);
-    expect(column('Connections')).toEqual(['lite']);
+    // rentals' cache beside it, films' place there empty; the database with its engine
+    expect(column('Cache')).toEqual(['Cached 30 s']);
+    expect(within(flow).getByLabelText('Cache').querySelectorAll('.hf-gap')).toHaveLength(1);
+    expect(within(flow).getByRole('link', { name: /^Cached 30 s/ })).toHaveTextContent('% hits');
+    expect(within(flow).getByRole('link', { name: /^Cached 30 s/ })).toHaveAttribute('href', '/caching');
+    expect(column('Databases')).toEqual(['lite']);
+    expect(within(flow).getByRole('link', { name: /^lite/ })).toHaveTextContent('sqlite · ');
     expect(flow).not.toHaveTextContent('secret'); // team-b's
     // films failed lately: its box says how much; ops was refused: throttled
     expect(within(flow).getByRole('link', { name: /^films/ })).toHaveClass('bad');

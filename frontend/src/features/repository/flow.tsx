@@ -4,8 +4,11 @@ import { Link } from 'react-router';
 
 import { api, unwrap, type Schemas } from '@/api/client';
 import { useConnections, useHealth, type ApiKeyEntry, type RoleEntry } from '@/app/data';
+import { useLive } from '@/app/live';
 import { LiveLines, type LiveEdge } from '@/components/LiveLines';
 import { setFlowFull, useFlowFull } from '@/lib/flowFull';
+import { hitShare, perSecond, windowOf } from '@/lib/live';
+import { rateText } from '@/lib/metrics';
 import { parseOffset } from '@/lib/time';
 import { useExports } from '@/features/exports/shared';
 
@@ -142,6 +145,10 @@ export function FlowTab({
 
   const live = useRuns24h(query.name);
   const liveRuns = useLiveRunsOf(query.name, feedsOf(exports.data, query.name));
+  // what the server is doing now (/metrics, for a role that may read it): the cache's hits, the database's queries
+  const snaps = useLive(5000).data?.snaps ?? [];
+  const lately = windowOf(snaps, LATELY);
+  const now = windowOf(snaps, NOW);
   // full view: ends with Esc, and whenever the tab goes (another tab, another query, another screen)
   const full = useFlowFull();
   useEffect(() => () => setFlowFull(false), []);
@@ -354,9 +361,6 @@ export function FlowTab({
             .join(', '),
         }
       : { id: 'mask', title: 'No masking', kicker: 'Rows as the database returns them', tone: 'muted' },
-    v.cache_ttl
-      ? { id: 'cache', title: `Cached ${v.cache_ttl} s`, kicker: 'Response cache', to: '/caching' }
-      : { id: 'cache', title: 'Not cached', kicker: 'Response cache', tone: 'muted', to: '/caching' },
   ];
   if (withRows.length)
     applies.push({
@@ -396,6 +400,30 @@ export function FlowTab({
     },
   ];
 
+  // Its response cache, between it and the database: what it keeps, and - live - how many calls it answers itself
+  const share = hitShare(lately?.byQuery[query.name]);
+  const hitsNow = now ? perSecond(now.byQuery[query.name]?.hits ?? 0, now) : 0;
+  const cacheNodes: Node[] = [
+    v.cache_ttl
+      ? {
+          id: 'cache',
+          title: `Cached ${v.cache_ttl} s`,
+          kicker: 'Response cache',
+          stat: share === null ? undefined : `${Math.round(100 * share)}% hits, 5 min`,
+          detail: 'A repeat call within that is answered here, without the database',
+          hint: share === null ? undefined : `${rateText(hitsNow)} answered from the cache a second now`,
+          to: '/caching',
+        }
+      : {
+          id: 'cache',
+          title: 'Not cached',
+          kicker: 'Response cache',
+          detail: 'Every call reaches the database',
+          tone: 'muted',
+          to: '/caching',
+        },
+  ];
+
   // Where it reads, in two columns: the databases - its connection, and each other database or schema its SQL names
   // (one connection can reach several: MySQL's databases, PostgreSQL's schemas, Trino's catalogs) - then each table,
   // a line from the database it's in. The tables are the server's parse of the SQL (sqlglot, CTEs left out); where it
@@ -412,12 +440,25 @@ export function FlowTab({
   const DATABASES = 'Databases';
   const dbGroup = feeds.length ? DATABASES : undefined;
   const reads: Node[] = [];
+  const connNow = lately?.byConnection[v.connection_name ?? ''];
+  // the database's own load, from every API and ad-hoc query on it - not only this one's
+  const connStat =
+    now && connNow
+      ? [
+          `${rateText(perSecond(now.byConnection[v.connection_name ?? '']?.calls ?? 0, now))} queries/s`,
+          connNow.failed ? `${pctOf(connNow.failed, connNow.calls)}% errors` : '',
+        ]
+          .filter(Boolean)
+          .join(' · ') + ', all APIs'
+      : undefined;
   if (conn)
     reads.push({
       id: 'conn',
       group: dbGroup,
       title: conn.name,
       kicker: `${conn.db} connection${conn.active ? '' : ' · inactive'}`,
+      stat: connStat,
+      statWarn: Boolean(connNow?.failed),
       detail: [conn.host, conn.database].filter(Boolean).join(' / '),
       tone: conn.active ? undefined : 'warn',
       to: '/connections',
@@ -489,11 +530,14 @@ export function FlowTab({
 
   // Traffic: a line for each way its runs went - key to way in, into what applies and out of it to the API, on to its
   // connection and its exports' destinations - as thick as the last 24 hours' runs on it, with dots while runs travel it now.
+  // Calls its cache answers aren't runs, so not in the stream: from /metrics, their dots go as far as the cache.
   const drawn = new Set(laneIds([who, ways, reads]));
   const pathCounts = published
     ? trafficCounts({ ...counts, total: kept.total, feeds, connection: Boolean(conn || v.connection_name) })
     : {};
-  const traffic = trafficEdges(pathCounts, liveRuns, drawn);
+  const traffic = trafficEdges(pathCounts, { lines: withHits(liveRuns.lines, hitsNow) }, drawn);
+  const dbCount = reads.filter((n) => n.group !== FEEDS).length;
+  const readsTitle = (dbCount > 1 ? 'Databases' : 'Database') + (feeds.length ? ' · feeds' : '');
 
   const lanes: Lane[] = [
     { title: 'Roles', nodes: roleNodes },
@@ -501,7 +545,8 @@ export function FlowTab({
     { title: 'Ways in', nodes: ways },
     { title: 'What applies', nodes: applies },
     { title: 'The API', nodes: api_ },
-    { title: feeds.length ? 'Reads · feeds' : 'Reads', nodes: reads },
+    { title: 'Cache', nodes: cacheNodes },
+    { title: readsTitle, nodes: reads },
     { title: isMongo ? 'Collections' : 'Tables', nodes: tableNodes, ownLines: true },
   ].filter((l) => l.nodes.length);
 
@@ -836,8 +881,11 @@ const LANE_ICON: Record<string, string> = {
   'Ways in': 'login',
   'What applies': 'shield',
   'The API': 'code',
-  Reads: 'database',
-  'Reads · feeds': 'database',
+  Cache: 'bolt',
+  Database: 'database',
+  Databases: 'database',
+  'Database · feeds': 'database',
+  'Databases · feeds': 'database',
   Tables: 'table',
   Collections: 'table',
 };
@@ -855,7 +903,7 @@ function laneCount(lane: Lane) {
   const boxes = lane.nodes.filter((n) => !n.id.endsWith(':more'));
   if (lane.title === 'What applies')
     return `${boxes.filter((n) => n.tone !== 'muted').length} of ${boxes.length} on`;
-  if (lane.title === 'The API') return null;
+  if (lane.title === 'The API' || lane.title === 'Cache') return null;
   return String(boxes.length);
 }
 
@@ -931,7 +979,27 @@ function FlowBox({ node, applies }: { node: Node; applies?: boolean }) {
 
 /** Every box id of these lanes' nodes. */
 function laneIds(lanes: Node[][]) {
-  return ['query', 'applies', ...lanes.flat().map((n) => n.id)];
+  return ['query', 'applies', 'cache', ...lanes.flat().map((n) => n.id)];
+}
+
+/** The live flow's windows: the cache's hit share and the database's share failing over the last five minutes, and
+ * rates now over the last ten seconds - as Home's. */
+const LATELY = 5 * 60_000;
+
+/** A share in whole percent, but never 0 for some: "<1". */
+const pctOf = (part: number, whole: number) => {
+  const p = (100 * part) / whole;
+  return p > 0 && p < 1 ? '<1' : String(Math.round(p));
+};
+const NOW = 10_000;
+
+/** The live lines with the calls its cache answered added on the way to it - over REST (MCP calls aren't cached). */
+function withHits(lines: Record<string, { perSecond: number; failed: boolean }>, hitsPerSecond: number) {
+  if (hitsPerSecond <= 0) return lines;
+  const out = { ...lines };
+  for (const id of ['rest|applies', 'applies|query', 'query|cache'])
+    out[id] = { perSecond: (out[id]?.perSecond ?? 0) + hitsPerSecond, failed: out[id]?.failed ?? false };
+  return out;
 }
 
 const feedsOf = (exports: { name: string; query: string; destination: string }[] | undefined, name: string) =>

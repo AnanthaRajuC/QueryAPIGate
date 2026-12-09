@@ -134,12 +134,17 @@ describe('a query’s Flow tab', () => {
     expect(applies.getByRole('link', { name: /Rate limits/ })).toHaveTextContent('1 of 2 callers');
     expect(applies.getByRole('link', { name: /Rate limits/ })).toHaveTextContent('60/minute');
     expect(applies.getByText(/1 rule on the query/)).toBeInTheDocument();
-    expect(applies.getByText('Cached 60 s')).toBeInTheDocument();
+    // its cache in a lane of its own, between it and its database
+    expect(applies.queryByText('Cached 60 s')).toBeNull();
+    expect(lane(flow, 'Cache').getByRole('link', { name: /Cached 60 s/ })).toHaveAttribute(
+      'href',
+      '/caching',
+    );
     expect(applies.getByRole('link', { name: /Writes need approval/ })).toHaveAttribute('href', '/approvals');
     expect(applies.getByText('Any address')).toBeInTheDocument(); // no IP allow-list: said, quietly
     expect(lane(flow, 'The API').getByText('films')).toBeInTheDocument();
     // with an export, the databases and the destinations it feeds share a column, each under its own heading
-    const reads = lane(flow, 'Reads · feeds');
+    const reads = lane(flow, 'Database · feeds');
     const databases = within(reads.getByRole('group', { name: 'Databases' }));
     expect(databases.getByRole('link', { name: /lite/ })).toHaveTextContent('sqlite connection');
     expect(await lane(flow, 'Tables').findByText('film')).toBeInTheDocument(); // FROM film
@@ -169,7 +174,9 @@ describe('a query’s Flow tab', () => {
     const self = lane(flow, 'The API').getByText('films').closest('div')!;
     expect(self).toHaveTextContent('5 runs · 1 error · p95 400 ms');
     expect(self.querySelector('.flow-stat.warn')).not.toBeNull();
-    expect(lane(flow, 'Reads · feeds').getByRole('link', { name: /archive/ })).toHaveTextContent('1 write');
+    expect(lane(flow, 'Database · feeds').getByRole('link', { name: /archive/ })).toHaveTextContent(
+      '1 write',
+    );
   });
 
   it("says it's live while the server's runs stream in, and when they can't be reached", async () => {
@@ -203,6 +210,37 @@ describe('a query’s Flow tab', () => {
       expect.stringMatching(/the numbers are the last 24 hours/),
     );
   });
+
+  it("shows its cache's hits and its database's queries now, for a role that may read /metrics", async () => {
+    let reads = 0;
+    // films: cached for 60 s - each read, 9 more calls answered from the cache and 1 more that missed it
+    const metrics = (n: number) =>
+      'process_start_time_seconds 1000\n' +
+      `queryapigate_saved_query_calls_total{query="films",status="200",cache="hit"} ${9 * n}\n` +
+      `queryapigate_saved_query_calls_total{query="films",status="200",cache="miss"} ${n}\n` +
+      `queryapigate_queries_total{connection="lite",dialect="sqlite",status="success",key="partner"} ${n}\n`;
+    fakeBackend({
+      ...routes(),
+      'GET /api/v1/me': () => ({
+        name: 'alice',
+        role: 'owner',
+        via: 'token',
+        capabilities: ['observe', 'queries.read', 'access.read', 'settings.read'],
+        data_access: true,
+        workspace: 'default',
+        server_wide: true,
+        workspaces: {},
+      }),
+      'GET /metrics': () => new Response(metrics(reads++)),
+    });
+    renderAt('/queries/films');
+    const flow = await openFlow();
+    const cache = lane(flow, 'Cache').getByRole('link', { name: /Cached 60 s/ });
+    await waitFor(() => expect(cache).toHaveTextContent('90% hits, 5 min'), { timeout: 8000 });
+    expect(cache).toHaveAttribute('title', expect.stringMatching(/answered from the cache a second now/));
+    const database = within(flow.getByRole('region', { name: /^Database/ }));
+    expect(database.getByRole('link', { name: /lite/ })).toHaveTextContent('queries/s');
+  }, 10_000);
 
   it('takes its runs and errors from every run counted, and says when history kept fewer', async () => {
     const { calls } = fakeBackend({ ...routes(), 'GET /api/v1/queries/films/stats': () => stats(120, 3) });
@@ -296,7 +334,7 @@ describe('a query’s Flow tab', () => {
     expect(tables.getByText('customers')).toBeInTheDocument();
     expect(tables.getByText('film')).toBeInTheDocument();
     expect(tables.queryByText('recent')).toBeNull();
-    const reads = lane(flow, 'Reads · feeds');
+    const reads = lane(flow, 'Databases · feeds');
     expect(reads.getByText('sales').closest('.flow-node')).toHaveTextContent('Attached database'); // sqlite
     expect(reads.getByText('crm').closest('.flow-node')).toHaveTextContent('Through lite');
     expect(calls.some((c) => c.path === '/api/v1/queries/films/versions/1/flow')).toBe(true);
@@ -349,7 +387,7 @@ describe('a query’s Flow tab', () => {
     expect(tables.getByText('salaries')).toBeInTheDocument();
     expect(tables.queryByText('r')).toBeNull(); // the WITH's own name
     expect(tables.queryByText('hired')).toBeNull(); // EXTRACT(... FROM a column)
-    const reads = lane(flow, 'Reads · feeds');
+    const reads = lane(flow, 'Databases · feeds');
     expect(reads.getByText('hr')).toBeInTheDocument();
     expect(reads.getByText('pay')).toBeInTheDocument();
   });
@@ -382,7 +420,8 @@ describe('a query’s Flow tab', () => {
     const flow = await openFlow();
     expect(lane(flow, 'Ways in').getByText('Not served')).toBeInTheDocument();
     expect(lane(flow, 'Ways in').queryByText(/MCP tool/)).toBeNull();
-    expect(flow.getByRole('region', { name: 'Reads' })).toBeInTheDocument();
+    expect(flow.getByRole('region', { name: 'Database' })).toBeInTheDocument();
+    expect(lane(flow, 'Cache').getByText('Not cached')).toBeInTheDocument();
     expect(flow.queryByRole('group', { name: 'Feeds' })).toBeNull();
   });
 });
