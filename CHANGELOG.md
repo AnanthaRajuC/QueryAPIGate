@@ -76,15 +76,21 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ### Security
 
+- **Creating a query in a collection that API keys or roles are granted needs `access.write`**, as moving one there,
+  merging collections and importing one already did. A developer could otherwise give those keys a query that no owner
+  or admin had agreed to. It's refused with `403 role_forbidden`; in any other collection, or none, developers create
+  queries as before. The audit log's `save_query` entry now lists the keys that gained access.
 - **A password in a connection's URL or options is hidden.** Only the `password` field was. A password in a JDBC URL,
   a MongoDB URI or an option such as `trustStorePassword` was returned by `GET /api/v1/connections/{name}` to every
-  administrator role, viewers included, kept in the audit log and written by `config export`. It's now shown as
+  administrator role, auditors included, kept in the audit log and written by `config export`. It's now shown as
   `********`, and `config export` writes a `${VAR}`. **If you have one, change that password**: audit log entries
   already written still hold it. A client that changes such a URL must send its password too
   ([secrets in other fields](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/DATABASE_CONNECTION_CONFIGURATION.md#secrets-in-other-fields)).
 
 ### Fixed
 
+- **Moving a query to a `collection` that isn't text is a `400`.** `PATCH /api/v1/queries/{name}` with a list or an
+  object there answered `500`.
 - **A DuckDB query over files can spill to disk in the Docker image.** A sort, join or aggregation too big for memory
   failed with `Failed to create directory ".tmp"`, because DuckDB spills to the working directory, which the image's
   user can't write to. Connections with `database: ":memory:"`, and exports, now spill to a private folder in `TMPDIR`

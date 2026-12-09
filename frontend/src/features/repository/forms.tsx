@@ -3,7 +3,7 @@ import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 
 import { ApiError, api, apiJson, unwrap } from '@/api/client';
-import { useAllQueries, useCollections, useConnections, type CollectionsInfo } from '@/app/data';
+import { useAllQueries, useCan, useCollections, useConnections, type CollectionsInfo } from '@/app/data';
 import { Field, FormActions, useFeedback } from '@/app/feedback';
 import { MaskRulesField } from '@/features/access/MaskRules';
 import { maskPayload, type MaskRule } from '@/features/access/maskRules';
@@ -409,6 +409,7 @@ export function Impact({
   moves: [string | null, string | null][];
   info: CollectionsInfo | undefined;
 }) {
+  const can = useCan();
   const reaching = (c: string | null, kind: 'keys' | 'roles') =>
     c && info?.collections[c] ? info.collections[c]![kind] : [];
   const minus = (a: string[], b: string[]) => a.filter((x) => !b.includes(x));
@@ -425,6 +426,7 @@ export function Impact({
     minus(reaching(from, 'roles'), reaching(to, 'roles')).forEach((x) => acc.rolesLose.add(x));
   });
   const one = moves.length === 1;
+  const blocked = (acc.keysGain.size > 0 || acc.rolesGain.size > 0) && !can('access.write');
   const lines: [string, string[], boolean][] = [];
   if (acc.keysGain.size)
     lines.push([
@@ -457,6 +459,11 @@ export function Impact({
           <strong>{names.join(', ')}</strong>
         </div>
       ))}
+      {blocked && (
+        <div className="hint" style={{ color: 'var(--danger)' }}>
+          Giving them access takes an owner or admin.
+        </div>
+      )}
     </div>
   );
 }

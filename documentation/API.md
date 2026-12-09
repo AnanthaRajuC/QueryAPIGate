@@ -683,7 +683,8 @@ one collection cannot coexist.
 
 **Moving a query.** `PATCH /api/v1/queries/<name>` (admin only) with `{"collection": "reporting"}`, or
 `{"collection": null}` to take it out of any. A new query can also be created into one with `collection` in
-[`POST /api/v1/queries`](#save-a-query). The audit log records exactly who is affected - a `move_query` entry with
+[`POST /api/v1/queries`](#save-a-query). Either way, if a key or role would gain the query, it takes `access.write` (an
+owner or admin); a developer gets `403 role_forbidden`, naming who would gain it. The audit log records exactly who is affected - a `move_query` entry with
 the keys that gained and lost access - and the admin UI shows the same before you confirm a move:
 
 ~~~json

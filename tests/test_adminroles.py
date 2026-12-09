@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from queryapigate import adminroles, admins, create_app
+from queryapigate import adminroles, admins, apikeys, create_app, store
 from tests.helpers import create_key, save_query, secret_of, write_connections
 
 ADMIN = {'X-API-Key': 'admin-key'}
@@ -173,6 +173,54 @@ class CollectionAccessTests(unittest.TestCase):
         self.assertEqual(body['gaining'], {'keys': ['partner-key'], 'roles': []})
         self.assertIn("key 'partner-key'", body['error'])
         self.assertEqual(self.client.get('/q/salaries', headers=self.partner).status_code, 404)  # nothing changed
+
+    def create(self, headers, name, **fields):
+        return self.client.post('/api/v1/queries', headers=headers, json={
+            'name': name, 'sql': 'SELECT n FROM salaries', 'connection_name': 'hr', 'description': 'd', **fields})
+
+    def test_nor_create_one_there(self):
+        for publish in (True, False):  # a draft too: publishing it is the developer's
+            res = self.create(self.dev, 'pay', collection='partner', publish=publish)
+            body = res.get_json()
+            self.assertEqual((res.status_code, body['code']), (403, 'role_forbidden'))
+            self.assertEqual(body['capability'], 'access.write')
+            self.assertEqual(body['gaining'], {'keys': ['partner-key'], 'roles': []})
+        self.assertEqual(self.client.get('/q/pay', headers=self.partner).status_code, 404)
+        self.assertEqual(self.client.get('/api/v1/queries/pay', headers=ADMIN).status_code, 404)  # not saved at all
+
+    def test_nor_where_only_a_role_reaches_it(self):  # the next key made from it, or a signed-in user's token, would
+        apikeys.create_role('analyst', connections=[], collections=['internal'])
+        res = self.create(self.dev, 'pay', collection='internal')
+        self.assertEqual((res.status_code, res.get_json()['gaining']), (403, {'keys': [], 'roles': ['analyst']}))
+
+    def test_nor_in_a_collection_emptied_since_it_was_granted(self):
+        self.assertEqual(self.move(self.dev, 'report', None).status_code, 200)
+        self.assertEqual(self.create(self.dev, 'pay', collection='partner').status_code, 403)
+
+    def test_creating_where_no_one_gains_access_is_the_developers(self):
+        self.assertEqual(self.create(self.dev, 'a').status_code, 201)
+        self.assertEqual(self.create(self.dev, 'b', collection=None).status_code, 201)
+        self.assertEqual(self.create(self.dev, 'c', collection='internal').status_code, 201)  # nobody holds it
+        self.assertEqual(self.create(self.dev, 'd', collection='brand-new').status_code, 201)
+
+    def test_an_admin_creates_one_there_and_the_audit_log_says_who_gained_it(self):
+        self.assertEqual(self.create(self.ops, 'pay', collection='partner', publish=True).status_code, 201)
+        self.assertEqual(self.client.get('/q/pay', headers=self.partner).get_json(), [{'n': 1}])
+        entry = [e for e in store.read_audit_log() if (e['action'], e['target']) == ('save_query', 'pay')][-1]
+        self.assertEqual((entry['changes']['collection'], entry['changes']['keys_gaining_access']),
+                         ('partner', ['partner-key']))
+
+    def test_the_rest_of_the_definition_is_checked_first(self):  # as it was: a typo isn't reported as a refusal
+        unknown = self.create(self.dev, 'pay', collection='partner', bogus=1)
+        self.assertEqual(unknown.get_json()['code'], 'unknown_field')
+        taken = self.create(self.dev, 'report', collection='partner')
+        self.assertEqual(taken.get_json()['code'], 'query_exists')
+
+    def test_a_collection_that_is_no_name_is_a_bad_request(self):
+        for bad in ([], {}, 5, 'a/b', ''):
+            with self.subTest(collection=bad):
+                self.assertEqual(self.create(self.dev, 'pay', collection=bad).status_code, 400)
+                self.assertEqual(self.move(self.dev, 'report', bad).status_code, 400)
 
     def test_moves_that_give_no_one_new_access_are_the_developers(self):
         self.assertEqual(self.move(self.dev, 'draft_ideas', 'internal').status_code, 200)  # nobody holds internal

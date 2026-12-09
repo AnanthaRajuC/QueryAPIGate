@@ -1,10 +1,14 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { fakeBackend, jsonResponse } from '@/test/fakeBackend';
 import { baseRoutes, ETAG, FILMS, version } from '@/test/fixtures';
+import { useMe } from '@/app/data';
 import { renderAt } from '@/test/renderApp';
+
+import { Impact } from './forms';
 
 // CodeMirror needs layout APIs jsdom lacks; a textarea with the same contract stands in for it.
 vi.mock('@/components/SqlEditor', () => ({
@@ -23,6 +27,9 @@ const loadedDetail = async () => {
   await waitFor(() => expect(detail().querySelector('.subtabs')).not.toBeNull());
   return detail();
 };
+
+/** Shows the role once /api/v1/me has answered: until then every capability is assumed. */
+const Me = () => <span>me: {useMe().data?.role}</span>;
 
 describe('API Repository - list', () => {
   it('groups queries into collections, as the classic list does', async () => {
@@ -881,6 +888,34 @@ describe('API Repository - the New version drawer', () => {
 });
 
 describe('API Repository - collections and the example APIs', () => {
+  it('says when giving keys a query takes another role', async () => {
+    for (const [capabilities, refused] of [
+      [['queries.read', 'queries.write', 'self'], true],
+      [['queries.read', 'queries.write', 'access.write', 'self'], false],
+    ] as const) {
+      fakeBackend({
+        ...baseRoutes(),
+        'GET /api/v1/me': () => ({ name: 'a', role: 'r', via: 'token', capabilities, data_access: true }),
+      });
+      const { unmount } = render(
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <Impact
+            moves={[[null, 'catalog']]}
+            info={{
+              collections: { catalog: { queries: [], keys: ['partner'], roles: [] } },
+              uncollected: [],
+            }}
+          />
+          <Me />
+        </QueryClientProvider>,
+      );
+      await screen.findByText('me: r');
+      expect(screen.getByText(/will gain access/)).toHaveTextContent('partner');
+      expect(screen.queryByText(/takes an owner or admin/) !== null).toBe(refused);
+      unmount();
+    }
+  });
+
   it('renames a collection through /api/v1/collections', async () => {
     const { calls } = fakeBackend({
       ...baseRoutes(),
