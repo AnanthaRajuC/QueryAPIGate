@@ -6,17 +6,19 @@ test('a connection: create, test, edit, delete with a reason', async ({ page, al
   allowStatus(502); // the failing test below
   await openInSection(page, '/connections', 'Data', /Connections/);
   await page.getByRole('button', { name: 'New connection' }).click();
-  const drawer = page.locator('#drawer');
-  await drawer.getByLabel('Name').fill('e2e-lite');
-  await drawer.getByLabel('Database type').selectOption('sqlite');
-  await drawer.getByLabel('Default database').fill('/nonexistent/dir/x.db');
-  await drawer.getByRole('button', { name: 'Test connection' }).click();
-  await expect(drawer.getByText(/^✗ /)).toBeVisible();
+  await expect(page).toHaveURL(/\/connections\/new$/);
+  const form = page.getByRole('form', { name: 'New connection' });
+  await form.getByLabel('Name').fill('e2e-lite');
+  await form.getByLabel('Database type').selectOption('sqlite');
+  await form.getByLabel('Default database').fill('/nonexistent/dir/x.db');
+  await form.getByRole('button', { name: 'Test connection' }).click();
+  await expect(form.getByText(/^✗ /)).toBeVisible();
   const examples = await (await api(page, 'GET', '/api/v1/connections/examples')).json();
-  await drawer.getByLabel('Default database').fill(examples.database); // a SQLite file that exists
-  await drawer.getByRole('button', { name: 'Test connection' }).click();
-  await expect(drawer.getByText(/^✓ /)).toBeVisible();
-  await drawer.getByRole('button', { name: 'Create' }).click();
+  await form.getByLabel('Default database').fill(examples.database); // a SQLite file that exists
+  await form.getByRole('button', { name: 'Test connection' }).click();
+  await expect(form.getByText(/^✓ /)).toBeVisible();
+  await form.getByRole('button', { name: 'Create' }).click();
+  const drawer = page.locator('#drawer');
   const row = page.locator('#connections-table tr[data-name="e2e-lite"]');
   await expect(row).toBeVisible();
   await row.getByRole('button', { name: 'Edit' }).click();

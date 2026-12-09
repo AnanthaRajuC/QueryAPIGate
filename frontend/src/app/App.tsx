@@ -27,6 +27,9 @@ const DesignerPage = lazy(() =>
 const ConnectionsPage = lazy(() =>
   import('@/features/connections/ConnectionsPage').then((m) => ({ default: m.ConnectionsPage })),
 );
+const NewConnectionPage = lazy(() =>
+  import('@/features/connections/NewConnectionPage').then((m) => ({ default: m.NewConnectionPage })),
+);
 
 const ApiKeysPage = lazy(() =>
   import('@/features/access/ApiKeysPage').then((m) => ({ default: m.ApiKeysPage })),
@@ -173,6 +176,14 @@ export function App() {
             element={
               <Suspense fallback={<Loading />}>
                 <ConnectionsPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="connections/new"
+            element={
+              <Suspense fallback={<Loading />}>
+                <NewConnectionPage />
               </Suspense>
             }
           />

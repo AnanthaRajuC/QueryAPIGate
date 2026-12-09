@@ -3070,6 +3070,11 @@ a.flow-node:focus-visible {
 .newkey-created {
   max-width: 640px;
 }
+/* New connection: Test connection in the summary, above Create */
+.newconn-test .test-row {
+  padding: 0 12px 12px;
+  margin: 0;
+}
 .newkey-created .form {
   min-height: 0;
 }

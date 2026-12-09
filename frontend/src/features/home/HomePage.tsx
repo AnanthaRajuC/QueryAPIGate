@@ -1,10 +1,10 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import { api, unwrap, type Schemas } from '@/api/client';
 import { useAllQueries, useApiKeys, useConnections, useRoles } from '@/app/data';
-import { Loading, useFeedback } from '@/app/feedback';
+import { Loading } from '@/app/feedback';
 import { useRunEvents } from '@/app/events';
 import { useLive } from '@/app/live';
 import { useAlertFeed } from '@/app/alerts';
@@ -18,11 +18,6 @@ import { BusiestApis, DataFlow, HealthBanner, LiveCharts, LiveTiles, NearLimits,
 // (./live.tsx, from /metrics every 2 seconds). Then what's configured, Recent API requests / Slowest queries - kept
 // live from GET /events while the screen is open, with a 5s poll if the stream can't be reached - who runs near a
 // rate limit, and recent activity.
-
-// The connection form opens in the drawer, loaded on first use.
-const ConnectionForm = lazy(() =>
-  import('@/features/connections/ConnectionsPage').then((m) => ({ default: m.ConnectionForm })),
-);
 
 type Run = Schemas['HistoryEntry'];
 
@@ -74,7 +69,6 @@ function useLiveRuns() {
 
 export function HomePage() {
   const navigate = useNavigate();
-  const { openDrawer } = useFeedback();
   const connections = useConnections();
   const queries = useAllQueries();
   const keys = useApiKeys();
@@ -99,22 +93,7 @@ export function HomePage() {
         </div>
         <span className="spacer" />
         <div className="home-actions">
-          <button
-            type="button"
-            className="btn"
-            onClick={() => {
-              navigate('/connections');
-              openDrawer({
-                title: 'New connection',
-                kicker: 'POST /api/v1/connections',
-                content: (
-                  <Suspense fallback={<Loading />}>
-                    <ConnectionForm />
-                  </Suspense>
-                ),
-              });
-            }}
-          >
+          <button type="button" className="btn" onClick={() => navigate('/connections/new')}>
             New connection
           </button>
           <button type="button" className="btn" onClick={() => navigate('/designer')}>
