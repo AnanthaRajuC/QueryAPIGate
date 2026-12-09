@@ -142,6 +142,9 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ### Changed
 
+- **Console:** Access → Workspaces → Add member picks the administrator from a list - the ones who aren't members yet,
+  with those holding a server-wide role listed apart - instead of a free-text name. A workspace's own owner, who can't
+  list the server's administrators, still types the name.
 - **Console:** an API key's Details screen puts what it reaches in tabs - APIs, Databases, Tables and Usage history -
   under its limits, instead of one long page. Usage history can be filtered to one saved query or ad-hoc SQL, to the
   calls that succeeded or failed, and to the last hour, day, week or month, and pages back with Show more. The tab is
