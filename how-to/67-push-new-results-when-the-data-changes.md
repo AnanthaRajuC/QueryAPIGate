@@ -88,7 +88,9 @@ stream opens.
 
 Each Debezium Server that reports changes is a *CDC source*: a name, the connection its changes belong to, and a
 secret it signs its posts with. In the Console, open **Data -> CDC sources** and press **New CDC source**: name `shop`,
-connection `shop`, server name `shop` (Debezium's `topic.prefix`, so posts from any other server are refused). Or:
+connection `shop`, server name `shop` (Debezium's `topic.prefix`, so posts from any other server are refused). The
+screen shows the sink lines Debezium Server will take as you type; **Create** then shows the secret, once, with those
+lines to copy. Or:
 
 ```bash
 curl -s -X POST localhost:5000/api/v1/cdc-sources -H 'X-API-Key: admin-secret' -H 'Content-Type: application/json' \

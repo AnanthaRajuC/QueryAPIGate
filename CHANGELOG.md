@@ -142,6 +142,10 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ### Changed
 
+- **Console:** New CDC source is a screen of its own (`/cdc-sources/new`), like New connection: its name, connection
+  and server name beside a summary of where Debezium will post, with the sink lines for Debezium Server's
+  `application.properties` shown as you type. Create shows the secret there, once, with those lines to copy. Editing
+  a source, rotating its secret, and Integrations' New CDC source stay in the drawer.
 - **Console:** New connection is a screen of its own (`/connections/new`), like New API key and New API: the form in
   sections - the connection, where it is, how it signs in, and for DuckDB the files it may read - beside a summary of
   its address, user and where its password comes from, with Test connection and Create under it, and a caution until a
