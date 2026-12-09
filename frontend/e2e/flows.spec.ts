@@ -109,10 +109,12 @@ test("an API key's secret: rotate it, both work, end the old one", async ({ page
 test('a role, and a key created from it', async ({ page }) => {
   await openInSection(page, '/roles', 'Access', /Roles/);
   await page.getByRole('button', { name: 'New role' }).click();
-  const drawer = page.locator('#drawer');
-  await drawer.getByLabel('Name').fill('e2e-role');
-  await drawer.getByLabel('Allowed IPs').fill('10.0.0.0/8');
-  await drawer.getByRole('button', { name: 'Create role' }).click();
+  const newRole = page.getByRole('form', { name: 'New role' });
+  await expect(page).toHaveURL(/\/roles\/new$/);
+  await newRole.getByLabel('Name').fill('e2e-role');
+  await newRole.getByLabel('Allowed IPs').fill('10.0.0.0/8');
+  await expect(page.locator('#newrole-summary')).toContainText('10.0.0.0/8');
+  await newRole.getByRole('button', { name: 'Create role' }).click();
   const row = page.locator('#roles-table tr[data-name="e2e-role"]');
   await row.getByRole('button', { name: 'New key from this' }).click();
   const form = page.getByRole('form', { name: 'New API key' });

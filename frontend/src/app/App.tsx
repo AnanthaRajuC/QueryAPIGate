@@ -33,6 +33,9 @@ const NewApiKeyPage = lazy(() =>
   import('@/features/access/NewApiKeyPage').then((m) => ({ default: m.NewApiKeyPage })),
 );
 
+const NewRolePage = lazy(() =>
+  import('@/features/access/NewRolePage').then((m) => ({ default: m.NewRolePage })),
+);
 const RolesPage = lazy(() => import('@/features/access/RolesPage').then((m) => ({ default: m.RolesPage })));
 
 const MetricsPage = lazy(() =>
@@ -320,6 +323,14 @@ export function App() {
             element={
               <Suspense fallback={<Loading />}>
                 <RolesPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="roles/new"
+            element={
+              <Suspense fallback={<Loading />}>
+                <NewRolePage />
               </Suspense>
             }
           />

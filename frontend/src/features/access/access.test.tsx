@@ -593,26 +593,47 @@ describe('Roles', () => {
     ).toBeInTheDocument();
   });
 
-  it('creates a role', async () => {
+  it('creates a role on a screen of its own, with a summary beside the form', async () => {
     const { calls } = fakeBackend({
       ...routes(),
       'POST /api/v1/roles': () => jsonResponse(role('writer'), 201),
     });
     renderAt('/roles');
     await userEvent.click(await screen.findByRole('button', { name: 'New role' }));
-    const drawer = document.getElementById('drawer')!;
-    await userEvent.type(within(drawer).getByLabelText('Name'), 'writer');
-    await userEvent.click(within(drawer).getByLabelText(/^Allow writes/));
-    await userEvent.type(within(drawer).getByLabelText('Allowed write operations'), 'INSERT, update');
-    await userEvent.click(within(drawer).getByRole('button', { name: 'Create role' }));
+    const form = await screen.findByRole('form', { name: 'New role' });
+    expect(document.getElementById('drawer')?.textContent ?? '').not.toContain('Create role');
+    await userEvent.type(within(form).getByLabelText('Name'), 'writer');
+    const summary = document.getElementById('newrole-summary')!;
+    expect(summary).toHaveTextContent('writer');
+    expect(summary).toHaveTextContent('All - ad-hoc SQL on every one');
+    expect(within(form).getByRole('list', { name: 'Worth a second look' })).toHaveTextContent(
+      'It reaches every connection',
+    );
+    await userEvent.click(within(form).getByLabelText(/^Allow writes/));
+    await userEvent.type(within(form).getByLabelText('Allowed write operations'), 'INSERT, update');
+    expect(summary).toHaveTextContent('Allowed: insert, update');
+    await userEvent.click(within(form).getByRole('button', { name: 'Create role' }));
     await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true));
     expect(calls.find((c) => c.method === 'POST')!.body).toMatchObject({
       name: 'writer',
       connections: '*',
       allow_writes: true,
       allowed_write_ops: ['insert', 'update'],
+      require_claim_binding: false,
     });
     expect(await screen.findByText('Created role writer')).toBeInTheDocument();
+    // back on Roles
+    expect(await screen.findByRole('button', { name: 'New role' })).toBeInTheDocument();
+    expect(screen.queryByRole('form', { name: 'New role' })).toBeNull();
+  });
+
+  it('asks for a new role’s name before sending it', async () => {
+    const { calls } = fakeBackend(routes());
+    renderAt('/roles/new');
+    const form = await screen.findByRole('form', { name: 'New role' });
+    await userEvent.click(within(form).getByRole('button', { name: 'Create role' }));
+    expect(await screen.findByText('A role name is required.')).toBeInTheDocument();
+    expect(calls.some((c) => c.method === 'POST')).toBe(false);
   });
 
   it('makes a role claim-bound: its users run only queries that bind them, and it reaches no connection', async () => {
@@ -620,16 +641,22 @@ describe('Roles', () => {
       ...routes(),
       'POST /api/v1/roles': () => jsonResponse(role('customers', { require_claim_binding: true }), 201),
     });
-    renderAt('/roles');
-    await userEvent.click(await screen.findByRole('button', { name: 'New role' }));
-    const drawer = document.getElementById('drawer')!;
-    await userEvent.type(within(drawer).getByLabelText('Name'), 'customers');
-    const bound = within(drawer).getByLabelText(/^Only queries that bind the signed-in user/);
+    renderAt('/roles/new');
+    const form = await screen.findByRole('form', { name: 'New role' });
+    await userEvent.type(within(form).getByLabelText('Name'), 'customers');
+    const bound = within(form).getByLabelText(/^Only queries that bind the signed-in user/);
     expect(bound).not.toBeChecked(); // off unless asked for
     expect(document.getElementById('r-claim-bound-note')).toBeNull();
     await userEvent.click(bound);
     expect(document.getElementById('r-claim-bound-note')).toHaveTextContent('never a connection');
-    await userEvent.click(within(drawer).getByRole('button', { name: 'Create role' }));
+    // the summary says so too: no connection, whatever the form's default
+    const summary = document.getElementById('newrole-summary')!;
+    expect(summary).toHaveTextContent('Only queries that bind them');
+    expect(summary).not.toHaveTextContent('All - ad-hoc SQL');
+    expect(within(form).getByRole('list', { name: 'Worth a second look' })).toHaveTextContent(
+      'Its users can run nothing yet',
+    );
+    await userEvent.click(within(form).getByRole('button', { name: 'Create role' }));
     await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true));
     // "all connections" is the form's default; a claim-bound role is saved with none, which the server requires
     expect(calls.find((c) => c.method === 'POST')!.body).toMatchObject({
