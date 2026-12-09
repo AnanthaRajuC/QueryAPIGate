@@ -142,6 +142,10 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ### Changed
 
+- **Console:** New connection is a screen of its own (`/connections/new`), like New API key and New API: the form in
+  sections - the connection, where it is, how it signs in, and for DuckDB the files it may read - beside a summary of
+  its address, user and where its password comes from, with Test connection and Create under it, and a caution until a
+  test passes. Home's New connection opens it too; editing a connection, and Integrations' Connect, stay in the drawer.
 - **Console:** the API Catalog downloads what it shows as JSON as well as CSV: an array with an object per API, the
   columns shown as its fields, each value as it is - tags a list, who it is granted to an object of roles and keys,
   versions and cache TTL numbers, the checks true or false, and anything missing null.

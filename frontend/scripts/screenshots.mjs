@@ -424,6 +424,12 @@ await page.fill('#c-host', 'orders-db.internal');
 await page.fill('#c-port', '5432');
 await page.fill('#c-user', 'reporting');
 await page.locator('#c-database').last().fill('orders');
+await blur();
+await page
+  .locator('.page-head')
+  .first()
+  .evaluate((el) => el.scrollIntoView({ block: 'start' }));
+await wait(300);
 await shot('guide-02-new-connection', 900);
 
 await go('/designer', '.cm-content');
