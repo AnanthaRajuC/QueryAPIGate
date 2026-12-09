@@ -751,21 +751,23 @@ class RunReportTests(PlanTestCase):
     def test_its_runs_and_cache_hits_are_counted_by_query(self):
         # The Console's Home draws traffic by API from queryapigate_saved_query_calls_total; a hit from a data plane
         # before 0.59 names no query and is counted only where it was before
-        def calls(status):
+        def calls(status, cache):
             text = self.client.get('/metrics', headers=ADMIN).get_data(as_text=True)
-            match = re.search(re.escape(f'queryapigate_saved_query_calls_total{{query="by_id",status="{status}"}}')
-                              + r' (\d+)', text)
+            match = re.search(re.escape('queryapigate_saved_query_calls_total'
+                                        f'{{query="by_id",status="{status}",cache="{cache}"}}') + r' (\d+)', text)
             return int(match.group(1)) if match else 0
-        before = calls('200'), calls('304')
+        seen = [('200', 'none'), ('200', 'miss'), ('200', 'hit'), ('304', 'hit')]
+        before = [calls(*s) for s in seen]
         res = self.client.post('/internal/dataplane/runs', headers=OWN, json={
-            'runs': [self.RUN, self.RUN], 'cache_hits': [
+            'runs': [self.RUN, {**self.RUN, 'cache': 'miss'}], 'cache_hits': [
                 {'query': 'by_id', 'connection': 'pg', 'key': 'plain', 'method': 'GET', 'http_status': 200,
                  'seconds': [0.001, 0.002, 0.001]},
                 {'query': 'by_id', 'connection': 'pg', 'key': 'plain', 'method': 'GET', 'http_status': 304,
                  'seconds': [0.001]},
                 {'connection': 'pg', 'key': 'plain', 'method': 'GET', 'http_status': 200, 'seconds': [0.001]}]})
         self.assertEqual(res.status_code, 204)
-        self.assertEqual((calls('200') - before[0], calls('304') - before[1]), (5, 1))
+        # by what the cache did: a run of an uncached query, one that missed, and the hits
+        self.assertEqual([calls(*s) - was for s, was in zip(seen, before, strict=True)], [1, 1, 3, 1])
 
     def test_runs_it_dropped_are_counted_as_history_s_own(self):
         from queryapigate import metrics
