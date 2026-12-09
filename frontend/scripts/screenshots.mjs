@@ -337,6 +337,8 @@ await wait(700);
 await shot('saved-query-history');
 await page.locator('[data-subtab="flow"]').click(); // everything the API touches, with its last 24 hours
 await page.waitForSelector('section[aria-label="Tables"] .flow-node');
+// the cache's hit share and the database's queries a second, live: two reads of /metrics, 5 s apart
+await page.waitForSelector('section[aria-label="Cache"] .flow-node:has-text("hits")', { timeout: 20_000 });
 // in full view: the sidebar, the list and the query's head out of the way, so every lane has room
 await page.getByRole('button', { name: 'Full view' }).click();
 await wait(900);

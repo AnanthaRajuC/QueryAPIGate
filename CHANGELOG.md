@@ -67,8 +67,9 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   failed in the last 5 minutes, or, when all is clear, how many connections are active and how many calls a second are
   coming in. Six tiles update every 2 seconds: requests a second, errors over 5 minutes, latency p95, rate limited,
   served from cache, and active queries with the connection pool under them. Below them:
-  - a data flow from callers through the gateway to the busiest APIs and their connections, with dots travelling the
-    lines as calls come in;
+  - a data flow from callers through the gateway to the busiest APIs, their response cache and the databases they
+    read, with dots travelling the lines as calls come in. A cached API's cache box gives its hit share; the line on
+    to its database carries only what the cache didn't answer. Each database shows its engine and queries a second;
   - throughput and latency charts over the last 1, 2 or 5 minutes;
   - the busiest APIs;
   - the server's health: metadata store, Redis, data plane, run history, response cache and uptime;
@@ -77,11 +78,13 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   They come from `/metrics`, so a role that can't read it sees Home without them. Recent requests arrive as they run
   rather than every few seconds.
 - **A query's Flow tab, live.** While runs come in, dots travel its lines from the key that called, through the way in
-  and what applies, to the database it reads or the destination it feeds. A failed run's dot is red. The Console opens
-  one `/events` stream for all its screens.
-- **`queryapigate_saved_query_calls_total{query,status}` in `/metrics`**: calls to each saved query by HTTP status,
-  over REST, MCP and the data plane, whether or not the cache served them. Only names that resolve to a saved query
-  are counted, so a made-up name in a URL never becomes a label. The data plane now names the query in its report of
+  and what applies, through its cache to the database it reads, or to the destination it feeds. A failed run's dot is
+  red. The response cache has a lane of its own, between the API and its database, with its hit share over the last 5
+  minutes; calls it answers travel only as far as the cache. The Database lane gives the database's queries a second.
+  The Console opens one `/events` stream for all its screens.
+- **`queryapigate_saved_query_calls_total{query,status,cache}` in `/metrics`**: calls to each saved query by HTTP
+  status and by what its response cache did (`hit`, `miss` or `none`), over REST, MCP and the data plane. Only names
+  that resolve to a saved query are counted, so a made-up name in a URL never becomes a label. The data plane now names the query in its report of
   cache hits; a data plane older than the server leaves those hits out of the count.
 - **`QUERYAPIGATE_DUCKDB_MEMORY_LIMIT`**, such as `2GB`: the most memory one DuckDB may use before it spills to disk.
   It applies to each DuckDB connection and to each export being written. Unset, it's DuckDB's own: 80% of the
