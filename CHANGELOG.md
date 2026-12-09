@@ -73,13 +73,15 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   writing the environment lines to add to the server.
 - **JDBC connections in the Console.** The connection form takes a driver's jar, class and URL, with the class filled in
   for Oracle, SQL Server, DB2 and Snowflake. Before, they could only be set up through the API.
+- **The audit log says which keys and roles gained a query.** A `save_query` entry for a query created in a collection
+  lists them, and a `move_query` entry lists the roles as well as the keys.
 
 ### Security
 
 - **Creating a query in a collection that API keys or roles are granted needs `access.write`**, as moving one there,
   merging collections and importing one already did. A developer could otherwise give those keys a query that no owner
   or admin had agreed to. It's refused with `403 role_forbidden`; in any other collection, or none, developers create
-  queries as before. The audit log's `save_query` entry now lists the keys that gained access.
+  queries as before. The Console says so before you save.
 - **A password in a connection's URL or options is hidden.** Only the `password` field was. A password in a JDBC URL,
   a MongoDB URI or an option such as `trustStorePassword` was returned by `GET /api/v1/connections/{name}` to every
   administrator role, auditors included, kept in the audit log and written by `config export`. It's now shown as

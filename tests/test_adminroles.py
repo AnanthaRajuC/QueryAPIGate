@@ -204,11 +204,13 @@ class CollectionAccessTests(unittest.TestCase):
         self.assertEqual(self.create(self.dev, 'd', collection='brand-new').status_code, 201)
 
     def test_an_admin_creates_one_there_and_the_audit_log_says_who_gained_it(self):
+        apikeys.create_role('partners', connections=[], collections=['partner'])
         self.assertEqual(self.create(self.ops, 'pay', collection='partner', publish=True).status_code, 201)
         self.assertEqual(self.client.get('/q/pay', headers=self.partner).get_json(), [{'n': 1}])
         entry = [e for e in store.read_audit_log() if (e['action'], e['target']) == ('save_query', 'pay')][-1]
-        self.assertEqual((entry['changes']['collection'], entry['changes']['keys_gaining_access']),
-                         ('partner', ['partner-key']))
+        changes = entry['changes']
+        self.assertEqual((changes['collection'], changes['keys_gaining_access'], changes['roles_gaining_access']),
+                         ('partner', ['partner-key'], ['partners']))
 
     def test_the_rest_of_the_definition_is_checked_first(self):  # as it was: a typo isn't reported as a refusal
         unknown = self.create(self.dev, 'pay', collection='partner', bogus=1)

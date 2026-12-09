@@ -18,7 +18,7 @@ import {
   type QueryCreateInput,
   type QueryVersionInput,
 } from '@/features/repository/api';
-import { Impact } from '@/features/repository/forms';
+import { Impact, useBlockedByAccess, type Moves } from '@/features/repository/forms';
 import { shQuote, sqlParams } from '@/lib/sql';
 
 import {
@@ -863,6 +863,10 @@ function SaveAsApi({
   const [description, setDescription] = useState('');
   const [collection, setCollection] = useState('');
   const [tags, setTags] = useState('');
+  const named = queries.data?.find((q) => q.name === filename.trim());
+  const moves: Moves = collection.trim() ? [[named?.collection ?? null, collection.trim()]] : [];
+  // a name that's taken is a new version, or an error that says what to do: neither gives anyone access
+  const blocked = useBlockedByAccess(moves, collections.data) && !named;
   const [params, setParams] = useState(() => {
     const names = isMongo ? mongoDocParams(sql) : sqlParams(sql);
     return names.length ? JSON.stringify(Object.fromEntries(names.map((n) => [n, {}])), null, 2) : '';
@@ -1021,7 +1025,7 @@ function SaveAsApi({
           <div className="hint">
             Optional. Lowercase letters, digits, “.”, “_” and “-”. Later, use “Move…” to change it.
           </div>
-          {collection.trim() && <Impact moves={[[null, collection.trim()]]} info={collections.data} />}
+          {moves.length > 0 && <Impact moves={moves} info={collections.data} />}
         </div>
         <Field id="rs-tags" label="Tags">
           <input
@@ -1050,13 +1054,13 @@ function SaveAsApi({
           <button
             type="button"
             className="btn"
-            disabled={save.isPending}
+            disabled={save.isPending || blocked}
             title="Save without publishing"
             onClick={() => submit(false)}
           >
             Save as draft
           </button>
-          <button type="submit" className="btn primary" disabled={save.isPending}>
+          <button type="submit" className="btn primary" disabled={save.isPending || blocked}>
             Save
           </button>
         </FormActions>

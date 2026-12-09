@@ -177,6 +177,8 @@ class MoveEndpointTests(AppTestCase):
         self.save('q2', collection='reporting')
         self.make_key('reader', collections=['reporting'])
         self.make_key('ops-reader', collections=['ops'])
+        apikeys.create_role('analyst', connections=[], collections=['reporting'])
+        apikeys.create_role('operator', connections=[], collections=['ops'])
         self.assertEqual(self.move('q2', 'ops').status_code, 200)
         entry = self.audit()[0]
         self.assertEqual(entry['action'], 'move_query')
@@ -184,6 +186,8 @@ class MoveEndpointTests(AppTestCase):
         self.assertEqual(entry['changes']['collection'], {'from': 'reporting', 'to': 'ops'})
         self.assertEqual(entry['changes']['keys_gaining_access'], ['ops-reader'])
         self.assertEqual(entry['changes']['keys_losing_access'], ['reader'])
+        self.assertEqual(entry['changes']['roles_gaining_access'], ['operator'])
+        self.assertEqual(entry['changes']['roles_losing_access'], ['analyst'])
 
     def test_a_key_that_reaches_both_collections_neither_gains_nor_loses(self):
         self.save('q1', collection='one')

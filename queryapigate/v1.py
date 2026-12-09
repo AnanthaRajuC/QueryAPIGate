@@ -185,8 +185,7 @@ def update_query(name):
         if previous != data['collection']:
             store.record_audit(caller_key_name(), 'move_query', name,
                                {'collection': {'from': previous, 'to': data['collection']},
-                                'keys_gaining_access': access['keys']['gain'],
-                                'keys_losing_access': access['keys']['lose']})
+                                **collection_admin.audited_access(access)})
     return _detail_response(name)
 
 

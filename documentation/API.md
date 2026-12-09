@@ -684,13 +684,14 @@ one collection cannot coexist.
 **Moving a query.** `PATCH /api/v1/queries/<name>` (admin only) with `{"collection": "reporting"}`, or
 `{"collection": null}` to take it out of any. A new query can also be created into one with `collection` in
 [`POST /api/v1/queries`](#save-a-query). Either way, if a key or role would gain the query, it takes `access.write` (an
-owner or admin); a developer gets `403 role_forbidden`, naming who would gain it. The audit log records exactly who is affected - a `move_query` entry with
-the keys that gained and lost access - and the admin UI shows the same before you confirm a move:
+owner or admin); a developer gets `403 role_forbidden`, naming who would gain it. The audit log records exactly who is
+affected - a `move_query` entry with the keys and roles that gained and lost access, or a `save_query` entry with those
+that gained it - and the admin UI shows the same before you confirm:
 
 ~~~json
 {"action": "move_query", "target": "top_rented_films",
  "changes": {"collection": {"from": null, "to": "reporting"}, "keys_gaining_access": ["acme-corp"],
-             "keys_losing_access": []}}
+             "keys_losing_access": [], "roles_gaining_access": [], "roles_losing_access": []}}
 ~~~
 
 **Listing.** `GET /api/v1/collections` (admin only) returns every collection with its queries and the keys and roles

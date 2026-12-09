@@ -1,14 +1,10 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { fakeBackend, jsonResponse } from '@/test/fakeBackend';
 import { baseRoutes, ETAG, FILMS, version } from '@/test/fixtures';
-import { useMe } from '@/app/data';
 import { renderAt } from '@/test/renderApp';
-
-import { Impact } from './forms';
 
 // CodeMirror needs layout APIs jsdom lacks; a textarea with the same contract stands in for it.
 vi.mock('@/components/SqlEditor', () => ({
@@ -27,9 +23,6 @@ const loadedDetail = async () => {
   await waitFor(() => expect(detail().querySelector('.subtabs')).not.toBeNull());
   return detail();
 };
-
-/** Shows the role once /api/v1/me has answered: until then every capability is assumed. */
-const Me = () => <span>me: {useMe().data?.role}</span>;
 
 describe('API Repository - list', () => {
   it('groups queries into collections, as the classic list does', async () => {
@@ -888,32 +881,57 @@ describe('API Repository - the New version drawer', () => {
 });
 
 describe('API Repository - collections and the example APIs', () => {
-  it('says when giving keys a query takes another role', async () => {
-    for (const [capabilities, refused] of [
-      [['queries.read', 'queries.write', 'self'], true],
-      [['queries.read', 'queries.write', 'access.write', 'self'], false],
-    ] as const) {
+  // `catalog` is granted to the key `partner`; `rentals` is in no collection
+  describe.each([
+    ['developer', ['queries.read', 'queries.write', 'self'], true],
+    ['admin', ['queries.read', 'queries.write', 'access.write', 'self'], false],
+  ])('giving a key a query, for the %s', (role, capabilities, refused) => {
+    const backend = () =>
       fakeBackend({
         ...baseRoutes(),
-        'GET /api/v1/me': () => ({ name: 'a', role: 'r', via: 'token', capabilities, data_access: true }),
+        'GET /api/v1/me': () => ({ name: 'a', role, via: 'token', capabilities, data_access: true }),
       });
-      const { unmount } = render(
-        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-          <Impact
-            moves={[[null, 'catalog']]}
-            info={{
-              collections: { catalog: { queries: [], keys: ['partner'], roles: [] } },
-              uncollected: [],
-            }}
-          />
-          <Me />
-        </QueryClientProvider>,
-      );
-      await screen.findByText('me: r');
-      expect(screen.getByText(/will gain access/)).toHaveTextContent('partner');
-      expect(screen.queryByText(/takes an owner or admin/) !== null).toBe(refused);
-      unmount();
-    }
+    const drawer = () => within(document.getElementById('drawer')!);
+    const said = () => drawer().queryByText(/takes an owner or admin/) !== null;
+
+    it('by creating it', async () => {
+      backend();
+      renderAt('/queries/films');
+      await userEvent.click(await screen.findByRole('button', { name: 'New API' }));
+      const save = () => drawer().getByRole('button', { name: 'Save' });
+      const draft = () => drawer().getByRole('button', { name: 'Save as draft' });
+      await userEvent.type(drawer().getByLabelText('Filename'), 'new_one');
+      await userEvent.type(drawer().getByLabelText('Collection'), 'catalog');
+      expect(await drawer().findByText(/will gain access/)).toHaveTextContent('partner');
+      await waitFor(() => expect(said()).toBe(refused));
+      expect(save()).toHaveProperty('disabled', refused);
+      expect(draft()).toHaveProperty('disabled', refused);
+      // a query that's there already: saving adds a version, which gives it to no one
+      await userEvent.clear(drawer().getByLabelText('Filename'));
+      await userEvent.type(drawer().getByLabelText('Filename'), 'films');
+      expect(drawer().getByText(/No key’s access changes/)).toBeInTheDocument();
+      expect(save()).toBeEnabled();
+      // no collection
+      await userEvent.clear(drawer().getByLabelText('Filename'));
+      await userEvent.type(drawer().getByLabelText('Filename'), 'new_one');
+      await userEvent.clear(drawer().getByLabelText('Collection'));
+      expect(said()).toBe(false);
+      expect(save()).toBeEnabled();
+      expect(draft()).toBeEnabled();
+    });
+
+    it('by adding it to a collection', async () => {
+      backend();
+      renderAt('/queries/films');
+      await userEvent.click(await screen.findByRole('button', { name: 'New collection' }));
+      await userEvent.type(drawer().getByLabelText('Name'), 'catalog');
+      await userEvent.click(await drawer().findByRole('checkbox', { name: 'rentals' }));
+      const create = () => drawer().getByRole('button', { name: 'Create collection' });
+      await waitFor(() => expect(create()).toHaveProperty('disabled', refused));
+      expect(said()).toBe(refused);
+      await userEvent.type(drawer().getByLabelText('Name'), '-2'); // a collection no one is granted
+      expect(create()).toBeEnabled();
+    });
   });
 
   it('renames a collection through /api/v1/collections', async () => {

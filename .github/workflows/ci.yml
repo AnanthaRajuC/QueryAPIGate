@@ -34,9 +34,12 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           cache: pip
-      - run: pip install -e ".[dev]"
+      - run: pip install -e ".[dev,docs]"
       - run: ruff check .
       - run: mypy queryapigate
+      # The site deploys from main only, so this is where a broken link shows before it's merged.
+      - if: matrix.python == '3.12'
+        run: mkdocs build --strict
       - run: coverage run -m unittest discover -s tests -t . -v
       # Coverage is the same regardless of interpreter, so only measure and upload it once.
       - if: matrix.python == '3.12'

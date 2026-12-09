@@ -2,8 +2,10 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 
 import { api, unwrap, type Schemas } from '@/api/client';
+import { useCollections } from '@/app/data';
 import { Field, FormActions, Loading, useFeedback } from '@/app/feedback';
 import { useSchema } from '@/components/SchemaBrowser';
+import { Impact, useBlockedByAccess, type Moves } from '@/features/repository/forms';
 
 // Generate a table's read queries (experimental, production-test gap 8): pick tables, see each one's list and its
 // lookups by each index - named columns, typed parameters - and save the ones wanted as drafts, or download them as a
@@ -33,6 +35,9 @@ export function GenerateQueriesForm({ name }: { name: string }) {
   const [names, setNames] = useState<'column' | 'camel'>('column');
   const [prefix, setPrefix] = useState('');
   const [collection, setCollection] = useState('');
+  const collections = useCollections();
+  const moves: Moves = collection.trim() ? [[null, collection.trim()]] : [];
+  const blocked = useBlockedByAccess(moves, collections.data);
   const [result, setResult] = useState<Generated | null>(null);
   const [chosen, setChosen] = useState<Set<string>>(new Set());
   const listed = useMemo(
@@ -137,6 +142,7 @@ export function GenerateQueriesForm({ name }: { name: string }) {
             ) : null}
           </details>
         ))}
+        {moves.length > 0 && <Impact moves={moves} info={collections.data} all />}
         <div className="form-actions">
           <button type="button" className="btn" onClick={() => setResult(null)}>
             Back
@@ -152,7 +158,7 @@ export function GenerateQueriesForm({ name }: { name: string }) {
           <button
             type="button"
             className="btn primary"
-            disabled={!picked.length || save.isPending}
+            disabled={!picked.length || save.isPending || blocked}
             onClick={() => save.mutate(picked)}
           >
             Save {picked.length} as drafts
@@ -227,6 +233,7 @@ export function GenerateQueriesForm({ name }: { name: string }) {
           onChange={(e) => setCollection(e.target.value)}
         />
       </Field>
+      {moves.length > 0 && <Impact moves={moves} info={collections.data} all />}
       <FormActions onCancel={closeDrawer}>
         <button type="submit" className="btn primary" disabled={!tables.length || generate.isPending}>
           Generate queries

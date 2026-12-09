@@ -72,7 +72,7 @@ and Amazon DocumentDB and Cosmos DB for MongoDB, which can't be run in CI.
 
 **Tier 1** - PostgreSQL, MySQL, SQLite, DuckDB, ClickHouse and, from 0.37, MongoDB - is covered by the compatibility
 promise and runs against a real server in CI on every push. Types marked `*` are
-[experimental](#experimental-h2-and-jdbc): they work, with the gaps below, and may change in a minor release.
+[experimental](#experimental-h2-jdbc-and-trino): they work, with the gaps below, and may change in a minor release.
 
 <!-- support-matrix:start - generated from queryapigate/databases.py; tests/test_databases.py checks it -->
 | | PostgreSQL | MySQL | SQLite | DuckDB | ClickHouse | H2 * | JDBC * | MongoDB | Trino * |

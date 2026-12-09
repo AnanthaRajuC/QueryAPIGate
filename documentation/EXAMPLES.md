@@ -2,7 +2,7 @@
 
 Four worked scenarios you can load, try and remove again - each a [collection](API.md#collections) of saved
 queries plus a [role](API.md#permission-roles-templates) shaped like the key that would front it - plus a fifth
-role that spans two of those collections at once, and a [workspace](#6-a-teams-own-workspace---example-stores) of
+role that spans two of those collections at once, and a [workspace](#6-a-teams-own-workspace-example-stores) of
 an example team's own, with members who sign in to it. They show what QueryAPIGate is *for*: a named, small,
 rate-limited surface over a database, instead of a hand-rolled controller.
 
@@ -155,7 +155,7 @@ curl 'http://127.0.0.1:5000/q/example_all_rentals'           -H 'X-API-Key: <exe
 Granting a second collection to any role - yours or this one - works the same way: add its name to the role's
 `collections` list and every key created from that role gains it immediately.
 
-## 6. A team's own workspace - `example-stores`
+## 6. A team's own workspace: `example-stores`
 
 A server with several teams on it gives each a [workspace](adr/0023-workspaces.md) (experimental): its own
 connections, saved queries, keys and roles, and members who administer it and nothing else. The examples load one -

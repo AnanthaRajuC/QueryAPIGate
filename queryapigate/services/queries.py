@@ -287,7 +287,8 @@ def create(data, caller, describe=True, permission=None):
         resultcolumns.save(name, number, record)
     changes = {'version': number, 'connection_name': fields.get('connection_name'), 'published': publish}
     if collection is not definitions.NO_COLLECTION_GIVEN:
-        changes.update(collection=collection, keys_gaining_access=gained['keys'])
+        changes.update(collection=collection, keys_gaining_access=gained['keys'],
+                       roles_gaining_access=gained['roles'])
     store.record_audit(caller, 'save_query', name, changes)
     return number
 

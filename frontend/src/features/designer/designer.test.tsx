@@ -179,6 +179,35 @@ describe('API Designer', () => {
     });
     expect(await screen.findByText('Saved by_id v1')).toBeInTheDocument();
   });
+
+  it("Save as New API doesn't offer a developer a collection whose keys would gain the query", async () => {
+    fakeBackend({
+      ...routes(),
+      'GET /api/v1/me': () => ({
+        name: 'dev',
+        role: 'developer',
+        via: 'token',
+        capabilities: ['queries.read', 'queries.write', 'connections.read', 'self'],
+        data_access: true,
+      }),
+      'GET /api/v1/collections': () => ({
+        items: [{ name: 'catalog', queries: ['films'], keys: ['partner'], roles: [] }],
+        uncollected: [],
+      }),
+    });
+    renderAt('/designer');
+    await waitFor(() => expect(screen.getByLabelText('Connection')).toHaveValue('lite'));
+    await userEvent.type(screen.getByLabelText('SQL'), 'SELECT 1');
+    await userEvent.click(screen.getByRole('button', { name: 'Save as New API' }));
+    const panel = within(document.getElementById('run-save-panel')!);
+    await userEvent.type(panel.getByLabelText('Filename'), 'by_id');
+    await userEvent.type(panel.getByLabelText('Collection'), 'catalog');
+    expect(await panel.findByText(/takes an owner or admin/)).toBeInTheDocument();
+    expect(panel.getByRole('button', { name: 'Save' })).toBeDisabled();
+    expect(panel.getByRole('button', { name: 'Save as draft' })).toBeDisabled();
+    await userEvent.clear(panel.getByLabelText('Collection'));
+    expect(panel.getByRole('button', { name: 'Save' })).toBeEnabled();
+  });
 });
 
 describe('Parameterize', () => {
