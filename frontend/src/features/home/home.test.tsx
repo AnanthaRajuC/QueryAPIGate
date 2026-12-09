@@ -150,7 +150,7 @@ describe('Home', () => {
     expect(
       await within(document.getElementById('home-health')!).findByText("API key 'old' has expired"),
     ).toBeInTheDocument();
-    expect(within(document.getElementById('home-activity')!).getByText('create_key')).toHaveClass(
+    expect(await within(document.getElementById('home-activity')!).findByText('create_key')).toHaveClass(
       'tag act ok',
     );
     const requests = document.getElementById('home-requests-panel')!;
