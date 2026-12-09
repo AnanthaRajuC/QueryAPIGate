@@ -431,7 +431,7 @@ describe('API keys', () => {
     );
   });
 
-  it('shows a key’s reach, databases, tables and usage history on its details screen', async () => {
+  it('shows a key’s reach, databases, tables and usage history on its details screen, a tab each', async () => {
     fakeBackend({
       ...routes(),
       // The page fetches this key's window once (key=partner); the usage panel lists it and the per-API
@@ -479,13 +479,52 @@ describe('API keys', () => {
     expect(
       await within(filmsRow).findByRole('img', { name: /films: 1 run over 30 days/ }),
     ).toBeInTheDocument();
+    // In tabs, each with its count: APIs open first, the rest hidden until chosen.
+    expect(screen.getByRole('tab', { name: /APIs it can reach/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: /APIs it can reach/ })).toHaveTextContent('2');
+    expect(document.getElementById('key-databases')).not.toBeVisible();
     // The connection (database) it reaches, with its type.
+    await userEvent.click(screen.getByRole('tab', { name: /Databases it can reach/ }));
+    expect(document.getElementById('key-databases')).toBeVisible();
     const dbRow = document.querySelector('tr[data-conn="lite"]') as HTMLElement;
     expect(dbRow).toHaveTextContent('lite');
     expect(dbRow).toHaveTextContent('sqlite');
     // Usage history rows, including a failed ad-hoc run surfacing its error code.
-    expect(await screen.findByText('ad-hoc SQL')).toBeInTheDocument();
-    expect(screen.getByText('read_only')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: 'Usage history' }));
+    const usage = within(document.getElementById('key-usage')!);
+    expect(await usage.findByText('ad-hoc SQL')).toBeInTheDocument();
+    expect(usage.getByText('read_only')).toBeInTheDocument();
+    expect(usage.getByText(/2 shown/)).toBeInTheDocument();
+  });
+
+  it('filters a key’s usage history by what ran, how it ended and when', async () => {
+    const { calls } = fakeBackend({
+      ...routes(),
+      'GET /api/v1/history': () => ({ items: [], next_cursor: null }),
+    });
+    renderAt('/api-keys/partner?tab=usage');
+    // opened on the tab the link names
+    expect(await screen.findByRole('tab', { name: 'Usage history' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    const last = () => calls.filter((c) => c.path === '/api/v1/history').at(-1)!.search;
+    await screen.findByText('No runs recorded');
+    await userEvent.selectOptions(screen.getByLabelText('What ran'), 'films');
+    await waitFor(() => expect(last().get('query')).toBe('films'));
+    await userEvent.selectOptions(screen.getByLabelText('Result'), 'error');
+    await waitFor(() => expect(last().get('status')).toBe('error'));
+    await userEvent.selectOptions(screen.getByLabelText('When'), '24h');
+    await waitFor(() => expect(last().get('since')).toMatch(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/));
+    expect(last().get('key')).toBe('partner');
+    await userEvent.selectOptions(screen.getByLabelText('What ran'), 'adhoc');
+    await waitFor(() => expect(last().get('kind')).toBe('adhoc'));
+    expect(last().get('query')).toBeNull();
+    // nothing fits: said so, with a way back
+    await userEvent.click(await screen.findByRole('button', { name: 'Clear filters' }));
+    await waitFor(() =>
+      expect([last().get('kind'), last().get('status'), last().get('since')]).toEqual([null, null, null]),
+    );
   });
 
   it('opens the query’s SQL in a popup when a reachable query is clicked', async () => {

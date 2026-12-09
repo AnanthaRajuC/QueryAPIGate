@@ -765,7 +765,8 @@ h1 .tag.experimental {
 
 /* The MCP server screen (McpPage.tsx): one panel, three tabs - the query page's .subtabs, inside a panel with no
    padding of its own. */
-.mcp-panel .subtabs {
+.mcp-panel .subtabs,
+.key-tabs .subtabs {
   margin: 0;
   padding: 0 12px;
 }
@@ -3849,4 +3850,15 @@ table.busiest .bar-cell {
   .live-label .live-dot {
     animation: none;
   }
+}
+
+/* An API key's tabs (ApiKeyDetailPage): a line under the tabs saying what the tab lists, and the usage filters */
+.key-tab-note {
+  margin: 0;
+  padding: 10px 14px 6px;
+  font-size: 12.5px;
+}
+.key-usage-filters {
+  flex-wrap: wrap;
+  gap: 8px;
 }
