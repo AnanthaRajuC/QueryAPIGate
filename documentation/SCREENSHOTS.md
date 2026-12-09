@@ -7,10 +7,10 @@ SQL editor, the demo video and the architecture.
 <p align="center">
   <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/home.png">
     <img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/home.png"
-         alt="Home: a health line under the title naming the most pressing alert, New connection, API Designer and New API beside it, five live tiles (requests, error rate, active queries, pool connections, rate limit rejections), links with counts to connections, APIs, API keys and roles, the eight most recent requests, and recent audit activity beside them" width="820">
+         alt="Home: a banner under the title naming the most pressing alert and how many calls failed in the last 5 minutes; six live tiles (requests a second, errors, latency p95, rate limited, served from cache, active queries with the pool under it); a data flow from callers through the gateway to the busiest APIs and their connections, with dots travelling the lines; throughput and latency charts over the last 2 minutes; the busiest APIs beside the server's health; links with counts to connections, APIs, API keys and roles; the latest requests, with the keys near their rate limits and recent activity beside them" width="820">
   </a>
   <br>
-  <sub>Home: its health in one line, live numbers, what is configured, and the latest requests - saved APIs and ad-hoc SQL alike - with recent activity beside them.</sub>
+  <sub>Home, live: its health in a sentence, the traffic as it comes in - rates, a data flow and charts - the busiest APIs, the server's health, what is configured, and the latest requests, with the keys near their limits beside them.</sub>
 </p>
 
 <table>
@@ -104,9 +104,9 @@ SQL editor, the demo video and the architecture.
 <tr>
 <td width="50%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/saved-query-flow.png">
-<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/saved-query-flow.png" alt="A saved query's Flow tab in full view: a card per lane, left to right - its roles, with a dashed line to each key made from them and a solid one to signed-in users; who calls it (API keys, signed-in users, an agent, administrators), each with its runs in the last 24 hours; its REST endpoint and MCP tool with theirs; what applies on the way, green when on and dashed when off (authentication, rate limits, IP allow-list, masking, cache); the API itself with its runs and p95; the connection it reads, and the tables, each joined to the database it's in">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/saved-query-flow.png" alt="A saved query's Flow tab in full view: a card per lane, left to right - its roles, with a dashed line to each key made from them and a solid one to signed-in users; who calls it (API keys, signed-in users, an agent, administrators), each with its runs in the last 24 hours; its REST endpoint and MCP tool with theirs; what applies on the way, green when on and dashed when off (authentication, rate limits, IP allow-list, masking, cache); the API itself with its runs and p95; the connection it reads, and the tables, each joined to the database it's in; and, as runs come in, dots travelling the lines from caller to database, a red one for a run that failed">
 </a>
-<br><sub>A query's Flow, in full view: everything the API touches, from the roles and keys that can call it to the tables it reads - with the last 24 hours on every box</sub>
+<br><sub>A query's Flow, in full view: everything the API touches, from the roles and keys that can call it to the tables it reads - with the last 24 hours on every box, and its runs live along the lines</sub>
 </td>
 <td width="50%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-catalog.png">
