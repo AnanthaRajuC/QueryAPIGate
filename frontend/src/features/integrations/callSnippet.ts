@@ -39,12 +39,31 @@ function sample(rule: ParameterRule | undefined): Value | Value[] | null {
 
 const asValue = (x: unknown): Value => (typeof x === 'number' ? x : String(x));
 
-const WRITES = /^(\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)*(insert|update|delete|merge|replace)\b/i;
+const WRITES = new Set(['insert', 'update', 'delete', 'merge', 'replace']);
+
+/** Whether `sql` starts - after whitespace and comments - with a statement that writes. A scan, not one regular
+ * expression: comments and whitespace repeated in a pattern can take exponential time to fail on a long text. */
+export function writes(sql: string) {
+  let at = 0;
+  for (;;) {
+    while (at < sql.length && /\s/.test(sql[at]!)) at++;
+    if (sql.startsWith('--', at)) {
+      const end = sql.indexOf('\n', at);
+      if (end < 0) return false;
+      at = end + 1;
+    } else if (sql.startsWith('/*', at)) {
+      const end = sql.indexOf('*/', at + 2);
+      if (end < 0) return false;
+      at = end + 2;
+    } else break;
+  }
+  return WRITES.has(/^[a-z]+/i.exec(sql.slice(at, at + 8))?.[0].toLowerCase() ?? '');
+}
 
 /** The call to `query`'s published version `v` on the server at `base`. */
 export function callTo(base: string, query: Query, v: QueryVersion): Call {
   const call: Call = {
-    method: WRITES.test(v.sql ?? '') ? 'POST' : 'GET',
+    method: writes(v.sql ?? '') ? 'POST' : 'GET',
     url: `${base.replace(/\/+$/, '')}/q/${encodeURIComponent(query.name)}`,
     params: [],
     toFill: [],
