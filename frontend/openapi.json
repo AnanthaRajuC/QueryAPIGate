@@ -454,7 +454,8 @@
                   "export",
                   "agent",
                   "approvals",
-                  "audit"
+                  "audit",
+                  "webhook"
                 ],
                 "type": "string"
               }
