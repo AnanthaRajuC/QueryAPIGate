@@ -142,6 +142,9 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ### Changed
 
+- **Console:** Integrations' Scale and monitoring tab is two: Scale (`/integrations/scale`) - Redis for the cache and
+  rate limits, PostgreSQL as the store, the ClickHouse run store - and Monitoring (`/integrations/monitoring`) -
+  Prometheus, OpenTelemetry and your SIEM. The Connected tab groups what is set up the same way.
 - **Console:** New CDC source is a screen of its own (`/cdc-sources/new`), like New connection: its name, connection
   and server name beside a summary of where Debezium will post, with the sink lines for Debezium Server's
   `application.properties` shown as you type. Create shows the secret there, once, with those lines to copy. Editing
