@@ -117,7 +117,7 @@ describe('Integrations', () => {
     await waitFor(() => expect(names()).toEqual(['crm', 'shop', 'lake', 'support-bot', 'out', 'Redis']));
     expect(
       [...document.querySelectorAll('#connected-table .ig-group')].map((r) => r.textContent!.trim()),
-    ).toEqual(['Data sources 3', 'AI agents 1', 'Events and delivery 1', 'Scale and monitoring 1']);
+    ).toEqual(['Data sources 3', 'AI agents 1', 'Events and delivery 1', 'Scale 1']);
     // the files connection is the storage its paths name
     await waitFor(() => expect(screen.getByRole('row', { name: /^lake/ })).toHaveTextContent('Amazon S3'));
     expect(screen.getByRole('row', { name: /^shop/ })).toHaveTextContent('h:1 / d');

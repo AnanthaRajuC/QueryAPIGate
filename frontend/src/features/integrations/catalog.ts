@@ -506,12 +506,12 @@ export const CATALOG: Category[] = [
     ],
   },
   {
-    id: 'operations',
-    title: 'Scale and monitoring',
-    line: 'What several instances share, and where metrics, traces and the audit trail go.',
+    id: 'scale',
+    title: 'Scale',
+    line: 'What several instances share: the cache and rate limits, the store, the run history.',
     sections: [
       {
-        title: 'Scale',
+        title: 'Cache and rate limits',
         items: [
           {
             id: 'redis',
@@ -536,6 +536,11 @@ export const CATALOG: Category[] = [
               },
             ],
           },
+        ],
+      },
+      {
+        title: 'Stores',
+        items: [
           {
             id: 'postgres-store',
             name: 'PostgreSQL as the store',
@@ -585,8 +590,15 @@ export const CATALOG: Category[] = [
           },
         ],
       },
+    ],
+  },
+  {
+    id: 'monitoring',
+    title: 'Monitoring',
+    line: 'Where metrics, traces and the audit trail go.',
+    sections: [
       {
-        title: 'Monitoring and audit',
+        title: 'Metrics and traces',
         items: [
           {
             id: 'prometheus',
@@ -632,6 +644,11 @@ export const CATALOG: Category[] = [
               },
             ],
           },
+        ],
+      },
+      {
+        title: 'Audit',
+        items: [
           {
             id: 'siem',
             name: 'Your SIEM',
