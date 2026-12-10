@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent, type ReactNode } from 'react';
+import { Link, useNavigate } from 'react-router';
 
 import { api, unwrap, unwrapEmpty, unwrapWithEtag, type Schemas } from '@/api/client';
 import { useCan, useConnections, useSettings } from '@/app/data';
@@ -10,6 +11,8 @@ import { NoMatches, SortHeader, TableFilter } from '@/components/TableControls';
 import { useTableControls, type Column } from '@/components/useTableControls';
 import { Time } from '@/components/Time';
 import { useReport } from '@/features/exports/shared';
+import { Cautions, Section, SummaryFacts } from '@/features/access/newForm';
+import { DEFAULT_WORKSPACE, getWorkspace } from '@/auth/workspace';
 
 import { sinkProperties, useCdcSources } from './shared';
 import { PageTitle } from '@/components/PageTitle';
@@ -75,10 +78,11 @@ export function CdcSourcesPage() {
   const list = useCdcSources();
   const can = useCan();
   const { openDrawer, toast } = useFeedback();
+  const navigate = useNavigate();
   const report = useReport();
   const client = useQueryClient();
   const write = can('connections.write');
-  const newSource = () => openDrawer({ title: 'New CDC source', content: <SourceForm /> });
+  const newSource = () => navigate('/cdc-sources/new');
   const table = useTableControls(list.data ?? [], { columns: SOURCE_COLUMNS, text: sourceText });
 
   const remove = async (name: string) => {
@@ -229,7 +233,7 @@ export function CdcSourcesPage() {
 
 /** Sources can be set up while live queries are off, but nothing is taken from them until they're on - say so, to
  * whoever may read the settings. */
-function LiveQueriesOff() {
+export function LiveQueriesOff() {
   const can = useCan();
   const settings = useSettings();
   if (!can('settings.read') || !settings.data) return null;
@@ -245,7 +249,9 @@ function LiveQueriesOff() {
   );
 }
 
-export function SourceForm({ name }: { name?: string }) {
+/** New / Edit CDC source. `page`: laid out for its own screen (NewCdcSourcePage) instead of the drawer - the secret
+ * and sink lines then shown there, once, too. */
+export function SourceForm({ name, page = false }: { name?: string; page?: boolean }) {
   const detail = useQuery({
     queryKey: ['cdc-sources', 'detail', name],
     queryFn: async () =>
@@ -262,21 +268,32 @@ export function SourceForm({ name }: { name?: string }) {
       name={name}
       existing={detail.data?.data}
       etag={detail.data?.etag ?? null}
+      page={page}
     />
   );
 }
+
+/** Where Debezium posts for `name`, as the server will say (cdcsources.ingest_path). */
+const ingestPathFor = (name: string) => {
+  const workspace = getWorkspace();
+  return `${workspace === DEFAULT_WORKSPACE ? '' : `/w/${workspace}`}/ingest/cdc/${name}`;
+};
 
 function SourceFields({
   name,
   existing,
   etag,
+  page,
 }: {
   name?: string;
   existing?: CdcSource;
   etag: string | null;
+  page: boolean;
 }) {
   const isEdit = Boolean(name);
+  const navigate = useNavigate();
   const { closeDrawer, openDrawer, showError, toast } = useFeedback();
+  const [created, setCreated] = useState<Schemas['CdcSourceWithSecret'] | null>(null);
   const report = useReport();
   const client = useQueryClient();
   const connections = useConnections();
@@ -307,7 +324,10 @@ function SourceFields({
     onSuccess: (saved) => {
       showError('');
       void client.invalidateQueries({ queryKey: ['cdc-sources'] });
-      if (!isEdit) {
+      if (!isEdit && page) {
+        setCreated(saved as Schemas['CdcSourceWithSecret']);
+        window.scrollTo?.(0, 0);
+      } else if (!isEdit) {
         const created = saved as Schemas['CdcSourceWithSecret'];
         openDrawer({
           title: 'CDC source created',
@@ -338,8 +358,8 @@ function SourceFields({
     save.mutate();
   };
 
-  return (
-    <form className="form" noValidate onSubmit={submit}>
+  const nameField = (
+    <>
       <Field
         id="c-name"
         label="Name"
@@ -356,6 +376,10 @@ function SourceFields({
           onChange={(e) => setSourceName(e.target.value)}
         />
       </Field>
+    </>
+  );
+  const connectionField = (
+    <>
       <Field
         id="c-connection"
         label="Connection"
@@ -370,6 +394,10 @@ function SourceFields({
           ))}
         </select>
       </Field>
+    </>
+  );
+  const serverField = (
+    <>
       <Field
         id="c-server"
         label="Server name"
@@ -384,17 +412,103 @@ function SourceFields({
           onChange={(e) => setServerName(e.target.value)}
         />
       </Field>
+    </>
+  );
+  const secretNote = (
+    <>
       {!isEdit && (
         <div className="hint">
           The signing secret is generated when you create it, and shown once - with the lines to paste into
           Debezium Server.
         </div>
       )}
-      <FormActions onCancel={closeDrawer}>
-        <button type="submit" className="btn primary" disabled={save.isPending}>
-          {isEdit ? 'Save' : 'Create'}
-        </button>
-      </FormActions>
+    </>
+  );
+  const submitButton = (
+    <button type="submit" className="btn primary" disabled={save.isPending}>
+      {isEdit ? 'Save' : 'Create'}
+    </button>
+  );
+
+  if (!page) {
+    return (
+      <form className="form" noValidate onSubmit={submit}>
+        {nameField}
+        {connectionField}
+        {serverField}
+        {secretNote}
+        <FormActions onCancel={closeDrawer}>{submitButton}</FormActions>
+      </form>
+    );
+  }
+
+  // its own screen: once created, its secret and sink lines, shown this once
+  if (created) {
+    return (
+      <section className="panel newkey-created cdc-created" aria-label="CDC source created">
+        <div className="panel-bar">
+          <h2>
+            Created <span className="mono">{created.name}</span>
+          </h2>
+        </div>
+        <SecretAndSink
+          secret={created.secret}
+          ingestPath={created.ingest_path}
+          onDone={() => navigate('/cdc-sources')}
+        />
+      </section>
+    );
+  }
+
+  // the same fields in sections, beside what Debezium Server will be told
+  const trimmed = sourceName.trim();
+  const path = ingestPathFor(trimmed || '<name>');
+  const db = connections.data?.find((c) => c.name === connection)?.db;
+  const facts: [string, ReactNode][] = [
+    ['Name', trimmed ? <span className="mono">{trimmed}</span> : '—'],
+    ['Connection', connection ? `${connection}${db ? ` (${db})` : ''}` : 'Not chosen yet'],
+    ['Server', serverName.trim() ? <span className="mono">{serverName.trim()}</span> : 'Any'],
+    ['Posts to', <span className="mono">{path}</span>],
+    ['Secret', 'Made on Create, shown once'],
+  ];
+  const cautions: string[] = [];
+  if (!serverName.trim())
+    cautions.push('No server name: a post signed with its secret is taken from any Debezium server.');
+  return (
+    <form className="newkey" noValidate onSubmit={submit} aria-label="New CDC source">
+      <div className="newkey-main">
+        <Section title="Source" sub="The Debezium Server that reports one connection's changes.">
+          {nameField}
+          {connectionField}
+          {serverField}
+        </Section>
+        <Section
+          title="Debezium Server's sink"
+          sub="What goes in its application.properties - the secret itself in WEBHOOK_SECRET."
+        >
+          <pre className="curlbox" id="c-sink-preview">
+            {sinkProperties(path)}
+          </pre>
+          <span className="hint">
+            The signing secret is made when you create the source, and shown once, with these lines to copy.
+          </span>
+        </Section>
+      </div>
+      <aside className="panel newkey-side" aria-label="Summary">
+        <div className="panel-bar">
+          <h2>Summary</h2>
+        </div>
+        <dl className="newkey-facts" id="newcdc-summary">
+          <SummaryFacts lines={facts} />
+        </dl>
+        <Cautions cautions={cautions} />
+        <div className="newkey-actions">
+          <Link to="/cdc-sources" className="btn ghost">
+            Cancel
+          </Link>
+          {submitButton}
+        </div>
+      </aside>
     </form>
   );
 }
@@ -515,10 +629,13 @@ function SecretAndSink({
   secret,
   ingestPath,
   hint,
+  onDone,
 }: {
   secret: string;
   ingestPath: string;
   hint?: ReactNode;
+  /** Done: the drawer closes, unless this says otherwise. */
+  onDone?: () => void;
 }) {
   const { closeDrawer, toast } = useFeedback();
   const sink = sinkProperties(ingestPath);
@@ -556,7 +673,7 @@ function SecretAndSink({
         <button type="button" className="btn ghost" onClick={() => copyText(sink, toast)}>
           Copy sink lines
         </button>
-        <button type="button" className="btn primary" onClick={closeDrawer}>
+        <button type="button" className="btn primary" onClick={onDone ?? closeDrawer}>
           Done
         </button>
       </div>

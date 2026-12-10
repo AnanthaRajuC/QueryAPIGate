@@ -67,8 +67,9 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   failed in the last 5 minutes, or, when all is clear, how many connections are active and how many calls a second are
   coming in. Six tiles update every 2 seconds: requests a second, errors over 5 minutes, latency p95, rate limited,
   served from cache, and active queries with the connection pool under them. Below them:
-  - a data flow from callers through the gateway to the busiest APIs and their connections, with dots travelling the
-    lines as calls come in;
+  - a data flow from callers through the gateway to the busiest APIs, their response cache and the databases they
+    read, with dots travelling the lines as calls come in. A cached API's cache box gives its hit share; the line on
+    to its database carries only what the cache didn't answer. Each database shows its engine and queries a second;
   - throughput and latency charts over the last 1, 2 or 5 minutes;
   - the busiest APIs;
   - the server's health: metadata store, Redis, data plane, run history, response cache and uptime;
@@ -77,11 +78,13 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   They come from `/metrics`, so a role that can't read it sees Home without them. Recent requests arrive as they run
   rather than every few seconds.
 - **A query's Flow tab, live.** While runs come in, dots travel its lines from the key that called, through the way in
-  and what applies, to the database it reads or the destination it feeds. A failed run's dot is red. The Console opens
-  one `/events` stream for all its screens.
-- **`queryapigate_saved_query_calls_total{query,status}` in `/metrics`**: calls to each saved query by HTTP status,
-  over REST, MCP and the data plane, whether or not the cache served them. Only names that resolve to a saved query
-  are counted, so a made-up name in a URL never becomes a label. The data plane now names the query in its report of
+  and what applies, through its cache to the database it reads, or to the destination it feeds. A failed run's dot is
+  red. The response cache has a lane of its own, between the API and its database, with its hit share over the last 5
+  minutes; calls it answers travel only as far as the cache. The Database lane gives the database's queries a second.
+  The Console opens one `/events` stream for all its screens.
+- **`queryapigate_saved_query_calls_total{query,status,cache}` in `/metrics`**: calls to each saved query by HTTP
+  status and by what its response cache did (`hit`, `miss` or `none`), over REST, MCP and the data plane. Only names
+  that resolve to a saved query are counted, so a made-up name in a URL never becomes a label. The data plane now names the query in its report of
   cache hits; a data plane older than the server leaves those hits out of the count.
 - **`QUERYAPIGATE_DUCKDB_MEMORY_LIMIT`**, such as `2GB`: the most memory one DuckDB may use before it spills to disk.
   It applies to each DuckDB connection and to each export being written. Unset, it's DuckDB's own: 80% of the
@@ -119,6 +122,12 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ### Fixed
 
+- **Console: every alert is under one of the Alerts screen's tabs.** Nine kinds were only under All - a failing
+  secret provider, the audit log behind its SIEM, a failing export or webhook, a query over its own limits or its share,
+  and three about several instances. Slow queries, Rate limits and Audit log take the ones that fit them, and three
+  tabs are new: Delivery (exports and webhooks), Secrets (in place of Encryption key) and Instances. A failing
+  webhook's button opens Webhooks; it went to a Settings tab that doesn't exist. `/openapi.json` lists `webhook` among
+  an alert's `target` types, which it was already sent as.
 - **Moving a query to a `collection` that isn't text is a `400`.** `PATCH /api/v1/queries/{name}` with a list or an
   object there answered `500`.
 - **A DuckDB query over files can spill to disk in the Docker image.** A sort, join or aggregation too big for memory
@@ -139,6 +148,39 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ### Changed
 
+- **Console:** the server's version is under the QueryAPIGate wordmark, top left, and its uptime is a tile on Home
+  beside Requests, Errors and Latency, with when it started. The sidebar's server card keeps whether it answers, its
+  calls a second and its address, with the version and uptime on hover; Home's Server health no longer repeats the
+  uptime.
+- **Console:** Integrations' Scale and monitoring tab is two: Scale (`/integrations/scale`) - Redis for the cache and
+  rate limits, PostgreSQL as the store, the ClickHouse run store - and Monitoring (`/integrations/monitoring`) -
+  Prometheus, OpenTelemetry and your SIEM. The Connected tab groups what is set up the same way.
+- **Console:** New CDC source is a screen of its own (`/cdc-sources/new`), like New connection: its name, connection
+  and server name beside a summary of where Debezium will post, with the sink lines for Debezium Server's
+  `application.properties` shown as you type. Create shows the secret there, once, with those lines to copy. Editing
+  a source, rotating its secret, and Integrations' New CDC source stay in the drawer.
+- **Console:** New connection is a screen of its own (`/connections/new`), like New API key and New API: the form in
+  sections - the connection, where it is, how it signs in, and for DuckDB the files it may read - beside a summary of
+  its address, user and where its password comes from, with Test connection and Create under it, and a caution until a
+  test passes. Home's New connection opens it too; editing a connection, and Integrations' Connect, stay in the drawer.
+- **Console:** the API Catalog downloads what it shows as JSON as well as CSV: an array with an object per API, the
+  columns shown as its fields, each value as it is - tags a list, who it is granted to an object of roles and keys,
+  versions and cache TTL numbers, the checks true or false, and anything missing null.
+- **Console:** the API Repository's New API and New collection are screens of their own (`/queries/new/api`,
+  `/queries/new/collection`) instead of side drawers: the fields in sections, beside a summary - the endpoint, its
+  connection and parameters, or the queries a collection will hold and where they move from - with Save or Create
+  under it. Home's New API and the Access map's New API on a table open the same screen; a new version stays in its
+  drawer.
+- **Console:** New role is a screen of its own (`/roles/new`), like New API key: the grants in sections, a summary
+  beside them of what keys made from the role will be able to do, and Create role under it. Editing a role stays in
+  its side panel.
+- **Console:** Access → Workspaces → Add member picks the administrator from a list - the ones who aren't members yet,
+  with those holding a server-wide role listed apart - instead of a free-text name. A workspace's own owner, who can't
+  list the server's administrators, still types the name.
+- **Console:** an API key's Details screen puts what it reaches in tabs - APIs, Databases, Tables and Usage history -
+  under its limits, instead of one long page. Usage history can be filtered to one saved query or ad-hoc SQL, to the
+  calls that succeeded or failed, and to the last hour, day, week or month, and pages back with Show more. The tab is
+  in the URL (`?tab=usage`), so a link can open it.
 - **Console:** DOMPurify 3.5.1, for two advisories about its `SAFE_FOR_TEMPLATES` option. The Console wasn't affected:
   it doesn't use that option.
 - **CI:** the upgrade fixtures from 0.58.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the

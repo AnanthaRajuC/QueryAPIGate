@@ -478,9 +478,10 @@ def create_app():
         elapsed = time.monotonic() - g.get('request_started', time.monotonic())
         endpoint = request.endpoint or 'unmatched'
         governance.observe(request.method, endpoint, response.status_code, elapsed, metrics_key_name())
-        if g.get('saved_query'):  # a saved query's call, once it was found: never a name a caller made up
-            metrics.observe_saved_query_calls(g.saved_query, response.status_code)
         cache_status = response.headers.get('X-Cache')
+        if g.get('saved_query'):  # a saved query's call, once it was found: never a name a caller made up
+            metrics.observe_saved_query_calls(g.saved_query, response.status_code,
+                                              cache={'HIT': 'hit', 'MISS': 'miss'}.get(cache_status, 'none'))
         if cache_status == 'HIT':
             metrics.inc_cache_hit()
         elif cache_status == 'MISS':
@@ -1576,7 +1577,7 @@ def dataplane_runs():
             metrics.observe_requests(hit['method'], 'api.run_named_query', str(hit['http_status']), hit['seconds'],
                                      hit['key'] or '-')
             if hit.get('query'):  # a data plane from before 0.59 doesn't say which query
-                metrics.observe_saved_query_calls(hit['query'], hit['http_status'], len(hit['seconds']))
+                metrics.observe_saved_query_calls(hit['query'], hit['http_status'], len(hit['seconds']), cache='hit')
         for run in runs:
             served[run['connection']] = served.get(run['connection'], 0) + 1
             if run.get('cache') == 'miss':
@@ -1590,10 +1591,10 @@ def dataplane_runs():
             metrics.inc_dataplane_served(connection, count)
         by_query = {}
         for run in runs:
-            seen_query = (run['query'], str(run['http_status']))
+            seen_query = (run['query'], str(run['http_status']), 'miss' if run.get('cache') == 'miss' else 'none')
             by_query[seen_query] = by_query.get(seen_query, 0) + 1
-        for (query, http_status), count in by_query.items():
-            metrics.observe_saved_query_calls(query, http_status, count)
+        for (query, http_status, cache), count in by_query.items():
+            metrics.observe_saved_query_calls(query, http_status, count, cache=cache)
         labelled = {}
         for run in runs:
             seen = labelled.setdefault((run['connection'], run['dialect'], run['status'], run['key'], run['method'],

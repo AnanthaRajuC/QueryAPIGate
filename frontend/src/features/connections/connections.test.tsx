@@ -229,18 +229,29 @@ describe('Connections', () => {
     expect(screen.getByRole('button', { name: 'Download file' })).toBeEnabled();
   });
 
-  it('creates a connection from the drawer', async () => {
+  it('creates a connection from the form', async () => {
     const { calls } = fakeBackend({
       ...routes(),
       'POST /api/v1/connections': () => jsonResponse({ ...conn('films'), password: null, options: {} }, 201),
+      'POST /api/v1/connections/test': () => ({ ok: true, elapsed_ms: 3 }),
     });
     renderAt('/connections');
     await userEvent.click(await screen.findByRole('button', { name: 'New connection' }));
-    const drawer = document.getElementById('drawer')!;
-    await userEvent.type(within(drawer).getByLabelText('Name'), 'films');
-    await userEvent.selectOptions(within(drawer).getByLabelText('Database type'), 'sqlite');
-    await userEvent.type(within(drawer).getByLabelText('Default database'), '/data/films.db');
-    await userEvent.click(within(drawer).getByRole('button', { name: 'Create' }));
+    const form = await screen.findByRole('form', { name: 'New connection' });
+    expect(document.getElementById('drawer')).not.toHaveClass('open');
+    expect(document.querySelector('.section-tabs [data-tab="connections"]')).toHaveClass('active');
+    await userEvent.type(within(form).getByLabelText('Name'), 'films');
+    await userEvent.selectOptions(within(form).getByLabelText('Database type'), 'sqlite');
+    await userEvent.type(within(form).getByLabelText('Default database'), '/data/films.db');
+    const summary = document.getElementById('newconnection-summary')!;
+    expect(summary).toHaveTextContent(/Address\s*\/data\/films\.db/);
+    expect(summary).toHaveTextContent(/Password\s*None/);
+    const cautions = () => within(form).queryByRole('list', { name: 'Worth a second look' });
+    expect(cautions()).toHaveTextContent('Not tested yet');
+    await userEvent.click(within(form).getByRole('button', { name: 'Test connection' }));
+    expect(await within(form).findByText('✓ Connected (3 ms)')).toBeInTheDocument();
+    expect(cautions()).toBeNull();
+    await userEvent.click(within(form).getByRole('button', { name: 'Create' }));
     await waitFor(() =>
       expect(calls.some((c) => c.method === 'POST' && c.path === '/api/v1/connections')).toBe(true),
     );
@@ -252,6 +263,19 @@ describe('Connections', () => {
       active: true,
     });
     expect(await screen.findByText('Created films')).toBeInTheDocument();
+    // back on Connections
+    expect(await screen.findByRole('button', { name: 'New connection' })).toBeInTheDocument();
+    expect(screen.queryByRole('form', { name: 'New connection' })).toBeNull();
+  });
+
+  it('names where a password comes from when it is a ${ENV_VAR} reference', async () => {
+    fakeBackend(routes());
+    renderAt('/connections/new');
+    const form = await screen.findByRole('form', { name: 'New connection' });
+    await userEvent.type(within(form).getByLabelText('Password'), '$' + '{{PG_PASSWORD}');
+    expect(document.getElementById('newconnection-summary')).toHaveTextContent(
+      'From ${PG_PASSWORD} on the server',
+    );
   });
 
   it('creates a DuckDB connection over files: allowed paths, storage settings and views', async () => {
@@ -261,21 +285,21 @@ describe('Connections', () => {
     });
     renderAt('/connections');
     await userEvent.click(await screen.findByRole('button', { name: 'New connection' }));
-    const drawer = document.getElementById('drawer')!;
-    expect(within(drawer).queryByLabelText('Allowed paths')).toBeNull(); // only for duckdb
-    await userEvent.type(within(drawer).getByLabelText('Name'), 'lake');
-    await userEvent.selectOptions(within(drawer).getByLabelText('Database type'), 'duckdb');
-    await userEvent.type(within(drawer).getByLabelText('Default database'), ':memory:');
-    await userEvent.type(within(drawer).getByLabelText('Access key ID'), 'AKIA1');
+    const form = await screen.findByRole('form', { name: 'New connection' });
+    expect(within(form).queryByLabelText('Allowed paths')).toBeNull(); // only for duckdb
+    await userEvent.type(within(form).getByLabelText('Name'), 'lake');
+    await userEvent.selectOptions(within(form).getByLabelText('Database type'), 'duckdb');
+    await userEvent.type(within(form).getByLabelText('Default database'), ':memory:');
+    await userEvent.type(within(form).getByLabelText('Access key ID'), 'AKIA1');
     await userEvent.type(
-      within(drawer).getByLabelText('Allowed paths'),
+      within(form).getByLabelText('Allowed paths'),
       's3://sales/2026/{enter}https://x.io/p.csv',
     );
-    await userEvent.type(within(drawer).getByLabelText('Region'), 'eu-west-1');
-    await userEvent.click(within(drawer).getByLabelText('Use HTTPS for object storage'));
-    await userEvent.click(within(drawer).getByLabelText('Views'));
+    await userEvent.type(within(form).getByLabelText('Region'), 'eu-west-1');
+    await userEvent.click(within(form).getByLabelText('Use HTTPS for object storage'));
+    await userEvent.click(within(form).getByLabelText('Views'));
     await userEvent.paste('{"orders": "SELECT 1"}');
-    await userEvent.click(within(drawer).getByRole('button', { name: 'Create' }));
+    await userEvent.click(within(form).getByRole('button', { name: 'Create' }));
     await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true));
     expect(calls.find((c) => c.method === 'POST')!.body).toEqual({
       name: 'lake',
@@ -300,16 +324,13 @@ describe('Connections', () => {
     });
     renderAt('/connections');
     await userEvent.click(await screen.findByRole('button', { name: 'New connection' }));
-    const drawer = document.getElementById('drawer')!;
-    await userEvent.type(within(drawer).getByLabelText('Name'), 'lake');
-    await userEvent.selectOptions(
-      within(drawer).getByLabelText('Database type'),
-      'Files (Parquet, CSV, JSON)',
-    );
-    expect(within(drawer).getByLabelText('Default database')).not.toBeVisible();
-    expect(within(drawer).getByLabelText(/A view for each file and folder/)).toBeChecked();
-    await userEvent.type(within(drawer).getByLabelText('Allowed paths'), '/data/lake/');
-    await userEvent.click(within(drawer).getByRole('button', { name: 'Create' }));
+    const form = await screen.findByRole('form', { name: 'New connection' });
+    await userEvent.type(within(form).getByLabelText('Name'), 'lake');
+    await userEvent.selectOptions(within(form).getByLabelText('Database type'), 'Files (Parquet, CSV, JSON)');
+    expect(within(form).getByLabelText('Default database')).not.toBeVisible();
+    expect(within(form).getByLabelText(/A view for each file and folder/)).toBeChecked();
+    await userEvent.type(within(form).getByLabelText('Allowed paths'), '/data/lake/');
+    await userEvent.click(within(form).getByRole('button', { name: 'Create' }));
     await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true));
     expect(calls.find((c) => c.method === 'POST')!.body).toEqual({
       name: 'lake',
@@ -361,9 +382,9 @@ describe('Connections', () => {
     });
     renderAt('/connections');
     await userEvent.click(await screen.findByRole('button', { name: 'New connection' }));
-    const drawer = document.getElementById('drawer')!;
-    await userEvent.click(within(drawer).getByRole('button', { name: 'Test connection' }));
-    expect(await within(drawer).findByText('✗ Could not connect: timeout expired')).toBeInTheDocument();
+    const form = await screen.findByRole('form', { name: 'New connection' });
+    await userEvent.click(within(form).getByRole('button', { name: 'Test connection' }));
+    expect(await within(form).findByText('✗ Could not connect: timeout expired')).toBeInTheDocument();
   });
 
   it('deletes only after a reason and the name typed back', async () => {
@@ -393,19 +414,19 @@ describe('Connections', () => {
     const { calls } = fakeBackend({ ...routes(), 'POST /api/v1/connections': () => conn('sales') });
     renderAt('/connections');
     await userEvent.click(await screen.findByRole('button', { name: 'New connection' }));
-    const drawer = within(document.getElementById('drawer')!);
-    await userEvent.type(drawer.getByLabelText('Name'), 'sales');
-    await userEvent.type(drawer.getByLabelText('Host'), 'typed-before');
-    await userEvent.selectOptions(drawer.getByLabelText('Database type'), 'jdbc');
-    expect(drawer.getByLabelText('Host')).not.toBeVisible();
-    expect(drawer.getByLabelText('Default database')).not.toBeVisible();
-    await userEvent.selectOptions(drawer.getByLabelText('Database'), 'SQL Server');
-    expect(drawer.getByLabelText('Driver class')).toHaveValue('com.microsoft.sqlserver.jdbc.SQLServerDriver');
-    await userEvent.click(drawer.getByRole('button', { name: 'Create' })); // no jar, no URL
+    const form = within(await screen.findByRole('form', { name: 'New connection' }));
+    await userEvent.type(form.getByLabelText('Name'), 'sales');
+    await userEvent.type(form.getByLabelText('Host'), 'typed-before');
+    await userEvent.selectOptions(form.getByLabelText('Database type'), 'jdbc');
+    expect(form.getByLabelText('Host')).not.toBeVisible();
+    expect(form.getByLabelText('Default database')).not.toBeVisible();
+    await userEvent.selectOptions(form.getByLabelText('Database'), 'SQL Server');
+    expect(form.getByLabelText('Driver class')).toHaveValue('com.microsoft.sqlserver.jdbc.SQLServerDriver');
+    await userEvent.click(form.getByRole('button', { name: 'Create' })); // no jar, no URL
     expect(calls.some((c) => c.method === 'POST')).toBe(false);
-    await userEvent.type(drawer.getByLabelText('JDBC URL'), 'jdbc:sqlserver://db:1433');
-    await userEvent.type(drawer.getByLabelText('Driver jar'), '/opt/jdbc/mssql.jar');
-    await userEvent.click(drawer.getByRole('button', { name: 'Create' }));
+    await userEvent.type(form.getByLabelText('JDBC URL'), 'jdbc:sqlserver://db:1433');
+    await userEvent.type(form.getByLabelText('Driver jar'), '/opt/jdbc/mssql.jar');
+    await userEvent.click(form.getByRole('button', { name: 'Create' }));
     await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true));
     const body = calls.find((c) => c.method === 'POST')!.body as Record<string, unknown>;
     expect(body).toMatchObject({

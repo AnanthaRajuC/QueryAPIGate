@@ -47,6 +47,11 @@ curl -X PUT http://127.0.0.1:5000/api/v1/workspaces/payments/members/bea -H 'X-A
 # {"admin":"bea","role":"owner","created_at":"2026-10-16 20:16:58","added_by":"admin"}
 ```
 
+Or in the Console: open payments under **Access → Workspaces**, then pick bea and a role under **Add member**. The
+list holds the administrators who aren't members yet; ones with a server-wide role are listed apart, as they reach
+every workspace already. A workspace's own owner can't list the server's administrators, so they type the name
+instead - and the server refuses a name that isn't an administrator.
+
 Issue her a token as in [guide 43](43-give-your-team-their-own-admin-access.md) (`POST /api/v1/administrators/bea/tokens`).
 A role in a workspace is the same four roles, for that workspace only - an owner there manages its members, but not
 the server's administrators, settings or other workspaces.

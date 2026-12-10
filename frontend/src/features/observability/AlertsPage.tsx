@@ -23,6 +23,7 @@ const OPEN_LABEL: Record<string, string> = {
   connection: 'Open connections',
   settings: 'Open settings',
   export: 'Open exports',
+  webhook: 'Open webhooks',
   agent: 'Open agents',
   approvals: 'Open approvals',
   audit: 'Open audit log',
@@ -35,6 +36,7 @@ function useOpen() {
     else if (target.type === 'key') navigate('/api-keys');
     else if (target.type === 'connection') navigate('/connections');
     else if (target.type === 'export') navigate('/exports');
+    else if (target.type === 'webhook') navigate('/webhooks');
     else if (target.type === 'agent') navigate('/agents');
     else if (target.type === 'approvals') navigate('/approvals');
     else if (target.type === 'audit') navigate('/audit-log');

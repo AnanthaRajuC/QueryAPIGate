@@ -7,7 +7,7 @@ SQL editor, the demo video and the architecture.
 <p align="center">
   <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/home.png">
     <img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/home.png"
-         alt="Home: a banner under the title naming the most pressing alert and how many calls failed in the last 5 minutes; six live tiles (requests a second, errors, latency p95, rate limited, served from cache, active queries with the pool under it); a data flow from callers through the gateway to the busiest APIs and their connections, with dots travelling the lines; throughput and latency charts over the last 2 minutes; the busiest APIs beside the server's health; links with counts to connections, APIs, API keys and roles; the latest requests, with the keys near their rate limits and recent activity beside them" width="820">
+         alt="Home: a banner under the title naming the most pressing alert and how many calls failed in the last 5 minutes; seven live tiles (requests a second, errors, latency p95, rate limited, served from cache, active queries with the pool under it, and the server's uptime with when it started); a data flow from callers through the gateway to the busiest APIs, the response cache of those that are cached, with its hit share, and the databases they read, each with its engine and queries a second, with dots travelling the lines; throughput and latency charts over the last 2 minutes; the busiest APIs beside the server's health; links with counts to connections, APIs, API keys and roles; the latest requests, with the keys near their rate limits and recent activity beside them" width="820">
   </a>
   <br>
   <sub>Home, live: its health in a sentence, the traffic as it comes in - rates, a data flow and charts - the busiest APIs, the server's health, what is configured, and the latest requests, with the keys near their limits beside them.</sub>
@@ -104,15 +104,15 @@ SQL editor, the demo video and the architecture.
 <tr>
 <td width="50%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/saved-query-flow.png">
-<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/saved-query-flow.png" alt="A saved query's Flow tab in full view: a card per lane, left to right - its roles, with a dashed line to each key made from them and a solid one to signed-in users; who calls it (API keys, signed-in users, an agent, administrators), each with its runs in the last 24 hours; its REST endpoint and MCP tool with theirs; what applies on the way, green when on and dashed when off (authentication, rate limits, IP allow-list, masking, cache); the API itself with its runs and p95; the connection it reads, and the tables, each joined to the database it's in; and, as runs come in, dots travelling the lines from caller to database, a red one for a run that failed">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/saved-query-flow.png" alt="A saved query's Flow tab in full view: a card per lane, left to right - its roles, with a dashed line to each key made from them and a solid one to signed-in users; who calls it (API keys, signed-in users, an agent, administrators), each with its runs in the last 24 hours; its REST endpoint and MCP tool with theirs; what applies on the way, green when on and dashed when off (authentication, rate limits, IP allow-list, masking); the API itself with its runs and p95; its response cache, with its hit share; the database it reads, and the tables, each joined to the database it's in; and, as runs come in, dots travelling the lines from caller to database, a red one for a run that failed">
 </a>
 <br><sub>A query's Flow, in full view: everything the API touches, from the roles and keys that can call it to the tables it reads - with the last 24 hours on every box, and its runs live along the lines</sub>
 </td>
 <td width="50%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-catalog.png">
-<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-catalog.png" alt="API Catalog: every saved query as a row of one wide table - identifier, status, description, tags, collection and who it is granted to, and more columns to the right - with a search box, a Columns chooser and Download CSV, and a summary row under the columns">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-catalog.png" alt="API Catalog: every saved query as a row of one wide table - identifier, status, description, tags, collection and who it is granted to, and more columns to the right - with a search box, a Columns chooser, Download CSV and Download JSON, and a summary row under the columns">
 </a>
-<br><sub>API Catalog: every API in one searchable table, with the columns you choose and a CSV of what is shown</sub>
+<br><sub>API Catalog: every API in one searchable table, with the columns you choose and a CSV or JSON of what is shown</sub>
 </td>
 </tr>
 </table>
@@ -161,7 +161,7 @@ SQL editor, the demo video and the architecture.
 <tr>
 <td width="33%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/alerts.png">
-<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/alerts.png" alt="Alerts screen with a tab per check - key expiry, unused keys, failing connections, query errors, slow queries, rate limits, open access and run history - listing a critical failing connection and warnings for an expiring key, a key over its rate limit and a failing query, each with what to do and a link to fix it">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/alerts.png" alt="Alerts screen with a tab per check - key expiry, unused keys, failing connections, query errors, slow queries, rate limits, delivery, agents, sign-in, open access, audit log, secrets, instances and run history - listing a critical failing connection and warnings for the shared admin key being used, an expiring key, keys over their rate limit, a failing query and a write awaiting approval, each with what to do and a link to fix it">
 </a>
 <br><sub>Alerts: failing connections, expiring keys, failing or slow queries, rate limits being hit - each with what to do, clearing by itself once fixed</sub>
 </td>
@@ -184,7 +184,7 @@ SQL editor, the demo video and the architecture.
 <tr>
 <td width="50%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/integrations.png">
-<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/integrations.png" alt="Integrations, Data sources tab: a card per database in its brand colours - PostgreSQL, MySQL and MariaDB, MongoDB, ClickHouse, SQLite, DuckDB, Trino, H2 and JDBC - each with the connections already made to it, Add another or Connect, and a guide; tabs above for what is connected, connecting an app, AI agents, events, sign-in and scale">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/integrations.png" alt="Integrations, Data sources tab: a card per database in its brand colours - PostgreSQL, MySQL and MariaDB, MongoDB, ClickHouse, SQLite, DuckDB, Trino, H2 and JDBC - each with the connections already made to it, Add another or Connect, and a guide; tabs above for what is connected, connecting an app, AI agents, events, sign-in, scale and monitoring">
 </a>
 <br><sub>Integrations: what the gateway is connected to and what it can be, each with a form that writes the settings and a guide</sub>
 </td>

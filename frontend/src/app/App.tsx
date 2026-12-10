@@ -10,6 +10,12 @@ import { meAnswerFrom } from './data';
 import { Loading } from './feedback';
 
 // The API Repository carries the SQL editor - loaded on first visit, so the shell stays small.
+const NewApiPage = lazy(() =>
+  import('@/features/repository/NewApiPage').then((m) => ({ default: m.NewApiPage })),
+);
+const NewCollectionPage = lazy(() =>
+  import('@/features/repository/NewApiPage').then((m) => ({ default: m.NewCollectionPage })),
+);
 const RepositoryPage = lazy(() =>
   import('@/features/repository/RepositoryPage').then((m) => ({ default: m.RepositoryPage })),
 );
@@ -20,6 +26,9 @@ const DesignerPage = lazy(() =>
 
 const ConnectionsPage = lazy(() =>
   import('@/features/connections/ConnectionsPage').then((m) => ({ default: m.ConnectionsPage })),
+);
+const NewConnectionPage = lazy(() =>
+  import('@/features/connections/NewConnectionPage').then((m) => ({ default: m.NewConnectionPage })),
 );
 
 const ApiKeysPage = lazy(() =>
@@ -33,6 +42,9 @@ const NewApiKeyPage = lazy(() =>
   import('@/features/access/NewApiKeyPage').then((m) => ({ default: m.NewApiKeyPage })),
 );
 
+const NewRolePage = lazy(() =>
+  import('@/features/access/NewRolePage').then((m) => ({ default: m.NewRolePage })),
+);
 const RolesPage = lazy(() => import('@/features/access/RolesPage').then((m) => ({ default: m.RolesPage })));
 
 const MetricsPage = lazy(() =>
@@ -91,6 +103,9 @@ const WebhooksPage = lazy(() =>
 );
 const CdcSourcesPage = lazy(() =>
   import('@/features/cdcsources/CdcSourcesPage').then((m) => ({ default: m.CdcSourcesPage })),
+);
+const NewCdcSourcePage = lazy(() =>
+  import('@/features/cdcsources/NewCdcSourcePage').then((m) => ({ default: m.NewCdcSourcePage })),
 );
 
 const DestinationsPage = lazy(() =>
@@ -168,10 +183,26 @@ export function App() {
             }
           />
           <Route
+            path="connections/new"
+            element={
+              <Suspense fallback={<Loading />}>
+                <NewConnectionPage />
+              </Suspense>
+            }
+          />
+          <Route
             path="cdc-sources"
             element={
               <Suspense fallback={<Loading />}>
                 <CdcSourcesPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="cdc-sources/new"
+            element={
+              <Suspense fallback={<Loading />}>
+                <NewCdcSourcePage />
               </Suspense>
             }
           />
@@ -186,6 +217,22 @@ export function App() {
         </Route>
         <Route path="api" element={<SectionIndex id="api" />} />
         <Route element={<SectionLayout id="api" />}>
+          <Route
+            path="queries/new/api"
+            element={
+              <Suspense fallback={<Loading />}>
+                <NewApiPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="queries/new/collection"
+            element={
+              <Suspense fallback={<Loading />}>
+                <NewCollectionPage />
+              </Suspense>
+            }
+          />
           <Route
             path="queries/:name?"
             element={
@@ -320,6 +367,14 @@ export function App() {
             element={
               <Suspense fallback={<Loading />}>
                 <RolesPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="roles/new"
+            element={
+              <Suspense fallback={<Loading />}>
+                <NewRolePage />
               </Suspense>
             }
           />

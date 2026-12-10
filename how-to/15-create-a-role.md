@@ -23,7 +23,14 @@ curl -X POST http://127.0.0.1:5000/api/v1/roles -H 'X-API-Key: demo-key' -H 'Con
 
 (`orders_by_status` is the query from [Give an external partner access to one query](14-give-a-partner-one-query-only.md).)
 
-In the Console: **Access → Roles → New role**.
+In the Console: **Access → Roles → New role** opens a screen of its own (`/roles/new`). The grants are in sections -
+what it can reach, writes and tables, masking, limits, network - with a summary beside them of what keys made from
+it will be able to do, and **Create role** under it. Editing a role later opens in a side panel.
+
+[![The New role screen: its Role section with the name partner, then what it can reach; the summary beside the form lists its connections, saved queries, a rate limit of 100/minute and the addresses it may call from, a caution that it reaches every connection, and Create role under it](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-15-new-role.png)](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-15-new-role.png)
+
+*Access → Roles → New role.*
+
 
 [![The Roles screen: each role's scope, access, rate limit, the keys created from it and a 30-day activity sparkline, with a New key from this action per row](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/roles.png)](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/roles.png)
 

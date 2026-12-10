@@ -1,11 +1,12 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 
-import { ApiError, api, unwrap, unwrapEmpty, unwrapWithEtag, type Schemas } from '@/api/client';
+import { api, unwrap, unwrapEmpty, unwrapWithEtag, type Schemas } from '@/api/client';
 import { copyText, Field, FormActions, Loading, useFeedback } from '@/app/feedback';
 import { Time } from '@/components/Time';
 
+import { useInvalidateAccess, useReportError } from './accessHooks';
 import { GrantFields, grantsPayload, initialGrants, useGrantChoices, type GrantState } from './grants';
 
 // The classic key and role drawers (ui.py openApiKeyForm, revealApiKey, openRoleForm) and their deletes, on
@@ -14,32 +15,7 @@ import { GrantFields, grantsPayload, initialGrants, useGrantChoices, type GrantS
 type ApiKey = Schemas['ApiKey'];
 type Role = Schemas['Role'];
 
-const NAME_HINT = 'Letters, digits, spaces, “.”, “_” and “-”.';
-
-function useReportError() {
-  const { showError } = useFeedback();
-  return (error: unknown, what: string) => {
-    if (error instanceof ApiError && error.code === 'precondition_failed') {
-      showError(`This ${what} changed since you opened the form - close it, check it and try again.`, {
-        status: 412,
-      });
-    } else if (error instanceof ApiError) {
-      showError(error.message, { status: error.status });
-    } else {
-      showError((error as Error).message);
-    }
-  };
-}
-
-/** Everything that shows a key or role's grants or reach - refreshed after any change to one. */
-function useInvalidateAccess() {
-  const client = useQueryClient();
-  return () => {
-    void client.invalidateQueries({ queryKey: ['apikeys'] });
-    void client.invalidateQueries({ queryKey: ['roles'] });
-    void client.invalidateQueries({ queryKey: ['collections'] });
-  };
-}
+export const NAME_HINT = 'Letters, digits, spaces, “.”, “_” and “-”.';
 
 function useDetail<T>(kind: 'api-keys' | 'roles', name?: string) {
   return useQuery({
@@ -366,26 +342,7 @@ function RoleFormFields({ name, existing, etag }: { name?: string; existing?: Ro
         />
       </Field>
       <GrantFields prefix="r" state={grants} onChange={setGrants} />
-      <label className="switch">
-        <input
-          id="r-claim-bound"
-          type="checkbox"
-          checked={claimBound}
-          onChange={(e) => setClaimBound(e.target.checked)}
-        />
-        Only queries that bind the signed-in user
-        <span className="hint">
-          — for a role your customers sign in with: its users run only saved queries that take a parameter
-          from their token (<code>from_claim</code>), so each sees only their own rows
-        </span>
-      </label>
-      {claimBound && (
-        <div className="hint" id="r-claim-bound-note">
-          Its users reach the queries and collections chosen above, one by one — never a connection, so no
-          ad-hoc SQL. The connections above aren’t used, and are saved as none. API keys created from this
-          role don’t take this setting.
-        </div>
-      )}
+      <ClaimBoundField checked={claimBound} onChange={setClaimBound} where="above" />
       <div className="hint">
         A role is a template: it’s copied onto a key once, when the key is created &quot;from&quot; it.
         Editing or deleting this role afterward never changes a key already created from it.
@@ -396,6 +353,42 @@ function RoleFormFields({ name, existing, etag }: { name?: string; existing?: Ro
         </button>
       </FormActions>
     </form>
+  );
+}
+
+/** A role your customers sign in with: its users run only saved queries that bind them (`from_claim`). */
+export function ClaimBoundField({
+  checked,
+  onChange,
+  where,
+}: {
+  checked: boolean;
+  onChange: (on: boolean) => void;
+  where: 'above' | 'below';
+}) {
+  return (
+    <>
+      <label className="switch">
+        <input
+          id="r-claim-bound"
+          type="checkbox"
+          checked={checked}
+          onChange={(e) => onChange(e.target.checked)}
+        />
+        Only queries that bind the signed-in user
+        <span className="hint">
+          — for a role your customers sign in with: its users run only saved queries that take a parameter
+          from their token (<code>from_claim</code>), so each sees only their own rows
+        </span>
+      </label>
+      {checked && (
+        <div className="hint" id="r-claim-bound-note">
+          Its users reach the queries and collections chosen {where}, one by one — never a connection, so no
+          ad-hoc SQL. The connections {where} aren’t used, and are saved as none. API keys created from this
+          role don’t take this setting.
+        </div>
+      )}
+    </>
   );
 }
 
@@ -420,8 +413,9 @@ export function useDeleteRole() {
   };
 }
 
-/** Drawer openers, shared with the API Repository's Access tab (its API keys and Roles sections). A new key has a
- * screen of its own (NewApiKeyPage, /api-keys/new): the drawer had outgrown its width. */
+/** Drawer openers, shared with the API Repository's Access tab (its API keys and Roles sections). A new key and a new
+ * role have screens of their own (NewApiKeyPage, /api-keys/new; NewRolePage, /roles/new): the drawer had outgrown its
+ * width. Editing one stays in its drawer. */
 export function useAccessDrawers() {
   const { openDrawer } = useFeedback();
   const navigate = useNavigate();
@@ -430,8 +424,7 @@ export function useAccessDrawers() {
       navigate(fromRole ? `/api-keys/new?role=${encodeURIComponent(fromRole)}` : '/api-keys/new'),
     editKey: (name: string) =>
       openDrawer({ title: 'Edit API key', kicker: name, content: <ApiKeyForm key={name} name={name} /> }),
-    newRole: () =>
-      openDrawer({ title: 'New role', kicker: 'POST /api/v1/roles', content: <RoleForm key="new" /> }),
+    newRole: () => navigate('/roles/new'),
     editRole: (name: string) =>
       openDrawer({ title: 'Edit role', kicker: name, content: <RoleForm key={name} name={name} /> }),
   };

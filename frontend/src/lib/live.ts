@@ -5,12 +5,22 @@
 
 import { isApiCall, metricGauge, metricSum, type Reading, type Series } from './metrics';
 
-/** Calls and how they ended: `failed` on the server's side (5xx), `limited` refused by a rate limit (429). */
+/** Calls and how they ended: `failed` on the server's side (5xx), `limited` refused by a rate limit (429); and for a
+ * saved query, what its response cache did - `hits` answered from it, `misses` asked the database and kept. */
 export interface Tally {
   calls: number;
   failed: number;
   limited: number;
+  hits: number;
+  misses: number;
 }
+
+/** A tally of nothing. */
+export const NO_CALLS: Tally = { calls: 0, failed: 0, limited: 0, hits: 0, misses: 0 };
+
+/** The calls of a cached query its cache answered, as a share of those that went through it; null for none. */
+export const hitShare = (t: Tally | undefined) =>
+  t && t.hits + t.misses > 0 ? t.hits / (t.hits + t.misses) : null;
 
 /** One read of /metrics. A Reading (when, which process, its API calls), and what the screens draw from. */
 export interface Snapshot extends Reading {
@@ -56,11 +66,13 @@ export function localName(label: string | undefined, workspace: string): string 
   return label.startsWith(workspace + '/') ? label.slice(workspace.length + 1) : null;
 }
 
-const add = (into: Record<string, Tally>, name: string, value: number, status: string) => {
-  const t = (into[name] ??= { calls: 0, failed: 0, limited: 0 });
+const add = (into: Record<string, Tally>, name: string, value: number, status: string, cache?: string) => {
+  const t = (into[name] ??= { ...NO_CALLS });
   t.calls += value;
   if (status.startsWith('5')) t.failed += value;
   if (status === '429' || status === 'rate_limited') t.limited += value;
+  if (cache === 'hit') t.hits += value;
+  if (cache === 'miss') t.misses += value;
 };
 
 /** A snapshot of `series`, read at `at` (ms) from the process that started at `started` (s). */
@@ -82,7 +94,7 @@ export function snapshot(series: Series[], at: number, workspace: string): Snaps
       if (le >= 0) latency[le]! += s.value;
     } else if (s.name === 'queryapigate_saved_query_calls_total') {
       const name = localName(s.labels.query, workspace);
-      if (name !== null) add(byQuery, name, s.value, status(s.labels));
+      if (name !== null) add(byQuery, name, s.value, status(s.labels), s.labels.cache);
     } else if (s.name === 'queryapigate_requests_total' && isApiCall(s.labels)) {
       const name = localName(s.labels.key, workspace);
       if (name !== null) add(byKey, name, s.value, status(s.labels));
@@ -157,8 +169,14 @@ export function quantile(q: number, from: number[], to: number[]): number | null
 const minus = (a: Record<string, Tally>, b: Record<string, Tally>) => {
   const out: Record<string, Tally> = {};
   for (const [name, t] of Object.entries(a)) {
-    const was = b[name] ?? { calls: 0, failed: 0, limited: 0 };
-    const d = { calls: t.calls - was.calls, failed: t.failed - was.failed, limited: t.limited - was.limited };
+    const was = b[name] ?? NO_CALLS;
+    const d = {
+      calls: t.calls - was.calls,
+      failed: t.failed - was.failed,
+      limited: t.limited - was.limited,
+      hits: t.hits - was.hits,
+      misses: t.misses - was.misses,
+    };
     if (d.calls > 0) out[name] = d;
   }
   return out;

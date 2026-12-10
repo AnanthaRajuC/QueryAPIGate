@@ -36,14 +36,16 @@ thing on the screen, because it points at access you can take away. Hover any sp
 On **Access → API keys**, each row has a **Details** link. It opens a page built entirely from that key's own
 activity:
 
-[![A key's Details page: its limits, the APIs and connections it reaches with their sparklines, and its usage history](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-21-key-details.png)](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-21-key-details.png)
+[![A key's Details page: its limits, then tabs for the APIs, databases and tables it reaches and its usage history, open on the APIs with their sparklines](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-21-key-details.png)](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-21-key-details.png)
 
 *A key's Details.*
 
-- the saved queries (APIs) it can reach, and how each is granted;
-- the connections and tables behind them, its limits and masking;
-- **last used**, and its full **run history** - every call, with when, what, rows, duration and result;
-- a per-API sparkline, scoped to this key, so you can see which of its granted APIs it actually calls.
+- at the top, its limits and when it was **last used**;
+- **APIs it can reach**: the saved queries, how each is granted, and a per-API sparkline scoped to this key, so you
+  can see which of its granted APIs it actually calls;
+- **Databases it can reach** and **Tables it can reach**: the connections and tables behind them, and its masking;
+- **Usage history**: every call, with when, what, rows, duration and result. Filter it to one saved query or to
+  ad-hoc SQL, to the calls that failed, or to the last hour, day, week or month.
 
 Clicking a query there opens its SQL. This is the fastest way to answer "what has this partner's key been doing?"
 

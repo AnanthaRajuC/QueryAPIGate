@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 
 import {
   dotsFor,
+  hitShare,
   keep,
   KEEP,
   localName,
   msText,
+  NO_CALLS,
   parseLimit,
   perSecond,
   quantile,
@@ -43,15 +45,32 @@ describe('the server now, from /metrics read every few seconds', () => {
   it("reads a snapshot in the tab's workspace: other workspaces' names left out, the Console's own calls too", () => {
     const s = snapshot(text(10, 2), 5000, 'default');
     expect([s.calls, s.failed, s.refused]).toEqual([19, 2, 7]); // the 429 is an API call; console_page isn't
-    expect(s.byQuery).toEqual({ films: { calls: 10, failed: 0, limited: 0 } });
-    expect(s.byKey).toEqual({ app: { calls: 12, failed: 2, limited: 0 } });
-    expect(s.byConnection).toEqual({ lite: { calls: 2, failed: 2, limited: 0 } });
+    expect(s.byQuery).toEqual({ films: { ...NO_CALLS, calls: 10 } });
+    expect(s.byKey).toEqual({ app: { ...NO_CALLS, calls: 12, failed: 2 } });
+    expect(s.byConnection).toEqual({ lite: { ...NO_CALLS, calls: 2, failed: 2 } });
     expect(s.latency.slice(0, 2)).toEqual([10, 10]);
     const b = snapshot(text(10, 2), 5000, 'team-b');
-    expect(b.byQuery).toEqual({ films: { calls: 50, failed: 0, limited: 0 } });
-    expect(b.byKey).toEqual({ app: { calls: 7, failed: 0, limited: 7 } });
+    expect(b.byQuery).toEqual({ films: { ...NO_CALLS, calls: 50 } });
+    expect(b.byKey).toEqual({ app: { ...NO_CALLS, calls: 7, limited: 7 } });
     expect(localName('x/y', 'default')).toBeNull();
     expect(localName('y', 'x')).toBeNull();
+  });
+
+  it("counts what a query's cache did: hits, misses, and its hit share over a window", () => {
+    const read = (hits: number, misses: number) =>
+      parseMetricsText(
+        'process_start_time_seconds 1000\n' +
+          `queryapigate_saved_query_calls_total{query="films",status="200",cache="hit"} ${hits}\n` +
+          `queryapigate_saved_query_calls_total{query="films",status="200",cache="miss"} ${misses}\n` +
+          'queryapigate_saved_query_calls_total{query="films",status="404",cache="none"} 1\n',
+      );
+    const s = snapshot(read(6, 2), 0, 'default');
+    expect(s.byQuery.films).toEqual({ ...NO_CALLS, calls: 9, hits: 6, misses: 2 });
+    const later = keep([s], snapshot(read(15, 3), 10_000, 'default'));
+    const w = windowOf(later, 60_000)!;
+    expect(w.byQuery.films).toEqual({ ...NO_CALLS, calls: 10, hits: 9, misses: 1 });
+    expect(hitShare(w.byQuery.films)).toBe(0.9);
+    expect(hitShare({ ...NO_CALLS, calls: 3 })).toBeNull(); // not cached: no share
   });
 
   it('gives a window its counts, rates and latency, from one process only', () => {

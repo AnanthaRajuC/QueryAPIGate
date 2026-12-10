@@ -8,7 +8,7 @@ import { ChevronRightIcon, ChevronsUpDownIcon, KeyIcon, SignInIcon, SignOutIcon 
 import { MenuButton, type MenuEntry } from '@/components/Menu';
 import { useDismiss } from '@/components/useDismiss';
 
-import { useCan, useMe } from './data';
+import { useCan, useHealth, useMe } from './data';
 import { AttentionBadge } from './navCounts';
 import {
   ATTENTION,
@@ -40,6 +40,7 @@ export function Sidebar({ side }: { side: SidebarCollapse }) {
   const active = activeItem(pathname);
   const can = useCan();
   const shown = (item: NavItem) => !item.needs || can(item.needs);
+  const version = useHealth().data?.version;
 
   // The fade at the bottom of the menu: on while some of it is below the visible part.
   const navRef = useRef<HTMLElement>(null);
@@ -113,9 +114,16 @@ export function Sidebar({ side }: { side: SidebarCollapse }) {
   return (
     <aside className="side" id="side">
       <div className="side-head">
-        <span className="wordmark">
-          Query<b>API</b>Gate
-        </span>
+        <div className="side-lockup">
+          <span className="wordmark">
+            Query<b>API</b>Gate
+          </span>
+          {version && (
+            <span className="side-version" id="version">
+              v{version}
+            </span>
+          )}
+        </div>
         <span className="wordmark-short" title="QueryAPIGate">
           Q<b>A</b>
           <i />

@@ -375,7 +375,7 @@ SCHEMAS = {
                       'description': 'When the condition began or will begin, where known (server time).'},
             'target': {'type': 'object', 'nullable': True, 'required': ['type', 'name'], 'properties': {
                 'type': {'type': 'string', 'enum': ['key', 'query', 'connection', 'settings', 'export', 'agent',
-                                                    'approvals', 'audit']},
+                                                    'approvals', 'audit', 'webhook']},
                 'name': {'type': 'string'}}},
         },
     },

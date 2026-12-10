@@ -236,10 +236,11 @@ class ServedFromTheCacheTests(CacheTestCase):
         def counts():
             text = self.api('GET', '/metrics')[2].decode()
             found = dict(re.findall(r'^queryapigate_cache_(hits|misses)_total (\d+)$', text, re.M))
-            # and by query, the run and the hits alike: Home's traffic by API
-            calls = re.search(r'^queryapigate_saved_query_calls_total\{query="cm_counted",status="200"\} (\d+)$',
-                              text, re.M)
-            return int(found.get('hits', 0)), int(found.get('misses', 0)), int(calls.group(1)) if calls else 0
+            # and by query, the run and the hits alike, by what the cache did: Home's and the Flow tab's traffic
+            calls = dict(re.findall(r'^queryapigate_saved_query_calls_total'
+                                    r'\{query="cm_counted",status="200",cache="(hit|miss)"\} (\d+)$', text, re.M))
+            return (int(found.get('hits', 0)), int(found.get('misses', 0)), int(calls.get('hit', 0)),
+                    int(calls.get('miss', 0)))
 
         time.sleep(1.5)  # the warm-up's own miss, reported first
         before = counts()
@@ -248,8 +249,8 @@ class ServedFromTheCacheTests(CacheTestCase):
             self.through('cm_counted', {'id': 21}, f'{rid}-{n}')
             self.assertTrue(self.answered_here(f'{rid}-{n}'))
         time.sleep(1.5)  # reported with the runs
-        hits, misses, calls = (after - was for after, was in zip(counts(), before, strict=True))
-        self.assertEqual((hits, misses, calls), (3, 1, 4))
+        got = tuple(after - was for after, was in zip(counts(), before, strict=True))
+        self.assertEqual(got, (3, 1, 3, 1))  # hits, misses, and the same by query
 
 
 class WithRedisCutTests(CacheTestCase):

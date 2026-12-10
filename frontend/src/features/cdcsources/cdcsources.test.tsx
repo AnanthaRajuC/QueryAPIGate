@@ -82,7 +82,7 @@ describe('CDC sources', () => {
     expect(screen.queryByText(/Live queries are off/)).toBeNull();
   });
 
-  it('creates a source and shows its secret once, with the sink lines', async () => {
+  it('creates a source on a screen of its own, and shows its secret once there, with the sink lines', async () => {
     const { calls } = fakeBackend({
       ...baseRoutes(),
       'GET /api/v1/me': me('admin', ADMIN_CAPS),
@@ -94,22 +94,39 @@ describe('CDC sources', () => {
     renderAt('/cdc-sources');
     expect(await screen.findByText(/Live queries are off/)).toBeInTheDocument();
     await userEvent.click((await screen.findAllByRole('button', { name: 'New CDC source' }))[0]!);
-    const drawer = document.getElementById('drawer')!;
-    await userEvent.type(within(drawer).getByLabelText('Name'), 'rental');
-    await waitFor(() => expect(within(drawer).getByRole('option', { name: 'lite' })).toBeInTheDocument());
-    await userEvent.selectOptions(within(drawer).getByLabelText('Connection'), 'lite');
-    await userEvent.type(within(drawer).getByLabelText('Server name'), 'rental');
-    await userEvent.click(within(drawer).getByRole('button', { name: 'Create' }));
-    expect(await within(drawer).findByDisplayValue(SECRET)).toBeInTheDocument();
+    const form = await screen.findByRole('form', { name: 'New CDC source' });
+    expect(document.getElementById('drawer')).not.toHaveClass('open');
+    expect(screen.getByText(/Live queries are off/)).toBeInTheDocument(); // said here too
+    await userEvent.type(within(form).getByLabelText('Name'), 'rental');
+    await waitFor(() => expect(within(form).getByRole('option', { name: 'lite' })).toBeInTheDocument());
+    await userEvent.selectOptions(within(form).getByLabelText('Connection'), 'lite');
+    // before it exists: where it will post, the sink lines, and a word on any server's posts being taken
+    const summary = document.getElementById('newcdc-summary')!;
+    expect(summary).toHaveTextContent('/ingest/cdc/rental');
+    expect(document.getElementById('c-sink-preview')).toHaveTextContent(
+      `debezium.sink.http.url=${window.location.origin}/ingest/cdc/rental`,
+    );
+    expect(within(form).getByRole('list', { name: 'Worth a second look' })).toHaveTextContent(
+      'No server name',
+    );
+    await userEvent.type(within(form).getByLabelText('Server name'), 'rental');
+    expect(within(form).queryByRole('list', { name: 'Worth a second look' })).toBeNull();
+    await userEvent.click(within(form).getByRole('button', { name: 'Create' }));
+    const created = await screen.findByRole('region', { name: 'CDC source created' });
+    expect(within(created).getByDisplayValue(SECRET)).toBeInTheDocument();
     expect(calls.find((c) => c.method === 'POST' && c.path === '/api/v1/cdc-sources')!.body).toEqual({
       name: 'rental',
       connection: 'lite',
       server_name: 'rental',
     });
-    const sink = drawer.querySelector('#c-sink')!;
+    const sink = created.querySelector('#c-sink')!;
     expect(sink).toHaveTextContent(`debezium.sink.http.url=${window.location.origin}/ingest/cdc/rental`);
     expect(sink).toHaveTextContent('webhook.secret=${WEBHOOK_SECRET}');
     expect(sink.textContent).not.toContain(SECRET);
+    // Done: back to the list
+    await userEvent.click(within(created).getByRole('button', { name: 'Done' }));
+    expect(await screen.findAllByRole('button', { name: 'New CDC source' })).not.toHaveLength(0);
+    expect(screen.queryByRole('region', { name: 'CDC source created' })).toBeNull();
   });
 
   it('rotates the secret, keeping the old one for the chosen time', async () => {

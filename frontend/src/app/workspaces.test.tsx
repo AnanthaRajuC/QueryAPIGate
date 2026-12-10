@@ -36,6 +36,18 @@ const workspace = (name: string, members = 0) => ({
   members,
 });
 const TWO = () => ({ items: [workspace('default'), workspace('team-b', 1)] });
+const administrator = (name: string, role: string | null = null, extra = {}) => ({
+  name,
+  role,
+  active: true,
+  created_at: '2026-10-16 09:00:00',
+  created_by: 'admin',
+  email: null,
+  last_seen_at: null,
+  tokens: 1,
+  workspaces: {},
+  ...extra,
+});
 
 /** baseRoutes() again under /w/<name>: what the same screens ask a workspace for. */
 const under = (name: string) =>
@@ -193,8 +205,16 @@ describe('the Workspaces screen', () => {
   it('lists them, creates one, and manages a workspace’s members', async () => {
     const { calls } = fakeBackend({
       ...baseRoutes(),
-      'GET /api/v1/me': () => me(),
+      'GET /api/v1/me': () => me({ capabilities: [...OWNER_CAPS, 'admins.read'] }),
       'GET /api/v1/workspaces': TWO,
+      'GET /api/v1/administrators': () => ({
+        items: [
+          administrator('bea', null, { workspaces: { 'team-b': 'admin' } }),
+          administrator('carl'),
+          administrator('dora', 'owner'),
+          administrator('ed', null, { active: false }),
+        ],
+      }),
       'GET /api/v1/workspaces/default/members': () => ({ items: [] }),
       'GET /api/v1/workspaces/team-b/members': () => ({
         items: [{ admin: 'bea', role: 'admin', created_at: '2026-10-16 09:00:00', added_by: 'admin' }],
@@ -217,10 +237,22 @@ describe('the Workspaces screen', () => {
     expect(await screen.findByText('Members of team-b')).toBeInTheDocument();
     expect(document.querySelector('#workspace-members tr[data-name="bea"]')).not.toBeNull();
 
+    // only existing administrators, and not the ones already in it; a server-wide role listed apart
     const form = document.getElementById('add-member')!;
-    await userEvent.type(within(form).getByLabelText('Administrator'), 'carl');
+    const picker = within(form).getByLabelText('Administrator');
+    expect(picker.tagName).toBe('SELECT');
+    await waitFor(() => expect(within(picker).getAllByRole('option')).toHaveLength(4));
+    expect(
+      within(picker)
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(['Choose an administrator', 'carl', 'ed · inactive', 'dora · server-wide owner']);
+    expect(within(picker).getByRole('group', { name: 'Already reach every workspace' })).toBeInTheDocument();
+    expect(within(form).getByRole('button', { name: 'Add member' })).toBeDisabled();
+    await userEvent.selectOptions(picker, 'carl');
     await userEvent.click(within(form).getByRole('button', { name: 'Add member' }));
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+    expect(calls.find((c) => c.method === 'PUT')!.path).toBe('/api/v1/workspaces/team-b/members/carl');
     expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({ role: 'developer' });
 
     await userEvent.click(screen.getByRole('button', { name: 'New workspace' }));
@@ -229,5 +261,37 @@ describe('the Workspaces screen', () => {
     await userEvent.click(within(drawer).getByRole('button', { name: 'Create workspace' }));
     await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true));
     expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ name: 'team-c', description: null });
+  });
+
+  it('lets a workspace’s own owner type a name: they can’t list the administrators', async () => {
+    const { calls } = fakeBackend({
+      ...baseRoutes(),
+      'GET /api/v1/me': () =>
+        me({
+          role: 'owner',
+          server_wide: false,
+          capabilities: ['workspaces.read', 'queries.read', 'connections.read', 'self'],
+          workspaces: { 'team-b': 'owner' },
+        }),
+      'GET /api/v1/workspaces': () => ({ items: [workspace('team-b', 1)] }),
+      'GET /api/v1/workspaces/team-b/members': () => ({
+        items: [{ admin: 'bea', role: 'owner', created_at: '2026-10-16 09:00:00', added_by: 'admin' }],
+      }),
+      'PUT /api/v1/workspaces/team-b/members/carl': () => ({
+        admin: 'carl',
+        role: 'developer',
+        created_at: '2026-10-16 10:00:00',
+        added_by: 'bea',
+      }),
+    });
+    renderAt('/workspaces');
+    expect(await screen.findByText('Members of team-b')).toBeInTheDocument();
+    const form = await waitFor(() => document.getElementById('add-member')!);
+    const field = within(form).getByLabelText('Administrator');
+    expect(field.tagName).toBe('INPUT');
+    await userEvent.type(field, 'carl');
+    await userEvent.click(within(form).getByRole('button', { name: 'Add member' }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+    expect(calls.some((c) => c.path.endsWith('/api/v1/administrators'))).toBe(false);
   });
 });

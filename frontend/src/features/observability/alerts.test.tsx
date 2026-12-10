@@ -2,6 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { ALERT_TABS, type Alert } from '@/app/alerts';
 import { fakeBackend } from '@/test/fakeBackend';
 import { baseRoutes } from '@/test/fixtures';
 import { renderAt } from '@/test/renderApp';
@@ -72,11 +73,13 @@ describe('Alerts', () => {
         'Query errors0',
         'Slow queries1',
         'Rate limits0',
+        'Delivery0',
         'Agents0',
         'Sign-in0',
         'Open access0',
         'Audit log0',
-        'Encryption key0',
+        'Secrets0',
+        'Instances0',
         'Run history0',
       ]),
     );
@@ -153,6 +156,57 @@ describe('Alerts', () => {
         'connection_failing:pg': expect.any(Number),
       }),
     );
+  });
+
+  it('puts every kind of alert in a tab of its own', () => {
+    // a Record over the kinds the API names: a kind added to it fails the type check until it is listed here
+    const every: Record<Alert['kind'], true> = {
+      open_server: true,
+      break_glass_used: true,
+      connection_failing: true,
+      key_expired: true,
+      key_expiring: true,
+      query_errors: true,
+      query_timeouts: true,
+      query_slow: true,
+      key_rate_limited: true,
+      client_rate_limited: true,
+      query_limited: true,
+      history_failed: true,
+      history_dropped: true,
+      query_share: true,
+      instances_not_shared: true,
+      instances_versions_differ: true,
+      rate_limits_not_shared: true,
+      export_failing: true,
+      key_unused: true,
+      agent_unusual_volume: true,
+      sso_unreachable: true,
+      writes_awaiting_approval: true,
+      encryption_key_rotation_incomplete: true,
+      quota_nearly_used: true,
+      audit_chain_broken: true,
+      audit_delivery_behind: true,
+      secret_provider_failing: true,
+      webhook_failing: true,
+    };
+    const tabs = Object.keys(every).map((kind) =>
+      ALERT_TABS.filter((t) => (t.kinds as string[]).includes(kind)),
+    );
+    expect(Object.keys(every).filter((_, i) => tabs[i]!.length !== 1)).toEqual([]);
+  });
+
+  it('opens Webhooks from a failing webhook', async () => {
+    fakeBackend({
+      ...routes([
+        alert('webhook_failing:crm', 'warning', "Webhook 'crm' is failing", { type: 'webhook', name: 'crm' }),
+      ]),
+      'GET /api/v1/webhooks': () => ({ items: [] }),
+    });
+    renderAt('/alerts/delivery');
+    await screen.findByText("Webhook 'crm' is failing");
+    await userEvent.click(screen.getByRole('button', { name: 'Open webhooks' }));
+    await waitFor(() => expect(document.getElementById('crumb-page')).toHaveTextContent('Webhooks'));
   });
 
   it('says all clear when there is nothing', async () => {

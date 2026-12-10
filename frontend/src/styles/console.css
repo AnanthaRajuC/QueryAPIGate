@@ -765,7 +765,8 @@ h1 .tag.experimental {
 
 /* The MCP server screen (McpPage.tsx): one panel, three tabs - the query page's .subtabs, inside a panel with no
    padding of its own. */
-.mcp-panel .subtabs {
+.mcp-panel .subtabs,
+.key-tabs .subtabs {
   margin: 0;
   padding: 0 12px;
 }
@@ -1507,14 +1508,22 @@ body.side-collapsed .side-toggle-icon i {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.server-card-foot {
-  padding: 6px 12px 0;
-  font-size: 11.5px;
+/* the wordmark with the server's version under it, top left */
+.side-lockup {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.side-version {
+  font: 11px/1 var(--mono);
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
 }
-body.side-collapsed .server-card-text,
-body.side-collapsed .server-card-foot {
+body.side-collapsed .side-lockup {
+  display: none;
+}
+body.side-collapsed .server-card-text {
   display: none;
 }
 body.side-collapsed .server-card-box {
@@ -1525,7 +1534,7 @@ body.side-collapsed .server-card-box {
 }
 @media (max-width: 980px) {
   .server-card-text,
-  .server-card-foot {
+  .side-lockup {
     display: none;
   }
   .server-card-box {
@@ -1959,7 +1968,7 @@ body.side-collapsed .side-foot .popover.above {
   background: none;
 }
 .home-tiles .stat-tile {
-  flex: 1 1 150px;
+  flex: 1 1 130px;
   gap: 4px;
   border-radius: 8px;
   background: var(--surface-2);
@@ -1975,6 +1984,7 @@ body.side-collapsed .side-foot .popover.above {
 .home-tiles .stat-tile .value {
   font-size: 24px;
   line-height: 1.2;
+  white-space: nowrap;
 }
 .home-pool small {
   font: 400 12px var(--sans);
@@ -2981,8 +2991,9 @@ a.flow-node:focus-visible {
   }
 }
 
-/* New API key (NewApiKeyPage, /api-keys/new): its grants in sections, and beside them a summary that stays in view
-   with Create under it - one column, the summary last, on a narrow screen. */
+/* New API key, New role, New API and New collection (NewApiKeyPage, NewRolePage, NewApiPage): the form in sections,
+   and beside them a summary that stays in view with Create under it - one column, the summary last, on a narrow
+   screen. */
 .newkey {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 300px;
@@ -3059,6 +3070,7 @@ a.flow-node:focus-visible {
 .newkey-actions {
   margin-top: auto;
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   justify-content: flex-end;
   padding: 12px;
@@ -3066,6 +3078,16 @@ a.flow-node:focus-visible {
 }
 .newkey-created {
   max-width: 640px;
+}
+/* New CDC source: room between the live-queries-off notice and the form, or the secret once created */
+#live-queries-off + .newkey,
+#live-queries-off + .cdc-created {
+  margin-top: 16px;
+}
+/* New connection: Test connection in the summary, above Create */
+.newconn-test .test-row {
+  padding: 0 12px 12px;
+  margin: 0;
 }
 .newkey-created .form {
   min-height: 0;
@@ -3470,6 +3492,14 @@ a.flow-node:focus-visible {
   padding: 4px 2px 6px;
   overflow-x: auto;
 }
+/* with a Cache column between the APIs and the databases: narrower gaps, so five fit */
+.hf-canvas.with-cache,
+.hf-heads.with-cache {
+  grid-template-columns:
+    minmax(120px, 1fr) minmax(110px, 0.75fr) minmax(140px, 1fr) minmax(110px, 0.75fr)
+    minmax(120px, 1fr);
+  column-gap: clamp(30px, 4.5vw, 84px);
+}
 .hf-col {
   display: flex;
   flex-direction: column;
@@ -3512,8 +3542,20 @@ a.flow-node:focus-visible {
   white-space: nowrap;
 }
 .hf-box small {
+  overflow: hidden;
   font-size: 11.5px;
   color: var(--ink-3);
+  text-overflow: ellipsis;
+  white-space: nowrap; /* one line each, so a column's boxes line up with the next's */
+}
+.hf-gap {
+  visibility: hidden;
+  align-self: flex-end;
+  width: 0;
+  padding-right: 0;
+  padding-left: 0;
+  border-right-width: 0;
+  border-left-width: 0;
 }
 a.hf-box:hover {
   border-color: var(--accent);
@@ -3829,4 +3871,15 @@ table.busiest .bar-cell {
   .live-label .live-dot {
     animation: none;
   }
+}
+
+/* An API key's tabs (ApiKeyDetailPage): a line under the tabs saying what the tab lists, and the usage filters */
+.key-tab-note {
+  margin: 0;
+  padding: 10px 14px 6px;
+  font-size: 12.5px;
+}
+.key-usage-filters {
+  flex-wrap: wrap;
+  gap: 8px;
 }

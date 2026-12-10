@@ -1957,11 +1957,13 @@ label, and signed-in users under one `jwt`, so no person's name is a label.
   the bucketed output from growing with the number of keys).
 - `queryapigate_queries_total` - SQL queries by connection, dialect, status (`success`/`error`) and the calling
   key's name. `queryapigate_query_duration_seconds` - the same latency, by connection and dialect only.
-- `queryapigate_saved_query_calls_total` - calls of a saved query by query and HTTP status: through `/q/<name>`,
-  answered by the server or a data plane, run or from the cache, and as an MCP tool. A call counts once the query is
-  found, so a name a caller makes up never becomes a label; one refused before that (no key, the client's or key's
-  rate limit) counts only in `queryapigate_requests_total`. One series per saved query and status. The Console's
-  Home draws its traffic by API from it.
+- `queryapigate_saved_query_calls_total` - calls of a saved query by query, HTTP status and what its response cache
+  did: through `/q/<name>`, answered by the server or a data plane, and as an MCP tool. `cache` is `hit` (answered
+  from the cache, the database not asked), `miss` (the database asked and the answer kept) or `none` (not cached -
+  an MCP tool call is never cached). A call counts once the query is found, so a name a caller makes up never becomes
+  a label; one refused before that (no key, the client's or key's rate limit) counts only in
+  `queryapigate_requests_total`. One series per saved query, status and cache result. The Console's Home and a
+  query's Flow tab draw their traffic and cache hit rates from it.
 - `queryapigate_rows_returned_total` - total rows actually returned, by connection, dialect and the calling
   key's name: the trimmed page for a paged query, or however many rows made it out of a streaming export
   before it finished or failed partway through (a partial count on failure is still counted - that data
@@ -2549,7 +2551,8 @@ does (a key extended, a connection fixed, a query sped up).
 ~~~
 
 `id` (kind and subject) stays the same while the condition holds, so a client can remember which alerts it has
-already reported or dismissed. `target` names what to fix: a `key`, `query`, `connection`, or a `settings` section.
+already reported or dismissed. `target` names what to fix: a `key`, `query`, `connection`, `export`, `webhook`,
+`agent`, the `approvals` waiting, the `audit` log, or a `settings` section.
 
 | Kind | Severity | When |
 |------|----------|------|

@@ -9,9 +9,12 @@ import { useServerPulse } from '@/app/metrics';
 import { LiveChart } from '@/components/LiveChart';
 import { LiveLines, type LiveEdge } from '@/components/LiveLines';
 import { StatTile } from '@/components/StatTile';
+import { Time } from '@/components/Time';
 import {
   dotsFor,
+  hitShare,
   msText,
+  NO_CALLS,
   parseLimit,
   perSecond,
   timeline,
@@ -20,6 +23,7 @@ import {
   type Tally,
 } from '@/lib/live';
 import { rateText, uptimeText } from '@/lib/metrics';
+import { absolute } from '@/lib/time';
 
 // Home's live parts (marketing plan, 2026-12-09): what needs attention in one sentence, the numbers now, traffic over
 // the last minutes, where it flows, the busiest APIs, the server's health and who runs close to a limit. All from the
@@ -110,9 +114,28 @@ export function HealthBanner({ snaps }: { snaps: Snapshot[] | null }) {
   );
 }
 
-/** The numbers now: calls a second, errors and latency over five minutes, rate limiting, the cache, queries running. */
-export function LiveTiles({ snaps }: { snaps: Snapshot[] }) {
+/** The numbers now: calls a second, errors and latency over five minutes, rate limiting, the cache, queries running,
+ * and how long the server has been up. */
+export function LiveTiles({
+  snaps,
+  uptime,
+  startedAt,
+}: {
+  snaps: Snapshot[];
+  uptime: number | null;
+  startedAt: number | null;
+}) {
   const last = snaps.at(-1)!;
+  const health = useHealth().data;
+  const { several } = useServerPulse();
+  // when it started, as a server timestamp, so <Time> shows it in the zone and format Settings > Appearance say
+  const started =
+    startedAt === null || !health
+      ? null
+      : absolute(startedAt, 'Server', {
+          name: health.time_zone ?? null,
+          offset: health.utc_offset ?? '+00:00',
+        }).text;
   const now = windowOf(snaps, NOW);
   const recent = windowOf(snaps, RECENT);
   const errors = recent ? pct(recent.failed, recent.calls) : 0;
@@ -178,6 +201,22 @@ export function LiveTiles({ snaps }: { snaps: Snapshot[] }) {
             <span id="home-pool-idle">{last.poolIdle}</span> idle
           </>
         }
+      />
+      <StatTile
+        label="Uptime"
+        value={uptime === null ? '—' : uptimeText(uptime)}
+        id="home-uptime"
+        sub={
+          started ? (
+            <>
+              {several ? 'This server, since ' : 'Since '}
+              <Time value={started} seconds={false} short />
+            </>
+          ) : (
+            'Not reported'
+          )
+        }
+        title={`How long this server process has been running${several ? ' - the instance that answered, of several' : ''}`}
       />
     </div>
   );
@@ -278,12 +317,8 @@ function busiest(tallies: Record<string, Tally>, max = MAX_BOXES) {
   if (sorted.length <= max) return { shown: sorted, rest: null };
   const rest = sorted.slice(max - 1);
   const sum = rest.reduce(
-    (t, [, v]) => ({ calls: t.calls + v.calls, failed: t.failed + v.failed, limited: 0 }),
-    {
-      calls: 0,
-      failed: 0,
-      limited: 0,
-    },
+    (t, [, v]) => ({ ...t, calls: t.calls + v.calls, failed: t.failed + v.failed }),
+    NO_CALLS,
   );
   return {
     shown: sorted.slice(0, max - 1),
@@ -292,6 +327,17 @@ function busiest(tallies: Record<string, Tally>, max = MAX_BOXES) {
 }
 
 type FlowBox = { id: string; title: string; sub: string; to?: string; tone?: 'warn' | 'bad' | 'idle' };
+
+/** An empty place in the Cache column, level with an API that isn't cached: no width, at the column's right edge, so
+ * the API's line runs straight across its own row and turns towards the database only past the cache boxes. */
+function Gap({ id }: { id: string }) {
+  return (
+    <div className="hf-box hf-gap" data-node={id} aria-hidden="true">
+      <b>&nbsp;</b>
+      <small>&nbsp;</small>
+    </div>
+  );
+}
 
 function Box({ box }: { box: FlowBox }) {
   const inner = (
@@ -312,17 +358,21 @@ function Box({ box }: { box: FlowBox }) {
   );
 }
 
-/** Where the traffic goes, live: callers -> the gateway -> the APIs they call -> the connections those read. A box per
- * caller, API and connection busy in the last five minutes, the busiest first; a line's thickness is its share of
- * those calls, and dots run along it while calls travel it now. */
+/** Where the traffic goes, live: callers -> the gateway -> the APIs they call -> their response cache, for one that's
+ * cached -> the databases they read. A box per caller, API and database busy in the last five minutes, the busiest
+ * first; a line's thickness is its share of those calls, and dots run along it while calls travel it now. A cached
+ * API's line on to its database carries only what the cache didn't answer. */
 export function DataFlow({ snaps, alerts }: { snaps: Snapshot[]; alerts: Alert[] }) {
   const host = useRef<HTMLDivElement>(null);
   const queries = useAllQueries().data ?? [];
+  const connections = useConnections().data ?? [];
   const recent = windowOf(snaps, RECENT);
   const now = windowOf(snaps, NOW);
   if (!recent || !now) return <section id="home-flow" className="home-flow" aria-label="Data flow" />;
 
   const connectionOf = new Map(queries.map((q) => [q.name, q.connection_name]));
+  const ttlOf = new Map(queries.map((q) => [q.name, q.cache_ttl]));
+  const engineOf = new Map(connections.map((c) => [c.name, c.db]));
   const failingConnections = new Set(
     alerts.filter((a) => a.kind === 'connection_failing').map((a) => a.target?.name ?? ''),
   );
@@ -340,7 +390,7 @@ export function DataFlow({ snaps, alerts }: { snaps: Snapshot[]; alerts: Alert[]
         .filter((q) => q.published_version !== null)
         .sort((a, b) => (b.last_used_at ?? '').localeCompare(a.last_used_at ?? ''))
         .slice(0, MAX_BOXES - 1)
-        .map((q) => [q.name, { calls: 0, failed: 0, limited: 0 }]),
+        .map((q) => [q.name, NO_CALLS]),
     );
   }
   const apis = busiest(apiTallies);
@@ -367,19 +417,47 @@ export function DataFlow({ snaps, alerts }: { snaps: Snapshot[]; alerts: Alert[]
   if (adhoc > 0)
     apiBoxes.push({ id: 'api:adhoc', title: 'Ad-hoc SQL', sub: `${rateText(perSecond(adhocNow, now))}/s` });
 
-  // the connections the shown APIs read, the busiest first
+  // the response cache, beside each API that has one: how much of what reached it, it answered
+  const cached = (name: string) => {
+    const t = recent.byQuery[name];
+    return Boolean(ttlOf.get(name)) || Boolean(t && t.hits + t.misses > 0);
+  };
+  const cacheSlots: (FlowBox | null)[] = apiBoxes.map((box) => {
+    const name = box.id.slice('api:'.length);
+    if (!box.id.startsWith('api:') || box.id === 'api:+' || box.id === 'api:adhoc' || !cached(name))
+      return null;
+    const share = hitShare(recent.byQuery[name]);
+    const ttl = ttlOf.get(name);
+    return {
+      id: 'cache:' + name,
+      title: ttl ? `Cached ${ttl} s` : 'Cached',
+      sub:
+        share === null
+          ? 'no calls lately'
+          : `${Math.round(100 * share)}% hits · ${rateText(rateNow(now.byQuery[name]?.hits))}/s`,
+      to: '/caching',
+      tone: share === null ? 'idle' : undefined,
+    };
+  });
+  const cacheShown = cacheSlots.some(Boolean);
+
+  // the databases the shown APIs read, the busiest first
   const connectionNames = [
     ...new Set(apis.shown.map(([name]) => connectionOf.get(name)).filter((c): c is string => Boolean(c))),
   ].sort((a, b) => (recent.byConnection[b]?.calls ?? 0) - (recent.byConnection[a]?.calls ?? 0));
-  const connectionBoxes: FlowBox[] = connectionNames.slice(0, MAX_BOXES).map((name) => ({
-    id: 'conn:' + name,
-    title: name,
-    sub: failingConnections.has(name)
+  const connectionBoxes: FlowBox[] = connectionNames.slice(0, MAX_BOXES).map((name) => {
+    const engine = engineOf.get(name);
+    const doing = failingConnections.has(name)
       ? 'failing'
-      : `${rateText(rateNow(now.byConnection[name]?.calls))} queries/s`,
-    to: '/connections',
-    tone: failingConnections.has(name) ? 'bad' : recent.byConnection[name]?.calls ? undefined : 'idle',
-  }));
+      : `${rateText(rateNow(now.byConnection[name]?.calls))} queries/s`;
+    return {
+      id: 'conn:' + name,
+      title: name,
+      sub: engine ? `${engine} · ${doing}` : doing,
+      to: '/connections',
+      tone: failingConnections.has(name) ? 'bad' : recent.byConnection[name]?.calls ? undefined : 'idle',
+    };
+  });
 
   const callerBoxes: FlowBox[] = callers.shown.map(([label, t]) => ({
     id: 'caller:' + label,
@@ -443,21 +521,31 @@ export function DataFlow({ snaps, alerts }: { snaps: Snapshot[]; alerts: Alert[]
         callers.rest.names.reduce((n, k) => n + rateNow(now.byKey[k]?.calls), 0),
       ),
     );
-  for (const [name, t] of apis.shown) {
+  for (const [i, [name, t]] of apis.shown.entries()) {
     const perSec = rateNow(now.byQuery[name]?.calls);
     edges.push(edge('a-' + name, 'gateway', 'api:' + name, t.calls, perSec, t.failed ? 'bad' : undefined));
     const conn = connectionOf.get(name);
-    if (conn && connectionNames.slice(0, MAX_BOXES).includes(conn))
-      edges.push(
-        edge(
-          'q-' + name,
-          'api:' + name,
-          'conn:' + conn,
-          t.calls,
-          perSec,
-          failingConnections.has(conn) ? 'bad' : t.failed ? 'bad' : undefined,
-        ),
-      );
+    const drawnConn = conn && connectionNames.slice(0, MAX_BOXES).includes(conn) ? 'conn:' + conn : null;
+    const tone = (conn && failingConnections.has(conn)) || t.failed ? 'bad' : undefined;
+    if (cacheSlots.some((b) => b?.id === 'cache:' + name)) {
+      // into its cache, and on to the database with what the cache didn't answer
+      edges.push(edge('k-' + name, 'api:' + name, 'cache:' + name, t.calls, perSec));
+      if (drawnConn)
+        edges.push(
+          edge(
+            'q-' + name,
+            'cache:' + name,
+            drawnConn,
+            t.calls - t.hits,
+            rateNow(now.byQuery[name]?.calls) - rateNow(now.byQuery[name]?.hits),
+            t.calls - t.hits > 0 ? tone : undefined,
+          ),
+        );
+    } else if (drawnConn && cacheShown) {
+      // across its row's empty place in the Cache column, then on to the database
+      edges.push(edge('g-' + name, 'api:' + name, 'gap:' + i, t.calls, perSec, tone));
+      edges.push(edge('q-' + name, 'gap:' + i, drawnConn, t.calls, perSec, tone));
+    } else if (drawnConn) edges.push(edge('q-' + name, 'api:' + name, drawnConn, t.calls, perSec, tone));
   }
   if (apis.rest)
     edges.push(
@@ -485,13 +573,14 @@ export function DataFlow({ snaps, alerts }: { snaps: Snapshot[]; alerts: Alert[]
             : 'Thicker line = more calls in 5 minutes; dots = calls now'}
         </span>
       </div>
-      <div className="hf-heads" aria-hidden="true">
+      <div className={'hf-heads' + (cacheShown ? ' with-cache' : '')} aria-hidden="true">
         <span>Callers</span>
         <span>Gateway</span>
         <span>APIs</span>
-        <span>Connections</span>
+        {cacheShown ? <span>Cache</span> : null}
+        <span>Databases</span>
       </div>
-      <div className="hf-canvas" ref={host}>
+      <div className={'hf-canvas' + (cacheShown ? ' with-cache' : '')} ref={host}>
         <LiveLines host={host} edges={edges} />
         <div className="hf-col" aria-label="Callers">
           {callerBoxes.length ? (
@@ -513,7 +602,14 @@ export function DataFlow({ snaps, alerts }: { snaps: Snapshot[]; alerts: Alert[]
             <p className="dim">None published</p>
           )}
         </div>
-        <div className="hf-col" aria-label="Connections">
+        {cacheShown ? (
+          <div className="hf-col" aria-label="Cache">
+            {cacheSlots.map((b, i) =>
+              b ? <Box key={b.id} box={b} /> : <Gap key={'gap' + i} id={'gap:' + i} />,
+            )}
+          </div>
+        ) : null}
+        <div className="hf-col" aria-label="Databases">
           {connectionBoxes.map((b) => (
             <Box key={b.id} box={b} />
           ))}
@@ -601,7 +697,7 @@ function HealthRow({ ok, label, value }: { ok: boolean | null; label: string; va
 
 /** The server's own health: what it depends on answering, its history keeping up, the cache and data plane earning
  * their keep, how long it has run and what version. */
-export function ServerHealth({ snaps, uptime }: { snaps: Snapshot[]; uptime: number | null }) {
+export function ServerHealth({ snaps }: { snaps: Snapshot[] }) {
   const ready = useQuery({
     queryKey: ['home', 'ready'],
     queryFn: async (): Promise<Ready> => (await apiFetch('/ready')).json() as Promise<Ready>,
@@ -668,7 +764,6 @@ export function ServerHealth({ snaps, uptime }: { snaps: Snapshot[]; uptime: num
               : 'No cacheable calls lately'
           }
         />
-        <HealthRow ok={null} label="Uptime" value={uptime === null ? '—' : uptimeText(uptime)} />
         <HealthRow ok={null} label="Version" value={version ? 'v' + version : '…'} />
       </ul>
     </section>

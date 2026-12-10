@@ -89,7 +89,7 @@ describe('Console shell - the classic frame', () => {
     const instances = (n: number) => () => ({ items: Array(n).fill({ role: 'serve' }), problems: [] });
     const asked = (calls: { path: string }[]) => calls.filter((c) => c.path === '/metrics').length;
 
-    it('shows its calls a second, address, version and uptime', async () => {
+    it('shows its calls a second and address - its version under the wordmark, its uptime on hover', async () => {
       let calls = 100;
       fakeBackend({
         ...baseRoutes(),
@@ -98,11 +98,16 @@ describe('Console shell - the classic frame', () => {
         'GET /metrics': () => metrics((calls += 50)),
       });
       renderAt('/help');
-      await waitFor(() => expect(card()).toHaveTextContent('v9.9.9, up 2m 58s'));
+      await waitFor(() =>
+        expect(card()).toHaveAttribute('title', expect.stringContaining('v9.9.9, up 2m 58s')),
+      );
+      expect(document.querySelector('.side-head #version')).toHaveTextContent('v9.9.9');
       expect(card()).toHaveTextContent(window.location.host);
+      expect(card()).not.toHaveTextContent('v9.9.9');
+      expect(card()).not.toHaveTextContent('up 2m');
       expect(card()).not.toHaveTextContent('req/s'); // not known from one reading
       await waitFor(() => expect(card()).toHaveTextContent(/Live · (9\.\d|10) req\/s/), { timeout: 7000 });
-      expect(card()).not.toHaveTextContent('this server');
+      expect(card().title).not.toContain('this server');
     }, 10_000);
 
     it("says they're one server's, where there are several", async () => {
@@ -113,7 +118,7 @@ describe('Console shell - the classic frame', () => {
         'GET /metrics': () => metrics(1),
       });
       renderAt('/help');
-      await waitFor(() => expect(card()).toHaveTextContent('up 2m 58s, this server'));
+      await waitFor(() => expect(card().title).toContain('up 2m 58s, this server'));
     });
 
     it("doesn't ask for metrics the role can't read", async () => {
@@ -124,9 +129,10 @@ describe('Console shell - the classic frame', () => {
           'GET /metrics': () => metrics(1),
         });
         const { unmount } = renderAt('/help');
-        await waitFor(() => expect(card()).toHaveTextContent(`Live${window.location.host}v9.9.9`));
+        await waitFor(() => expect(card()).toHaveTextContent(`Live${window.location.host}`));
+        await waitFor(() => expect(card().title).toContain('v9.9.9'));
         await screen.findByRole('button', { name: /Account: alice/ });
-        expect(card()).not.toHaveTextContent('up ');
+        expect(card().title).not.toContain('up ');
         expect(asked(calls)).toBe(0);
         unmount();
       }

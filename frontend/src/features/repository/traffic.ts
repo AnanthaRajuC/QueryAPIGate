@@ -24,7 +24,9 @@ export function trafficCounts(r: {
   for (const [way, n] of Object.entries(r.byTransport)) if (way !== 'export') counts[`${way}|applies`] = n;
   for (const e of r.feeds) counts[`export:${e.name}|applies`] = r.byDestination[e.destination] ?? 0;
   counts['applies|query'] = r.total;
-  if (r.connection) counts['query|conn'] = r.total;
+  // a run went through the cache lane - missing it, or not cached - to the database
+  counts['query|cache'] = r.total;
+  if (r.connection) counts['cache|conn'] = r.total;
   for (const d of new Set(r.feeds.map((e) => e.destination)))
     counts[`query|dest:${d}`] = r.byDestination[d] ?? 0;
   return counts;
@@ -39,7 +41,8 @@ const LIVE_WINDOW = 10_000;
 type Seen = { at: number; failed: boolean };
 
 /** The lines a run took, by their `from|to`: its key to its way in, the way in (or its export) into what applies (the
- * lane, `applies`) and out to the API, the API to its connection and to a destination it wrote to. */
+ * lane, `applies`) and out to the API, through its cache to its connection - a run is a call the cache didn't answer -
+ * and to a destination it wrote to. */
 export function pathOf(event: RunEvent, exports: { name: string; destination: string }[]) {
   const way = event.entry.transport ?? event.source ?? 'rest';
   const destination = event.entry.destination ?? null;
@@ -47,7 +50,7 @@ export function pathOf(event: RunEvent, exports: { name: string; destination: st
   const lines = [] as string[];
   if (event.entry.key_name) lines.push(`key:${event.entry.key_name}|${way}`);
   lines.push(exported ? `export:${exported.name}|applies` : `${way}|applies`);
-  lines.push('applies|query', 'query|conn');
+  lines.push('applies|query', 'query|cache', 'cache|conn');
   if (destination) lines.push(`query|dest:${destination}`);
   return lines;
 }

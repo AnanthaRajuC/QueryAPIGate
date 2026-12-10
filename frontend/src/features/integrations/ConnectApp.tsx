@@ -185,7 +185,7 @@ export function ConnectApp({ settings }: { settings: Setting[] }) {
                 ) : (
                   <>
                     In prometheus.yml. Without a token, <code>/metrics</code> may answer only this machine:{' '}
-                    <Link to="/integrations/operations">set one up</Link>.
+                    <Link to="/integrations/monitoring">set one up</Link>.
                   </>
                 )
               }

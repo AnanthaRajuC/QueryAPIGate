@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 
 import {
@@ -23,9 +23,6 @@ import { PageTitle } from '@/components/PageTitle';
 // API key and role - how each reaches it (Q a named query, C a collection, W a whole connection) - with the
 // connection → table drill-down ("which queries already expose this table?"), database and reach filters, a search
 // that narrows whichever axis it matches, and sortable columns.
-
-// "New API on <table>" opens the query form, which carries the SQL editor: loaded on first use.
-const QueryForm = lazy(() => import('@/features/repository/forms').then((m) => ({ default: m.QueryForm })));
 
 const CODE = { query: 'Q', collection: 'C', connection: 'W' } as const;
 const INFO_HEADERS = ['Database', 'Created', 'Last modified', 'Last used', 'Version'];
@@ -150,16 +147,8 @@ export function AccessMapPage() {
               ? JSON.stringify({ collection: st.table, filter: {} }, null, 2)
               : 'SELECT * FROM ' + st.table
             : undefined;
-          navigate('/queries');
-          openDrawer({
-            title: 'New API',
-            kicker: 'POST /api/v1/queries',
-            content: (
-              <Suspense fallback={<Loading />}>
-                <QueryForm starter={{ connection: st.conn, sql }} />
-              </Suspense>
-            ),
-          });
+          const search = new URLSearchParams({ connection: st.conn, ...(sql ? { sql } : {}) });
+          navigate(`/queries/new/api?${search.toString()}`);
         };
         body = (
           <div className="empty">

@@ -134,19 +134,27 @@ export const ALERT_TABS: { id: string; label: string; kinds: Alert['kind'][]; ab
   {
     id: 'slow-queries',
     label: 'Slow queries',
-    kinds: ['query_slow', 'query_timeouts'],
+    kinds: ['query_slow', 'query_timeouts', 'query_share'],
     about:
-      'Saved queries whose typical (median) run is over QUERYAPIGATE_SLOW_QUERY_THRESHOLD, or that timed out in ' +
-      'the last 24 hours.',
+      'Saved queries whose typical (median) run is over QUERYAPIGATE_SLOW_QUERY_THRESHOLD, that timed out in the ' +
+      'last 24 hours, or that were refused for holding their share of the server (QUERYAPIGATE_QUERY_SHARE).',
   },
   {
     id: 'rate-limits',
     label: 'Rate limits',
-    kinds: ['key_rate_limited', 'client_rate_limited', 'quota_nearly_used'],
+    kinds: ['key_rate_limited', 'client_rate_limited', 'query_limited', 'quota_nearly_used'],
     about:
-      'API keys refused by their own rate_limit, and client addresses refused by QUERYAPIGATE_RATE_LIMIT, 10 times ' +
-      'or more in the last hour (counted by this server since it started) - and keys that have used 80% or all of ' +
-      'a usage quota.',
+      'API keys refused by their own rate_limit, client addresses refused by QUERYAPIGATE_RATE_LIMIT, and saved ' +
+      'queries refused by their own rate_limit or max_concurrent, 10 times or more in the last hour (counted by ' +
+      'this server since it started) - and keys that have used 80% or all of a usage quota.',
+  },
+  {
+    id: 'delivery',
+    label: 'Delivery',
+    kinds: ['export_failing', 'webhook_failing'],
+    about:
+      'Exports whose newest run failed, and webhooks that have acknowledged nothing for 24 hours - nothing new ' +
+      'reaches them until fixed.',
   },
   {
     id: 'agents',
@@ -170,20 +178,29 @@ export const ALERT_TABS: { id: string; label: string; kinds: Alert['kind'][]; ab
     about: 'Whether the server runs with no API key at all, letting anyone query and change it.',
   },
   {
-    id: 'audit-chain',
+    id: 'audit-log',
     label: 'Audit log',
-    kinds: ['audit_chain_broken'],
+    kinds: ['audit_chain_broken', 'audit_delivery_behind'],
     about:
       "The audit log's hash chain not verifying - an entry changed, removed, inserted or reordered since it was " +
-      'written (checked every 5 minutes).',
+      'written (checked every 5 minutes) - and a SIEM output more than 5 minutes behind, or failing.',
   },
   {
-    id: 'encryption',
-    label: 'Encryption key',
-    kinds: ['encryption_key_rotation_incomplete'],
+    id: 'secrets',
+    label: 'Secrets',
+    kinds: ['secret_provider_failing', 'encryption_key_rotation_incomplete'],
     about:
-      'A rotation of QUERYAPIGATE_ENCRYPTION_KEY that is not finished: passwords still encrypted with an old key (run ' +
-      'queryapigate rekey), or old keys still listed once nothing uses them.',
+      'A secret provider - a file, Vault, AWS - failing for 5 minutes, and a rotation of ' +
+      'QUERYAPIGATE_ENCRYPTION_KEY that is not finished: passwords still encrypted with an old key (run queryapigate ' +
+      'rekey), or old keys still listed once nothing uses them.',
+  },
+  {
+    id: 'instances',
+    label: 'Instances',
+    kinds: ['instances_not_shared', 'instances_versions_differ', 'rate_limits_not_shared'],
+    about:
+      'Several instances on one store: without Redis to share rate limits, on different versions, or counting rate ' +
+      'limits each on its own because Redis failed a check in the last 10 minutes.',
   },
   {
     id: 'run-history',

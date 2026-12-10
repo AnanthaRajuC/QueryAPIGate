@@ -478,11 +478,12 @@ class MetricsEndpointTests(AppTestCase):
         self.assertEqual(hits - before_hits, 1)
         self.assertEqual(misses - before_misses, 1)
 
-    def _calls_of(self, query, status='200'):
+    def _calls_of(self, query, status='200', cache=None):
+        """The query's calls with `status`: whatever the cache did, or only `cache` (hit, miss, none)."""
         body = self.client.get('/metrics').get_data(as_text=True)
-        match = re.search(re.escape(f'queryapigate_saved_query_calls_total{{query="{query}",status="{status}"}}')
-                          + r' (\d+)', body)
-        return int(match.group(1)) if match else 0
+        found = re.findall(re.escape(f'queryapigate_saved_query_calls_total{{query="{query}",status="{status}",cache="')
+                           + r'(\w+)"\} (\d+)', body)
+        return sum(int(n) for result, n in found if cache in (None, result))
 
     def test_a_saved_query_s_calls_are_counted_by_it_cached_or_not_never_by_a_made_up_name(self):
         save_query(self.client, {'author': 'a', 'description': 'd', 'filename': 'counted',
@@ -492,7 +493,9 @@ class MetricsEndpointTests(AppTestCase):
         self.assertEqual(self.client.get('/q/counted?version=9').status_code, 404)  # the query, a version it lacks
         self.assertEqual(self.client.get('/q/made_up_name').status_code, 404)
         self.assertEqual(self._calls_of('counted'), 2)
-        self.assertEqual(self._calls_of('counted', '404'), 1)
+        # what its cache did: the first asked the database, the second didn't
+        self.assertEqual((self._calls_of('counted', cache='miss'), self._calls_of('counted', cache='hit')), (1, 1))
+        self.assertEqual(self._calls_of('counted', '404', cache='none'), 1)
         body = self.client.get('/metrics').get_data(as_text=True)
         self.assertIn('# TYPE queryapigate_saved_query_calls_total counter', body)
         self.assertNotIn('made_up_name', body)  # a caller can't grow /metrics by the names it tries
@@ -505,7 +508,7 @@ class MetricsEndpointTests(AppTestCase):
             result = mcp_server.handle_call(self.client.application, '', '', '127.0.0.1', 'tooled', {})
             self.assertNotIn('_query', result)  # never sent to the client
             mcp_server.handle_call(self.client.application, '', '', '127.0.0.1', 'no_such_tool', {})
-        self.assertEqual(self._calls_of('tooled'), 1)
+        self.assertEqual(self._calls_of('tooled', cache='none'), 1)  # an MCP tool is never cached
         self.assertNotIn('no_such_tool', self.client.get('/metrics').get_data(as_text=True))
 
     def test_a_request_with_no_x_cache_header_touches_neither_counter(self):

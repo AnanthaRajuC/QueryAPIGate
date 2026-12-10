@@ -1,12 +1,13 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useMemo, useRef, useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router';
+import { useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Link, useNavigate } from 'react-router';
 
 import { ApiError, api, apiJson, unwrap } from '@/api/client';
 import { useAllQueries, useCan, useCollections, useConnections, type CollectionsInfo } from '@/app/data';
 import { Field, FormActions, useFeedback } from '@/app/feedback';
 import { MaskRulesField } from '@/features/access/MaskRules';
 import { maskPayload, type MaskRule } from '@/features/access/maskRules';
+import { Cautions, Section, SummaryFacts } from '@/features/access/newForm';
 import { SchemaField, useSchema } from '@/components/SchemaBrowser';
 import { SqlEditor, type SqlEditorHandle } from '@/components/SqlEditor';
 import { sqlParams } from '@/lib/sql';
@@ -24,6 +25,8 @@ import {
 // The classic API Repository drawers (ui.py openQueryForm, openMoveForm, openNewCollectionForm,
 // openRenameCollectionForm) - same fields, labels and hints. One addition: "Save as draft", because a version is
 // now a draft until it is published (ADR 0001). The primary Save publishes at once, exactly as Save always did.
+// New API and New collection are screens of their own (NewApiPage, NewCollectionPage: `page`), their fields in
+// sections beside a summary, like New API key; a new version, a move and a rename stay in the drawer.
 
 const COLLECTION_RE = /^[a-z0-9][a-z0-9._-]{0,62}$/;
 
@@ -44,8 +47,6 @@ function reportError(showError: ReturnType<typeof useFeedback>['showError'], err
 
 // ---- New API / New version ----
 
-/** New API, or (with `base`) a new version of one. `starter` pre-fills a new one's connection and SQL - the Access
- * map's "New API on <table>". */
 /** Before publishing a new version (ADR 0034): what it changes against the published one, from Validate - and when
  * that breaks something for callers who ran the query in the last 7 days, whether to publish anyway. Warn, never block:
  * the API publishes either way. A check that fails says nothing and lets the save go on. */
@@ -71,12 +72,16 @@ async function confirmChanges(name: string, body: QueryVersionInput) {
   }
 }
 
+/** New API, or (with `base`) a new version of one. `starter` pre-fills a new one's connection and SQL - the Access
+ * map's "New API on <table>". `page`: laid out for its own screen (NewApiPage) instead of the drawer. */
 export function QueryForm({
   base,
   starter,
+  page = false,
 }: {
   base?: { query: Query; version: QueryVersion; etag: string | null };
   starter?: { connection: string; sql?: string };
+  page?: boolean;
 }) {
   const navigate = useNavigate();
   const { closeDrawer, showError, toast } = useFeedback();
@@ -223,183 +228,286 @@ export function QueryForm({
     };
   }
 
-  return (
-    <form className="form" noValidate onSubmit={submit(true)}>
-      <Field
+  const nameField = (
+    <Field
+      id="q-filename"
+      label="Filename"
+      hint="Letters, digits, spaces, “.”, “_” and “-”. Saving an existing name adds a version."
+    >
+      <input
         id="q-filename"
-        label="Filename"
-        hint="Letters, digits, spaces, “.”, “_” and “-”. Saving an existing name adds a version."
-      >
-        <input
-          id="q-filename"
-          value={filename}
-          placeholder="films_by_rating"
-          required
-          autoComplete="off"
-          spellCheck={false}
-          readOnly={Boolean(base)}
-          autoFocus={!base}
-          onChange={(e) => setFilename(e.target.value)}
-        />
-      </Field>
-      <div className="grid2">
-        <Field id="q-author" label="Author">
-          <input
-            id="q-author"
-            value={author}
-            required
-            autoComplete="off"
-            spellCheck={false}
-            onChange={(e) => setAuthor(e.target.value)}
-          />
-        </Field>
-        <Field id="q-connection" label="Default connection">
-          <select id="q-connection" value={connection} onChange={(e) => setConnection(e.target.value)}>
-            <option value="">(none — must be given at run time)</option>
-            {connection && !connections.data?.some((c) => c.name === connection) ? (
-              <option value={connection}>{connection}</option>
-            ) : null}
-            {(connections.data ?? []).map((c) => (
-              <option key={c.name} value={c.name}>
-                {c.name + (c.active ? '' : ' (inactive)')}
-              </option>
-            ))}
-          </select>
-        </Field>
-      </div>
-      <div className="field">
-        <label htmlFor="q-sql">
-          {isMongo ? 'Query' : 'SQL'}
-          <span className="type">
-            {isMongo
-              ? 'a find() filter document - use ":name" for bound parameters'
-              : 'use :name for bound parameters'}
-          </span>
-        </label>
-        <SqlEditor
-          handle={editor}
-          id="q-sql"
-          value={sql}
-          onChange={setSql}
-          dialect={dialect}
-          schema={completion}
-          label={isMongo ? 'Query' : 'SQL'}
-          placeholder={
-            isMongo
-              ? '{"collection": "orders", "filter": {"status": ":status"}}'
-              : 'SELECT * FROM t WHERE id = :id'
-          }
-        />
-        <div className="refs">
-          {refs.length > 0 && <span className="hint">Bound in the query:</span>}
-          {refs.map((n) => (
-            <span key={n} className="tag">
-              :{n}
-            </span>
-          ))}
-        </div>
-      </div>
-      <SchemaField
-        connection={connection}
-        dialect={dialect}
-        editor={editor}
-        isMongo={isMongo}
-        onPreview={(table) => {
-          closeDrawer();
-          navigate('/designer', { state: { preview: { connection, table } } });
-        }}
+        value={filename}
+        placeholder="films_by_rating"
+        required
+        autoComplete="off"
+        spellCheck={false}
+        readOnly={Boolean(base)}
+        autoFocus={!base}
+        onChange={(e) => setFilename(e.target.value)}
       />
-      <Field id="q-description" label="Description">
+    </Field>
+  );
+  const authorAndConnection = (
+    <div className="grid2">
+      <Field id="q-author" label="Author">
         <input
-          id="q-description"
-          value={description}
+          id="q-author"
+          value={author}
           required
           autoComplete="off"
           spellCheck={false}
-          onChange={(e) => setDescription(e.target.value)}
+          onChange={(e) => setAuthor(e.target.value)}
         />
       </Field>
-      {!base && (
-        <div className="field">
-          <label htmlFor="q-collection">Collection</label>
-          <input
-            id="q-collection"
-            list="q-collection-list"
-            placeholder="optional — e.g. reporting"
-            autoComplete="off"
-            spellCheck={false}
-            value={collection}
-            onChange={(e) => setCollection(e.target.value)}
-          />
-          <datalist id="q-collection-list">
-            {Object.keys(collectionsInfo.data?.collections ?? {})
-              .sort()
-              .map((c) => (
-                <option key={c} value={c} />
-              ))}
-          </datalist>
-          <div className="hint">
-            Optional. Lowercase letters, digits, “.”, “_” and “-”. Later, use “Move…” to change it.
-          </div>
-          {moves.length > 0 && <Impact moves={moves} info={collectionsInfo.data} />}
-        </div>
-      )}
-      <Field id="q-tags" label="Tags">
-        <input
-          id="q-tags"
-          value={tags}
-          placeholder="comma-separated"
-          autoComplete="off"
-          spellCheck={false}
-          onChange={(e) => setTags(e.target.value)}
-        />
+      <Field id="q-connection" label="Default connection">
+        <select id="q-connection" value={connection} onChange={(e) => setConnection(e.target.value)}>
+          <option value="">(none — must be given at run time)</option>
+          {connection && !connections.data?.some((c) => c.name === connection) ? (
+            <option value={connection}>{connection}</option>
+          ) : null}
+          {(connections.data ?? []).map((c) => (
+            <option key={c.name} value={c.name}>
+              {c.name + (c.active ? '' : ' (inactive)')}
+            </option>
+          ))}
+        </select>
       </Field>
-      {!isMongo && (
-        <Field
-          id="q-keyset"
-          label="Cursor pagination (keyset)"
-          hint="Optional. Result columns the rows are ordered by — unique together, never null — as in an ORDER BY, e.g. “created_at desc, id”. Each page then answers with a cursor for the next."
-        >
-          <input
-            id="q-keyset"
-            value={keyset}
-            placeholder="e.g. created_at desc, id"
-            autoComplete="off"
-            spellCheck={false}
-            onChange={(e) => setKeyset(e.target.value)}
-          />
-        </Field>
-      )}
-      <Field
+    </div>
+  );
+  const sqlField = (
+    <div className="field">
+      <label htmlFor="q-sql">
+        {isMongo ? 'Query' : 'SQL'}
+        <span className="type">
+          {isMongo
+            ? 'a find() filter document - use ":name" for bound parameters'
+            : 'use :name for bound parameters'}
+        </span>
+      </label>
+      <SqlEditor
+        handle={editor}
+        id="q-sql"
+        value={sql}
+        onChange={setSql}
+        dialect={dialect}
+        schema={completion}
+        label={isMongo ? 'Query' : 'SQL'}
+        placeholder={
+          isMongo
+            ? '{"collection": "orders", "filter": {"status": ":status"}}'
+            : 'SELECT * FROM t WHERE id = :id'
+        }
+      />
+      <div className="refs">
+        {refs.length > 0 && <span className="hint">Bound in the query:</span>}
+        {refs.map((n) => (
+          <span key={n} className="tag">
+            :{n}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+  const schemaField = (
+    <SchemaField
+      connection={connection}
+      dialect={dialect}
+      editor={editor}
+      isMongo={isMongo}
+      onPreview={(table) => {
+        closeDrawer();
+        navigate('/designer', { state: { preview: { connection, table } } });
+      }}
+    />
+  );
+  const descriptionField = (
+    <Field id="q-description" label="Description">
+      <input
+        id="q-description"
+        value={description}
+        required
+        autoComplete="off"
+        spellCheck={false}
+        onChange={(e) => setDescription(e.target.value)}
+      />
+    </Field>
+  );
+  const collectionField = !base && (
+    <div className="field">
+      <label htmlFor="q-collection">Collection</label>
+      <input
+        id="q-collection"
+        list="q-collection-list"
+        placeholder="optional — e.g. reporting"
+        autoComplete="off"
+        spellCheck={false}
+        value={collection}
+        onChange={(e) => setCollection(e.target.value)}
+      />
+      <datalist id="q-collection-list">
+        {Object.keys(collectionsInfo.data?.collections ?? {})
+          .sort()
+          .map((c) => (
+            <option key={c} value={c} />
+          ))}
+      </datalist>
+      <div className="hint">
+        Optional. Lowercase letters, digits, “.”, “_” and “-”. Later, use “Move…” to change it.
+      </div>
+      {moves.length > 0 && <Impact moves={moves} info={collectionsInfo.data} />}
+    </div>
+  );
+  const tagsField = (
+    <Field id="q-tags" label="Tags">
+      <input
+        id="q-tags"
+        value={tags}
+        placeholder="comma-separated"
+        autoComplete="off"
+        spellCheck={false}
+        onChange={(e) => setTags(e.target.value)}
+      />
+    </Field>
+  );
+  const keysetField = !isMongo && (
+    <Field
+      id="q-keyset"
+      label="Cursor pagination (keyset)"
+      hint="Optional. Result columns the rows are ordered by — unique together, never null — as in an ORDER BY, e.g. “created_at desc, id”. Each page then answers with a cursor for the next."
+    >
+      <input
+        id="q-keyset"
+        value={keyset}
+        placeholder="e.g. created_at desc, id"
+        autoComplete="off"
+        spellCheck={false}
+        onChange={(e) => setKeyset(e.target.value)}
+      />
+    </Field>
+  );
+  const paramsField = (
+    <Field
+      id="q-params"
+      label="query_parameters"
+      hint="JSON object: name → type, or {type, min, max, default, description}."
+    >
+      <textarea
         id="q-params"
-        label="query_parameters"
-        hint="JSON object: name → type, or {type, min, max, default, description}."
+        spellCheck={false}
+        placeholder='{"id": {"type": "int", "min": 1}}'
+        value={params}
+        onChange={(e) => setParams(e.target.value)}
+      />
+    </Field>
+  );
+  const maskField = !isMongo && (
+    <MaskRulesField id="q-mask" rules={mask} onChange={setMask} who="every caller of this query" />
+  );
+  const saveButtons = (
+    <>
+      <button
+        type="button"
+        className="btn"
+        disabled={save.isPending || blocked}
+        title="Save without publishing: callers keep getting the published version"
+        onClick={() => submit(false)()}
       >
-        <textarea
-          id="q-params"
-          spellCheck={false}
-          placeholder='{"id": {"type": "int", "min": 1}}'
-          value={params}
-          onChange={(e) => setParams(e.target.value)}
-        />
-      </Field>
-      {!isMongo && (
-        <MaskRulesField id="q-mask" rules={mask} onChange={setMask} who="every caller of this query" />
-      )}
-      <FormActions onCancel={closeDrawer}>
-        <button
-          type="button"
-          className="btn"
-          disabled={save.isPending || blocked}
-          title="Save without publishing: callers keep getting the published version"
-          onClick={() => submit(false)()}
-        >
-          Save as draft
-        </button>
-        <button type="submit" className="btn primary" disabled={save.isPending || blocked}>
-          {nextVersion ? `Save as v${nextVersion}` : 'Save'}
-        </button>
-      </FormActions>
+        Save as draft
+      </button>
+      <button type="submit" className="btn primary" disabled={save.isPending || blocked}>
+        {nextVersion ? `Save as v${nextVersion}` : 'Save'}
+      </button>
+    </>
+  );
+
+  if (!page) {
+    return (
+      <form className="form" noValidate onSubmit={submit(true)}>
+        {nameField}
+        {authorAndConnection}
+        {sqlField}
+        {schemaField}
+        {descriptionField}
+        {collectionField}
+        {tagsField}
+        {keysetField}
+        {paramsField}
+        {maskField}
+        <FormActions onCancel={closeDrawer}>{saveButtons}</FormActions>
+      </form>
+    );
+  }
+
+  // its own screen: the same fields in sections, beside what the API will be
+  const name = filename.trim();
+  const keys = keyset
+    .split(',')
+    .map((k) => k.trim())
+    .filter(Boolean);
+  const rules = mask.filter((m) => m.column.trim()).length;
+  const facts: [string, ReactNode][] = [
+    ['Endpoint', name ? <span className="mono">GET /q/{name}</span> : '—'],
+    ['Connection', connection ? `${connection}${dialect ? ` (${dialect})` : ''}` : 'Given at run time'],
+    ['Parameters', refs.length ? refs.map((r) => ':' + r).join(', ') : 'None'],
+    ['Collection', collection.trim() || 'None'],
+    [
+      'Tags',
+      tags
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean)
+        .join(', ') || 'None',
+    ],
+  ];
+  if (!isMongo) {
+    facts.push(['Pagination', keys.length ? `Cursor on ${keys.join(', ')}` : 'None set']);
+    facts.push(['Masking', rules ? `${rules} rule${rules === 1 ? '' : 's'}` : 'None of its own']);
+  }
+  const cautions: string[] = [];
+  if (named)
+    cautions.push(`${named.name} exists already: saving adds version ${named.latest_version + 1} to it.`);
+  if (!connection) cautions.push('No default connection: every call must name one.');
+  return (
+    <form className="newkey" noValidate onSubmit={submit(true)} aria-label="New API">
+      <div className="newkey-main">
+        <Section title="API" sub="Its name is its endpoint, GET /q/<name>.">
+          {nameField}
+          {authorAndConnection}
+          {descriptionField}
+        </Section>
+        <Section title="What it runs" sub="Each :name in it is a parameter its callers pass.">
+          {sqlField}
+          {schemaField}
+        </Section>
+        <Section title="Parameters" sub="Their types and limits, checked before the query runs.">
+          {paramsField}
+        </Section>
+        <Section title="Collection and tags" sub="A key granted the collection can call it.">
+          {collectionField}
+          {tagsField}
+        </Section>
+        {!isMongo && (
+          <Section title="Results" sub="How its rows page, and what they show of personal data.">
+            {keysetField}
+            {maskField}
+          </Section>
+        )}
+      </div>
+      <aside className="panel newkey-side" aria-label="Summary">
+        <div className="panel-bar">
+          <h2>Summary</h2>
+        </div>
+        <dl className="newkey-facts" id="newapi-summary">
+          <SummaryFacts lines={facts} />
+        </dl>
+        <Cautions cautions={cautions} />
+        <div className="newkey-actions">
+          <Link to="/queries" className="btn ghost">
+            Cancel
+          </Link>
+          {saveButtons}
+        </div>
+      </aside>
     </form>
   );
 }
@@ -573,14 +681,17 @@ export function MoveForm({ query, etag }: { query: Query; etag: string | null })
 
 // ---- New collection ----
 
-export function NewCollectionForm() {
+/** `page`: laid out for its own screen (NewCollectionPage) instead of the drawer. */
+export function NewCollectionForm({ page = false }: { page?: boolean }) {
   const client = useQueryClient();
+  const navigate = useNavigate();
   const { closeDrawer, showError, toast } = useFeedback();
   const queries = useAllQueries();
   const info = useCollections();
   const [name, setName] = useState('');
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
+  const [find, setFind] = useState('');
   const rows = [...(queries.data ?? [])].sort(
     (a, b) => (a.collection ? 1 : 0) - (b.collection ? 1 : 0) || (a.name < b.name ? -1 : 1),
   );
@@ -623,6 +734,7 @@ export function NewCollectionForm() {
       showError('');
       closeDrawer();
       toast(`Created ${trimmed} with ${done}${done === 1 ? ' query' : ' queries'}`);
+      if (page) navigate(`/queries/${encodeURIComponent(chosen[0]!)}`);
     } else if (done) {
       showError(
         `Moved ${done} of ${chosen.length} queries into ${trimmed} before it stopped — the rest are unchanged.`,
@@ -634,12 +746,14 @@ export function NewCollectionForm() {
     }
   };
 
-  return (
-    <form className="form" noValidate onSubmit={submit}>
-      <div className="hint">
-        A collection exists only while a query is in it, so choose its first queries now. Moving them is not a
-        new version.
-      </div>
+  const intro = (
+    <div className="hint">
+      A collection exists only while a query is in it, so choose its first queries now. Moving them is not a
+      new version.
+    </div>
+  );
+  const nameField = (
+    <>
       <Field id="nc-name" label="Name">
         <input
           id="nc-name"
@@ -652,41 +766,122 @@ export function NewCollectionForm() {
         />
       </Field>
       <div className="hint">{hint}</div>
-      <div className="field">
-        <label>Queries to file under it</label>
-        <div className="tags" style={{ flexDirection: 'column', gap: 6 }}>
-          {rows.length ? (
-            rows.map((q) => (
-              <label key={q.name} className="switch" style={{ fontWeight: 400 }}>
-                <input
-                  type="checkbox"
-                  checked={picked.has(q.name)}
-                  onChange={(e) =>
-                    setPicked((all) => {
-                      const next = new Set(all);
-                      if (e.target.checked) next.add(q.name);
-                      else next.delete(q.name);
-                      return next;
-                    })
-                  }
-                />
-                {q.name}
-                {q.collection ? <span className="dim">{` (now in ${q.collection})`}</span> : null}
-              </label>
-            ))
-          ) : (
-            <span className="hint">
-              No saved queries yet — create one first; a collection exists only while a query is in it.
-            </span>
-          )}
-        </div>
+    </>
+  );
+  const needle = find.trim().toLowerCase();
+  const shown = needle ? rows.filter((q) => q.name.toLowerCase().includes(needle)) : rows;
+  const queryList = (
+    <div className="field">
+      {/* on its own screen, the section's heading says it */}
+      <label className={page ? 'visually-hidden' : undefined}>Queries to file under it</label>
+      {page && rows.length > 8 && (
+        <input
+          className="grant-filter"
+          aria-label="Filter queries"
+          placeholder={`Filter ${rows.length} saved queries…`}
+          autoComplete="off"
+          spellCheck={false}
+          value={find}
+          onChange={(e) => setFind(e.target.value)}
+        />
+      )}
+      <div className="tags" style={{ flexDirection: 'column', gap: 6 }}>
+        {rows.length ? (
+          shown.map((q) => (
+            <label key={q.name} className="switch" style={{ fontWeight: 400 }}>
+              <input
+                type="checkbox"
+                checked={picked.has(q.name)}
+                onChange={(e) =>
+                  setPicked((all) => {
+                    const next = new Set(all);
+                    if (e.target.checked) next.add(q.name);
+                    else next.delete(q.name);
+                    return next;
+                  })
+                }
+              />
+              {q.name}
+              {q.collection ? <span className="dim">{` (now in ${q.collection})`}</span> : null}
+            </label>
+          ))
+        ) : (
+          <span className="hint">
+            No saved queries yet — create one first; a collection exists only while a query is in it.
+          </span>
+        )}
+        {rows.length > 0 && !shown.length && <span className="hint">No saved query matches “{find}”.</span>}
       </div>
-      {valid && <Impact moves={moves} info={info.data} />}
-      <FormActions onCancel={closeDrawer}>
-        <button type="submit" className="btn primary" disabled={busy || !valid || blocked}>
-          Create collection
-        </button>
-      </FormActions>
+    </div>
+  );
+  const impact = valid && <Impact moves={moves} info={info.data} />;
+  const createButton = (
+    <button type="submit" className="btn primary" disabled={busy || !valid || blocked}>
+      Create collection
+    </button>
+  );
+
+  if (!page) {
+    return (
+      <form className="form" noValidate onSubmit={submit}>
+        {intro}
+        {nameField}
+        {queryList}
+        {impact}
+        <FormActions onCancel={closeDrawer}>{createButton}</FormActions>
+      </form>
+    );
+  }
+
+  // its own screen: the same fields in sections, beside what it will hold
+  const leaving = [
+    ...new Set(
+      chosen
+        .map((q) => queries.data?.find((x) => x.name === q)?.collection)
+        .filter((c): c is string => Boolean(c) && c !== trimmed),
+    ),
+  ].sort();
+  const facts: [string, ReactNode][] = [
+    ['Name', trimmed ? <span className="mono">{trimmed}</span> : '—'],
+    ['Queries', chosen.length ? `${chosen.length}: ${[...chosen].sort().join(', ')}` : 'None chosen yet'],
+    ['Moved from', leaving.length ? leaving.join(', ') : 'No other collection'],
+  ];
+  const cautions: string[] = [];
+  if (existing) cautions.push(`${trimmed} exists already: the chosen queries are added to it.`);
+  if (leaving.length) cautions.push('Keys granted the collections they leave lose these queries.');
+  return (
+    <form className="newkey" noValidate onSubmit={submit} aria-label="New collection">
+      <div className="newkey-main">
+        <Section title="Collection" sub="A collection exists only while a query is in it.">
+          {nameField}
+        </Section>
+        <Section title="Queries to file under it" sub="Moving a query into it is not a new version.">
+          {queryList}
+        </Section>
+        {impact && (
+          <Section
+            title="Who gains or loses access"
+            sub="Keys and roles granted a collection reach its queries."
+          >
+            {impact}
+          </Section>
+        )}
+      </div>
+      <aside className="panel newkey-side" aria-label="Summary">
+        <div className="panel-bar">
+          <h2>Summary</h2>
+        </div>
+        <dl className="newkey-facts" id="newcollection-summary">
+          <SummaryFacts lines={facts} />
+        </dl>
+        <Cautions cautions={cautions} />
+        <div className="newkey-actions">
+          <Link to="/queries" className="btn ghost">
+            Cancel
+          </Link>
+          {createButton}
+        </div>
+      </aside>
     </form>
   );
 }
