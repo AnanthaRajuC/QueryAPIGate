@@ -96,7 +96,7 @@ map - screen by screen: [**a tour of the Console**](https://github.com/AnanthaRa
 - [Features](#features)
 - [Install](#install) · [Quick start](#quick-start) · [Saving a query as an endpoint](#saving-a-query-as-an-endpoint) ·
   [Giving it to an AI agent](#giving-it-to-an-ai-agent)
-- [Try it with Docker](#try-it-with-docker)
+- [Try it with Docker](#try-it-with-docker) · [How it's built](#how-its-built)
 - [Documentation](#documentation)
 - [Contributing](#contributing) · [Security](#security) · [License](#license) · [Contact](#contact)
 
@@ -302,6 +302,79 @@ The image also carries the Rust data plane, off unless you start it
 ([try the Rust data plane](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/how-to/64-try-the-rust-data-plane.md)).
 The image tags, volumes and a real deployment - TLS, secrets, backups, Prometheus and Grafana, several instances,
 Kubernetes: [deployment](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/DEPLOYMENT.md).
+
+## How it's built
+
+Which part of the code does what. Dashed lines lead to what you turn on when you need it: Redis, the ClickHouse run
+store, a secret provider, the outputs. The Rust data plane is optional too; without it, callers reach the Python
+server directly.
+
+```mermaid
+flowchart TB
+  subgraph callers["Who asks"]
+    direction LR
+    apps(["Apps, partners, pipelines"])
+    people(["People: Console, CLI"])
+    cdc(["Debezium Server"])
+    agents(["AI agents"])
+  end
+
+  dp["<b>Rust data plane</b> · optional<br/>serves /q/ reads on PostgreSQL<br/>and MySQL; forwards the rest"]
+
+  subgraph doors["Python front doors: one package, three processes"]
+    direction LR
+    serve["<b>queryapigate serve</b> · app.py<br/>REST /q/, Management API,<br/>Console, CDC ingest, /metrics"]
+    mcp["<b>queryapigate mcp</b> · mcp_server.py<br/>saved queries as MCP tools"]
+    events["<b>queryapigate events</b><br/>events.py, live.py<br/>SSE streams, live queries"]
+  end
+
+  subgraph core["Governed core: the same path for every door"]
+    direction LR
+    identify["<b>1 Identify</b><br/>apikeys.py<br/>jwtauth.py"]
+    limit["<b>2 Limit</b><br/>ratelimit.py<br/>limits.py, quotas.py"]
+    check["<b>3 Grant, parameters</b><br/>params.py<br/>sqltools.py"]
+    run["<b>4 Run</b><br/>engine.py<br/>runners.py"]
+    shape["<b>5 Mask, cache</b><br/>masking.py<br/>cache.py"]
+    record["<b>6 Record</b><br/>history.py<br/>auditchain.py"]
+    identify --> limit --> check --> run --> shape --> record
+  end
+
+  dbs[("<b>Your databases</b><br/>PostgreSQL, MySQL, SQLite,<br/>DuckDB, ClickHouse, MongoDB,<br/>files on disk, S3, GCS;<br/>Trino, H2, JDBC experimental")]
+  redis[("<b>Redis</b>, optional<br/>shared rate limits<br/>and response cache")]
+  secrets["<b>Secrets</b> · secretrefs.py<br/>env, files, Vault, AWS"]
+  meta[("<b>Metadata store</b> · db.py<br/>SQLite or PostgreSQL:<br/>keys, queries, audit log")]
+  runs[("<b>Run store</b> · runstore.py<br/>ClickHouse, optional")]
+  out["<b>Out</b><br/>exports, webhooks,<br/>SIEM, metrics, traces"]
+
+  apps --> dp
+  people --> dp
+  cdc --> dp
+  agents --> mcp
+  dp -- "the rest, forwarded" --> serve
+  serve --> core
+  mcp --> core
+  events --> core
+  dp -- "hot /q/ reads" --> dbs
+  dp -.- redis
+  core -- "queries" --> dbs
+  core -.- redis
+  core -.- secrets
+  core -- "runs, audit" --> meta
+  core -.-> runs
+  core -.-> out
+```
+
+- **One governed core.** The REST server, the MCP server and the events server are separate processes of one Python
+  package, and every query any of them runs goes through the same six steps. An agent's tool call is checked exactly
+  as an app's request is.
+- **The Rust data plane** is optional and sits in front of the Python server. It answers saved-query reads on
+  PostgreSQL and MySQL itself, from plans Python publishes: the same key checks and masking, and with Redis the same
+  rate-limit buckets. Anything it can't vouch for, it forwards unchanged ([ADR 0028](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/adr/0028-rust-data-plane-prototype.md),
+  [ADR 0030](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/adr/0030-shipping-the-data-plane.md)).
+- **Its own state** is one metadata store, SQLite or PostgreSQL, holding connections, saved queries, keys, roles and
+  the audit log. Redis shares rate limits and the response cache across instances, and both runtimes use it. The run
+  store moves run history to ClickHouse for high call rates
+  ([ADR 0029](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/adr/0029-clickhouse-run-store.md)).
 
 ## Documentation
 
