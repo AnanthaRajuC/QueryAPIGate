@@ -1,12 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
-import { Fragment, useEffect, useId, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { Fragment, useId, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Link } from 'react-router';
 
 import { api, unwrap, type Schemas } from '@/api/client';
 import { useConnections, useHealth, type ApiKeyEntry, type RoleEntry } from '@/app/data';
 import { useLive } from '@/app/live';
 import { LiveLines, type LiveEdge } from '@/components/LiveLines';
-import { setFlowFull, useFlowFull } from '@/lib/flowFull';
+import { useFullViewHere } from '@/lib/flowFull';
+import { FullViewButton } from '@/components/FullViewButton';
 import { hitShare, perSecond, windowOf } from '@/lib/live';
 import { rateText } from '@/lib/metrics';
 import { parseOffset } from '@/lib/time';
@@ -150,16 +151,7 @@ export function FlowTab({
   const lately = windowOf(snaps, LATELY);
   const now = windowOf(snaps, NOW);
   // full view: ends with Esc, and whenever the tab goes (another tab, another query, another screen)
-  const full = useFlowFull();
-  useEffect(() => () => setFlowFull(false), []);
-  useEffect(() => {
-    if (!full) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setFlowFull(false);
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [full]);
+  const full = useFullViewHere();
   const flow = useQueryFlow(query.name, v.version, v.query_type === 'sql');
   const kept = tally(live.data?.items ?? []);
   // Runs and errors from the server's counts of every run; per key, way in and destination, and p95, only history
@@ -601,24 +593,7 @@ export function FlowTab({
             )}
           </span>
         )}
-        <button
-          type="button"
-          className="btn icon ghost flow-full-toggle"
-          aria-pressed={full}
-          aria-label={full ? 'Exit full view' : 'Full view'}
-          title={
-            full
-              ? 'Exit full view (Esc)'
-              : 'Full view: hide the sidebar and the details above, to see the whole flow'
-          }
-          onClick={() => setFlowFull(!full)}
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path
-              d={full ? 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5' : 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'}
-            />
-          </svg>
-        </button>
+        <FullViewButton full={full} what="the whole flow" />
       </div>
       <FlowCanvas lanes={lanes} label={`Everything ${query.name} touches`} traffic={traffic} />
       <p className="flow-legend dim">

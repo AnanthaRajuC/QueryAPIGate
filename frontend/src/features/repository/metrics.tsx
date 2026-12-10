@@ -2,8 +2,10 @@ import { useCallback, useRef, useState, type MouseEvent, type ReactNode } from '
 
 import { useLive } from '@/app/live';
 import { Empty, Loading } from '@/app/feedback';
+import { FullViewButton } from '@/components/FullViewButton';
 import { SideTabs } from '@/components/SideTabs';
 import { Time } from '@/components/Time';
+import { useFullViewHere } from '@/lib/flowFull';
 
 import {
   useQueryMetrics,
@@ -86,6 +88,8 @@ export function QueryMetricsTab({ query, v }: { query: Query; v: QueryVersion })
   const [every, setEvery] = useState(false);
   const metrics = useQueryMetrics(query.name, every ? undefined : v.version, window);
   const [active, setActive] = useState<SectionId>('performance');
+  // full view, as the Flow tab has: ends with Esc, and when the tab goes
+  const full = useFullViewHere();
   const data = metrics.data;
   const long = WINDOWS.find((w) => w.id === window)!.long;
 
@@ -137,6 +141,7 @@ export function QueryMetricsTab({ query, v }: { query: Query; v: QueryVersion })
               {dateName(data.from)} {data.step === 'hour' ? hourName(data.from) : ''} – now
             </span>
           ) : null}
+          <FullViewButton full={full} what="every chart at full width" />
         </div>
         {metrics.isError ? (
           <Empty title="Metrics could not be read">{String(metrics.error)}</Empty>
