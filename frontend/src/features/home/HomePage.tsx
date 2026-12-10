@@ -107,12 +107,16 @@ export function HomePage() {
       <HealthBanner snaps={snaps} />
       {snaps && (
         <>
-          <LiveTiles snaps={snaps} />
+          <LiveTiles
+            snaps={snaps}
+            uptime={live.data?.uptime ?? null}
+            startedAt={live.data?.started ?? null}
+          />
           <DataFlow snaps={snaps} alerts={active} />
           <LiveCharts snaps={snaps} />
           <div className="home-row">
             <BusiestApis snaps={snaps} />
-            <ServerHealth snaps={snaps} uptime={live.data?.uptime ?? null} />
+            <ServerHealth snaps={snaps} />
           </div>
         </>
       )}

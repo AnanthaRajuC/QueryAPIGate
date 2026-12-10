@@ -165,6 +165,10 @@ describe('Home', () => {
     // once /metrics has been read twice: the numbers, as rates
     await holding('home-pool-active', '2');
     expect(await holding('home-rate', '')).not.toHaveTextContent('…');
+    // how long it has been up, beside the numbers, and since when (process_start_time_seconds 1000: 1970)
+    const uptime = document.getElementById('home-uptime')!.closest('.stat-tile')!;
+    expect(uptime).toHaveTextContent(/Uptime\d+d \d+h/);
+    expect(uptime).toHaveTextContent(/Since (Dec 31|Jan 1)/);
   }, 8000);
 
   it('says its health in one sentence, and starts things from beside the title', async () => {
@@ -251,6 +255,7 @@ describe('Home', () => {
       'Rate limited',
       'From cache',
       'Active queries',
+      'Uptime',
     ]);
     const tile = (label: string) =>
       [...tiles.querySelectorAll<HTMLElement>('.stat-tile')].find((t) =>

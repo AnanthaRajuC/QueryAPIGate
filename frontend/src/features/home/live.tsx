@@ -9,6 +9,7 @@ import { useServerPulse } from '@/app/metrics';
 import { LiveChart } from '@/components/LiveChart';
 import { LiveLines, type LiveEdge } from '@/components/LiveLines';
 import { StatTile } from '@/components/StatTile';
+import { Time } from '@/components/Time';
 import {
   dotsFor,
   hitShare,
@@ -22,6 +23,7 @@ import {
   type Tally,
 } from '@/lib/live';
 import { rateText, uptimeText } from '@/lib/metrics';
+import { absolute } from '@/lib/time';
 
 // Home's live parts (marketing plan, 2026-12-09): what needs attention in one sentence, the numbers now, traffic over
 // the last minutes, where it flows, the busiest APIs, the server's health and who runs close to a limit. All from the
@@ -112,9 +114,28 @@ export function HealthBanner({ snaps }: { snaps: Snapshot[] | null }) {
   );
 }
 
-/** The numbers now: calls a second, errors and latency over five minutes, rate limiting, the cache, queries running. */
-export function LiveTiles({ snaps }: { snaps: Snapshot[] }) {
+/** The numbers now: calls a second, errors and latency over five minutes, rate limiting, the cache, queries running,
+ * and how long the server has been up. */
+export function LiveTiles({
+  snaps,
+  uptime,
+  startedAt,
+}: {
+  snaps: Snapshot[];
+  uptime: number | null;
+  startedAt: number | null;
+}) {
   const last = snaps.at(-1)!;
+  const health = useHealth().data;
+  const { several } = useServerPulse();
+  // when it started, as a server timestamp, so <Time> shows it in the zone and format Settings > Appearance say
+  const started =
+    startedAt === null || !health
+      ? null
+      : absolute(startedAt, 'Server', {
+          name: health.time_zone ?? null,
+          offset: health.utc_offset ?? '+00:00',
+        }).text;
   const now = windowOf(snaps, NOW);
   const recent = windowOf(snaps, RECENT);
   const errors = recent ? pct(recent.failed, recent.calls) : 0;
@@ -180,6 +201,22 @@ export function LiveTiles({ snaps }: { snaps: Snapshot[] }) {
             <span id="home-pool-idle">{last.poolIdle}</span> idle
           </>
         }
+      />
+      <StatTile
+        label="Uptime"
+        value={uptime === null ? '—' : uptimeText(uptime)}
+        id="home-uptime"
+        sub={
+          started ? (
+            <>
+              {several ? 'This server, since ' : 'Since '}
+              <Time value={started} seconds={false} short />
+            </>
+          ) : (
+            'Not reported'
+          )
+        }
+        title={`How long this server process has been running${several ? ' - the instance that answered, of several' : ''}`}
       />
     </div>
   );
@@ -660,7 +697,7 @@ function HealthRow({ ok, label, value }: { ok: boolean | null; label: string; va
 
 /** The server's own health: what it depends on answering, its history keeping up, the cache and data plane earning
  * their keep, how long it has run and what version. */
-export function ServerHealth({ snaps, uptime }: { snaps: Snapshot[]; uptime: number | null }) {
+export function ServerHealth({ snaps }: { snaps: Snapshot[] }) {
   const ready = useQuery({
     queryKey: ['home', 'ready'],
     queryFn: async (): Promise<Ready> => (await apiFetch('/ready')).json() as Promise<Ready>,
@@ -727,7 +764,6 @@ export function ServerHealth({ snaps, uptime }: { snaps: Snapshot[]; uptime: num
               : 'No cacheable calls lately'
           }
         />
-        <HealthRow ok={null} label="Uptime" value={uptime === null ? '—' : uptimeText(uptime)} />
         <HealthRow ok={null} label="Version" value={version ? 'v' + version : '…'} />
       </ul>
     </section>

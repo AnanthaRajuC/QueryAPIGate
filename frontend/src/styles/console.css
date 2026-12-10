@@ -1508,14 +1508,22 @@ body.side-collapsed .side-toggle-icon i {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.server-card-foot {
-  padding: 6px 12px 0;
-  font-size: 11.5px;
+/* the wordmark with the server's version under it, top left */
+.side-lockup {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.side-version {
+  font: 11px/1 var(--mono);
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
 }
-body.side-collapsed .server-card-text,
-body.side-collapsed .server-card-foot {
+body.side-collapsed .side-lockup {
+  display: none;
+}
+body.side-collapsed .server-card-text {
   display: none;
 }
 body.side-collapsed .server-card-box {
@@ -1526,7 +1534,7 @@ body.side-collapsed .server-card-box {
 }
 @media (max-width: 980px) {
   .server-card-text,
-  .server-card-foot {
+  .side-lockup {
     display: none;
   }
   .server-card-box {
@@ -1960,7 +1968,7 @@ body.side-collapsed .side-foot .popover.above {
   background: none;
 }
 .home-tiles .stat-tile {
-  flex: 1 1 150px;
+  flex: 1 1 130px;
   gap: 4px;
   border-radius: 8px;
   background: var(--surface-2);
@@ -1976,6 +1984,7 @@ body.side-collapsed .side-foot .popover.above {
 .home-tiles .stat-tile .value {
   font-size: 24px;
   line-height: 1.2;
+  white-space: nowrap;
 }
 .home-pool small {
   font: 400 12px var(--sans);

@@ -10,13 +10,20 @@ import { useMe } from './data';
 /** The server's counters, read every `every` ms while the tab is visible, as snapshots of the last five minutes
  * (lib/live.ts). One poll for every screen: the sidebar's card asks every 5 seconds, Home every 2, and the query runs
  * at the quicker while both are open. For a role that may read /metrics - a server-wide one - or `data` stays null;
- * `uptime` by the server's clock where it gives one. */
+ * `uptime` by the server's clock where it gives one, and `started` the instant it started (ms). */
 export function useLive(every: number) {
   const me = useMe();
   const enabled = Boolean(me.data?.capabilities.includes('observe') && me.data.server_wide);
   return useQuery({
     queryKey: ['metrics', 'live'],
-    queryFn: async ({ client, queryKey }): Promise<{ snaps: Snapshot[]; uptime: number | null } | null> => {
+    queryFn: async ({
+      client,
+      queryKey,
+    }): Promise<{
+      snaps: Snapshot[];
+      uptime: number | null;
+      started: number | null;
+    } | null> => {
       const response = await apiFetch('/metrics');
       if (response.status >= 500) throw new Error(`HTTP ${response.status}`);
       if (!response.ok) return null; // not this role's to read after all: the poll stops
@@ -27,6 +34,7 @@ export function useLive(every: number) {
       return {
         snaps: keep(before, next),
         uptime: next.started ? now / 1000 - next.started : null, // an older instance, in a rolling upgrade, doesn't say
+        started: next.started ? next.started * 1000 : null,
       };
     },
     refetchInterval: ({ state }) => (state.data === null ? false : every),
