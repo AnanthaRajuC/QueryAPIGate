@@ -498,6 +498,28 @@ describe('API Repository - detail and publishing', () => {
     expect(asked).toEqual(['version=2&window=24h', 'version=2&window=7d', 'window=7d']);
   });
 
+  it('opens Metrics in full view and back, as Flow does - with Esc or by leaving the tab', async () => {
+    fakeBackend(baseRoutes());
+    renderAt('/queries/films');
+    await loadedDetail();
+    await within(detail()).findByRole('tablist', { name: 'Metrics sections' });
+    await userEvent.click(within(detail()).getByRole('button', { name: 'Full view' }));
+    expect(document.body).toHaveClass('flow-full');
+    await waitFor(() => expect(document.body).toHaveClass('side-collapsed'));
+    expect(within(detail()).getByRole('button', { name: 'Exit full view' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    // a section picked stays in full view
+    await userEvent.click(within(detail()).getByRole('tab', { name: 'Availability' }));
+    expect(document.body).toHaveClass('flow-full');
+    await userEvent.keyboard('{Escape}');
+    expect(document.body).not.toHaveClass('flow-full');
+    await userEvent.click(within(detail()).getByRole('button', { name: 'Full view' }));
+    await userEvent.click(within(detail()).getByRole('tab', { name: 'SQL' }));
+    expect(document.body).not.toHaveClass('flow-full');
+  });
+
   it('lists the keys that reach the query, from their grants', async () => {
     fakeBackend(baseRoutes());
     renderAt('/queries/films');
