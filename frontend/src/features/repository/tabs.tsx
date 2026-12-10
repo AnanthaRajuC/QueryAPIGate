@@ -15,7 +15,6 @@ import {
   useQueryActions,
   useQueryFlow,
   type HistoryEntry,
-  type QueryStats,
   type ParameterRule,
   type Query,
   type QueryVersion,
@@ -24,7 +23,6 @@ import { useAccessDrawers } from '@/features/access/forms';
 import { presetQuery } from '@/features/accessmap/state';
 
 import { AccessCell, AccessPill, ReachDot, type Reach } from './reach';
-import { RequestsPerDay } from './stats';
 import { Time } from '@/components/Time';
 
 // The saved-query detail tabs - Run, SQL, History, Metrics, Access (the keys and roles that reach the query, and who
@@ -1560,61 +1558,5 @@ export function ConnectTab({
         {shown === 'mcp' && <McpTab query={query} v={v} etag={etag} />}
       </div>
     </div>
-  );
-}
-
-// ---- Metrics ----
-
-/** The full requests-per-day chart, and runs by caller once there's more than one - the figures are in the strip
- * under the query's header (StatStrip). */
-export function MetricsTab({
-  v,
-  runs,
-  stats,
-}: {
-  v: QueryVersion;
-  runs: HistoryEntry[];
-  stats: QueryStats | undefined;
-}) {
-  if (!runs.length && !stats?.runs)
-    return <Empty title="No runs recorded">{`Runs of v${v.version} through /q/ appear here.`}</Empty>;
-  const byCaller: Record<string, number> = {};
-  runs.forEach((x) => {
-    const k = x.key_name || '-';
-    byCaller[k] = (byCaller[k] ?? 0) + 1;
-  });
-  const callers = Object.keys(byCaller).sort();
-  const max = Math.max(...Object.values(byCaller));
-  return (
-    <>
-      <RequestsPerDay stats={stats} />
-      {callers.length > 1 && (
-        <div className="metrics-charts">
-          <div className="chart-card">
-            <h3>Runs by caller</h3>
-            {stats && stats.runs > runs.length ? (
-              <p className="hint">
-                Of the {runs.length} runs history keeps, of {stats.runs.toLocaleString()} counted.
-              </p>
-            ) : null}
-            {callers.map((c) => (
-              <div className="bar-row" key={c}>
-                <span className="bl">{c}</span>
-                <div className="bar-track">
-                  <div
-                    className="bar-fill"
-                    style={{
-                      width: `${Math.max(1, (100 * byCaller[c]!) / max)}%`,
-                      background: 'var(--accent)',
-                    }}
-                  />
-                </div>
-                <span className="bv">{byCaller[c]}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-    </>
   );
 }

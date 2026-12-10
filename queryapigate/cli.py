@@ -827,11 +827,12 @@ def _history_forget(args):
         print(f'queryapigate history forget: {getattr(error, "message", error)}', file=sys.stderr)
         return 1
     if args.dry_run:
-        print(f"Would delete {found['runs']} run(s), {found['events']} event(s) and {found['usage_periods']} usage "
-              f"period(s) of {args.caller}.")
+        print(f"Would delete {found['runs']} run(s), {found['events']} event(s), {found['usage_periods']} usage "
+              f"period(s) and {found['caller_hours']} hour(s) of run counts of {args.caller}.")
     else:
-        print(f"Deleted {found['runs']} run(s), {found['events']} event(s) and {found['usage_periods']} usage "
-              f'period(s) of {args.caller}; recorded in the audit log by its hash, not its name.')
+        print(f"Deleted {found['runs']} run(s), {found['events']} event(s), {found['usage_periods']} usage "
+              f"period(s) and {found['caller_hours']} hour(s) of run counts of {args.caller}; recorded in the audit "
+              'log by its hash, not its name.')
     return 0
 
 

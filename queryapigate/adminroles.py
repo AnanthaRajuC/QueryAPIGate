@@ -67,7 +67,8 @@ DATA_ROLES = {'owner', 'admin', 'developer'}
 
 OPERATIONS = {
     'v1.list_queries': 'queries.read', 'v1.get_query': 'queries.read', 'v1.query_history': 'queries.read',
-    'v1.query_stats': 'queries.read', 'v1.get_version': 'queries.read', 'v1.version_flow': 'queries.read',
+    'v1.query_stats': 'queries.read', 'v1.query_metrics': 'queries.read', 'v1.get_version': 'queries.read',
+    'v1.version_flow': 'queries.read',
     'v1.list_collections': 'queries.read',
     'v1.collection_postman': 'queries.read', 'v1.examples_status': 'queries.read',
     'v1.create_query': 'queries.write', 'v1.update_query': 'queries.write', 'v1.delete_query': 'queries.write',

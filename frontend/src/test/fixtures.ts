@@ -116,6 +116,7 @@ export function baseRoutes(): Record<string, (call: { search: URLSearchParams })
       last_24_hours: { runs: 0, errors: 0 },
       keep_days: 400,
     }),
+    'GET /api/v1/queries/*/metrics': ({ search }) => queryMetrics(search),
     'GET /api/v1/queries/*/versions/*/flow': () => ({
       tables: ['film'],
       sources: [{ catalog: null, schema: null, table: 'film' }],
@@ -201,5 +202,117 @@ export function role(name: string, extra: Record<string, unknown> = {}) {
     keys_created: 0,
     require_claim_binding: false,
     ...extra,
+  };
+}
+
+/** A query's Metrics (GET /api/v1/queries/{name}/metrics) for the window and version asked: two hours with runs, the
+ * last of them with a failure, two callers and two doors. */
+export function queryMetrics(search: URLSearchParams) {
+  const window = (search.get('window') ?? '24h') as '24h' | '7d' | '30d' | '90d';
+  const version = search.get('version') === null ? null : Number(search.get('version'));
+  const hourly = window === '24h' || window === '7d';
+  const n = { '24h': 24, '7d': 168, '30d': 30, '90d': 90 }[window];
+  const empty: Omit<Schemas['QueryMetricsSlot'], 'at'> = {
+    runs: 0,
+    errors: 0,
+    availability: null,
+    avg_ms: null,
+    max_ms: null,
+    p50: null,
+    p75: null,
+    p90: null,
+    p95: null,
+    p99: null,
+    avg_rows: null,
+    rows: 0,
+  };
+  const start = Date.parse('2026-10-03T00:00:00Z') - (hourly ? 0 : 86_400_000 * (n - 1));
+  const series: Schemas['QueryMetricsSlot'][] = Array.from({ length: n }, (_, i) => {
+    const at = new Date(start + i * (hourly ? 3_600_000 : 86_400_000)).toISOString();
+    return { at: `${at.slice(0, 10)} ${at.slice(11, 19)}`, ...empty };
+  });
+  series[n - 2] = {
+    ...series[n - 2]!,
+    runs: 30,
+    availability: 100,
+    avg_ms: 4,
+    max_ms: 9,
+    p50: 3.5,
+    p75: 4.4,
+    p90: 6,
+    p95: 7.5,
+    p99: 9,
+    avg_rows: 2,
+    rows: 60,
+  };
+  series[n - 1] = {
+    ...series[n - 1]!,
+    runs: 10,
+    errors: 1,
+    availability: 90,
+    avg_ms: 12,
+    max_ms: 40,
+    p50: 9,
+    p75: 14,
+    p90: 22,
+    p95: 30,
+    p99: 40,
+    avg_rows: 3,
+    rows: 27,
+  };
+  return {
+    query: 'films',
+    version,
+    window,
+    step: hourly ? 'hour' : 'day',
+    from: series[0]!.at,
+    to: '2026-10-03 23:30:00',
+    detail_since: series[0]!.at,
+    last_run_at: '2026-10-03T23:20:00+00:00',
+    summary: {
+      runs: 40,
+      errors: 1,
+      availability: 97.5,
+      avg_ms: 6,
+      max_ms: 40,
+      p50: 3.8,
+      p75: 5.1,
+      p90: 9.4,
+      p95: 14,
+      p99: 38,
+      avg_rows: 2.2,
+      rows: 87,
+    },
+    series,
+    versions:
+      version === null
+        ? [
+            { version: 2, runs: series.map((p) => p.runs - 5 * Number(p.runs > 0)) },
+            { version: 1, runs: series.map((p) => 5 * Number(p.runs > 0)) },
+          ]
+        : [{ version, runs: series.map((p) => p.runs) }],
+    callers: [
+      {
+        caller: 'partner',
+        runs: 30,
+        errors: 0,
+        avg_ms: 4,
+        avg_rows: 2,
+        last_run_at: '2026-10-03T23:20:00+00:00',
+      },
+      {
+        caller: 'jwt:alice@example.com',
+        runs: 10,
+        errors: 1,
+        avg_ms: 12,
+        avg_rows: 3,
+        last_run_at: '2026-10-03T23:10:00+00:00',
+      },
+    ],
+    other_callers: { callers: 0, runs: 0 },
+    sources: [
+      { source: 'rest', runs: 32, errors: 1, avg_ms: 7 },
+      { source: 'mcp', runs: 8, errors: 0, avg_ms: 3 },
+    ],
   };
 }

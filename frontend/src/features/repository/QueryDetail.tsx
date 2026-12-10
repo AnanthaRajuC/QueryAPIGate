@@ -23,13 +23,13 @@ import {
   LimitsTab,
   ConnectTab,
   HistoryTab,
-  MetricsTab,
   RunTab,
   SqlTab,
   type AccessPart,
   type ConnectView,
 } from './tabs';
 import { FlowTab } from './flow';
+import { QueryMetricsTab } from './metrics';
 import { StatStrip } from './stats';
 import { Time } from '@/components/Time';
 import { ManagedTag } from '@/components/Managed';
@@ -265,7 +265,7 @@ function Detail({ query, etag, lead }: { query: Query; etag: string | null; lead
         {tab === 'run' && <RunTab query={query} v={v} />}
         {tab === 'sql' && <SqlTab query={query} v={v} />}
         {tab === 'history' && <HistoryTab query={query} v={v} etag={etag} runs={runs} />}
-        {tab === 'metrics' && <MetricsTab v={v} runs={runs} stats={stats.data} />}
+        {tab === 'metrics' && <QueryMetricsTab query={query} v={v} />}
         {tab === 'access' && (
           <AccessTab
             query={query}
