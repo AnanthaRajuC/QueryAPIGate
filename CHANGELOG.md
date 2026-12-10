@@ -169,6 +169,8 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 - **Console:** a query opens on its Metrics tab, not Run - a link to a tab (from Home, say) still opens that tab.
   Its Access tab has tabs down the left, as Metrics does: API keys and Roles, each with its count, Who can call it,
   and the Query flow - one shown at a time, rather than all four down one long page.
+  Metrics has Flow's full view button too: the sidebar, the API list and the query's head make way for the charts,
+  until Esc or another tab.
 - **Console:** the server's version is under the QueryAPIGate wordmark, top left, and its uptime is a tile on Home
   beside Requests, Errors and Latency, with when it started. The sidebar's server card keeps whether it answers, its
   calls a second and its address, with the version and uptime on hover; Home's Server health no longer repeats the
