@@ -23,6 +23,9 @@ const loadedDetail = async () => {
   await waitFor(() => expect(detail().querySelector('.subtabs')).not.toBeNull());
   return detail();
 };
+/** The query's Run tab: it opens on Metrics. */
+const openRun = async () =>
+  userEvent.click(within(await loadedDetail()).getByRole('tab', { name: 'Run', selected: false }));
 
 describe('API Repository - list', () => {
   it('groups queries into collections, as the classic list does', async () => {
@@ -289,6 +292,7 @@ describe('API Repository - detail and publishing', () => {
         }),
     });
     renderAt('/queries/films');
+    await openRun();
     const filmId = await screen.findByLabelText('film_id');
     // the request row comes first, then the parameters; the rows' place waits for a run
     const getRow = detail().querySelector('.get-row')!;
@@ -332,6 +336,7 @@ describe('API Repository - detail and publishing', () => {
         }),
     });
     renderAt('/queries/films');
+    await openRun();
     const ids = await screen.findByLabelText('ids');
     expect(within(detail()).getByText('list of integer')).toBeInTheDocument();
     expect(ids).toHaveAttribute('placeholder', expect.stringContaining('comma-separated'));
@@ -355,6 +360,7 @@ describe('API Repository - detail and publishing', () => {
         ),
     });
     renderAt('/queries/films');
+    await openRun();
     expect(
       await within(await loadedDetail()).findByText('No parameters. This query runs as-is.'),
     ).toHaveClass('hint');
@@ -496,19 +502,33 @@ describe('API Repository - detail and publishing', () => {
     fakeBackend(baseRoutes());
     renderAt('/queries/films');
     await userEvent.click(within(await loadedDetail()).getByRole('tab', { name: 'Access' }));
-    // API keys, Roles and who can call it are sections of Access, each count on its heading
-    expect(within(detail()).getByRole('heading', { name: 'API keys 1' })).toBeInTheDocument();
-    expect(within(detail()).getByRole('heading', { name: /^Roles/ })).toBeInTheDocument();
-    expect(within(detail()).getByRole('heading', { name: 'Who can call it' })).toBeInTheDocument();
-    const keys = within(detail()).getByRole('region', { name: 'API keys 1' });
+    // API keys, Roles, who can call it and the query flow are tabs down the left, the counts on them
+    const list = within(detail()).getByRole('tablist', { name: 'Access sections' });
+    expect(list).toHaveAttribute('aria-orientation', 'vertical');
+    expect(
+      within(list)
+        .getAllByRole('tab')
+        .map((t) => t.textContent),
+    ).toEqual(['API keys 1', 'Roles 1', 'Who can call it', 'Query flow']);
+    expect(within(list).getByRole('tab', { name: 'API keys 1' })).toHaveAttribute('aria-selected', 'true');
+    const keys = within(detail()).getByRole('tabpanel');
+    expect(within(keys).getByRole('heading', { name: 'API keys 1' })).toBeInTheDocument();
     expect(within(keys).getByText('partner')).toBeInTheDocument();
     expect(within(keys).getByText('60/minute')).toBeInTheDocument();
+    // one at a time
+    await userEvent.click(within(list).getByRole('tab', { name: 'Who can call it' }));
+    expect(within(detail()).getAllByRole('tabpanel')).toHaveLength(1);
+    expect(within(detail()).getByRole('heading', { name: 'Who can call it' })).toBeInTheDocument();
+    expect(within(detail()).queryByText('60/minute')).toBeNull();
+    await userEvent.click(within(list).getByRole('tab', { name: 'Query flow' }));
+    expect(within(detail()).getByRole('heading', { name: /^Query flow/ })).toBeInTheDocument();
   });
 
   it('has ten tabs, in order', async () => {
     fakeBackend(baseRoutes());
     renderAt('/queries/films');
-    const tabs = within(await loadedDetail()).getAllByRole('tab');
+    const bar = within(await loadedDetail()).getByRole('tablist', { name: 'films' });
+    const tabs = within(bar).getAllByRole('tab');
     expect(tabs.map((t) => t.textContent?.replace(/\d+$/, ''))).toEqual([
       'Run',
       'SQL',
@@ -521,7 +541,8 @@ describe('API Repository - detail and publishing', () => {
       'Lifecycle',
       'Connect',
     ]);
-    expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
+    // a query opens on Metrics
+    expect(tabs[3]).toHaveAttribute('aria-selected', 'true');
   });
 
   it('opens Cache for the old Cache & limits tab name, and Limits and Lifecycle by theirs', async () => {

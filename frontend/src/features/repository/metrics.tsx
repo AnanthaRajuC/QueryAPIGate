@@ -1,7 +1,8 @@
-import { useCallback, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { useCallback, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 
 import { useLive } from '@/app/live';
 import { Empty, Loading } from '@/app/feedback';
+import { SideTabs } from '@/components/SideTabs';
 import { Time } from '@/components/Time';
 
 import {
@@ -13,7 +14,7 @@ import {
   type QueryVersion,
 } from './api';
 
-// A query's Metrics tab: a vertical list of tabs on the left - Performance, Availability, Activity, Callers, Served
+// A query's Metrics tab: a vertical list of tabs on the left (SideTabs) - Performance, Availability, Activity, Callers, Served
 // by - each showing its section alone, over a window of 24 hours, 7, 30 or 90 days, for this version or every version. All of
 // it from the server's counts of every run by the hour (runcounts.metrics()), not from history, which keeps only each
 // version's newest runs or a sample of them. Times are the server's: a point is an hour or a day on its clock. No
@@ -86,55 +87,17 @@ export function QueryMetricsTab({ query, v }: { query: Query; v: QueryVersion })
   const metrics = useQueryMetrics(query.name, every ? undefined : v.version, window);
   const [active, setActive] = useState<SectionId>('performance');
   const data = metrics.data;
-  const tabs = useRef<HTMLDivElement>(null);
-
-  // up and down (and Home, End) move between the tabs, as a vertical tablist does
-  const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    const at = SECTIONS.findIndex((x) => x.id === active);
-    const to =
-      e.key === 'ArrowDown'
-        ? (at + 1) % SECTIONS.length
-        : e.key === 'ArrowUp'
-          ? (at + SECTIONS.length - 1) % SECTIONS.length
-          : e.key === 'Home'
-            ? 0
-            : e.key === 'End'
-              ? SECTIONS.length - 1
-              : null;
-    if (to === null) return;
-    e.preventDefault();
-    setActive(SECTIONS[to]!.id);
-    tabs.current?.querySelector<HTMLButtonElement>(`#qm-tab-${SECTIONS[to]!.id}`)?.focus();
-  };
   const long = WINDOWS.find((w) => w.id === window)!.long;
 
   return (
-    <div className="qm">
-      <div
-        className="qm-nav"
-        role="tablist"
-        aria-label="Metrics sections"
-        aria-orientation="vertical"
-        ref={tabs}
-        onKeyDown={onKey}
-      >
-        {SECTIONS.map((x) => (
-          <button
-            key={x.id}
-            type="button"
-            role="tab"
-            id={`qm-tab-${x.id}`}
-            aria-selected={active === x.id}
-            aria-controls={`qm-${x.id}`}
-            tabIndex={active === x.id ? 0 : -1}
-            className={active === x.id ? 'on' : undefined}
-            onClick={() => setActive(x.id)}
-          >
-            <SectionIcon id={x.id} />
-            {x.label}
-          </button>
-        ))}
-      </div>
+    <div className="qm vtabbed">
+      <SideTabs
+        label="Metrics sections"
+        prefix="qm"
+        tabs={SECTIONS.map((x) => ({ ...x, icon: <SectionIcon id={x.id} /> }))}
+        active={active}
+        onSelect={setActive}
+      />
       <div className="qm-body">
         <div className="qm-toolbar">
           <div className="seg" role="group" aria-label="Window">
