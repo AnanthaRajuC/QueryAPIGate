@@ -219,6 +219,10 @@ test('Access map: the table drill-down and View in Access map', async ({ page })
   await page.getByLabel('Connection', { exact: true }).selectOption('');
   await page.goto('/console/queries/example_top_films');
   await page.locator('#query-detail button[data-subtab="access"]').click();
+  await page
+    .getByRole('tablist', { name: 'Access sections' })
+    .getByRole('tab', { name: 'Who can call it' })
+    .click();
   await page.getByRole('button', { name: 'View in Access map' }).click();
   await expect(page.getByPlaceholder('Filter by query or key…')).toHaveValue('example_top_films');
   await expect(page.locator('#accessmap-body tbody tr')).toHaveCount(1);

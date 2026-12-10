@@ -331,6 +331,8 @@ await go('/connections', 'table.grid tbody tr');
 await shot('connections', 720, 1820); // wide enough for every column and the row actions
 
 await go('/queries/example_top_films', '.subtabs');
+await page.locator('[data-subtab="run"]').click(); // a query opens on Metrics; this one shows Run
+await page.waitForSelector('.get-row');
 await shot('saved-queries');
 await page.locator('[data-subtab="history"]').click();
 await wait(700);

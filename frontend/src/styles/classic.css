@@ -564,9 +564,8 @@
   .spark-bar { width: 8px; min-height: 2px; border-radius: 1px; background: var(--accent); }
   .spark-bar.zero { background: var(--line-strong); }
   .sparkline-label { font-size: 12px; color: var(--ink-3); }
-  /* the Access tab: API keys, Roles and who can call it, one section each */
-  .access-sections { display: flex; flex-direction: column; gap: 22px; }
-  .access-sections > section { display: flex; flex-direction: column; gap: 10px; scroll-margin-top: 80px; }
+  /* the Access tab: API keys, Roles, who can call it and the query flow, a tab each down the left (SideTabs) */
+  .access-panel { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
   .access-h { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; font-weight: 600; color: var(--ink); }
   .access-h .count { padding: 0 7px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); font: 600 11px/18px var(--mono); }
   /* the Connect tab: curl, CLI or MCP, by a small switcher */
@@ -684,14 +683,24 @@
   @keyframes live-pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
   .metrics-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; margin-bottom: 16px; }
   .chart-card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; display: flex; flex-direction: column; gap: 14px; }
-  /* a query's Metrics tab (metrics.tsx): a vertical list of tabs on the left, the section picked beside it */
-  .qm { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 28px; align-items: start; }
-  .qm-nav { position: sticky; top: 12px; display: flex; flex-direction: column; gap: 2px; }
-  .qm-nav button { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent;
+  /* tabs listed down the left, the one picked beside them (SideTabs): a query's Metrics and Access tabs */
+  .vtabbed { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 28px; align-items: start; }
+  .vtabs { position: sticky; top: 12px; display: flex; flex-direction: column; gap: 2px; }
+  .vtabs button { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent;
     color: var(--ink-2); font: 500 13px var(--sans); text-align: left; cursor: pointer; }
-  .qm-nav button:hover { background: var(--surface-2); color: var(--ink); }
-  .qm-nav button.on { background: var(--accent-soft); color: var(--accent); }
-  .qm-nav button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .vtabs button:hover { background: var(--surface-2); color: var(--ink); }
+  .vtabs button.on { background: var(--accent-soft); color: var(--accent); }
+  .vtabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .vtab-icon { display: inline-flex; flex: none; width: 15px; height: 15px; }
+  .vtab-icon svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .vtab-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .vtabs .count { padding: 0 7px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); font: 600 11px/18px var(--mono); }
+  .vtabs button.on .count { background: color-mix(in oklab, var(--accent) 18%, transparent); color: var(--accent); }
+  @media (max-width: 900px) {
+    .vtabbed { grid-template-columns: 1fr; }
+    .vtabs { position: static; flex-direction: row; flex-wrap: wrap; }
+  }
+  /* a query's Metrics tab (metrics.tsx) */
   .qm-icon { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   .qm-body { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
   .qm-body > section { display: flex; flex-direction: column; gap: 12px; padding-top: 6px; }
@@ -786,10 +795,6 @@
   .qm-share { width: 22%; min-width: 120px; white-space: nowrap; }
   .qm-share .bar-track { display: inline-block; width: calc(100% - 44px); vertical-align: middle; }
   .qm-share span { display: inline-block; width: 40px; margin-left: 4px; text-align: right; font: 12px var(--mono); color: var(--ink-2); }
-  @media (max-width: 900px) {
-    .qm { grid-template-columns: 1fr; }
-    .qm-nav { position: static; flex-direction: row; flex-wrap: wrap; }
-  }
 
   /* ---- home ---- */
   .home-actions { display: flex; flex-wrap: wrap; gap: 8px; }
