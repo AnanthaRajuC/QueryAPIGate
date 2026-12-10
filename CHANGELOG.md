@@ -122,6 +122,12 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ### Fixed
 
+- **Console: every alert is under one of the Alerts screen's tabs.** Nine kinds were only under All - a failing
+  secret provider, the audit log behind its SIEM, a failing export or webhook, a query over its own limits or its share,
+  and three about several instances. Slow queries, Rate limits and Audit log take the ones that fit them, and three
+  tabs are new: Delivery (exports and webhooks), Secrets (in place of Encryption key) and Instances. A failing
+  webhook's button opens Webhooks; it went to a Settings tab that doesn't exist. `/openapi.json` lists `webhook` among
+  an alert's `target` types, which it was already sent as.
 - **Moving a query to a `collection` that isn't text is a `400`.** `PATCH /api/v1/queries/{name}` with a list or an
   object there answered `500`.
 - **A DuckDB query over files can spill to disk in the Docker image.** A sort, join or aggregation too big for memory

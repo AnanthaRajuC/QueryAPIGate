@@ -2551,7 +2551,8 @@ does (a key extended, a connection fixed, a query sped up).
 ~~~
 
 `id` (kind and subject) stays the same while the condition holds, so a client can remember which alerts it has
-already reported or dismissed. `target` names what to fix: a `key`, `query`, `connection`, or a `settings` section.
+already reported or dismissed. `target` names what to fix: a `key`, `query`, `connection`, `export`, `webhook`,
+`agent`, the `approvals` waiting, the `audit` log, or a `settings` section.
 
 | Kind | Severity | When |
 |------|----------|------|
