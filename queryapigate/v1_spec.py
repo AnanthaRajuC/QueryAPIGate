@@ -470,7 +470,12 @@ SCHEMAS = {
         'type': 'object', 'required': ['runs', 'events', 'usage_periods'],
         'properties': {'runs': {'type': 'integer', 'description': 'Runs deleted (or that would be, with dry_run).'},
                        'events': {'type': 'integer', 'description': 'Events deleted from the event log.'},
-                       'usage_periods': {'type': 'integer', 'description': 'Days and months of usage counts deleted.'}},
+                       'usage_periods': {'type': 'integer', 'description': 'Days and months of usage counts deleted.'},
+                       'jobs': {'type': 'integer', 'description': 'Async jobs deleted, with their parameters and '
+                                                                  'results (ADR 0035).'},
+                       'caller_hours': {'type': 'integer', 'description': "Hours of the caller's runs counted by "
+                                                                          'caller for the Metrics tab. The queries\' '
+                                                                          'own totals name no one and stay.'}},
     },
     'ConfigFile': {
         'type': 'object', 'required': ['format', 'format_version'],
@@ -620,6 +625,91 @@ SCHEMAS = {
                               'description': 'This hour and the 23 before it.',
                               'properties': {'runs': {'type': 'integer'}, 'errors': {'type': 'integer'}}},
             'keep_days': {'type': 'integer', 'description': 'How long counts are kept.'},
+        },
+    },
+    'QueryMetrics': {
+        'type': 'object',
+        'required': ['query', 'version', 'window', 'step', 'from', 'to', 'detail_since', 'last_run_at', 'summary',
+                     'series', 'versions', 'callers', 'other_callers', 'sources'],
+        'description': "A saved query's figures over a window, from every run counted by the hour (runcounts.py): "
+                       'availability, latency percentiles, activity by version, callers and the doors runs came '
+                       "through. Times are in the server's time zone.",
+        'properties': {
+            'query': {'type': 'string'},
+            'version': {'type': 'integer', 'nullable': True, 'description': 'Null: every version together.'},
+            'window': {'type': 'string', 'enum': ['24h', '7d', '30d', '90d']},
+            'step': {'type': 'string', 'enum': ['hour', 'day'],
+                     'description': 'An hour a point for 24h and 7d, a day for 30d and 90d.'},
+            'from': {'type': 'string', 'description': 'The start of the first point.'},
+            'to': {'type': 'string', 'description': 'Now, on the server.'},
+            'detail_since': {'type': 'string', 'nullable': True,
+                             'description': 'The first hour with latency and caller detail: hours before it (counted '
+                                            'before the upgrade to schema 24) have totals only.'},
+            'last_run_at': {'type': 'string', 'nullable': True},
+            'summary': _ref('QueryMetricsPoint'),
+            'series': {'type': 'array', 'items': _ref('QueryMetricsSlot'),
+                       'description': 'Every hour or day of the window, oldest first - with no runs as well.'},
+            'versions': {'type': 'array', 'description': "Runs per point of each version that ran - newest version "
+                                                         'first; only with every version.',
+                         'items': {'type': 'object', 'required': ['version', 'runs'],
+                                   'properties': {'version': {'type': 'integer'},
+                                                  'runs': {'type': 'array', 'items': {'type': 'integer'}}}}},
+            'callers': {'type': 'array', 'description': 'The 20 callers with the most runs, most first.',
+                        'items': {'type': 'object',
+                                  'required': ['caller', 'runs', 'errors', 'avg_ms', 'avg_rows', 'last_run_at'],
+                                  'properties': {'caller': {'type': 'string', 'nullable': True,
+                                                            'description': 'A key, or jwt:<subject>; null: no caller '
+                                                                           '(open access).'},
+                                                 'runs': {'type': 'integer'}, 'errors': {'type': 'integer'},
+                                                 'avg_ms': {'type': 'number', 'nullable': True},
+                                                 'avg_rows': {'type': 'number', 'nullable': True},
+                                                 'last_run_at': {'type': 'string', 'nullable': True}}}},
+            'other_callers': {'type': 'object', 'required': ['callers', 'runs'],
+                              'description': 'The callers past the first 20, together.',
+                              'properties': {'callers': {'type': 'integer'}, 'runs': {'type': 'integer'}}},
+            'sources': {'type': 'array', 'description': 'Runs by the door they came through, most first.',
+                        'items': {'type': 'object', 'required': ['source', 'runs', 'errors', 'avg_ms'],
+                                  'properties': {'source': {'type': 'string',
+                                                            'enum': ['rest', 'mcp', 'export', 'dataplane']},
+                                                 'runs': {'type': 'integer'}, 'errors': {'type': 'integer'},
+                                                 'avg_ms': {'type': 'number', 'nullable': True}}}},
+        },
+    },
+    'QueryMetricsPoint': {
+        'type': 'object',
+        'required': ['runs', 'errors', 'availability', 'avg_ms', 'max_ms', 'p50', 'p75', 'p90', 'p95', 'p99',
+                     'avg_rows', 'rows'],
+        'description': 'Figures for a window. Percentiles are read from latency buckets - within a '
+                       'quarter of the true value - and never above `max_ms`.',
+        'properties': {
+            'runs': {'type': 'integer'}, 'errors': {'type': 'integer'},
+            'availability': {'type': 'number', 'nullable': True,
+                             'description': 'The share of runs that succeeded, in percent; null with no runs.'},
+            'avg_ms': {'type': 'number', 'nullable': True}, 'max_ms': {'type': 'number', 'nullable': True},
+            'p50': {'type': 'number', 'nullable': True}, 'p75': {'type': 'number', 'nullable': True},
+            'p90': {'type': 'number', 'nullable': True}, 'p95': {'type': 'number', 'nullable': True},
+            'p99': {'type': 'number', 'nullable': True},
+            'avg_rows': {'type': 'number', 'nullable': True, 'description': 'Rows per successful run.'},
+            'rows': {'type': 'integer', 'description': 'Rows returned in all.'},
+        },
+    },
+    'QueryMetricsSlot': {
+        'type': 'object',
+        'required': ['at', 'runs', 'errors', 'availability', 'avg_ms', 'max_ms', 'p50', 'p75', 'p90', 'p95', 'p99',
+                     'avg_rows', 'rows'],
+        'description': "One hour or day of a window: its start, on the server's clock, and its figures as "
+                       '`QueryMetricsPoint` has them.',
+        'properties': {
+            'at': {'type': 'string', 'description': "The hour's or day's start, `YYYY-MM-DD HH:MM:SS`."},
+            'runs': {'type': 'integer'}, 'errors': {'type': 'integer'},
+            'availability': {'type': 'number', 'nullable': True,
+                             'description': 'The share of runs that succeeded, in percent; null with no runs.'},
+            'avg_ms': {'type': 'number', 'nullable': True}, 'max_ms': {'type': 'number', 'nullable': True},
+            'p50': {'type': 'number', 'nullable': True}, 'p75': {'type': 'number', 'nullable': True},
+            'p90': {'type': 'number', 'nullable': True}, 'p95': {'type': 'number', 'nullable': True},
+            'p99': {'type': 'number', 'nullable': True},
+            'avg_rows': {'type': 'number', 'nullable': True, 'description': 'Rows per successful run.'},
+            'rows': {'type': 'integer', 'description': 'Rows returned in all.'},
         },
     },
     'HistoryPage': {
@@ -1730,6 +1820,15 @@ PATHS = {
             _NAME,
             {'name': 'version', 'in': 'query', 'schema': {'type': 'integer'},
              'description': 'One version; every version without it.'}]),
+    },
+    '/api/v1/queries/{name}/metrics': {
+        'get': _op("This query's availability, latency percentiles, activity, callers and doors over a window",
+                   {'200': _ok(_ref('QueryMetrics'))}, parameters=[
+            _NAME,
+            {'name': 'version', 'in': 'query', 'schema': {'type': 'integer'},
+             'description': 'One version; every version without it.'},
+            {'name': 'window', 'in': 'query', 'schema': {'type': 'string', 'enum': ['24h', '7d', '30d', '90d'],
+                                                         'default': '24h'}}]),
     },
     '/api/v1/history': {
         'get': _op('Every run - of a saved query, or ad-hoc SQL - newest first', {'200': _ok(_ref('HistoryPage'))},

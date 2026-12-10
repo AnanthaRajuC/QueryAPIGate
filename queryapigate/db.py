@@ -29,7 +29,7 @@ import time
 
 from . import config
 
-SCHEMA_VERSION = 23  # 3: execution_history.status/key_name; 4: saved_queries.published_version;
+SCHEMA_VERSION = 24  # 3: execution_history.status/key_name; 4: saved_queries.published_version;
 #                    5: ad-hoc runs in execution_history (query_name/version nullable); 6: instances;
 #                    7: administrators and admin_tokens; 8: destinations, exports, server_secrets;
 #                    9: descriptions; 10: admin_sessions, sso_logins; 11: write_requests;
@@ -37,7 +37,8 @@ SCHEMA_VERSION = 23  # 3: execution_history.status/key_name; 4: saved_queries.pu
 #                    14: audit_log.seq/prev_hash/hash, audit_chain, audit_delivery; 15: config_managed, config_applied;
 #                    16: events; 17: workspaces; 18: run_store, run_writer_leases; 19: cdc_sources;
 #                    20: query_result_columns; 21: idempotency_keys; 22: query_run_hours;
-#                    23: jobs, webhooks, webhook_deliveries - see _upgrade()
+#                    23: jobs, webhooks, webhook_deliveries; 24: query_run_latency, query_caller_hours
+#                    - see _upgrade()
 
 _local = threading.local()
 _savepoints = itertools.count(1)  # names for nested transactions' savepoints - see transaction()
@@ -138,6 +139,43 @@ CREATE TABLE IF NOT EXISTS query_run_hours (
     ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_query_run_hours_hour ON query_run_hours(hour);
+-- The same runs by how long each took (runcounts.py, schema 24): per hour, how many fell in each of runcounts.
+-- LATENCY_EDGES_MS's buckets - what a query's latency percentiles are estimated from. Kept as query_run_hours is.
+CREATE TABLE IF NOT EXISTS query_run_latency (
+  workspace TEXT NOT NULL DEFAULT 'default',
+  query_name TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  hour TEXT NOT NULL,
+  bucket INTEGER NOT NULL,                  -- an index into runcounts.LATENCY_EDGES_MS; its length: slower than all
+  runs INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (workspace, query_name, version, hour, bucket),
+  FOREIGN KEY (workspace, query_name, version) REFERENCES saved_query_versions(workspace, query_name, version)
+    ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_query_run_latency_hour ON query_run_latency(hour);
+-- The same runs by caller - a key's name, or jwt:<subject> - and the door each came through (`source`: rest, mcp,
+-- export, or dataplane), per hour (runcounts.py, schema 24): a query's callers and what served it. Kept as
+-- query_run_hours is, and erased with the rest of a caller's runs (history.forget()).
+CREATE TABLE IF NOT EXISTS query_caller_hours (
+  workspace TEXT NOT NULL DEFAULT 'default',
+  query_name TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  hour TEXT NOT NULL,
+  caller TEXT NOT NULL,                     -- '' for a run without one: the shared key, the CLI
+  source TEXT NOT NULL,
+  runs INTEGER NOT NULL DEFAULT 0,
+  errors INTEGER NOT NULL DEFAULT 0,
+  timed INTEGER NOT NULL DEFAULT 0,
+  duration_ms REAL NOT NULL DEFAULT 0,
+  counted INTEGER NOT NULL DEFAULT 0,
+  rows_returned INTEGER NOT NULL DEFAULT 0,
+  last_run TEXT NOT NULL,
+  PRIMARY KEY (workspace, query_name, version, hour, caller, source),
+  FOREIGN KEY (workspace, query_name, version) REFERENCES saved_query_versions(workspace, query_name, version)
+    ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_query_caller_hours_hour ON query_caller_hours(hour);
+CREATE INDEX IF NOT EXISTS idx_query_caller_hours_caller ON query_caller_hours(caller);
 
 CREATE TABLE IF NOT EXISTS execution_history (
   query_name TEXT,   -- with version: the saved query that ran; both NULL for an ad-hoc run (/execute_sql, MCP's
@@ -534,6 +572,34 @@ CREATE TABLE IF NOT EXISTS query_run_hours (
   PRIMARY KEY (workspace, query_name, version, hour)
 );
 CREATE INDEX IF NOT EXISTS idx_query_run_hours_hour ON query_run_hours(hour);
+CREATE TABLE IF NOT EXISTS query_run_latency (
+  workspace TEXT COLLATE "C" NOT NULL DEFAULT 'default',
+  query_name TEXT COLLATE "C" NOT NULL,
+  version INTEGER NOT NULL,
+  hour TEXT COLLATE "C" NOT NULL,
+  bucket INTEGER NOT NULL,
+  runs BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (workspace, query_name, version, hour, bucket)
+);
+CREATE INDEX IF NOT EXISTS idx_query_run_latency_hour ON query_run_latency(hour);
+CREATE TABLE IF NOT EXISTS query_caller_hours (
+  workspace TEXT COLLATE "C" NOT NULL DEFAULT 'default',
+  query_name TEXT COLLATE "C" NOT NULL,
+  version INTEGER NOT NULL,
+  hour TEXT COLLATE "C" NOT NULL,
+  caller TEXT COLLATE "C" NOT NULL,
+  source TEXT COLLATE "C" NOT NULL,
+  runs BIGINT NOT NULL DEFAULT 0,
+  errors BIGINT NOT NULL DEFAULT 0,
+  timed BIGINT NOT NULL DEFAULT 0,
+  duration_ms DOUBLE PRECISION NOT NULL DEFAULT 0,
+  counted BIGINT NOT NULL DEFAULT 0,
+  rows_returned BIGINT NOT NULL DEFAULT 0,
+  last_run TEXT NOT NULL,
+  PRIMARY KEY (workspace, query_name, version, hour, caller, source)
+);
+CREATE INDEX IF NOT EXISTS idx_query_caller_hours_hour ON query_caller_hours(hour);
+CREATE INDEX IF NOT EXISTS idx_query_caller_hours_caller ON query_caller_hours(caller);
 -- Its foreign key to its version is added by _upgrade(), as query_result_columns' is.
 
 -- `rowid` stands in for SQLite's implicit column of the same name: store.py breaks executed_at ties and trims
@@ -1122,7 +1188,11 @@ def _upgrade(conn, postgres):
         doesn't count its runs there, so a query's counts miss them until every instance is upgraded.
     23: jobs, webhooks and webhook_deliveries (ADR 0035) - new tables, made by CREATE TABLE IF NOT EXISTS; additive: a
         0.56 process ignores them, answers `Prefer: respond-async` at once (as RFC 7240 lets a server that doesn't
-        apply a preference), and delivers no webhook."""
+        apply a preference), and delivers no webhook.
+    24: query_run_latency and query_caller_hours (runcounts.py) - new tables, made by CREATE TABLE IF NOT EXISTS, and
+        not seeded: history keeps too few runs to say a query's percentiles or callers, so both start at the upgrade.
+        Additive: a 0.58 process doesn't count its runs there, so they miss its runs until every instance is
+        upgraded."""
     if 'entry_json' not in _columns(conn, 'execution_history', postgres):
         _replace_placeholder_history(conn, postgres)
     if 'status' not in _columns(conn, 'execution_history', postgres):
@@ -1190,14 +1260,15 @@ def _link_result_columns(conn):
 
 
 def _link_run_hours(conn):
-    """Schema 22 on PostgreSQL: query_run_hours' foreign key to its version, as _link_result_columns() adds
-    query_result_columns'. Checks for itself, so it's safe to re-run."""
-    exists = conn.execute("SELECT 1 FROM pg_constraint WHERE conname = 'query_run_hours_version_fk' "
-                          "AND conrelid = 'query_run_hours'::regclass").fetchone()
-    if exists is None:
-        conn.execute('ALTER TABLE query_run_hours ADD CONSTRAINT query_run_hours_version_fk FOREIGN KEY '
-                     '(workspace, query_name, version) REFERENCES saved_query_versions(workspace, query_name, version) '
-                     'ON DELETE CASCADE')
+    """Schemas 22 and 24 on PostgreSQL: query_run_hours', query_run_latency's and query_caller_hours' foreign keys to
+    their version, as _link_result_columns() adds query_result_columns'. Checks for itself, so it's safe to re-run."""
+    for table in ('query_run_hours', 'query_run_latency', 'query_caller_hours'):
+        exists = conn.execute(f"SELECT 1 FROM pg_constraint WHERE conname = '{table}_version_fk' "
+                              f"AND conrelid = '{table}'::regclass").fetchone()
+        if exists is None:
+            conn.execute(f'ALTER TABLE {table} ADD CONSTRAINT {table}_version_fk FOREIGN KEY '
+                         '(workspace, query_name, version) REFERENCES saved_query_versions(workspace, query_name, '
+                         'version) ON DELETE CASCADE')
 
 
 def _seed_run_hours(conn, postgres):
@@ -1583,6 +1654,11 @@ _MIGRATED_TABLES = (
      'query_name, version'),
     ('query_run_hours', ('workspace', 'query_name', 'version', 'hour', 'runs', 'errors', 'timed', 'duration_ms',
                          'max_duration_ms', 'counted', 'rows_returned', 'last_run'), 'query_name, version, hour'),
+    ('query_run_latency', ('workspace', 'query_name', 'version', 'hour', 'bucket', 'runs'),
+     'query_name, version, hour, bucket'),
+    ('query_caller_hours', ('workspace', 'query_name', 'version', 'hour', 'caller', 'source', 'runs', 'errors', 'timed',
+                            'duration_ms', 'counted', 'rows_returned', 'last_run'),
+     'query_name, version, hour, caller, source'),
     ('execution_history', ('workspace', 'query_name', 'version', 'executed_at', 'entry_json', 'status',
                            'key_name'), 'rowid'),
     ('api_keys', ('workspace', 'name', 'hash', 'active', 'expires_at', 'created_at', 'details_json', 'previous_hash',

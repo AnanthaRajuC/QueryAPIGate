@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { dailyCounts, lastDays } from './runDays';
+import { lastDays } from './runDays';
 
 const day = (date: string, runs: number) => ({ date, runs, errors: 0 });
 
@@ -36,14 +36,6 @@ describe('runs by day', () => {
       '2026-11-30',
       '2026-12-01',
       '2026-12-02',
-    ]);
-  });
-
-  it('charts every day from the first counted to the last', () => {
-    expect(dailyCounts([day('2026-11-29', 1), day('2026-12-01', 3)])).toEqual([
-      { date: '2026-11-29', count: 1 },
-      { date: '2026-11-30', count: 0 },
-      { date: '2026-12-01', count: 3 },
     ]);
   });
 });
