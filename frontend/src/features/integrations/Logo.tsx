@@ -10,7 +10,7 @@ export function Logo({ name, logo }: { name: string; logo?: string }) {
       </span>
     );
   }
-  const { path, color, tile, viewBox = '0 0 24 24', weight } = mark;
+  const { path, color, tile, viewBox = '0 0 24 24', weight, evenOdd } = mark;
   return (
     <span
       className="ig-logo"
@@ -18,7 +18,12 @@ export function Logo({ name, logo }: { name: string; logo?: string }) {
       style={{ color: color && `light-dark(${color[0]}, ${color[1]})`, background: tile }}
     >
       <svg viewBox={viewBox}>
-        <path d={path} stroke={weight ? 'currentColor' : undefined} strokeWidth={weight} />
+        <path
+          d={path}
+          fillRule={evenOdd ? 'evenodd' : undefined}
+          stroke={weight ? 'currentColor' : undefined}
+          strokeWidth={weight}
+        />
       </svg>
     </span>
   );

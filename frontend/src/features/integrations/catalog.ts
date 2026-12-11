@@ -265,12 +265,14 @@ export const CATALOG: Category[] = [
             'Valkey',
             'The open-source fork of Redis, in its place. Valkey 8 is tested.',
             'valkey.internal',
+            { logo: 'valkey' },
           ),
           cacheServer(
             'dragonfly',
             'Dragonfly',
             'Speaks Redis’s protocol, multi-threaded. Dragonfly 2.1 is tested.',
             'dragonfly.internal',
+            { logo: 'dragonfly' },
           ),
           cacheServer(
             'garnet',
@@ -278,6 +280,7 @@ export const CATALOG: Category[] = [
             'Microsoft’s Redis-compatible server. Garnet 2.2 is tested, started with --lua true.',
             'garnet.internal',
             {
+              logo: 'garnet',
               note: 'Start Garnet with --lua true: without Lua, the shared rate limits fall back to counting per instance.',
             },
           ),
