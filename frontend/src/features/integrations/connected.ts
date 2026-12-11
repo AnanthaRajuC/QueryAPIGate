@@ -13,6 +13,7 @@ import { ALL_ITEMS, settingsOf, type Integration } from './catalog';
 
 type Connection = Schemas['Connection'];
 export type SettingRow = Schemas['SettingsSection']['rows'][number];
+export type Instance = Schemas['Instance'];
 
 export interface Connected {
   key: string;
@@ -31,7 +32,7 @@ export interface Connected {
     | { kind: 'webhook'; webhook: Schemas['Webhook'] }
     | { kind: 'cdc'; source: Schemas['CdcSource'] }
     | { kind: 'agent'; agent: Schemas['AgentUsage'] }
-    | { kind: 'setting'; rows: SettingRow[] };
+    | { kind: 'setting'; rows: SettingRow[]; instances?: Instance[] };
 }
 
 /** Days an agent counts as connected for, after its last call. */
@@ -94,6 +95,13 @@ export function useConnected(): { list: Connected[]; pending: boolean } {
   const webhooks = useWebhooks();
   const sources = useCdcSources();
   const settings = useSettings();
+  // every running instance's cache server (GET /api/v1/instances, schema 25): one per instance, not just this one's
+  const instances = useQuery({
+    queryKey: ['instances'],
+    queryFn: async () => unwrap(await api.GET('/api/v1/instances')).items,
+    retry: false,
+    refetchInterval: 30_000,
+  });
   const agents = useQuery({
     queryKey: ['usage', 'agents', `${AGENT_DAYS}d`],
     queryFn: async () =>
@@ -177,7 +185,30 @@ export function useConnected(): { list: Connected[]; pending: boolean } {
       detail: { kind: 'cdc', source: s },
     });
   const rows = settings.data?.flatMap((s) => s.rows) ?? [];
+  // the cache servers the running instances use, by URL - each in its card; else, this instance's alone (Settings)
+  const caches = new Map<string, Instance[]>();
+  for (const i of instances.data ?? [])
+    if (i.cache) caches.set(i.cache.url, [...(caches.get(i.cache.url) ?? []), i]);
+  const cacheEnv = 'QUERYAPIGATE_REDIS_URL';
+  const ownCache = rows.find((r) => r.env === cacheEnv && r.source !== 'default');
+  for (const [url, used] of caches) {
+    const server = used.find((i) => i.cache!.server)?.cache!.server ?? null;
+    const here = used.some((i) => i.this);
+    // what this instance's Settings say now beats what the server said when the instance started
+    const down = here ? !!ownCache?.value.endsWith(UNREACHABLE) : !server;
+    list.push({
+      key: `cache:${url}`,
+      item: entry(cacheEntry(server && `${server} `)),
+      name: server ?? 'Not identified',
+      where: url,
+      state: down ? 'bad' : 'ok',
+      stateText: down ? (here ? 'Not reachable' : 'Didn’t answer at start') : 'Set',
+      activity: plural(used.length, 'instance') + (here ? ', this one' : ''),
+      detail: { kind: 'setting', rows: here ? rows.filter((r) => r.env === cacheEnv) : [], instances: used },
+    });
+  }
   for (const item of ALL_ITEMS) {
+    if (item.server && caches.size) continue; // listed above, from every instance
     const key = rows.find((r) => settingsOf(item).includes(r.env) && r.source !== 'default');
     if (!key) continue;
     const reached = key.value.endsWith(UNREACHABLE) ? null : key.value;

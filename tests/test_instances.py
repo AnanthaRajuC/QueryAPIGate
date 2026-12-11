@@ -25,12 +25,13 @@ class InstancesTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.client = create_app().test_client()
 
-    def other(self, version=__version__, shared=False, seen_ago=5, name='other-1'):
+    def other(self, version=__version__, shared=False, seen_ago=5, name='other-1', cache=(None, None)):
         now = time.time()
         with db.transaction() as conn:
-            conn.execute('INSERT INTO instances (id, host, pid, role, version, shared_limits, started_at, last_seen) '
-                         'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-                         (name, 'host-b', 4242, 'serve', version, 1 if shared else 0, now - 600, now - seen_ago))
+            conn.execute('INSERT INTO instances (id, host, pid, role, version, shared_limits, started_at, last_seen, '
+                         'cache_url, cache_server) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                         (name, 'host-b', 4242, 'serve', version, 1 if shared else 0, now - 600, now - seen_ago,
+                          *cache))
 
     def listing(self):
         res = self.client.get('/api/v1/instances', headers=ADMIN)
@@ -50,6 +51,37 @@ class InstancesTests(unittest.TestCase):
         self.assertEqual([p['kind'] for p in body['problems']], ['instances_not_shared'])
         self.assertIn('Set the same QUERYAPIGATE_REDIS_URL on every instance', body['problems'][0]['message'])
         self.assertIn('instances_not_shared', [a['kind'] for a in alerts.collect()])
+
+    def test_each_names_its_cache_server(self):
+        self.other(shared=True, cache=('redis://cache-a:6379/0', 'Valkey 8.1.12'))
+        self.other(shared=True, name='other-2', cache=('redis://cache-b:6379/0', None))
+        by_id = {i['id']: i['cache'] for i in self.listing()['items']}
+        self.assertEqual(by_id['other-1'], {'url': 'redis://cache-a:6379/0', 'server': 'Valkey 8.1.12'})
+        self.assertEqual(by_id['other-2'], {'url': 'redis://cache-b:6379/0', 'server': None})
+        self.assertIsNone(by_id[instances.instance_id()])  # this one: in its own memory
+
+    def test_instances_on_different_cache_servers_are_reported(self):
+        self.other(shared=True, cache=('redis://cache-a:6379/0', 'Redis 7.4.12'))
+        self.other(shared=True, name='other-2', cache=('redis://cache-b:6379/0', 'Valkey 8.1.12'))
+        problems = {p['kind']: p['message'] for p in self.listing()['problems']}
+        self.assertIn('redis://cache-a:6379/0 on 1, redis://cache-b:6379/0 on 1', problems['instances_cache_differs'])
+        self.assertIn('instances_cache_differs', [a['kind'] for a in alerts.collect()])
+
+    def test_instances_on_one_cache_server_are_not(self):
+        self.other(shared=True, cache=('redis://cache-a:6379/0', 'Redis 7.4.12'))
+        self.other(shared=True, name='other-2', cache=('redis://cache-a:6379/0', 'Redis 7.4.12'))
+        self.assertNotIn('instances_cache_differs', [p['kind'] for p in self.listing()['problems']])
+
+    def test_a_server_records_what_its_cache_server_said_it_is_with_the_password_redacted(self):
+        with mock.patch.dict(os.environ, {'QUERYAPIGATE_REDIS_URL': 'redis://u:s3cret@cache-a:6379/0'}), \
+                mock.patch('queryapigate.rediscache.server_name', return_value='Dragonfly 2.1') as asked:
+            instances.register('serve')
+        asked.assert_called_once_with('redis://u:s3cret@cache-a:6379/0')
+        url, server = db.connection().execute('SELECT cache_url, cache_server FROM instances WHERE id = ?',
+                                              (instances.instance_id(),)).fetchone()
+        self.assertEqual(server, 'Dragonfly 2.1')
+        self.assertNotIn('s3cret', url)
+        self.assertTrue(url.endswith('@cache-a:6379/0'), url)
 
     def test_instances_on_different_versions_are_reported(self):
         self.other(version='0.9.9')

@@ -510,6 +510,54 @@ describe('Integrations', () => {
     expect(drawer().getByText(/QUERYAPIGATE_REDIS_URL=redis:\/\/df\.internal:6379\/1/)).toBeInTheDocument();
   });
 
+  it("lists every instance's cache server together, each on its card", async () => {
+    const inst = (id: string, url: string | null, server: string | null, me = false) => ({
+      id,
+      host: 'api-1',
+      pid: Number(id.slice(1)),
+      role: 'serve',
+      version: '0.58.0',
+      shared_limits: url !== null,
+      started_at: '2026-12-11 12:00:00',
+      last_seen: '2026-12-11 12:01:00',
+      this: me,
+      cache: url ? { url, server } : null,
+    });
+    fakeBackend({
+      ...routes(),
+      'GET /api/v1/instances': () => ({
+        items: [
+          inst('i1', 'redis://valkey.internal:6379/0', 'Valkey 8.1.12', true),
+          inst('i2', 'redis://valkey.internal:6379/0', 'Valkey 8.1.12'),
+          inst('i3', 'redis://df.internal:6379/0', 'Dragonfly 2.1'),
+          inst('i4', 'redis://gone.internal:6379/0', null),
+          inst('i5', null, null),
+        ],
+        problems: [],
+      }),
+    });
+    renderAt('/integrations');
+    await waitFor(() =>
+      expect(names()).toEqual([
+        'crm',
+        'shop',
+        'lake',
+        'Not identified',
+        'Valkey 8.1.12',
+        'Dragonfly 2.1',
+        'support-bot',
+        'out',
+      ]),
+    );
+    expect(screen.getByRole('row', { name: /^Valkey 8\.1\.12/ })).toHaveTextContent('2 instances, this one');
+    expect(screen.getByRole('row', { name: /^Dragonfly 2\.1/ })).toHaveTextContent('1 instance');
+    expect(screen.getByRole('row', { name: /^Not identified/ })).toHaveTextContent('Didn’t answer at start');
+    await userEvent.click(screen.getByRole('button', { name: 'Details: Dragonfly 2.1' }));
+    expect(await drawer().findByText('redis://df.internal:6379/0')).toBeInTheDocument();
+    expect(drawer().getByText(/Another instance on this store uses it/)).toBeInTheDocument();
+    expect(drawer().getByText(/serve on api-1 · pid 3/)).toBeInTheDocument();
+  });
+
   it('puts an unreachable cache server on the Redis card, as not reachable', async () => {
     const base = routes();
     fakeBackend({
