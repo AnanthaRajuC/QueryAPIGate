@@ -1203,7 +1203,7 @@ curl -X PATCH http://127.0.0.1:5000/api/v1/connections/shop/descriptions -H "X-A
 - **They go with their connection:** deleting a connection deletes its descriptions, so a connection given its name
   later - another database, perhaps - starts with none.
 
-In the Console: the schema browser's **⋯** menu beside a table → **Describe** describes it and its columns; **✎ Describe connection**
+In the Console: the schema browser's **✎** beside a table describes it and its columns; **✎ Describe connection**
 holds the notes and **Import comments**.
 
 ## Administrators and admin roles

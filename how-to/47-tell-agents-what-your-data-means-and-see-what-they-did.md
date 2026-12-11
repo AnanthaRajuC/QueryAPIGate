@@ -57,7 +57,7 @@ curl -X PATCH http://127.0.0.1:5000/api/v1/connections/examples/descriptions -H 
 ]}'
 ```
 
-A `null` or empty description removes one. In the Console: **API Designer → Schema**, a table's **⋯** menu → **Describe** for it
+A `null` or empty description removes one. In the Console: **API Designer → Schema**, **✎** beside a table for it
 and its columns, and **✎ Describe connection** for the notes and **Import comments**. Owners and admins may write
 them; every change is in the audit log with what it said before.
 

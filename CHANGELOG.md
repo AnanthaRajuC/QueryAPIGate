@@ -273,9 +273,7 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
     (or file) and what it has run; the database switch sits beside it. It replaces the Type → Host → Connection
     selects.
   - **Format** moves to the results bar, beside the pager: picking another runs the query again in it.
-  - The editor is taller and keeps the height it is dragged to. The schema browser's per-table buttons are one ⋯ menu:
-    Starter query, Preview rows, CREATE TABLE, and Describe (Change its description once it has one). It opens over
-    the page, so a short side panel no longer cuts it off. The row of quick stats over the results is gone.
+  - The editor is taller and keeps the height it is dragged to. The row of quick stats over the results is gone.
 - **Console:** a query opens on its Metrics tab, not Run - a link to a tab (from Home, say) still opens that tab.
   Its Access tab has tabs down the left, as Metrics does: API keys and Roles, each with its count, Who can call it,
   and the Query flow - one shown at a time, rather than all four down one long page.
