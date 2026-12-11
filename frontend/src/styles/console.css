@@ -1455,6 +1455,19 @@ body.side-collapsed .side-toggle-icon i {
 .ca-card > p a {
   color: var(--accent);
 }
+/* Integrations > AI agents: what to paste into an AI client, above the client cards */
+.agent-connect {
+  margin: 0 0 22px;
+  max-width: 920px;
+}
+.agent-connect .field {
+  margin-bottom: 10px;
+}
+.agent-connect-links {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
 .ca-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

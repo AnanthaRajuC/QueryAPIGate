@@ -13,7 +13,7 @@ import { useConnected, type Connected } from './connected';
 import { ConnectApp } from './ConnectApp';
 import { ConnectedDetails } from './Details';
 import { Logo } from './Logo';
-import { McpClientForm } from './McpClientForm';
+import { AgentConnect } from './AgentConnect';
 import { SetupForm } from './SetupForm';
 
 // Integrations: everything QueryAPIGate connects to. The first tab is what is connected now, each with its details
@@ -87,17 +87,11 @@ export function IntegrationsPage() {
         return openDrawer({ title: 'New CDC source', content: <SourceForm key="new" /> });
       case 'webhook':
         return navigate('/webhooks/new', { state: backHere });
-      case 'mcp':
-        return openDrawer({
-          title: `Connect ${item.name}`,
-          content: (
-            <McpClientForm
-              key={item.id}
-              client={action.client}
-              port={rows.find((r) => r.env === 'QUERYAPIGATE_MCP_PORT')?.value || '5001'}
-            />
-          ),
-        });
+      case 'mcp': // the AI agents tab's panel, with this client picked
+        setQ('');
+        navigate(`/integrations/agents?client=${action.client}`);
+        document.getElementById('agent-connect')?.scrollIntoView?.({ block: 'nearest' });
+        return;
       case 'setup':
         return openDrawer({
           title: `Set up ${item.name}`,
@@ -236,6 +230,9 @@ export function IntegrationsPage() {
             active={kind?.id}
             onSelect={(id) => navigate(`/integrations/${current.id}${id ? `/${id}` : ''}`)}
           />
+        ) : null}
+        {current.id === 'agents' && can('observe') ? (
+          <AgentConnect port={rows.find((r) => r.env === 'QUERYAPIGATE_MCP_PORT')?.value || '5001'} />
         ) : null}
         {shown.map((s) => section(s.title, s.title, s.items))}
       </>
