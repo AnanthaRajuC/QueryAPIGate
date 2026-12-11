@@ -77,6 +77,12 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
   They come from `/metrics`, so a role that can't read it sees Home without them. Recent requests arrive as they run
   rather than every few seconds.
+- **Every API's metrics together: `GET /api/v1/metrics?window=24h|7d|30d|90d`.** What a query's
+  `/api/v1/queries/{name}/metrics` gives for one query, for every saved query of the workspace at once - read from
+  every run counted by the hour, on PostgreSQL every instance's: availability, latency percentiles p50 to p99, runs and
+  failures by hour or day, rows a run, callers and the doors runs came through. In place of runs by version it has
+  runs by query: the 100 with the most runs, each with its own runs, failures, availability, average and percentile
+  times, rows and last run, and the rest together. It needs a role that may observe, as run history does.
 - **A query's Metrics tab, in sections.** Tabs listed down the left - Performance, Availability, Activity, Callers,
   Served by - each showing its section alone, over the last 24 hours, 7, 30 or 90 days, for the version open or every
   version:
@@ -183,6 +189,14 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   beside Requests, Errors and Latency, with when it started. The sidebar's server card keeps whether it answers, its
   calls a second and its address, with the version and uptime on hover; Home's Server health no longer repeats the
   uptime.
+- **Console:** Observability's Metrics shows every API in the workspace the way a query's Metrics tab shows one:
+  tabs down the left - Performance, Availability, Activity, APIs, Callers, Served by - over the last 24 hours, 7, 30
+  or 90 days, from every run counted rather than this process's counters. Activity adds runs by API; APIs is a
+  sortable, filterable table of each API's runs, share, failures, availability, average time, p95, rows a run and last
+  run, each opening the API. Served by sums the response cache over every API. The screen it was - tiles, requests by
+  status, queries by connection, since this process started - is its Live tab. A tab has its own address
+  (`/metrics?section=apis`). A query's Metrics tab and this one draw the same charts, and both say from when callers
+  and doors are counted on Served by too.
 - **Console:** Observability's Alerts is a table grouped by severity, with a header row for Critical, Warning and For
   your information, and columns for the alert and what to do about it, the check that raised it, what it affects (the
   key, query or connection by name, or the server), since when (or when a key expires), and Open and Dismiss. The tab
