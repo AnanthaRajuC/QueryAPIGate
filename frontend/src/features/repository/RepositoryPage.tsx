@@ -75,7 +75,7 @@ export function RepositoryPage() {
           onClick={() => showList(listHidden)}
         >
           <PanelLeftIcon />
-          {listHidden ? 'Show list' : 'Hide list'}
+          {listHidden ? 'Show collections' : 'Hide collections'}
         </button>
         <button
           hidden={!can('queries.write')}

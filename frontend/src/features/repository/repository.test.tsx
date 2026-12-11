@@ -97,7 +97,7 @@ describe('API Repository - list', () => {
     await waitFor(() => expect(document.querySelector('.qitem[data-name="films"]')).not.toBeNull());
     const panel = document.getElementById('queries-panel')!;
     // one button, on the section's tab row with its actions, before New collection
-    const toggle = screen.getByRole('button', { name: 'Hide list' });
+    const toggle = screen.getByRole('button', { name: 'Hide collections' });
     expect(toggle.closest('.section-actions')).not.toBeNull();
     expect(toggle.nextElementSibling).toBe(document.getElementById('new-collection'));
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
@@ -107,7 +107,7 @@ describe('API Repository - list', () => {
     expect(localStorage.getItem('queryapigate-ui-repo-list-hidden')).toBe('1');
     // the detail stays; the same button brings the list back
     await loadedDetail();
-    expect(toggle).toHaveTextContent('Show list');
+    expect(toggle).toHaveTextContent('Show collections');
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     await userEvent.click(toggle);
     expect(panel).toBeVisible();
@@ -119,7 +119,7 @@ describe('API Repository - list', () => {
     // hidden again on the next visit, as it was left
     localStorage.setItem('queryapigate-ui-repo-list-hidden', '1');
     renderAt('/queries/films');
-    expect(await screen.findByRole('button', { name: 'Show list' })).toHaveAttribute(
+    expect(await screen.findByRole('button', { name: 'Show collections' })).toHaveAttribute(
       'aria-expanded',
       'false',
     );
