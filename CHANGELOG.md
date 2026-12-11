@@ -183,6 +183,11 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   beside Requests, Errors and Latency, with when it started. The sidebar's server card keeps whether it answers, its
   calls a second and its address, with the version and uptime on hover; Home's Server health no longer repeats the
   uptime.
+- **Console:** Integrations' Data sources tab is sorted by kind, with a row of sub-tabs above the cards: All - every
+  kind, under its heading, as before - then Relational (PostgreSQL, MySQL and MariaDB, SQLite, H2, JDBC), Analytical
+  (ClickHouse, DuckDB, Trino), NoSQL (MongoDB), Files (on this server) and Object storage (S3, Google Cloud Storage,
+  R2), each with how many it holds. A kind has its own address, such as `/integrations/data/analytical`. Search still
+  looks through everything.
 - **Console:** Integrations' Events and delivery tab is two: Events (`/integrations/events`) - webhooks going out and
   Debezium Server's changes coming in - and Delivery (`/integrations/delivery`, its address as before) - file
   exports. The Connected tab groups what is set up the same way.
