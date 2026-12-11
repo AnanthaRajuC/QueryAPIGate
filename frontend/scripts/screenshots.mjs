@@ -408,8 +408,12 @@ await go('/caching', 'h1');
 await shot('caching', 760);
 await go('/mcp?tab=tools', '#mcp-tools table tbody tr'); // the Tools tab
 await shot('mcp', 1240);
-await go('/metrics', '.stat-tiles');
+// Metrics: every API's runs over the last 24 hours - the APIs tab's table, the seeded traffic spread across them - and
+// the Live tab, this process's counters since it started (what /metrics serves to Prometheus)
+await go('/metrics?section=apis', '#metrics-apis tbody tr');
 await shot('metrics');
+await go('/metrics?section=live', '.stat-tiles');
+await shot('metrics-live');
 await go('/audit-log', 'table.grid tbody tr');
 await shot('audit-log', 1000);
 

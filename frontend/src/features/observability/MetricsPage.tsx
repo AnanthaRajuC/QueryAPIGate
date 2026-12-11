@@ -361,7 +361,7 @@ function ApisTable({ data }: { data: RunMetrics }) {
               <td className="num">{formatMs(r.avg_ms)}</td>
               <td className="num">{formatMs(r.p95)}</td>
               <td className="num">{r.avg_rows === null ? '—' : r.avg_rows.toLocaleString()}</td>
-              <td>{r.last_run_at ? <Time value={r.last_run_at} seconds={false} /> : '—'}</td>
+              <td>{r.last_run_at ? <Time value={r.last_run_at} seconds={false} short /> : '—'}</td>
             </tr>
           ))}
           {!table.rows.length && <NoMatches controls={table} span={API_COLUMNS.length} />}

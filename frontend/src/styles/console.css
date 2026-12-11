@@ -4174,3 +4174,6 @@ table.busiest .bar-cell {
   white-space: nowrap;
   pointer-events: none;
 }
+#metrics-apis .qm-table .mono {
+  max-width: 220px;
+}
