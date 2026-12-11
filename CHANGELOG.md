@@ -85,6 +85,13 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   `from` and `to` where it starts and ends. In the Console, both Metrics screens have Custom beside 24h, 7d, 30d and
   90d: a From and To, starting from what is shown, with Apply. The range or window picked is kept in the address
   (`?window=7d`, `?from=...&to=...`), so a link opens it.
+- **Console: Integrations → Data sources → Cache.** A card for each Redis-compatible server tested in CI: Redis,
+  Valkey, Dragonfly and Garnet. Set up builds the `QUERYAPIGATE_REDIS_URL` line for an instance you already run. The
+  card says when a password belongs in `QUERYAPIGATE_REDIS_URL_FILE`, and Garnet's card says to start it with
+  `--lua true`. Settings' **Cache backend** row now names the server the URL reaches, from its `INFO`, such as
+  `Valkey 8.1.12 (redis://cache.internal:6379/0)`, or ends in `not reachable now`. The server asks it at most once a
+  minute per URL, with a half-second timeout. Only the matching card is marked as set, and an unreachable one shows as
+  not reachable on the Redis card. These cards replace Scale's "Cache and rate limits" entry.
 - **Console: drag to zoom on the Metrics charts.** On a query's Metrics tab and Observability's Metrics, a drag across
   a chart over time - latency, availability and its strip, runs, rows a run - zooms to the hours or days dragged over,
   as a custom range: a band shows what is picked and what it covers, a release applies it, and Esc cancels. Each zoom
