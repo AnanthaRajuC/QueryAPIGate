@@ -1,18 +1,7 @@
-import { DEFAULT_WORKSPACE, getWorkspace } from '@/auth/workspace';
+import { DEFAULT_WORKSPACE } from '@/auth/workspace';
+import { WorkspaceIcon } from '@/components/icons';
 
-import { useMe, useWorkspaces } from './data';
-import { useSwitchWorkspace } from './workspaceHooks';
-
-/** The workspaces this tab can move to, the one it's in (listed even when the caller can't see it), and the move. */
-function useWorkspaceChoice() {
-  const me = useMe();
-  const list = useWorkspaces(Boolean(me.data));
-  const switchTo = useSwitchWorkspace();
-  const current = getWorkspace();
-  const names = (list.data ?? []).map((w) => w.name);
-  if (!names.includes(current)) names.unshift(current);
-  return { names, current, switchTo };
-}
+import { useWorkspaceChoice } from './workspaceHooks';
 
 /** The workspace this tab works in, always in the top bar - whichever screen is open, it says which workspace the
  * connections, queries and keys on it belong to - and the move to another. With no other to move to, just its name.
@@ -26,11 +15,7 @@ export function WorkspaceChip() {
       id="workspace-chip"
       title={`This tab works in the ${current} workspace (ADR 0023)`}
     >
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="m12 3 9 4.5-9 4.5-9-4.5Z" />
-        <path d="m3 12 9 4.5 9-4.5" />
-        <path d="m3 16.5 9 4.5 9-4.5" />
-      </svg>
+      <WorkspaceIcon />
       {names.length < 2 ? (
         <span className="ws-chip-name">{current}</span>
       ) : (

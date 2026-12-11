@@ -4,6 +4,8 @@ import { useNavigate, useLocation } from 'react-router';
 import { ApiError } from '@/api/client';
 import { useApiKeys, useCan, useRoles } from '@/app/data';
 import { Empty, Loading, useFeedback } from '@/app/feedback';
+import { useWorkspaceInUse } from '@/app/workspaceHooks';
+import { DEFAULT_WORKSPACE } from '@/auth/workspace';
 
 import {
   planNote,
@@ -33,7 +35,7 @@ import { QueryMetricsTab } from './metrics';
 import { StatStrip } from './stats';
 import { Time } from '@/components/Time';
 import { ManagedTag } from '@/components/Managed';
-import { MoreIcon } from '@/components/icons';
+import { MoreIcon, WorkspaceIcon } from '@/components/icons';
 import { MenuButton, type MenuEntry } from '@/components/Menu';
 
 // The classic saved-query detail panel (ui.py renderDetail): title row with the version switcher and actions,
@@ -184,6 +186,12 @@ function Detail({ query, etag, lead }: { query: Query; etag: string | null; lead
               older version
             </span>
           )}
+          <QueryWorkspace
+            onOpen={() => {
+              setTab('access');
+              setPart(undefined);
+            }}
+          />
           <span
             className={`d-status ${v.status === 'published' ? 'ok' : 'off'}`}
             title={statusTitle(v, query)}
@@ -296,6 +304,25 @@ function statusTitle(v: QueryVersion, query: Query) {
   if (v.status === 'published') return `Served at ${query.endpoint}`;
   if (v.status === 'draft') return `Not served - only the admin key can run it, with ?version=${v.version}`;
   return `Served before; still runnable with ?version=${v.version}`;
+}
+
+/** The workspace the query is in, beside its version - when workspaces are in use; with `default` alone, nothing. It
+ * opens Access, whose first line says what the workspace means for who can call it. */
+function QueryWorkspace({ onOpen }: { onOpen: () => void }) {
+  const { current, inUse } = useWorkspaceInUse();
+  if (!inUse) return null;
+  return (
+    <button
+      type="button"
+      className={current === DEFAULT_WORKSPACE ? 'd-ws is-default' : 'd-ws'}
+      title={`In the ${current} workspace: only its own API keys and roles can call it - see the Access tab`}
+      onClick={onOpen}
+    >
+      <WorkspaceIcon />
+      <span className="visually-hidden">Workspace </span>
+      {current}
+    </button>
+  );
 }
 
 function MetaItem({ k, v }: { k: string; v: string | ReactElement }) {
