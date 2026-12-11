@@ -42,6 +42,9 @@ export interface Integration {
   experimental?: boolean;
   /** Its guide or reference, in the repository. */
   doc: string;
+  /** A Redis-compatible server: the name the server reports for what QUERYAPIGATE_REDIS_URL reaches. It is set up
+   * only when that name is this one - the URL alone can't tell Redis from Valkey. */
+  server?: string;
   actions: Action[];
 }
 
@@ -63,6 +66,45 @@ export interface Category {
   /** Sub-tabs by section - All, then one a section - at /integrations/<id>/<section id>. */
   kinds?: boolean;
 }
+
+const CACHE_DOC = 'documentation/INSTALLATION_AND_SETUP.md#shared-response-cache-redis';
+/** A Redis-compatible server for the response cache and shared rate limits: an instance you run already, named by
+ * QUERYAPIGATE_REDIS_URL. Which one a URL reaches, the server says (Settings' Cache backend: "Valkey 8.1.12 (...)"). */
+const cacheServer = (
+  id: string,
+  name: string,
+  line: string,
+  host: string,
+  extra: Partial<Integration> & { note?: string } = {},
+): Integration => {
+  const { note, ...rest } = extra;
+  return {
+    id,
+    name,
+    line,
+    server: name,
+    also: 'cache redis rate limits shared instances',
+    doc: CACHE_DOC,
+    actions: [
+      {
+        type: 'setup',
+        fields: [
+          {
+            env: 'QUERYAPIGATE_REDIS_URL',
+            label: 'URL',
+            placeholder: `redis://${host}:6379/0`,
+            hint: 'rediss:// for TLS. A database number after the port keeps it apart from other users.',
+            required: true,
+          },
+        ],
+        note,
+        after:
+          'A URL with a password belongs in a file: set QUERYAPIGATE_REDIS_URL_FILE to its path instead. Every instance pointed at it shares the cache and the rate limits.',
+      },
+    ],
+    ...rest,
+  };
+};
 
 const DB_DOC = 'documentation/DATABASE_CONNECTION_CONFIGURATION.md';
 const CONNECT = 'how-to/02-connect-a-database.md';
@@ -204,6 +246,41 @@ export const CATALOG: Category[] = [
             doc: DB_DOC,
             actions: [{ type: 'connection', label: 'Read files', preset: { kind: 'files', storage: 'r2' } }],
           },
+        ],
+      },
+      {
+        id: 'cache',
+        title: 'Cache',
+        hint: 'Where cached responses and shared rate limits live: Redis, Valkey, Dragonfly, Garnet',
+        items: [
+          cacheServer(
+            'redis',
+            'Redis',
+            'The response cache and rate limits, shared by every instance. Redis 7 is tested.',
+            'redis.internal',
+            { logo: 'redis' },
+          ),
+          cacheServer(
+            'valkey',
+            'Valkey',
+            'The open-source fork of Redis, in its place. Valkey 8 is tested.',
+            'valkey.internal',
+          ),
+          cacheServer(
+            'dragonfly',
+            'Dragonfly',
+            'Speaks Redis’s protocol, multi-threaded. Dragonfly 2.1 is tested.',
+            'dragonfly.internal',
+          ),
+          cacheServer(
+            'garnet',
+            'Garnet',
+            'Microsoft’s Redis-compatible server. Garnet 2.2 is tested, started with --lua true.',
+            'garnet.internal',
+            {
+              note: 'Start Garnet with --lua true: without Lua, the shared rate limits fall back to counting per instance.',
+            },
+          ),
         ],
       },
     ],
@@ -552,36 +629,8 @@ export const CATALOG: Category[] = [
   {
     id: 'scale',
     title: 'Scale',
-    line: 'What several instances share: the cache and rate limits, the store, the run history.',
+    line: 'What several instances share: the store and the run history. Their cache and rate limits: Data sources, Cache.',
     sections: [
-      {
-        title: 'Cache and rate limits',
-        items: [
-          {
-            id: 'redis',
-            name: 'Redis',
-            logo: 'redis',
-            line: 'Or Valkey, Dragonfly, Garnet: one cache and one rate-limit budget.',
-            also: 'valkey dragonfly garnet cache',
-            doc: 'documentation/DEPLOYMENT.md',
-            actions: [
-              {
-                type: 'setup',
-                fields: [
-                  {
-                    env: 'QUERYAPIGATE_REDIS_URL',
-                    label: 'URL',
-                    placeholder: 'redis://redis.internal:6379/0',
-                    required: true,
-                  },
-                ],
-                after:
-                  'A URL with a password belongs in a file: set QUERYAPIGATE_REDIS_URL_FILE to its path instead.',
-              },
-            ],
-          },
-        ],
-      },
       {
         title: 'Stores',
         items: [

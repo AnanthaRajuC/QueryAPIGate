@@ -1032,6 +1032,15 @@ def redact_url(url):
 redact_redis_url = redact_url
 
 
+def _redis_backend(url):
+    """Settings' Cache backend row: the server QUERYAPIGATE_REDIS_URL points at, as it describes itself - 'Valkey 8.1.12
+    (redis.internal)' - or that it can't be reached now."""
+    from . import rediscache  # the redis package is only needed once a URL is set
+    name = rediscache.server_name(url)
+    where = redact_redis_url(url)
+    return f'{name} ({where})' if name else f'Redis ({where}) - not reachable now'
+
+
 def _url_has_password(value):
     from urllib.parse import urlsplit
     try:
@@ -1914,7 +1923,7 @@ def describe_settings():
              'admin UI\'s Home tab is notified of new query runs.', 'rows': [
             row('Cache backend', 'In-process (default) or a shared Redis, surviving restarts and shared '
                 'across instances.', 'QUERYAPIGATE_REDIS_URL',
-                'in-process' if redis_val is None else f'Redis ({redact_redis_url(redis_val)})',
+                'in-process' if redis_val is None else _redis_backend(redis_val),
                 secret=True),
             row('Live updates', 'GET /events on this server: live runs for the admin UI and light use, from '
                 'this process only.', '', 'in-process'),

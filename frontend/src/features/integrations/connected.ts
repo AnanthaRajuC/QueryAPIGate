@@ -60,6 +60,13 @@ export function filesEntry(paths: string[]) {
 }
 
 const entry = (id: string) => ALL_ITEMS.find((i) => i.id === id)!;
+
+/** How Settings' Cache backend row ends when the server couldn't reach the Redis-compatible server (config.py). */
+const UNREACHABLE = ' - not reachable now';
+
+/** Which Redis-compatible entry a Cache backend value names ("Valkey 8.1.12 (redis://...)"): Redis when none does. */
+const cacheEntry = (value: string | null) =>
+  ALL_ITEMS.find((i) => i.server && value?.startsWith(`${i.server} `))?.id ?? 'redis';
 export const plural = (n: number, one: string, many = one + 's') =>
   `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
@@ -173,14 +180,17 @@ export function useConnected(): { list: Connected[]; pending: boolean } {
   for (const item of ALL_ITEMS) {
     const key = rows.find((r) => settingsOf(item).includes(r.env) && r.source !== 'default');
     if (!key) continue;
+    const reached = key.value.endsWith(UNREACHABLE) ? null : key.value;
+    // a Redis-compatible server: the one entry the server says the URL reaches - or, when it can't say, Redis's
+    if (item.server && item.id !== cacheEntry(reached)) continue;
     const envs = item.actions.flatMap((a) => (a.type === 'setup' ? a.fields.map((f) => f.env) : []));
     list.push({
       key: `setting:${item.id}`,
       item,
       name: item.name,
       where: key.value,
-      state: 'ok',
-      stateText: 'Set',
+      state: item.server && !reached ? 'bad' : 'ok',
+      stateText: item.server && !reached ? 'Not reachable' : 'Set',
       activity: '',
       detail: { kind: 'setting', rows: rows.filter((r) => envs.includes(r.env)) },
     });

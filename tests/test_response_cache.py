@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from queryapigate import cache, config, create_app
+from queryapigate import cache, config, create_app, rediscache
 from queryapigate.rediscache import RedisResponseCache
 from tests.helpers import save_query, write_connections
 
@@ -324,6 +324,53 @@ class RedisConfigTests(unittest.TestCase):
     def test_redact_is_a_no_op_without_a_password(self):
         url = 'redis://localhost:6379/0'
         self.assertEqual(config.redact_redis_url(url), url)
+
+
+class RedisServerNameTests(unittest.TestCase):
+    """rediscache.server_name(): which Redis-compatible server the URL points at, as Settings shows it."""
+
+    def setUp(self):
+        rediscache._SERVERS.clear()
+        self.addCleanup(rediscache._SERVERS.clear)
+
+    def test_each_tested_server_is_told_apart_by_what_info_server_says(self):
+        # as each answered INFO server (2026-12-11): the others report a redis_version too, the Redis they match
+        cases = [({'redis_version': '7.4.12', 'redis_mode': 'standalone'}, 'Redis 7.4.12'),
+                 ({'redis_version': '7.2.4', 'server_name': 'valkey', 'valkey_version': '8.1.12'}, 'Valkey 8.1.12'),
+                 ({'redis_version': '7.4.0', 'dragonfly_version': 'df-v2.1'}, 'Dragonfly 2.1'),
+                 ({'redis_version': '7.4.3', 'server_name': 'garnet', 'garnet_version': '2.2.13'}, 'Garnet 2.2.13'),
+                 ({}, 'Redis')]
+        for info, name in cases:
+            with self.subTest(name=name):
+                self.assertEqual(rediscache.describe_server(info), name)
+
+    def test_the_answer_is_kept_for_a_while_then_asked_again(self):
+        client = mock.Mock()
+        client.info.return_value = {'redis_version': '7.2.4', 'valkey_version': '8.1.12'}
+        url = 'redis://cache.internal:6379/0'
+        self.assertEqual(rediscache.server_name(url, client=client, now=0), 'Valkey 8.1.12')
+        self.assertEqual(rediscache.server_name(url, client=client, now=rediscache.SERVER_TTL - 1), 'Valkey 8.1.12')
+        self.assertEqual(client.info.call_count, 1)
+        rediscache.server_name(url, client=client, now=rediscache.SERVER_TTL + 1)
+        self.assertEqual(client.info.call_count, 2)
+
+    def test_a_server_that_cannot_be_reached_is_none(self):
+        client = mock.Mock()
+        client.info.side_effect = ConnectionError('refused')
+        self.assertIsNone(rediscache.server_name('redis://down.internal:6379/0', client=client, now=0))
+
+    def test_settings_name_the_server_or_say_it_cannot_be_reached(self):
+        clean = {name: value for name, value in os.environ.items() if not name.startswith('QUERYAPIGATE_')}
+        url = 'redis://user:secret@cache.internal:6379/0'
+        row = lambda: next(r for s in config.describe_settings() if s['id'] == 'cache'  # noqa: E731
+                           for r in s['rows'] if r['env'] == 'QUERYAPIGATE_REDIS_URL')
+        with mock.patch.dict(os.environ, {**clean, 'QUERYAPIGATE_REDIS_URL': url}, clear=True):
+            with mock.patch.object(rediscache, 'server_name', return_value='Dragonfly 2.1'):
+                self.assertTrue(row()['value'].startswith('Dragonfly 2.1 (redis://user:'))
+            with mock.patch.object(rediscache, 'server_name', return_value=None):
+                value = row()['value']
+        self.assertIn('not reachable now', value)
+        self.assertNotIn('secret', value)
 
 
 class AppTestCase(unittest.TestCase):
