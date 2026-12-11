@@ -219,6 +219,13 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ### Changed
 
+- **Docs: what a workspace doesn't do** (ADR 0023, before workspaces graduate). The API reference's Workspaces
+  section lists the limits in one place - no per-workspace resource limits (pool, event streams, job runners,
+  webhook threads; a key's own limits still apply), one audit log trimmed for every workspace together, one JWT
+  issuer with a claim picking the workspace, SSO groups giving server-wide roles only, local files, folders and
+  secret references a server-wide role's, `/metrics` and administrators' names server-wide, and the data plane
+  serving `default` only - and what may still be added (per-workspace limits, groups mapped to memberships,
+  per-workspace folders or issuers) without removing or renaming anything.
 - **Console:** a query opens on its Metrics tab, not Run - a link to a tab (from Home, say) still opens that tab.
   Its Access tab has tabs down the left, as Metrics does: API keys and Roles, each with its count, Who can call it,
   and the Query flow - one shown at a time, rather than all four down one long page.

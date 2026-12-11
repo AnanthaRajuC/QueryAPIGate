@@ -1363,6 +1363,38 @@ see everything. It protects teams from each other's mistakes and reach, not from
   `key="team-b/partner"`, `connection="team-b/lite"` - so two workspaces' `partner` keys are two series. `default`'s
   names are as they were.
 
+**What a workspace doesn't do.** These are its limits as it stands - plan around them; the
+[threat model](THREAT_MODEL.md)'s Workspaces section gives the reasons.
+
+- **No per-workspace resource limits.** The connection pool, event-stream slots, async-job runners, webhook
+  delivery threads and the load on a shared database are the whole server's: one busy workspace - many slow jobs,
+  slow webhook receivers, long queries - slows the others. What bounds a workspace is its keys' own rate limits,
+  quotas and `query_timeout`/`max_rows`, and `QUERYAPIGATE_JOB_MAX_QUEUED`, which is per caller, not per workspace.
+  Give a team that needs guaranteed capacity a server of its own.
+- **One audit log.** It is trimmed to its newest `QUERYAPIGATE_AUDIT_LOG_LIMIT` entries for every workspace together,
+  so one workspace's many changes push out others' older entries. Keep the whole record by streaming it to a SIEM or
+  setting `QUERYAPIGATE_AUDIT_LOG_EXPORT_FILE`.
+- **One identity setup.** Signed-in users come from the server's one JWT issuer (`QUERYAPIGATE_JWT_ISSUER`,
+  `QUERYAPIGATE_JWT_JWKS_URL`); a claim - `QUERYAPIGATE_JWT_WORKSPACE_CLAIM`, and `QUERYAPIGATE_MCP_WORKSPACE_CLAIM`
+  for AI agents - picks the workspace, not a per-workspace issuer. Console SSO groups (`QUERYAPIGATE_SSO_ROLES`) give
+  server-wide roles only: memberships are given in QueryAPIGate, by a workspace's owner, and someone invited to a
+  workspace signs in through SSO with no group needed.
+- **Local files, folders and secret references are the server's.** Connections that open files on the server,
+  fields holding `${VAR}`/`${file:...}`/Vault/AWS references, and local-folder destinations (`default` only) are a
+  server-wide role's to set up - above.
+- **Server-wide views.** `/metrics` covers every workspace, with qualified names (set `QUERYAPIGATE_METRICS_TOKEN`
+  on a server with workspaces); verifying the audit chain, the instance list and the server's alerts are server-wide
+  roles'. An administrator's name is one caller's on the whole server, so a workspace's owner making a key can learn
+  that an administrator of that name exists - the name only.
+- **The data plane serves `default`.** The Rust data plane ([ADR 0030](adr/0030-shipping-the-data-plane.md)) answers
+  `default`'s saved queries; a call in another workspace is passed to the Python server, so it gets Python's
+  throughput.
+- **The people who run the server**, and the shared process, store and encryption key - the first paragraph above.
+
+**What may still be added.** Per-workspace resource limits, identity-provider groups mapped to memberships, and
+per-workspace folders or issuers are possible later - as new settings, fields and options, without removing or
+renaming any route, field or behaviour described here.
+
 ## Authentication and permissions
 
 `QUERYAPIGATE_API_KEY`, if set, is a full-access **admin** key - the break-glass key once named administrators
