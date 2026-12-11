@@ -180,19 +180,42 @@ aside.side {
   max-height: calc(100vh / var(--zoom, 1) - 110px);
 }
 
-/* The API Repository's list, put away: the detail takes the width, and the button that brings the list back leads its
-   head, before the query's name - where the list was. */
+/* The API Repository's list, put away: the detail takes the width. One button on the section's tab row hides it and
+   brings it back, set apart from the actions beside it by a rule. */
 .split.list-hidden {
   grid-template-columns: minmax(0, 1fr);
 }
 #queries-panel[hidden] {
   display: none;
 }
-.d-title .list-show {
-  margin: 0 -2px 0 -8px;
+.list-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 8px;
+  position: relative;
 }
-.d-lead {
-  padding: 12px 14px 0;
+.list-toggle::after {
+  content: '';
+  position: absolute;
+  right: -13px;
+  top: 6px;
+  bottom: 6px;
+  border-right: 1px solid var(--line);
+}
+.list-toggle svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.list-toggle:not(.on) {
+  border-color: color-mix(in oklch, var(--accent) 40%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 /* Settings > Appearance > Reduce motion: On, or System when the operating system asks for less motion. Loading

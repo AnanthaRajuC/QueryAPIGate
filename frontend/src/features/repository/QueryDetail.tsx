@@ -72,14 +72,11 @@ const STATUS_LABEL: Record<QueryVersion['status'], string> = {
   previous: 'Previous',
 };
 
-/** `lead` goes before everything in the panel's head - the button that brings the hidden list back. */
-export function QueryDetail({ name, lead }: { name: string | undefined; lead?: React.ReactNode }) {
+export function QueryDetail({ name }: { name: string | undefined }) {
   const detail = useQueryDetail(name);
-  const leadRow = lead ? <div className="d-lead">{lead}</div> : null;
   if (!name) {
     return (
       <div id="query-detail" className="panel detail">
-        {leadRow}
         <Empty title="No query selected">
           Pick a saved query to run it, read its SQL or see its history.
         </Empty>
@@ -89,7 +86,6 @@ export function QueryDetail({ name, lead }: { name: string | undefined; lead?: R
   if (detail.isPending) {
     return (
       <div id="query-detail" className="panel detail">
-        {leadRow}
         <Loading />
       </div>
     );
@@ -98,17 +94,16 @@ export function QueryDetail({ name, lead }: { name: string | undefined; lead?: R
     const missing = detail.error instanceof ApiError && detail.error.code === 'query_not_found';
     return (
       <div id="query-detail" className="panel detail">
-        {leadRow}
         <Empty title={missing ? 'No such query' : 'Couldn’t load this query'}>
           {missing ? `There is no saved query named “${name}”.` : detail.error.message}
         </Empty>
       </div>
     );
   }
-  return <Detail key={name} query={detail.data.data} etag={detail.data.etag} lead={lead} />;
+  return <Detail key={name} query={detail.data.data} etag={detail.data.etag} />;
 }
 
-function Detail({ query, etag, lead }: { query: Query; etag: string | null; lead?: React.ReactNode }) {
+function Detail({ query, etag }: { query: Query; etag: string | null }) {
   const latest = query.versions[query.versions.length - 1]!;
   // Home's request rows open a query on its History tab, at the version that ran
   const opened = useLocation().state as { tab?: string; version?: number } | null;
@@ -160,7 +155,6 @@ function Detail({ query, etag, lead }: { query: Query; etag: string | null; lead
     <div id="query-detail" className="panel detail">
       <div className="d-head">
         <div className="d-title">
-          {lead}
           <h3>
             {query.name} <ManagedTag kind="queries" name={query.name} />
           </h3>

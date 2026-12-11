@@ -11,7 +11,7 @@ import {
 import { Empty, Loading, useFeedback } from '@/app/feedback';
 import { apiFetch } from '@/api/client';
 
-import { ChevronLeftIcon, FilterIcon, MoreIcon, PanelLeftIcon } from '@/components/icons';
+import { ChevronLeftIcon, FilterIcon, MoreIcon } from '@/components/icons';
 import { MenuButton } from '@/components/Menu';
 import { PopoverButton } from '@/components/Popover';
 
@@ -26,15 +26,7 @@ function hostLabel(c: Connection) {
   return c.host ? c.host + (c.port ? ':' + c.port : '') : '(local file)';
 }
 
-export function QueryList({
-  selected,
-  hidden = false,
-  onHide,
-}: {
-  selected: string | undefined;
-  hidden?: boolean;
-  onHide?: () => void;
-}) {
+export function QueryList({ selected, hidden = false }: { selected: string | undefined; hidden?: boolean }) {
   const navigate = useNavigate();
   const queries = useAllQueries();
   const connections = useConnections();
@@ -256,19 +248,6 @@ export function QueryList({
             ) : null}
           </div>
         </PopoverButton>
-        {onHide ? (
-          <button
-            type="button"
-            className="btn icon ghost qlist-hide"
-            aria-label="Hide the list"
-            title="Hide the list, to give the API the width"
-            aria-expanded="true"
-            aria-controls="queries-panel"
-            onClick={onHide}
-          >
-            <PanelLeftIcon />
-          </button>
-        ) : null}
       </div>
       {head}
       <div id="queries-table">{body}</div>

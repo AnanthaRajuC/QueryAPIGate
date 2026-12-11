@@ -62,6 +62,22 @@ export function RepositoryPage() {
       <PageTitle tab>API Repository</PageTitle>
       <SectionActions>
         <button
+          type="button"
+          id="list-toggle"
+          className={listHidden ? 'btn list-toggle' : 'btn list-toggle on'}
+          title={
+            listHidden
+              ? 'Show the collections and APIs beside the API'
+              : 'Hide the list, to give the API the width'
+          }
+          aria-expanded={!listHidden}
+          aria-controls="queries-panel"
+          onClick={() => showList(listHidden)}
+        >
+          <PanelLeftIcon />
+          {listHidden ? 'Show list' : 'Hide list'}
+        </button>
+        <button
           hidden={!can('queries.write')}
           id="new-collection"
           type="button"
@@ -98,25 +114,8 @@ export function RepositoryPage() {
       <ExamplesStrip />
       <div className={listHidden ? 'split list-hidden' : 'split'}>
         {/* kept mounted while hidden, so it opens again on the same collection, filter and scroll */}
-        <QueryList selected={name} hidden={listHidden} onHide={() => showList(false)} />
-        <QueryDetail
-          name={name}
-          lead={
-            listHidden ? (
-              <button
-                type="button"
-                className="btn icon ghost list-show"
-                aria-label="Show the list"
-                title="Show the list of collections and APIs"
-                aria-expanded="false"
-                aria-controls="queries-panel"
-                onClick={() => showList(true)}
-              >
-                <PanelLeftIcon />
-              </button>
-            ) : null
-          }
-        />
+        <QueryList selected={name} hidden={listHidden} />
+        <QueryDetail name={name} />
       </div>
     </>
   );

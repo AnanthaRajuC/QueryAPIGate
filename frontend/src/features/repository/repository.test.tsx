@@ -96,14 +96,20 @@ describe('API Repository - list', () => {
     const view = renderAt('/queries/films');
     await waitFor(() => expect(document.querySelector('.qitem[data-name="films"]')).not.toBeNull());
     const panel = document.getElementById('queries-panel')!;
-    await userEvent.click(screen.getByRole('button', { name: 'Hide the list' }));
+    // one button, on the section's tab row with its actions, before New collection
+    const toggle = screen.getByRole('button', { name: 'Hide list' });
+    expect(toggle.closest('.section-actions')).not.toBeNull();
+    expect(toggle.nextElementSibling).toBe(document.getElementById('new-collection'));
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await userEvent.click(toggle);
     expect(panel).not.toBeVisible();
     expect(document.querySelector('.split')).toHaveClass('list-hidden');
     expect(localStorage.getItem('queryapigate-ui-repo-list-hidden')).toBe('1');
-    // the detail stays, and the way back leads its head, before the query's name
-    const head = (await loadedDetail()).querySelector('.d-title')!;
-    expect(head.firstElementChild).toBe(screen.getByRole('button', { name: 'Show the list' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Show the list' }));
+    // the detail stays; the same button brings the list back
+    await loadedDetail();
+    expect(toggle).toHaveTextContent('Show list');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await userEvent.click(toggle);
     expect(panel).toBeVisible();
     // the same collection, still open
     expect(document.querySelector('.qg-head')).toHaveTextContent('catalog1 query');
@@ -113,7 +119,7 @@ describe('API Repository - list', () => {
     // hidden again on the next visit, as it was left
     localStorage.setItem('queryapigate-ui-repo-list-hidden', '1');
     renderAt('/queries/films');
-    expect(await screen.findByRole('button', { name: 'Show the list' })).toHaveAttribute(
+    expect(await screen.findByRole('button', { name: 'Show list' })).toHaveAttribute(
       'aria-expanded',
       'false',
     );
