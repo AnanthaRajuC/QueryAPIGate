@@ -93,9 +93,9 @@ SQL editor, the demo video and the architecture.
 </td>
 <td width="33%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/metrics.png">
-<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/metrics.png" alt="Metrics screen with stat tiles for requests, error rate, active queries, pool and rate limiting, bars for requests by status and queries by connection, and a per-connection latency table">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/metrics.png" alt="Metrics screen for every API in the workspace over the last 24 hours: tabs down the left for Performance, Availability, Activity, APIs, Callers, Served by and Live, a 24h, 7d, 30d, 90d and Custom range picker, and the APIs tab's sortable table of each API's runs, share, failures, availability, average time, p95, rows a run and last run">
 </a>
-<br><sub>Live metrics with no Prometheus required - or import the bundled Grafana dashboard for history</sub>
+<br><sub>Every API's latency percentiles, availability and runs over any range - from every run counted, no Prometheus required</sub>
 </td>
 </tr>
 </table>
@@ -161,7 +161,7 @@ SQL editor, the demo video and the architecture.
 <tr>
 <td width="33%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/alerts.png">
-<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/alerts.png" alt="Alerts screen with a tab per check - key expiry, unused keys, failing connections, query errors, slow queries, rate limits, delivery, agents, sign-in, open access, audit log, secrets, instances and run history - listing a critical failing connection and warnings for the shared admin key being used, an expiring key, keys over their rate limit, a failing query and a write awaiting approval, each with what to do and a link to fix it">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/alerts.png" alt="Alerts screen with a tab per check and its count - key expiry, unused keys, failing connections, query errors, slow queries, rate limits, delivery, agents, sign-in, open access, audit log, secrets, instances and run history - a severity row, search and an Affects filter, and a table grouped by severity: a critical failing connection and warnings for the shared admin key being used, an expiring key, keys over their rate limit, a failing query and a write awaiting approval, each with its check, what it affects, since when, and buttons to open it or dismiss it">
 </a>
 <br><sub>Alerts: failing connections, expiring keys, failing or slow queries, rate limits being hit - each with what to do, clearing by itself once fixed</sub>
 </td>

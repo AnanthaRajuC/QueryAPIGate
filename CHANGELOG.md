@@ -272,6 +272,11 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   it doesn't use that option.
 - **CI:** the upgrade fixtures from 0.58.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.58.0.
+- **Docs:** the Console screenshots are retaken for this release's screens. `metrics.png` now shows Observability's
+  Metrics on its APIs tab, and a new `metrics-live.png` shows its Live tab (the numbers `/metrics` serves), in guides
+  35 and 62. Guide 62's section 4 now covers the whole Metrics screen: its tabs, the range, Custom, drag to zoom and
+  `GET /api/v1/metrics`. On that screen, the APIs table's Last run column shows the short date and time, and long
+  API names are cut short, so the table fits at 1400 px.
 - **Data plane:** `serde_json` 1.0.157, for RUSTSEC-2026-0649 and RUSTSEC-2026-0650. The data plane wasn't affected: both
   need a `serde_json` feature it doesn't build with.
 
