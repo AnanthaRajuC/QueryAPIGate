@@ -189,7 +189,7 @@ function parseBase(text: string): URL | null {
   }
 }
 
-export function Card({
+function Card({
   title,
   logo,
   line,
@@ -215,7 +215,7 @@ export function Card({
   );
 }
 
-export function Choice<T extends string>({
+function Choice<T extends string>({
   label,
   options,
   value,

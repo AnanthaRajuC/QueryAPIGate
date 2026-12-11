@@ -415,18 +415,40 @@ describe('Integrations', () => {
   it('shows what an AI client needs, at the port the MCP server has', async () => {
     fakeBackend(routes());
     renderAt('/integrations/agents');
+    // one panel: the clients are its choice, each with what is connected through it
+    const panel = await screen.findByRole('region', { name: 'Connect an AI agent' });
     await within(await card('Any MCP client')).findByRole('button', { name: 'support-bot' });
-    // above the client cards, with Claude Code to start with
-    const panel = await card('Connect an AI agent');
+    expect(within(panel).getByRole('article', { name: 'Any MCP client' })).toBeInTheDocument();
+    const clients = within(panel).getByRole('radiogroup', { name: 'AI client' });
+    expect(
+      within(clients)
+        .getAllByRole('radio')
+        .map((r) => r.textContent),
+    ).toEqual([
+      expect.stringContaining('Claude Code'),
+      expect.stringContaining('Cursor'),
+      expect.stringContaining('GitHub Copilot'),
+      expect.stringContaining('Any MCP client'),
+    ]);
+    // no Clients section of cards beside it, and no second choice
+    expect(screen.queryByRole('heading', { level: 2, name: 'Clients' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Connect: / })).toBeNull();
+    // Claude Code to begin with, at the MCP server's port
+    expect(within(clients).getByRole('radio', { name: /Claude Code/ })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
     expect(within(panel).getByLabelText('MCP client configuration')).toHaveTextContent(
       'claude mcp add --transport http queryapigate http://localhost:8765/mcp',
     );
-    // a card's Connect picks its client there, rather than opening a drawer
-    await userEvent.click(screen.getByRole('button', { name: 'Connect: GitHub Copilot' }));
+    await userEvent.click(within(clients).getByRole('radio', { name: /GitHub Copilot/ }));
     await waitFor(() =>
-      expect(within(panel).getByRole('button', { name: 'VS Code' })).toHaveAttribute('aria-pressed', 'true'),
+      expect(within(clients).getByRole('radio', { name: /GitHub Copilot/ })).toHaveAttribute(
+        'aria-checked',
+        'true',
+      ),
     );
-    expect(document.getElementById('drawer')).not.toHaveClass('open');
+    expect(within(panel).getByText('GitHub Copilot: In .vscode/mcp.json')).toBeInTheDocument();
     const text = within(panel).getByLabelText('MCP client configuration').textContent!;
     expect(JSON.parse(text).servers.queryapigate.url).toBe('http://localhost:8765/mcp');
     // and the URL is the one the client reaches the server by
@@ -442,14 +464,18 @@ describe('Integrations', () => {
   it('picks the client a link names, from a search too', async () => {
     fakeBackend(routes());
     renderAt('/integrations/agents?client=cursor');
-    const panel = await card('Connect an AI agent');
-    expect(within(panel).getByRole('button', { name: 'Cursor' })).toHaveAttribute('aria-pressed', 'true');
+    const panel = await screen.findByRole('region', { name: 'Connect an AI agent' });
+    expect(within(panel).getByRole('radio', { name: /Cursor/ })).toHaveAttribute('aria-checked', 'true');
     expect(within(panel).getByText(/~\/\.cursor\/mcp\.json/)).toBeInTheDocument();
+    // a search result is a card, whose Connect picks it in the panel
     await userEvent.type(screen.getByRole('searchbox', { name: 'Search integrations' }), 'langchain');
     await userEvent.click(await screen.findByRole('button', { name: 'Connect: Any MCP client' }));
-    const again = await card('Connect an AI agent');
+    const again = await screen.findByRole('region', { name: 'Connect an AI agent' });
     await waitFor(() =>
-      expect(within(again).getByRole('button', { name: 'Other' })).toHaveAttribute('aria-pressed', 'true'),
+      expect(within(again).getByRole('radio', { name: /Any MCP client/ })).toHaveAttribute(
+        'aria-checked',
+        'true',
+      ),
     );
   });
 

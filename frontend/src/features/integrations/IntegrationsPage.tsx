@@ -100,22 +100,11 @@ export function IntegrationsPage() {
     }
   };
 
-  const card = (item: Integration) => {
+  /** What is connected through an entry: a chip each, opening its details, up to ON_CARD. */
+  const chips = (item: Integration) => {
     const connected = list.filter((c) => c.item.id === item.id);
-    const actions = item.actions.filter((a) => can(NEEDS[a.type]));
     return (
-      <article
-        key={item.id}
-        className={connected.length ? 'ig-card on' : 'ig-card'}
-        data-integration={item.id}
-        aria-label={item.name}
-      >
-        <div className="ig-head">
-          <Logo name={item.name} logo={item.logo} />
-          <h3>{item.name}</h3>
-          {item.experimental && <ExperimentalTag />}
-        </div>
-        <p>{item.line}</p>
+      <>
         {connected.length > 0 && (
           <ul className="ig-chips" aria-label="Connected">
             {connected.slice(0, ON_CARD).map((c) => (
@@ -134,6 +123,27 @@ export function IntegrationsPage() {
             )}
           </ul>
         )}
+      </>
+    );
+  };
+
+  const card = (item: Integration) => {
+    const connected = list.filter((c) => c.item.id === item.id);
+    const actions = item.actions.filter((a) => can(NEEDS[a.type]));
+    return (
+      <article
+        key={item.id}
+        className={connected.length ? 'ig-card on' : 'ig-card'}
+        data-integration={item.id}
+        aria-label={item.name}
+      >
+        <div className="ig-head">
+          <Logo name={item.name} logo={item.logo} />
+          <h3>{item.name}</h3>
+          {item.experimental && <ExperimentalTag />}
+        </div>
+        <p>{item.line}</p>
+        {chips(item)}
         <div className="ig-actions">
           {actions.map((a, i) => {
             const label = buttonLabel(a, connected.length > 0);
@@ -217,6 +227,11 @@ export function IntegrationsPage() {
     // a tab with kinds shows All (every section, as without them) or one kind's section
     const kind = current.kinds ? current.sections.find((s) => s.id === part) : undefined;
     const shown = kind ? [kind] : current.sections;
+    // AI agents: the clients are the choice in Connect an AI agent, not cards of their own
+    const agentClients =
+      current.id === 'agents' && can('observe')
+        ? current.sections.flatMap((s) => s.items).filter(isClient)
+        : [];
     body = (
       <>
         <p className="ig-line">
@@ -231,10 +246,16 @@ export function IntegrationsPage() {
             onSelect={(id) => navigate(`/integrations/${current.id}${id ? `/${id}` : ''}`)}
           />
         ) : null}
-        {current.id === 'agents' && can('observe') ? (
-          <AgentConnect port={rows.find((r) => r.env === 'QUERYAPIGATE_MCP_PORT')?.value || '5001'} />
+        {agentClients.length ? (
+          <AgentConnect
+            port={rows.find((r) => r.env === 'QUERYAPIGATE_MCP_PORT')?.value || '5001'}
+            clients={agentClients}
+            connected={chips}
+          />
         ) : null}
-        {shown.map((s) => section(s.title, s.title, s.items))}
+        {shown
+          .filter((s) => !agentClients.length || !s.items.every(isClient))
+          .map((s) => section(s.title, s.title, s.items))}
       </>
     );
   }
@@ -291,6 +312,9 @@ export function IntegrationsPage() {
     </>
   );
 }
+
+/** An AI client: an entry connected by pasting what the MCP server needs into it. */
+const isClient = (item: Integration) => item.actions.some((a) => a.type === 'mcp');
 
 /** A tab's kinds, as a segmented row: All, then a button each, with how many entries it holds. */
 function KindTabs({
