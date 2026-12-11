@@ -191,7 +191,8 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   of what it will do, with what is worth a second look - no destination to choose yet, an incremental export missing
   its column, a destination without HTTPS, a webhook sent every run. New destination's Test is its own section, before
   you create it. Create takes you back to the list; a new webhook's signing secret is shown there on the screen, once.
-  Editing any of them, rotating a webhook's secret, and Integrations' New destination and New webhook stay in the
+  Integrations' File exports and Webhooks cards open the same screens, whose way back - the link above the title,
+  Cancel and Create - then leads to Integrations. Editing any of them and rotating a webhook's secret stay in the
   drawer.
 - **Console:** New CDC source is a screen of its own (`/cdc-sources/new`), like New connection: its name, connection
   and server name beside a summary of where Debezium will post, with the sink lines for Debezium Server's
