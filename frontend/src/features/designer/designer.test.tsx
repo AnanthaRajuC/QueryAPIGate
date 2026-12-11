@@ -327,13 +327,11 @@ describe('Parameterize', () => {
     });
     renderAt('/designer');
     await userEvent.click(document.querySelector('.side-tab[data-side-tab="schema"]')!);
-    await userEvent.click(await screen.findByRole('button', { name: 'Actions for film' }));
-    expect(
-      within(screen.getByRole('menu', { name: 'Actions for film' }))
-        .getAllByRole('menuitem')
-        .map((i) => i.textContent),
-    ).toEqual(['Starter query', 'Preview rows', 'CREATE TABLE', 'Change its description']);
-    await userEvent.click(screen.getByRole('menuitem', { name: 'Change its description' }));
+    // each table's actions are icons on its row, one click away
+    expect(await screen.findByRole('button', { name: 'Copy a starter query for film' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Preview film' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Show film’s CREATE TABLE statement' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Describe film' }));
     expect(screen.getByLabelText('film')).toHaveValue('One row per film');
     expect(screen.getByLabelText('title')).toHaveValue('As released');
     await userEvent.type(screen.getByLabelText('film_id'), 'The film');
@@ -362,8 +360,7 @@ describe('Parameterize', () => {
     renderAt('/designer');
     await userEvent.click(document.querySelector('.side-tab[data-side-tab="schema"]')!);
     expect(await screen.findByText('film')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Actions for film' }));
-    expect(screen.queryByRole('menuitem', { name: /Describe/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Describe film' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Describe connection/ })).not.toBeInTheDocument();
   });
 

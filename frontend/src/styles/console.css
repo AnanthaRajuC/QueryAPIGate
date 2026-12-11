@@ -4358,21 +4358,3 @@ table.busiest .bar-cell {
   height: 26px;
   font-size: 12px;
 }
-.schema-menu {
-  flex: none;
-  width: 24px;
-  height: 26px;
-  padding: 0;
-  border: 0;
-  border-radius: 4px;
-  background: none;
-  color: var(--ink-3);
-  font-size: 14px;
-  line-height: 1;
-  cursor: pointer;
-}
-.schema-menu:hover,
-.schema-menu[aria-expanded='true'] {
-  background: var(--surface-2);
-  color: var(--ink);
-}
