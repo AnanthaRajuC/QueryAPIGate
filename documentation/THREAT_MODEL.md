@@ -194,7 +194,7 @@ administrator a Console link that said what they liked in the Console's own erro
 Now only the code travels, and the Console says what each one means in its own words; the reason, with whatever the
 provider said, is in the audit log.
 
-### Workspaces: one team's reach, not another's (ADR 0023, experimental)
+### Workspaces: one team's reach, not another's (ADR 0023)
 
 Workspaces ([ADR 0023](adr/0023-workspaces.md)) let several teams administer one server: each owns its connections,
 saved queries, keys, roles, destinations and exports. The boundary they draw is **between teams who share a server**,
@@ -285,8 +285,11 @@ What it doesn't protect against - stated in the documentation's first paragraph 
 - **Folders.** A local-folder destination is allowed only in `default`: `QUERYAPIGATE_EXPORT_DIRS` is the server's,
   and two workspaces writing under it could reach each other's files.
 
-Workspaces are experimental until a security review of this boundary, as `experimental.GRADUATION` requires of
-anything that guards access.
+Workspaces graduated in 0.59, after the reviews of this boundary above (0.39's, and those of 2026-11-05, 2026-11-20
+and 2026-12-11, each finding fixed and kept as a test in `tests/test_workspace_isolation.py` and beside it) and a staged run of two teams
+with the same names for everything against a real Keycloak - REST and MCP tokens carrying a workspace claim, and
+Console SSO - with the data plane, the MCP and events servers, PostgreSQL and Redis. CI holds the claims against
+Keycloak (`tests/test_workspace_keycloak.py`).
 
 ### Column masking: which values leave
 

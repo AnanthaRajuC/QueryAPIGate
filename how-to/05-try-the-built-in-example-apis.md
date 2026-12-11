@@ -16,7 +16,7 @@ QUERYAPIGATE_API_KEY=demo-key queryapigate examples load
 
 ```
 Loaded the example APIs: 11 queries in 4 collections, 5 roles, and the 'examples' connection.
-And the 'example-stores' workspace (experimental): 2 queries of its own and 3 members (example-owner, example-developer, example-auditor).
+And the 'example-stores' workspace: 2 queries of its own and 3 members (example-owner, example-developer, example-auditor).
 Example API keys (store these now - they cannot be shown again):
   example-dashboard: sk_...
   example-executive: sk_...

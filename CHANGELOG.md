@@ -31,7 +31,7 @@ is a minor release, called out under **Breaking** - never a patch.
 release still never breaks them), and every such change is noted here. Each is marked where you meet it - a
 callout in its documentation, `x-experimental: true` on its operations in `/openapi.json`, an "experimental" tag on
 its rows in the Console's Settings, and a warning in the log at startup while one is in use. Today: H2, JDBC and Trino
-connections, workspaces, secrets and credentials from AWS (`${aws-sm:...}`, `aws-rds-iam`), semantic search (embed
+connections, secrets and credentials from AWS (`${aws-sm:...}`, `aws-rds-iam`), semantic search (embed
 parameters), live queries (`QUERYAPIGATE_LIVE_QUERIES`), typed result columns (ADR 0034), list parameters, query plan
 checks, generated queries, Spring Data repository import, async jobs (`QUERYAPIGATE_JOBS`) and webhooks
 (`QUERYAPIGATE_WEBHOOKS`, ADR 0035). The list is `queryapigate/experimental.py`.
@@ -219,6 +219,17 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ### Changed
 
+- **Workspaces graduate: they're stable** ([ADR 0023](documentation/adr/0023-workspaces.md)), under the compatibility
+  promise from this release. That covers the `/w/<workspace>/` prefix on every route, the `/api/v1/workspaces` routes
+  and their members, the `workspace` fields, the `workspace_*` error codes, the workspace-qualified names in
+  `/metrics`, `QUERYAPIGATE_JWT_WORKSPACE_CLAIM` and `QUERYAPIGATE_MCP_WORKSPACE_CLAIM`, the CLI's `--workspace`, and
+  the boundary itself: a key, a signed-in user or an agent acts only in its own workspace, a membership's role only in
+  its own. Nothing changes on upgrade: no schema change, no setting to change. A server with a second workspace, or
+  with either claim setting, no longer logs an experimental warning at startup; the routes lose `x-experimental` in
+  `/openapi.json`, and the Console's Workspaces screen its experimental tag. Their limits are written down
+  ([API.md](documentation/API.md#workspaces)). CI now holds the claims against a real Keycloak
+  (`tests/test_workspace_keycloak.py`, in the integration job): REST and MCP tokens whose workspace comes from the
+  user's own attributes.
 - **Docs: what a workspace doesn't do** (ADR 0023, before workspaces graduate). The API reference's Workspaces
   section lists the limits in one place - no per-workspace resource limits (pool, event streams, job runners,
   webhook threads; a key's own limits still apply), one audit log trimmed for every workspace together, one JWT

@@ -114,7 +114,7 @@ documentation. #99 workspaces only if asked for.
     bind their token, never a connection; the H2 driver from Maven Central or a mirror. (0.36.0, 2026-10-16.)
 25. **0.37: MongoDB graduates**, with streaming exports - the one essential tier-1 feature it lacked (ADR 0022).
     (0.37.0, 2026-10-16.)
-26. **0.38: #99 workspaces** (experimental), delegated administration for teams on one server
+26. **0.38: #99 workspaces** (experimental; stable since 0.59), delegated administration for teams on one server
     ([ADR 0023](documentation/adr/0023-workspaces.md)) - and a sign-in page for the Console. Not a rolling upgrade.
     (0.38.0, 2026-10-16.)
 27. **0.39: Apache-2.0** - open source, from FSL-1.1-MIT; the code unchanged. (0.39.0, 2026-10-17.)
@@ -3170,7 +3170,7 @@ fetched when a connection is opened and cached until it nears expiry; each an op
 
 ## 99. Workspaces: delegated administration for teams
 
-**Status: shipped (experimental) in 0.38** - [ADR 0023](documentation/adr/0023-workspaces.md). Brought forward
+**Status: shipped (experimental) in 0.38, stable since 0.59** - [ADR 0023](documentation/adr/0023-workspaces.md). Brought forward
 from "only if larger organisations ask": an enterprise running one gateway for many teams will, and the change to the
 store's keys had to come before 1.x's additive-only rule.
 

@@ -157,7 +157,7 @@ Granting a second collection to any role - yours or this one - works the same wa
 
 ## 6. A team's own workspace: `example-stores`
 
-A server with several teams on it gives each a [workspace](adr/0023-workspaces.md) (experimental): its own
+A server with several teams on it gives each a [workspace](adr/0023-workspaces.md): its own
 connections, saved queries, keys and roles, and members who administer it and nothing else. The examples load one -
 the store operations team's - so you can see that without setting it up:
 
@@ -178,8 +178,7 @@ curl 'http://127.0.0.1:5000/api/v1/queries'                        -H 'X-API-Key
 ~~~
 
 A key acts in its own workspace, so the `example-stores` key needs no `/w/...` in the path; an administrator names
-the workspace (`/w/example-stores/...`), as the Console does for them. Loading the examples is what turns
-workspaces on, so the server logs that this experimental feature is in use. The examples themselves are the
+the workspace (`/w/example-stores/...`), as the Console does for them. The examples themselves are the
 server's, not a workspace's: `/api/v1/examples` loads, removes and reports `default`'s examples and this workspace
 together, whichever workspace it's asked from.
 

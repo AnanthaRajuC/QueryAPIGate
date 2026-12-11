@@ -4,9 +4,11 @@
 connections, saved queries and API keys in a workspace of its own - its owner running it without reaching anyone
 else's, its apps calling it as if it were the only one, and you, the platform team, seeing all of it.
 
-> **Experimental** - workspaces are new in 0.38 and may change in a minor release, always noted in the changelog
-> ([what that means](../CHANGELOG.md#versioning-and-compatibility)). A server that never creates one behaves exactly
-> as before.
+Workspaces are **stable** since 0.59 ([ADR 0023](../documentation/adr/0023-workspaces.md)): the `/w/<workspace>/`
+prefix, the workspace and member routes, the claim settings and `--workspace` are under the compatibility promise. A
+server that never creates one behaves exactly as before. What a workspace doesn't do - no per-workspace resource
+limits, one audit log and JWT issuer for the server, no passwords in a workspace's configuration file - is in the
+[API reference](../documentation/API.md#workspaces).
 
 Until 0.38 a server had one namespace: every administrator's role applied to every connection, key and query, so
 "the payments team runs its own APIs and can't touch the catalogue team's" took a server per team. A **workspace**

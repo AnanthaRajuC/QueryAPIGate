@@ -1,6 +1,6 @@
 # ADR 0023: Workspaces - delegated administration for teams
 
-- **Status:** Accepted
+- **Status:** Accepted. Shipped experimental in 0.38.0; **graduated in 0.59** (section 8, *Graduated*).
 - **Date:** 2026-10-16
 - **Backlog:** #99 (workspaces), brought forward from "only on demand" to before 1.0.0-rc1: enterprises running one
   gateway for many teams will ask for it, and it has to fit the surface 1.0 freezes.
@@ -115,13 +115,44 @@ a hosted service: every workspace runs in the same process, on the same store, w
 encryption key, and server-wide administrators see everything. A workspace protects teams from each other's mistakes
 and reach, not from the people who run the server. The documentation says this in its first paragraph.
 
-### 8. It ships experimental
+### 8. It ships experimental, and graduates
 
 Workspaces ship in **0.38 as experimental** (an `experimental.py` entry). The surface they add - `/w/<workspace>/...`,
 memberships, the `workspace` fields - may still change once a real multi-team deployment uses it. What 1.0 freezes is
 §2: a server with only `default` behaves exactly as today, so freezing today's surface at rc1 doesn't depend on
 workspaces having graduated. They graduate on `experimental.GRADUATION`'s terms, which includes the security review a
 boundary like this needs.
+
+#### Graduated in 0.59 (decided 2026-12-11)
+
+`experimental.GRADUATION`'s terms, and what meets each:
+
+1. **Tested for real in CI.** The whole suite - with `tests/test_workspace_isolation.py`, which builds two workspaces
+   with the same names for everything and checks each route reaches only its own - runs on the SQLite store, on the
+   PostgreSQL store with Redis (`postgres-metadata`: shared rate limits and slots per workspace), and on the oldest
+   dependency versions allowed; the upgrade fixtures carry every release's store through the `default` migration.
+   The claims that pick a signed-in user's workspace are tested against Keycloak 26 in the integration job
+   (`tests/test_workspace_keycloak.py`: REST and MCP tokens whose workspace comes from the user's attributes), where
+   none may skip.
+2. **A security review:** four of this boundary - 0.39's (signed-in users crossed workspaces), 2026-11-05's (local
+   files), 2026-11-20's (the database override, secret references, MCP's claim) and 2026-12-11's (everything since:
+   jobs, webhooks, cursors, the data plane's cache and shares, shared DuckDB sessions, posture, audit masking). Each
+   finding was fixed, with a test; one, that an administrator's name can be learned by making a key with it, is a
+   written limit (THREAT_MODEL).
+3. **Its shape unchanged for a release:** the routes, memberships and `workspace` fields have stayed as they are since
+   0.52, through 0.58; no change is planned. A **staged run** (2026-12-11) used them as a real deployment would: one
+   server with the data plane, the MCP and events servers, Keycloak issuing REST and MCP tokens with a workspace
+   claim and signing people in to the Console, PostgreSQL and Redis, and two teams whose owners were invited only to
+   their own workspace, with the same names for every connection, query, role, key and webhook. Every boundary held;
+   it found two documentation faults, fixed.
+4. **Gaps closed or written down as limits:** in API.md's *Workspaces*, "What a workspace doesn't do" - no
+   per-workspace resource limits, one audit log, one JWT issuer, SSO groups give server-wide roles only, files,
+   folders and secret references a server-wide role's (so a workspace's configuration file holds no passwords), the
+   data plane serving `default` only - and the threat model's list.
+5. **The dependency versions it allows are tested:** it adds none; the `oldest-dependencies` job runs its tests.
+6. **What may still be added:** per-workspace resource limits, identity-provider groups mapped to memberships,
+   per-workspace folders or issuers, and a way for a workspace's file to keep a stored password - as routes, fields,
+   settings and options, none removed or renamed.
 
 ## Consequences
 
