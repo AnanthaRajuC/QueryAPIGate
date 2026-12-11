@@ -183,6 +183,9 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   beside Requests, Errors and Latency, with when it started. The sidebar's server card keeps whether it answers, its
   calls a second and its address, with the version and uptime on hover; Home's Server health no longer repeats the
   uptime.
+- **Console:** Integrations' Events and delivery tab is two: Events (`/integrations/events`) - webhooks going out and
+  Debezium Server's changes coming in - and Delivery (`/integrations/delivery`, its address as before) - file
+  exports. The Connected tab groups what is set up the same way.
 - **Console:** Integrations' Scale and monitoring tab is two: Scale (`/integrations/scale`) - Redis for the cache and
   rate limits, PostgreSQL as the store, the ClickHouse run store - and Monitoring (`/integrations/monitoring`) -
   Prometheus, OpenTelemetry and your SIEM. The Connected tab groups what is set up the same way.
