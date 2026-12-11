@@ -7,7 +7,6 @@ import { useAdministrators, useCan, useMe, useWorkspaces, type Workspace } from 
 import { Field, FormActions, Loading, useFeedback } from '@/app/feedback';
 import { useSwitchWorkspace } from '@/app/workspaceHooks';
 import { getWorkspace } from '@/auth/workspace';
-import { ExperimentalTag } from '@/components/Experimental';
 import { PencilIcon, TrashIcon } from '@/components/icons';
 import { NoMatches, SortHeader, TableFilter } from '@/components/TableControls';
 import { useTableControls, type Column } from '@/components/useTableControls';
@@ -73,8 +72,8 @@ export function WorkspacesPage() {
         <div className="titles">
           <PageTitle tab>Workspaces</PageTitle>
           <span className="sub">
-            <ExperimentalTag /> Teams on one server: each manages its own connections, queries, keys and
-            exports, without reaching another&apos;s.
+            Teams on one server: each manages its own connections, queries, keys and exports, without reaching
+            another&apos;s.
           </span>
         </div>
         <span className="spacer" />

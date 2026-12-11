@@ -825,7 +825,7 @@ queryapigate config apply queryapigate.yaml               # all or nothing; --dr
 queryapigate config new-key                               # a secret and its secret_sha256, for a new key
 ~~~
 
-**A file describes one workspace** ([Workspaces](#workspaces), experimental): an optional top-level `workspace:
+**A file describes one workspace** ([Workspaces](#workspaces)): an optional top-level `workspace:
 team-a` says which; without it, `default` - as every file before workspaces. It is applied there and only there, and
 it must exist (a file fills a workspace, it doesn't make one). `config export --workspace team-a` writes one, with
 its `workspace:`; `config diff` and `config apply` go by the file's. Over the API, a file is applied only to the
@@ -1295,9 +1295,18 @@ policies apply, and their role comes from their groups:
 
 ## Workspaces
 
-> **Experimental** - may change in any minor release, always noted in the changelog
-> ([what that means](../CHANGELOG.md#versioning-and-compatibility)). A server with only `default` behaves exactly as
-> before, and that part is under the promise.
+> **Stable** since 0.59, under the compatibility promise ([what that means](../CHANGELOG.md#versioning-and-compatibility)):
+> the `/w/<workspace>/` prefix on every route, the `/api/v1/workspaces` routes and their members, the `workspace`
+> field wherever it appears (audit entries, configuration files), the error codes (`workspace_not_found`,
+> `workspace_required`, `workspace_not_empty`, `workspace_name_retired` and the rest), the workspace-qualified names
+> in `/metrics`, `QUERYAPIGATE_JWT_WORKSPACE_CLAIM` and `QUERYAPIGATE_MCP_WORKSPACE_CLAIM`, the CLI's `--workspace`,
+> and the boundary: a key, a signed-in user or an agent acts only in its own workspace, and a membership's role only
+> in its own ([ADR 0023](adr/0023-workspaces.md)). Routes, fields, settings and options may still be added - below,
+> what may come; none is removed or renamed except through the deprecation process. Limits: one process, store and
+> encryption key for every workspace, and server-wide administrators see all of them; no per-workspace resource
+> limits; one audit log, trimmed for all; one JWT issuer; files, folders and secret references are a server-wide
+> role's, so a workspace's configuration file holds no passwords; the data plane serves `default` only - each in
+> "What a workspace doesn't do", below.
 
 A workspace is **delegated administration inside one server** ([ADR 0023](adr/0023-workspaces.md)): one gateway for
 many teams, each managing its own connections, saved queries, API keys, roles, destinations and exports - each name
@@ -1845,7 +1854,7 @@ Turn it on with **one** way to verify tokens, and a role saying what signed-in u
 | `QUERYAPIGATE_JWT_ROLE` | The [role](#permission-roles-templates) every signed-in user gets. |
 | `QUERYAPIGATE_JWT_ROLE_CLAIM` | Or: a claim naming each user's role (a string or a list - the first existing role wins; dotted paths such as `app_metadata.roles` work). Falls back to `QUERYAPIGATE_JWT_ROLE`. |
 | `QUERYAPIGATE_JWT_USER_CLAIM` | The claim identifying the user (default `sub`). |
-| `QUERYAPIGATE_JWT_WORKSPACE_CLAIM` | A claim naming the [workspace](#workspaces) a user belongs to (experimental). The token, not the request path, decides a signed-in user's workspace, so a user signed in for one team can't reach another's by changing the `/w/<workspace>/` prefix. Unset, every signed-in user acts in the default workspace. |
+| `QUERYAPIGATE_JWT_WORKSPACE_CLAIM` | A claim naming the [workspace](#workspaces) a user belongs to. The token, not the request path, decides a signed-in user's workspace, so a user signed in for one team can't reach another's by changing the `/w/<workspace>/` prefix. Unset, every signed-in user acts in the default workspace. |
 
 Needs `pip install "queryapigate[jwt]"` (included in the Docker image). Settings that would make checking unsafe
 stop startup: both or neither of a secret and a JWKS URL, a JWKS URL without issuer and audience (a provider
