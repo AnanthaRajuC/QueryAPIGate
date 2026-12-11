@@ -13,6 +13,7 @@ import { useTableControls, type Column } from '@/components/useTableControls';
 import { Time } from '@/components/Time';
 import { useReport } from '@/features/exports/shared';
 import { Cautions, Section, SummaryFacts } from '@/features/access/newForm';
+import { useReturnTo } from '@/lib/returnTo';
 
 import { EVENT_TYPES, useWebhooks, verifySnippet } from './shared';
 
@@ -320,6 +321,7 @@ function WebhookFields({
 }) {
   const isEdit = Boolean(name);
   const navigate = useNavigate();
+  const back = useReturnTo('/webhooks', 'Webhooks');
   const [created, setCreated] = useState<Schemas['WebhookWithSecret'] | null>(null);
   const can = useCan();
   const { closeDrawer, openDrawer, showError, toast } = useFeedback();
@@ -565,7 +567,7 @@ function WebhookFields({
             Created <span className="mono">{created.name}</span>
           </h2>
         </div>
-        <SecretShown secret={created.secret} onDone={() => navigate('/webhooks')} />
+        <SecretShown secret={created.secret} onDone={() => navigate(back.path)} />
       </section>
     );
   }
@@ -627,7 +629,7 @@ function WebhookFields({
         </dl>
         <Cautions cautions={cautions} />
         <div className="newkey-actions">
-          <Link to="/webhooks" className="btn ghost">
+          <Link to={back.path} className="btn ghost">
             Cancel
           </Link>
           {submitButton}

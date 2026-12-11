@@ -2,6 +2,7 @@ import { Link } from 'react-router';
 
 import { ExperimentalTag } from '@/components/Experimental';
 import { PageTitle } from '@/components/PageTitle';
+import { useReturnTo } from '@/lib/returnTo';
 
 import { WebhookForm, WebhooksOff } from './WebhooksPage';
 
@@ -10,12 +11,13 @@ import { WebhookForm, WebhooksOff } from './WebhooksPage';
 // rotating its secret stay in the drawer.
 
 export function NewWebhookPage() {
+  const back = useReturnTo('/webhooks', 'Webhooks');
   return (
     <>
       <div className="page-head">
         <div className="titles">
-          <Link to="/webhooks" className="sub">
-            ← Webhooks
+          <Link to={back.path} className="sub">
+            ← {back.label}
           </Link>
           <PageTitle>New webhook</PageTitle>
           <span className="sub">

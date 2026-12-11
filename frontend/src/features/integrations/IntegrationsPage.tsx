@@ -6,8 +6,7 @@ import { Loading, useFeedback } from '@/app/feedback';
 import { ExperimentalTag } from '@/components/Experimental';
 import { SourceForm } from '@/features/cdcsources/CdcSourcesPage';
 import { ConnectionForm } from '@/features/connections/ConnectionsPage';
-import { DestinationForm } from '@/features/exports/DestinationsPage';
-import { WebhookForm } from '@/features/webhooks/WebhooksPage';
+import type { ReturnTo } from '@/lib/returnTo';
 
 import { CATALOG, REPO, needsRestart, type Action, type Integration } from './catalog';
 import { useConnected, type Connected } from './connected';
@@ -73,6 +72,7 @@ export function IntegrationsPage() {
       content: <ConnectedDetails key={c.key} connected={c} />,
     });
 
+  const backHere: ReturnTo = { back: `/integrations/${tab}`, backLabel: 'Integrations' };
   const open = (item: Integration, action: Action) => {
     switch (action.type) {
       case 'connection':
@@ -81,12 +81,12 @@ export function IntegrationsPage() {
           kicker: 'POST /api/v1/connections',
           content: <ConnectionForm key={item.id} preset={action.preset} />,
         });
-      case 'destination':
-        return openDrawer({ title: 'New destination', content: <DestinationForm key="new" /> });
+      case 'destination': // the Delivery screen, coming back here
+        return navigate('/destinations/new', { state: backHere });
       case 'cdc':
         return openDrawer({ title: 'New CDC source', content: <SourceForm key="new" /> });
       case 'webhook':
-        return openDrawer({ title: 'New webhook', content: <WebhookForm key="new" /> });
+        return navigate('/webhooks/new', { state: backHere });
       case 'mcp':
         return openDrawer({
           title: `Connect ${item.name}`,

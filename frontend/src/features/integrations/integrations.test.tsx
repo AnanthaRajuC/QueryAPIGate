@@ -326,6 +326,25 @@ describe('Integrations', () => {
     });
   });
 
+  it('opens New destination and New webhook as the Delivery screens, coming back here', async () => {
+    fakeBackend(routes());
+    renderAt('/integrations/delivery');
+    await userEvent.click(await screen.findByRole('button', { name: /: File exports$/ }));
+    const destination = await screen.findByRole('form', { name: 'New destination' });
+    expect(document.getElementById('drawer')).not.toHaveClass('open');
+    expect(screen.getByRole('link', { name: '← Integrations' })).toHaveAttribute(
+      'href',
+      '/integrations/delivery',
+    );
+    await userEvent.click(within(destination).getByRole('link', { name: 'Cancel' }));
+    await userEvent.click(await screen.findByRole('button', { name: /: Webhooks$/ }));
+    const webhook = await screen.findByRole('form', { name: 'New webhook' });
+    expect(within(webhook).getByRole('link', { name: 'Cancel' })).toHaveAttribute(
+      'href',
+      '/integrations/delivery',
+    );
+  });
+
   it('writes the environment lines of a server setting, sending nothing', async () => {
     const { calls } = fakeBackend(routes());
     renderAt('/integrations/security');

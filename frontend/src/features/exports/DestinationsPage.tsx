@@ -8,6 +8,7 @@ import { Field, FormActions, Loading, useFeedback } from '@/app/feedback';
 import { PencilIcon, TrashIcon } from '@/components/icons';
 
 import { Cautions, Section, SummaryFacts } from '@/features/access/newForm';
+import { useReturnTo } from '@/lib/returnTo';
 import { useDestinations, useReport } from './shared';
 import { ManagedTag } from '@/components/Managed';
 import { NoMatches, SortHeader, TableFilter } from '@/components/TableControls';
@@ -219,6 +220,7 @@ function DestinationFields({
 }) {
   const isEdit = Boolean(name);
   const navigate = useNavigate();
+  const back = useReturnTo('/destinations', 'Destinations');
   const { closeDrawer, showError, toast } = useFeedback();
   const report = useReport();
   const client = useQueryClient();
@@ -263,7 +265,7 @@ function DestinationFields({
     onSuccess: (saved) => {
       showError('');
       void client.invalidateQueries({ queryKey: ['destinations'] });
-      if (page) navigate('/destinations');
+      if (page) navigate(back.path);
       else closeDrawer();
       toast((isEdit ? 'Updated ' : 'Created ') + saved.name);
     },
@@ -554,7 +556,7 @@ function DestinationFields({
         </dl>
         <Cautions cautions={cautions} />
         <div className="newkey-actions">
-          <Link to="/destinations" className="btn ghost">
+          <Link to={back.path} className="btn ghost">
             Cancel
           </Link>
           {submitButton}
