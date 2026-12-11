@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import { timedFetch } from '@/api/client';
@@ -7,7 +7,9 @@ import { useCan, useConnections } from '@/app/data';
 import { copyText, Empty, Field, Loading, useFeedback } from '@/app/feedback';
 import { preferredPageSize, readPrefs } from '@/app/prefs';
 import { CodeBox } from '@/components/CodeBox';
+import { KeyIcon, ShieldIcon } from '@/components/icons';
 import { readResult, Results, type ResultData } from '@/components/Results';
+import { SideTabs } from '@/components/SideTabs';
 import { formatSql, PARSEABLE_DIALECTS, shQuote } from '@/lib/sql';
 
 import {
@@ -15,7 +17,6 @@ import {
   useQueryActions,
   useQueryFlow,
   type HistoryEntry,
-  type QueryStats,
   type ParameterRule,
   type Query,
   type QueryVersion,
@@ -24,7 +25,6 @@ import { useAccessDrawers } from '@/features/access/forms';
 import { presetQuery } from '@/features/accessmap/state';
 
 import { AccessCell, AccessPill, ReachDot, type Reach } from './reach';
-import { RequestsPerDay } from './stats';
 import { Time } from '@/components/Time';
 
 // The saved-query detail tabs - Run, SQL, History, Metrics, Access (the keys and roles that reach the query, and who
@@ -932,10 +932,35 @@ export function RolesTab({
 
 // ---- Access: the keys and roles that reach the query, and who can call it ----
 
-export type AccessPart = 'keys' | 'roles';
+export type AccessPart = 'keys' | 'roles' | 'who' | 'flow';
 
 /** The Access tab: API keys, Roles, then who can call it and the query's flow - each a section with its own heading
  * (and count). `focus` scrolls to a section when the tab is opened for it (a link to the old API Keys tab). */
+const ACCESS_PARTS: { id: AccessPart; label: string }[] = [
+  { id: 'keys', label: 'API keys' },
+  { id: 'roles', label: 'Roles' },
+  { id: 'who', label: 'Who can call it' },
+  { id: 'flow', label: 'Query flow' },
+];
+
+/** The icons of Access's tabs: plain geometry, stroked by .vtab-icon. */
+function AccessIcon({ id }: { id: AccessPart }) {
+  if (id === 'keys') return <KeyIcon />;
+  if (id === 'roles') return <ShieldIcon />;
+  const d =
+    id === 'who'
+      ? 'M16 21v-2a4 4 0 0 0 -4 -4H6a4 4 0 0 0 -4 4v2M9 11a4 4 0 1 0 0 -8 4 4 0 0 0 0 8M22 21v-2a4 4 0 0 0 -3 -3.9M16 3.1a4 4 0 0 1 0 7.8'
+      : 'M3 5h6v4H3zM15 15h6v4h-6zM9 7h3a2 2 0 0 1 2 2v6a2 2 0 0 0 2 2';
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d={d} />
+    </svg>
+  );
+}
+
+/** Who can reach the query, in tabs down the left (SideTabs): the API keys that reach it, the roles granted it, a
+ * summary of who can call it, and its query flow - the tables it reads out to the keys and roles. `focus` opens one
+ * (a link from before, to `keys` or `roles`). */
 export function AccessTab({
   query,
   v,
@@ -951,37 +976,52 @@ export function AccessTab({
   roles: Record<string, RoleEntry>;
   focus?: AccessPart;
 }) {
-  const keysRef = useRef<HTMLElement>(null);
-  const rolesRef = useRef<HTMLElement>(null);
-  useEffect(() => {
-    const el = focus === 'keys' ? keysRef.current : focus === 'roles' ? rolesRef.current : null;
-    el?.scrollIntoView?.({ block: 'start' });
-  }, [focus]);
+  const [shown, setShown] = useState<AccessPart>(focus ?? 'keys');
+  const counts: Partial<Record<AccessPart, number>> = { keys: reach.keys.length, roles: reach.roles.length };
   return (
-    <div className="access-sections">
-      <section ref={keysRef} aria-labelledby="access-h-keys">
-        <h4 className="access-h" id="access-h-keys">
-          API keys <span className="count">{reach.keys.length}</span>
-        </h4>
-        <KeysTab reach={reach} keys={keys} />
-      </section>
-      <section ref={rolesRef} aria-labelledby="access-h-roles">
-        <h4 className="access-h" id="access-h-roles">
-          Roles <span className="count">{reach.roles.length}</span>
-        </h4>
-        <RolesTab reach={reach} keys={keys} roles={roles} />
-      </section>
-      <section aria-labelledby="access-h-who">
-        <h4 className="access-h" id="access-h-who">
-          Who can call it
-        </h4>
-        <ReachSummary query={query} v={v} reach={reach} />
+    <div className="vtabbed access-tabbed">
+      <SideTabs
+        label="Access sections"
+        prefix="access"
+        tabs={ACCESS_PARTS.map((x) => ({ ...x, icon: <AccessIcon id={x.id} />, count: counts[x.id] }))}
+        active={shown}
+        onSelect={setShown}
+      />
+      <section
+        className="access-panel"
+        id={`access-${shown}`}
+        role="tabpanel"
+        aria-labelledby={`access-tab-${shown}`}
+      >
+        {shown === 'keys' && (
+          <>
+            <h4 className="access-h">
+              API keys <span className="count">{reach.keys.length}</span>
+            </h4>
+            <KeysTab reach={reach} keys={keys} />
+          </>
+        )}
+        {shown === 'roles' && (
+          <>
+            <h4 className="access-h">
+              Roles <span className="count">{reach.roles.length}</span>
+            </h4>
+            <RolesTab reach={reach} keys={keys} roles={roles} />
+          </>
+        )}
+        {shown === 'who' && (
+          <>
+            <h4 className="access-h">Who can call it</h4>
+            <ReachSummary query={query} reach={reach} />
+          </>
+        )}
+        {shown === 'flow' && <FlowPanel query={query} v={v} reach={reach} titled="access" />}
       </section>
     </div>
   );
 }
 
-function ReachSummary({ query, v, reach }: { query: Query; v: QueryVersion; reach: Reach }) {
+function ReachSummary({ query, reach }: { query: Query; reach: Reach }) {
   const navigate = useNavigate();
   return (
     <>
@@ -1027,7 +1067,6 @@ function ReachSummary({ query, v, reach }: { query: Query; v: QueryVersion; reac
           </div>
         )}
       </div>
-      <FlowPanel query={query} v={v} reach={reach} />
     </>
   );
 }
@@ -1037,16 +1076,34 @@ const FLOW_MAX_PER_COL = 10;
 /** "Query flow": the tables (and joins) the SQL touches, flowing into the query and - on the Access tab - out to
  * the keys and roles that can call it. Nodes are HTML; only the connecting lines are SVG, drawn from the nodes'
  * measured positions (ui.py renderFlowDiagram). */
-function FlowPanel({ query, v, reach }: { query: Query; v: QueryVersion; reach: Reach | null }) {
+function FlowPanel({
+  query,
+  v,
+  reach,
+  titled = 'sub',
+}: {
+  query: Query;
+  v: QueryVersion;
+  reach: Reach | null;
+  /** Its heading: a sub-heading under the SQL, or one as Access's tabs have. */
+  titled?: 'sub' | 'access';
+}) {
   const flow = useQueryFlow(query.name, v.version, v.query_type === 'sql');
+  const note = (
+    <span className="hint" style={{ marginLeft: 8, fontWeight: 400 }}>
+      best effort, detected from this query’s SQL
+    </span>
+  );
   return (
     <>
-      <p className="sub-h" style={{ marginTop: 14 }}>
-        Query flow
-        <span className="hint" style={{ marginLeft: 8, fontWeight: 400 }}>
-          best effort, detected from this query’s SQL
-        </span>
-      </p>
+      {titled === 'access' ? (
+        <h4 className="access-h">Query flow {note}</h4>
+      ) : (
+        <p className="sub-h" style={{ marginTop: 14 }}>
+          Query flow
+          {note}
+        </p>
+      )}
       <div className="access-box">
         {v.query_type !== 'sql' ? (
           <div className="hint">SQL analysis isn&apos;t available for this query</div>
@@ -1560,61 +1617,5 @@ export function ConnectTab({
         {shown === 'mcp' && <McpTab query={query} v={v} etag={etag} />}
       </div>
     </div>
-  );
-}
-
-// ---- Metrics ----
-
-/** The full requests-per-day chart, and runs by caller once there's more than one - the figures are in the strip
- * under the query's header (StatStrip). */
-export function MetricsTab({
-  v,
-  runs,
-  stats,
-}: {
-  v: QueryVersion;
-  runs: HistoryEntry[];
-  stats: QueryStats | undefined;
-}) {
-  if (!runs.length && !stats?.runs)
-    return <Empty title="No runs recorded">{`Runs of v${v.version} through /q/ appear here.`}</Empty>;
-  const byCaller: Record<string, number> = {};
-  runs.forEach((x) => {
-    const k = x.key_name || '-';
-    byCaller[k] = (byCaller[k] ?? 0) + 1;
-  });
-  const callers = Object.keys(byCaller).sort();
-  const max = Math.max(...Object.values(byCaller));
-  return (
-    <>
-      <RequestsPerDay stats={stats} />
-      {callers.length > 1 && (
-        <div className="metrics-charts">
-          <div className="chart-card">
-            <h3>Runs by caller</h3>
-            {stats && stats.runs > runs.length ? (
-              <p className="hint">
-                Of the {runs.length} runs history keeps, of {stats.runs.toLocaleString()} counted.
-              </p>
-            ) : null}
-            {callers.map((c) => (
-              <div className="bar-row" key={c}>
-                <span className="bl">{c}</span>
-                <div className="bar-track">
-                  <div
-                    className="bar-fill"
-                    style={{
-                      width: `${Math.max(1, (100 * byCaller[c]!) / max)}%`,
-                      background: 'var(--accent)',
-                    }}
-                  />
-                </div>
-                <span className="bv">{byCaller[c]}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-    </>
   );
 }

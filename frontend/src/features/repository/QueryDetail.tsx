@@ -23,13 +23,13 @@ import {
   LimitsTab,
   ConnectTab,
   HistoryTab,
-  MetricsTab,
   RunTab,
   SqlTab,
   type AccessPart,
   type ConnectView,
 } from './tabs';
 import { FlowTab } from './flow';
+import { QueryMetricsTab } from './metrics';
 import { StatStrip } from './stats';
 import { Time } from '@/components/Time';
 import { ManagedTag } from '@/components/Managed';
@@ -58,6 +58,7 @@ const OPENS: Record<string, { tab: TabId; part?: AccessPart | ConnectView }> = {
   connect: { tab: 'connect' },
   keys: { tab: 'access', part: 'keys' },
   roles: { tab: 'access', part: 'roles' },
+  flow: { tab: 'flow' },
   curl: { tab: 'connect', part: 'curl' },
   cli: { tab: 'connect', part: 'cli' },
   mcp: { tab: 'connect', part: 'mcp' },
@@ -109,7 +110,8 @@ function Detail({ query, etag, lead }: { query: Query; etag: string | null; lead
   const latest = query.versions[query.versions.length - 1]!;
   // Home's request rows open a query on its History tab, at the version that ran
   const opened = useLocation().state as { tab?: string; version?: number } | null;
-  const opens = OPENS[opened?.tab ?? ''] ?? OPENS.run!;
+  // a query opens on Metrics, unless a link says which tab
+  const opens = OPENS[opened?.tab ?? ''] ?? OPENS.metrics!;
   const [versionNumber, setVersionNumber] = useState(opened?.version ?? latest.version);
   const [tab, setTab] = useState<TabId>(opens.tab);
   // the section or view a tab name from before opens (a Home link to 'keys'): once, then the tab's own default
@@ -265,7 +267,7 @@ function Detail({ query, etag, lead }: { query: Query; etag: string | null; lead
         {tab === 'run' && <RunTab query={query} v={v} />}
         {tab === 'sql' && <SqlTab query={query} v={v} />}
         {tab === 'history' && <HistoryTab query={query} v={v} etag={etag} runs={runs} />}
-        {tab === 'metrics' && <MetricsTab v={v} runs={runs} stats={stats.data} />}
+        {tab === 'metrics' && <QueryMetricsTab query={query} v={v} />}
         {tab === 'access' && (
           <AccessTab
             query={query}

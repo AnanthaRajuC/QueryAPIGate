@@ -44,6 +44,8 @@ role's capabilities allow ([Administrators and admin roles](API.md#administrator
 | `descriptions` | Descriptions of tables and columns, and who wrote each | Administrator's name | Until changed | `connections.read`; agents |
 | `query_result_columns` | Each saved query version's result columns and their types (ADR 0034): names and types, never values | - | Until the version is deleted | `queries.read`; callers of the query, in `/openapi.json`, MCP and `/catalog` |
 | `query_run_hours` | Each saved query version's runs counted by the hour: how many, how many failed, their durations and rows - what the Console's figures for a query are read from | - | 400 days, or until the version is deleted | `queries.read` |
+| `query_run_latency` | The same runs per hour by how long each took, in fixed latency buckets - what a query's percentiles in the Console are read from | - | As `query_run_hours` | `queries.read` |
+| `query_caller_hours` | The same runs per hour by caller and by the door they came through (REST, MCP, an export, a data plane): how many, how many failed, their durations and rows | Caller | As `query_run_hours`; `forget` deletes a caller's | `queries.read` |
 | `execution_history` | Each run: when, which query and version, the caller, the transport, rows, time, status, QueryAPIGate's error message; an ad-hoc run's parameter *names* and its SQL as `QUERYAPIGATE_HISTORY_ADHOC_SQL` says (`text`, `hash`, `none`); a saved query's parameter *values* only when its version has `record_parameters` on | Caller; parameter values, when kept, may be personal | The newest `QUERYAPIGATE_HISTORY_LIMIT` runs per version and `QUERYAPIGATE_HISTORY_ADHOC_LIMIT` ad-hoc runs - or `QUERYAPIGATE_HISTORY_RETENTION_DAYS` days; `QUERYAPIGATE_HISTORY_SAMPLE_RATE` keeps only a share | `observe` |
 | `events` | The event log (ADR 0020): each run as `/events` sends it - the same fields as its `execution_history` entry, every run whatever the sample rate | Caller | `QUERYAPIGATE_EVENTS_RETENTION_HOURS` (24 by default) | Each key its own events, through `/events`; the admin key every one |
 | `usage_counters` | Calls and rows per caller per day and month (quotas, ADR 0011) | Caller | 400 days | `observe` |
@@ -123,12 +125,13 @@ A person who signs in to call QueryAPIGate is named `jwt:<subject>` - their emai
 and usage counts. To erase them:
 
 ```bash
-queryapigate history forget jwt:alice@example.com --dry-run   # how many runs, events, usage periods and jobs
+queryapigate history forget jwt:alice@example.com --dry-run   # how many runs, events, usage periods, jobs and caller hours
 queryapigate history forget jwt:alice@example.com
 ```
 
 or `DELETE /api/v1/history?caller=jwt:alice@example.com` (owners only, `history.forget`). Their runs, events, usage
-counts - in the store and in Redis - and async jobs, with their parameters and results, are deleted, and the erasure is recorded in the audit log as `forget_caller` with the
+counts - in the store and in Redis - async jobs, with their parameters and results, and their runs' counts by caller
+(`query_caller_hours`) are deleted; a query's own counts name no one and stay. The erasure is recorded in the audit log as `forget_caller` with the
 caller's SHA-256 and the counts, not their name. That record is pseudonymous: someone who already knows the name can
 confirm that it was erased - which is how you show a request was met - but it names no one to anyone who doesn't.
 Their quota's count for the period starts again.

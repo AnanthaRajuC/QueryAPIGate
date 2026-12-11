@@ -77,6 +77,24 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
   They come from `/metrics`, so a role that can't read it sees Home without them. Recent requests arrive as they run
   rather than every few seconds.
+- **A query's Metrics tab, in sections.** Tabs listed down the left - Performance, Availability, Activity, Callers,
+  Served by - each showing its section alone, over the last 24 hours, 7, 30 or 90 days, for the version open or every
+  version:
+  - Performance: latency percentiles p50, p75, p90, p95 and p99 and the average; the one picked is charted by hour or
+    day beside the average;
+  - Availability: the share of runs that succeeded, a bar an hour or a day coloured by how its runs went (gray with
+    none), and a chart of it;
+  - Activity: runs by hour or day with the failures on top, runs by version, and the rows a run returned;
+  - Callers: each key or signed-in person with their share, failures, average time and rows, and last run;
+  - Served by: runs by the door they came through - REST, MCP, an export or the data plane - and, for a cached query,
+    how much its response cache answered since the server started.
+
+  Read from `GET /api/v1/queries/{name}/metrics?window=24h|7d|30d|90d&version=` (`queries.read`). Schema 24 adds two
+  rollups next to `query_run_hours`, written in the same batches and kept as long (400 days): `query_run_latency`, runs
+  per hour in fixed latency buckets - percentiles are read from them, within a quarter of the true value - and
+  `query_caller_hours`, runs per hour by caller and door. Counting costs about 0.6 µs more a Python run and 0.3 µs a
+  data plane run. Hours before the upgrade have totals only; the tab says from when latency and callers are counted.
+  `history forget` and `DELETE /api/v1/history` delete a caller's rows there too, and say how many (`caller_hours`).
 - **A query's Flow tab, live.** While runs come in, dots travel its lines from the key that called, through the way in
   and what applies, through its cache to the database it reads, or to the destination it feeds. A failed run's dot is
   red. The response cache has a lane of its own, between the API and its database, with its hit share over the last 5
@@ -148,6 +166,11 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ### Changed
 
+- **Console:** a query opens on its Metrics tab, not Run - a link to a tab (from Home, say) still opens that tab.
+  Its Access tab has tabs down the left, as Metrics does: API keys and Roles, each with its count, Who can call it,
+  and the Query flow - one shown at a time, rather than all four down one long page.
+  Metrics has Flow's full view button too: the sidebar, the API list and the query's head make way for the charts,
+  until Esc or another tab.
 - **Console:** the server's version is under the QueryAPIGate wordmark, top left, and its uptime is a tile on Home
   beside Requests, Errors and Latency, with when it started. The sidebar's server card keeps whether it answers, its
   calls a second and its address, with the version and uptime on hover; Home's Server health no longer repeats the

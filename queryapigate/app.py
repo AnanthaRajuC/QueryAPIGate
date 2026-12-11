@@ -1593,8 +1593,8 @@ def dataplane_runs():
         for run in runs:
             seen_query = (run['query'], str(run['http_status']), 'miss' if run.get('cache') == 'miss' else 'none')
             by_query[seen_query] = by_query.get(seen_query, 0) + 1
-        for (query, http_status, cache), count in by_query.items():
-            metrics.observe_saved_query_calls(query, http_status, count, cache=cache)
+        for (query, http_status, cache_label), count in by_query.items():
+            metrics.observe_saved_query_calls(query, http_status, count, cache=cache_label)
         labelled = {}
         for run in runs:
             seen = labelled.setdefault((run['connection'], run['dialect'], run['status'], run['key'], run['method'],

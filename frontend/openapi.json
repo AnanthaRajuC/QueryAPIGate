@@ -2504,8 +2504,16 @@
       },
       "Forgotten": {
         "properties": {
+          "caller_hours": {
+            "description": "Hours of the caller's runs counted by caller for the Metrics tab. The queries' own totals name no one and stay.",
+            "type": "integer"
+          },
           "events": {
             "description": "Events deleted from the event log.",
+            "type": "integer"
+          },
+          "jobs": {
+            "description": "Async jobs deleted, with their parameters and results (ADR 0035).",
             "type": "integer"
           },
           "runs": {
@@ -3715,6 +3723,333 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "QueryMetrics": {
+        "description": "A saved query's figures over a window, from every run counted by the hour (runcounts.py): availability, latency percentiles, activity by version, callers and the doors runs came through. Times are in the server's time zone.",
+        "properties": {
+          "callers": {
+            "description": "The 20 callers with the most runs, most first.",
+            "items": {
+              "properties": {
+                "avg_ms": {
+                  "nullable": true,
+                  "type": "number"
+                },
+                "avg_rows": {
+                  "nullable": true,
+                  "type": "number"
+                },
+                "caller": {
+                  "description": "A key, or jwt:<subject>; null: no caller (open access).",
+                  "nullable": true,
+                  "type": "string"
+                },
+                "errors": {
+                  "type": "integer"
+                },
+                "last_run_at": {
+                  "nullable": true,
+                  "type": "string"
+                },
+                "runs": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "caller",
+                "runs",
+                "errors",
+                "avg_ms",
+                "avg_rows",
+                "last_run_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "detail_since": {
+            "description": "The first hour with latency and caller detail: hours before it (counted before the upgrade to schema 24) have totals only.",
+            "nullable": true,
+            "type": "string"
+          },
+          "from": {
+            "description": "The start of the first point.",
+            "type": "string"
+          },
+          "last_run_at": {
+            "nullable": true,
+            "type": "string"
+          },
+          "other_callers": {
+            "description": "The callers past the first 20, together.",
+            "properties": {
+              "callers": {
+                "type": "integer"
+              },
+              "runs": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "callers",
+              "runs"
+            ],
+            "type": "object"
+          },
+          "query": {
+            "type": "string"
+          },
+          "series": {
+            "description": "Every hour or day of the window, oldest first - with no runs as well.",
+            "items": {
+              "$ref": "#/components/schemas/QueryMetricsSlot"
+            },
+            "type": "array"
+          },
+          "sources": {
+            "description": "Runs by the door they came through, most first.",
+            "items": {
+              "properties": {
+                "avg_ms": {
+                  "nullable": true,
+                  "type": "number"
+                },
+                "errors": {
+                  "type": "integer"
+                },
+                "runs": {
+                  "type": "integer"
+                },
+                "source": {
+                  "enum": [
+                    "rest",
+                    "mcp",
+                    "export",
+                    "dataplane"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "source",
+                "runs",
+                "errors",
+                "avg_ms"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "step": {
+            "description": "An hour a point for 24h and 7d, a day for 30d and 90d.",
+            "enum": [
+              "hour",
+              "day"
+            ],
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/QueryMetricsPoint"
+          },
+          "to": {
+            "description": "Now, on the server.",
+            "type": "string"
+          },
+          "version": {
+            "description": "Null: every version together.",
+            "nullable": true,
+            "type": "integer"
+          },
+          "versions": {
+            "description": "Runs per point of each version that ran - newest version first; only with every version.",
+            "items": {
+              "properties": {
+                "runs": {
+                  "items": {
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                "version": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "version",
+                "runs"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "window": {
+            "enum": [
+              "24h",
+              "7d",
+              "30d",
+              "90d"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "query",
+          "version",
+          "window",
+          "step",
+          "from",
+          "to",
+          "detail_since",
+          "last_run_at",
+          "summary",
+          "series",
+          "versions",
+          "callers",
+          "other_callers",
+          "sources"
+        ],
+        "type": "object"
+      },
+      "QueryMetricsPoint": {
+        "description": "Figures for a window. Percentiles are read from latency buckets - within a quarter of the true value - and never above `max_ms`.",
+        "properties": {
+          "availability": {
+            "description": "The share of runs that succeeded, in percent; null with no runs.",
+            "nullable": true,
+            "type": "number"
+          },
+          "avg_ms": {
+            "nullable": true,
+            "type": "number"
+          },
+          "avg_rows": {
+            "description": "Rows per successful run.",
+            "nullable": true,
+            "type": "number"
+          },
+          "errors": {
+            "type": "integer"
+          },
+          "max_ms": {
+            "nullable": true,
+            "type": "number"
+          },
+          "p50": {
+            "nullable": true,
+            "type": "number"
+          },
+          "p75": {
+            "nullable": true,
+            "type": "number"
+          },
+          "p90": {
+            "nullable": true,
+            "type": "number"
+          },
+          "p95": {
+            "nullable": true,
+            "type": "number"
+          },
+          "p99": {
+            "nullable": true,
+            "type": "number"
+          },
+          "rows": {
+            "description": "Rows returned in all.",
+            "type": "integer"
+          },
+          "runs": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "runs",
+          "errors",
+          "availability",
+          "avg_ms",
+          "max_ms",
+          "p50",
+          "p75",
+          "p90",
+          "p95",
+          "p99",
+          "avg_rows",
+          "rows"
+        ],
+        "type": "object"
+      },
+      "QueryMetricsSlot": {
+        "description": "One hour or day of a window: its start, on the server's clock, and its figures as `QueryMetricsPoint` has them.",
+        "properties": {
+          "at": {
+            "description": "The hour's or day's start, `YYYY-MM-DD HH:MM:SS`.",
+            "type": "string"
+          },
+          "availability": {
+            "description": "The share of runs that succeeded, in percent; null with no runs.",
+            "nullable": true,
+            "type": "number"
+          },
+          "avg_ms": {
+            "nullable": true,
+            "type": "number"
+          },
+          "avg_rows": {
+            "description": "Rows per successful run.",
+            "nullable": true,
+            "type": "number"
+          },
+          "errors": {
+            "type": "integer"
+          },
+          "max_ms": {
+            "nullable": true,
+            "type": "number"
+          },
+          "p50": {
+            "nullable": true,
+            "type": "number"
+          },
+          "p75": {
+            "nullable": true,
+            "type": "number"
+          },
+          "p90": {
+            "nullable": true,
+            "type": "number"
+          },
+          "p95": {
+            "nullable": true,
+            "type": "number"
+          },
+          "p99": {
+            "nullable": true,
+            "type": "number"
+          },
+          "rows": {
+            "description": "Rows returned in all.",
+            "type": "integer"
+          },
+          "runs": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "at",
+          "runs",
+          "errors",
+          "availability",
+          "avg_ms",
+          "max_ms",
+          "p50",
+          "p75",
+          "p90",
+          "p95",
+          "p99",
+          "avg_rows",
+          "rows"
         ],
         "type": "object"
       },
@@ -12946,6 +13281,99 @@
           }
         },
         "summary": "This query's runs, newest first",
+        "tags": [
+          "Management API v1"
+        ]
+      }
+    },
+    "/api/v1/queries/{name}/metrics": {
+      "get": {
+        "operationId": "query_metrics",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "One version; every version without it.",
+            "in": "query",
+            "name": "version",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "window",
+            "schema": {
+              "default": "24h",
+              "enum": [
+                "24h",
+                "7d",
+                "30d",
+                "90d"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryMetrics"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not an administrator (admin_only), or not one whose role may (role_forbidden)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not found"
+          }
+        },
+        "summary": "This query's availability, latency percentiles, activity, callers and doors over a window",
         "tags": [
           "Management API v1"
         ]

@@ -1,6 +1,6 @@
 import type { QueryStats } from './api';
 
-// Runs by day, for the stat strip's sparkline and the Metrics tab's chart (stats.tsx): the server's counts of every
+// Runs by day, for the stat strip's sparkline (stats.tsx): the server's counts of every
 // run per day (GET /api/v1/queries/{name}/stats), in its time zone - not the runs history happens to keep.
 
 export type DayCount = QueryStats['days'][number];
@@ -17,18 +17,6 @@ function countByDay(days: DayCount[]) {
     counts[d.date] = (counts[d.date] ?? 0) + d.runs;
   });
   return counts;
-}
-
-/** Daily run counts, zero-filled from the first to the last day counted. */
-export function dailyCounts(days: DayCount[]) {
-  const counts = countByDay(days);
-  const dates = Object.keys(counts).sort();
-  if (!dates.length) return [];
-  const out: { date: string; count: number }[] = [];
-  for (let day = dates[0]!; day <= dates[dates.length - 1]!; day = addDays(day, 1)) {
-    out.push({ date: day, count: counts[day] ?? 0 });
-  }
-  return out;
 }
 
 /** The last `n` days' counts, zero-filled, ending today in the server's time zone (or on the last day counted, when

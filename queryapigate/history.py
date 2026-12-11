@@ -295,7 +295,8 @@ def forget(caller, actor, dry_run=False):
     usage counts (ADR 0016) - in every workspace: erasing a person is the server's business, not one team's. Recorded
     in the audit log by the caller's SHA-256, not their name, so the record of the
     erasure keeps nothing of what was erased. Their async jobs go too - each holds its parameter values and result
-    (ADR 0035 §7). Returns {'runs': n, 'events': n, 'usage_periods': n, 'jobs': n}."""
+    (ADR 0035 §7), and their runs' counts by caller (runcounts.py) - the query's own totals name no one and stay.
+    Returns {'runs': n, 'events': n, 'usage_periods': n, 'jobs': n, 'caller_hours': n}."""
     import hashlib
 
     from . import jobs, quotas, store
@@ -309,9 +310,10 @@ def forget(caller, actor, dry_run=False):
             return {'runs': runs, 'events': erased,
                     'usage_periods': db.connection().execute('SELECT COUNT(*) FROM usage_counters WHERE caller = ?',
                                                              (caller,)).fetchone()[0],
-                    'jobs': jobs.count(caller)}
+                    'jobs': jobs.count(caller), 'caller_hours': runcounts.forget(caller, dry_run=True)}
         periods = quotas.forget(caller)
-        found = {'runs': runs, 'events': erased, 'usage_periods': periods, 'jobs': jobs.forget(caller)}
+        found = {'runs': runs, 'events': erased, 'usage_periods': periods, 'jobs': jobs.forget(caller),
+                 'caller_hours': runcounts.forget(caller)}
         store.record_audit(actor, 'forget_caller', 'history',
                            {'caller_sha256': hashlib.sha256(caller.encode()).hexdigest(), **found})
         return found
@@ -320,12 +322,14 @@ def forget(caller, actor, dry_run=False):
         runs = conn.execute('SELECT COUNT(*) FROM execution_history WHERE key_name = ?', (caller,)).fetchone()[0]
         found = conn.execute('SELECT COUNT(*) FROM events WHERE key_name = ?', (caller,)).fetchone()[0]
         periods = conn.execute('SELECT COUNT(*) FROM usage_counters WHERE caller = ?', (caller,)).fetchone()[0]
-        return {'runs': runs, 'events': found, 'usage_periods': periods, 'jobs': jobs.count(caller)}
+        return {'runs': runs, 'events': found, 'usage_periods': periods, 'jobs': jobs.count(caller),
+                'caller_hours': runcounts.forget(caller, dry_run=True)}
     with db.transaction() as tx:
         runs = tx.execute('DELETE FROM execution_history WHERE key_name = ?', (caller,)).rowcount
         erased = tx.execute('DELETE FROM events WHERE key_name = ?', (caller,)).rowcount  # ADR 0020
     periods = quotas.forget(caller)
-    found = {'runs': runs, 'events': erased, 'usage_periods': periods, 'jobs': jobs.forget(caller)}
+    found = {'runs': runs, 'events': erased, 'usage_periods': periods, 'jobs': jobs.forget(caller),
+             'caller_hours': runcounts.forget(caller)}
     store.record_audit(actor, 'forget_caller', 'history',
                        {'caller_sha256': hashlib.sha256(caller.encode()).hexdigest(), **found})
     return found

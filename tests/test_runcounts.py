@@ -110,8 +110,9 @@ class RunCountTests(unittest.TestCase):
         self.assertEqual(self.stats()['runs'], 1)
         self.assertEqual(self.client.delete('/api/v1/queries/film', headers=ADMIN).status_code, 204)
         with self.app.app_context():
-            left = db.connection().execute('SELECT COUNT(*) FROM query_run_hours').fetchone()[0]
-        self.assertEqual(left, 0)
+            left = [db.connection().execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0]
+                    for table in ('query_run_hours', 'query_run_latency', 'query_caller_hours')]
+        self.assertEqual(left, [0, 0, 0])
 
     def test_a_data_plane_s_reported_runs_are_counted_whether_or_not_it_stored_them(self):
         now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
@@ -139,9 +140,15 @@ class RunCountTests(unittest.TestCase):
             with db.transaction() as conn:
                 conn.execute("INSERT INTO query_run_hours (workspace, query_name, version, hour, runs, last_run) "
                              "VALUES ('default', 'film', 1, ?, 7, ?)", (old, old + ':00:00'))
+                conn.execute("INSERT INTO query_run_latency (workspace, query_name, version, hour, bucket, runs) "
+                             "VALUES ('default', 'film', 1, ?, 3, 7)", (old,))
+                conn.execute("INSERT INTO query_caller_hours (workspace, query_name, version, hour, caller, source, "
+                             "runs, last_run) VALUES ('default', 'film', 1, ?, 'gone', 'rest', 7, ?)",
+                             (old, old + ':00:00'))
             self.assertEqual(self.stats()['runs'], 8)
-            self.assertEqual(runcounts.sweep(), 1)
+            self.assertEqual(runcounts.sweep(), 3)
         self.assertEqual(self.stats()['runs'], 1)
+        self.assertEqual([c['caller'] for c in self.metrics('90d')['callers']], ['admin'])
 
     def test_a_count_that_can_t_be_written_waits_for_the_next_batch(self):
         with self.app.app_context(), store_away():
@@ -151,6 +158,83 @@ class RunCountTests(unittest.TestCase):
         self.assertEqual(runcounts.pending_count(), 2)
         self.assertEqual(self.stats()['runs'], 2)
         self.assertEqual(runcounts.pending_count(), 0)
+        figures = self.metrics()  # their latency and callers waited too
+        self.assertEqual([(c['caller'], c['runs']) for c in figures['callers']], [('admin', 2)])
+        self.assertIsNotNone(figures['summary']['p50'])
+
+    def metrics(self, window=None, version=None):
+        args = [f'{k}={v}' for k, v in (('window', window), ('version', version)) if v is not None]
+        response = self.client.get('/api/v1/queries/film/metrics' + ('?' + '&'.join(args) if args else ''),
+                                   headers=ADMIN)
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        return response.get_json()
+
+    def test_metrics_over_a_window_by_hour_or_day(self):
+        for n in (1, 2, 3):
+            self.run_film(n)
+        self.assertEqual(self.client.get('/q/film', headers=ADMIN).status_code, 400)  # refused: no run
+        day = self.metrics()
+        self.assertEqual((day['window'], day['step'], len(day['series'])), ('24h', 'hour', 24))
+        self.assertEqual([point['runs'] for point in day['series']][-1], 3)  # this hour, last
+        self.assertEqual(sum(point['runs'] for point in day['series']), 3)
+        summary = day['summary']
+        self.assertEqual((summary['runs'], summary['errors'], summary['availability']), (3, 0, 100.0))
+        self.assertEqual((summary['rows'], summary['avg_rows']), (6, 2.0))
+        for p in ('p50', 'p75', 'p90', 'p95', 'p99'):
+            self.assertIsNotNone(summary[p])
+            self.assertLessEqual(summary[p], summary['max_ms'])
+        self.assertLessEqual(summary['p50'], summary['p99'])
+        self.assertEqual([(c['caller'], c['runs']) for c in day['callers']], [('admin', 3)])
+        self.assertEqual(day['other_callers'], {'callers': 0, 'runs': 0})
+        self.assertEqual([(s['source'], s['runs']) for s in day['sources']], [('rest', 3)])
+        self.assertEqual(day['versions'], [{'version': 1, 'runs': [0] * 23 + [3]}])
+        self.assertIsNotNone(day['detail_since'])
+        self.assertEqual(day['series'][0]['availability'], None)  # an hour without runs
+        self.assertEqual(len(self.metrics('7d')['series']), 168)
+        for window, days in (('30d', 30), ('90d', 90)):
+            figures = self.metrics(window)
+            self.assertEqual((figures['step'], len(figures['series'])), ('day', days))
+            self.assertEqual(figures['series'][-1]['runs'], 3)
+            self.assertTrue(figures['series'][-1]['at'].endswith(' 00:00:00'))
+        self.assertEqual(self.metrics(version=1)['versions'], [{'version': 1, 'runs': [0] * 23 + [3]}])
+        refused = self.client.get('/api/v1/queries/film/metrics?window=1y', headers=ADMIN)
+        self.assertEqual((refused.status_code, refused.get_json()['code']), (400, 'invalid_filter'))
+        self.assertEqual(self.client.get('/api/v1/queries/nope/metrics', headers=ADMIN).status_code, 404)
+
+    def test_metrics_of_a_data_plane_s_runs(self):
+        now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+
+        def run(status, seconds, key):
+            return {'query': 'film', 'version': 1, 'executed_at': now, 'status': status, 'key': key, 'rows': 1,
+                    'transport': 'rest', 'connection': 'films', 'query_seconds': seconds}
+
+        with self.app.app_context(), self.app.test_request_context():
+            runcounts.add_reported('default', [run('success', 0.010, 'partner'), run('success', 0.020, 'partner'),
+                                               run('error', 0.030, None), run('success', 0.040, 'partner')])
+        figures = self.metrics()
+        self.assertEqual(figures['summary']['availability'], 75.0)
+        self.assertEqual(figures['summary']['avg_ms'], 25.0)
+        self.assertEqual(figures['summary']['max_ms'], 40.0)
+        self.assertTrue(15 <= figures['summary']['p50'] <= 25, figures['summary'])  # the bucket of 20 ms: (15, 20]
+        self.assertEqual(figures['summary']['p99'], 39.6)  # 0.96 of the way into (30, 40], the one run in it
+        self.assertEqual([(c['caller'], c['runs'], c['errors']) for c in figures['callers']],
+                         [('partner', 3, 0), (None, 1, 1)])
+        self.assertEqual([(s['source'], s['runs']) for s in figures['sources']], [('dataplane', 4)])
+
+    def test_metrics_with_more_callers_than_are_shown(self):
+        now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        with self.app.app_context(), self.app.test_request_context():
+            for i in range(runcounts.TOP_CALLERS + 3):
+                runcounts.add('default', 'film', 1, now, 'success', 1, 1, caller=f'key-{i:02}', source='mcp')
+            runcounts.add('default', 'film', 1, now, 'success', 1, 1, caller='key-22', source='export')
+        figures = self.metrics()
+        first = figures['callers'][0]
+        self.assertEqual(first['last_run_at'][:19], now.replace(' ', 'T'))  # with the server's offset, as it sends it
+        del first['last_run_at']
+        self.assertEqual(first, {'caller': 'key-22', 'runs': 2, 'errors': 0, 'avg_ms': 1.0, 'avg_rows': 1.0})
+        self.assertEqual(len(figures['callers']), runcounts.TOP_CALLERS)
+        self.assertEqual(figures['other_callers'], {'callers': 3, 'runs': 3})
+        self.assertEqual([(s['source'], s['runs']) for s in figures['sources']], [('mcp', 23), ('export', 1)])
 
     @unittest.skipIf(TEST_DATABASE_URL, 'schema_version is rewound on the SQLite store')
     @unittest.skipIf(TEST_RUN_STORE_URL, "a run store's history isn't in the metadata store to count from")
@@ -173,6 +257,30 @@ class RunCountTests(unittest.TestCase):
         with self.app.app_context():
             db.init_schema()  # once only: a restart doesn't count them again
         self.assertEqual(self.stats(1)['runs'], 3)
+
+
+class LatencyBucketTests(unittest.TestCase):
+    def test_the_edges_never_change(self):
+        # stored by index (query_run_latency.bucket): a changed edge would misread every hour already counted
+        edges = runcounts.LATENCY_EDGES_MS
+        self.assertEqual(len(edges), 65)
+        self.assertEqual(edges[:12], (0.1, 0.125, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.8, 1, 1.25))
+        self.assertEqual(edges[-6:], (80000, 100_000, 150_000, 200_000, 300_000, 600_000))
+        self.assertEqual(list(edges), sorted(set(edges)))
+        self.assertEqual([runcounts.bucket(ms) for ms in (0, 0.1, 0.11, 1, 1.1, 600_000, 600_001)],
+                         [0, 0, 1, 10, 11, 64, 65])
+
+    def test_percentiles(self):
+        percentile = runcounts.percentile
+        self.assertIsNone(percentile({}, 50))
+        one = {runcounts.bucket(20): 1}  # (15, 20]
+        self.assertEqual(percentile(one, 50), 17.5)
+        self.assertEqual(percentile(one, 50, max_ms=16), 16)  # never above the slowest run
+        spread = {runcounts.bucket(1): 90, runcounts.bucket(100): 10}  # 90 in (0.8, 1], 10 in (80, 100]
+        self.assertLessEqual(percentile(spread, 50), 1)
+        self.assertLessEqual(percentile(spread, 90), 1)
+        self.assertTrue(80 < percentile(spread, 95) <= 100)
+        self.assertEqual(percentile({65: 2}, 99, max_ms=900_000), 897_000.0)  # past the last edge: up to the max
 
 
 class SampledRunCountTests(RunCountTests):

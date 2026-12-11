@@ -402,6 +402,18 @@ def query_stats(name):
     return jsonify(runcounts.stats(scope.current(), name, version)), 200
 
 
+@bp.route('/queries/<name>/metrics', methods=['GET'])
+def query_metrics(name):
+    """This query's availability, latency percentiles, activity, callers and doors over a window (runcounts.py) - the
+    Console's Metrics tab."""
+    name, _ = queries.load(name)
+    version = get_int(request.args.get('version'), 'version', 'invalid_filter')
+    window = request.args.get('window') or '24h'
+    if window not in runcounts.WINDOWS:
+        raise ApiError(f"window is one of {', '.join(runcounts.WINDOWS)}", code='invalid_filter')
+    return jsonify(runcounts.metrics(scope.current(), name, version, window)), 200
+
+
 # --------------------------------------------------------------------------------------
 # Connections (read side - what the query editor needs; the Connections slice grows this)
 # --------------------------------------------------------------------------------------

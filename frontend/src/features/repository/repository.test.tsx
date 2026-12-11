@@ -23,6 +23,9 @@ const loadedDetail = async () => {
   await waitFor(() => expect(detail().querySelector('.subtabs')).not.toBeNull());
   return detail();
 };
+/** The query's Run tab: it opens on Metrics. */
+const openRun = async () =>
+  userEvent.click(within(await loadedDetail()).getByRole('tab', { name: 'Run', selected: false }));
 
 describe('API Repository - list', () => {
   it('groups queries into collections, as the classic list does', async () => {
@@ -289,6 +292,7 @@ describe('API Repository - detail and publishing', () => {
         }),
     });
     renderAt('/queries/films');
+    await openRun();
     const filmId = await screen.findByLabelText('film_id');
     // the request row comes first, then the parameters; the rows' place waits for a run
     const getRow = detail().querySelector('.get-row')!;
@@ -332,6 +336,7 @@ describe('API Repository - detail and publishing', () => {
         }),
     });
     renderAt('/queries/films');
+    await openRun();
     const ids = await screen.findByLabelText('ids');
     expect(within(detail()).getByText('list of integer')).toBeInTheDocument();
     expect(ids).toHaveAttribute('placeholder', expect.stringContaining('comma-separated'));
@@ -355,6 +360,7 @@ describe('API Repository - detail and publishing', () => {
         ),
     });
     renderAt('/queries/films');
+    await openRun();
     expect(
       await within(await loadedDetail()).findByText('No parameters. This query runs as-is.'),
     ).toHaveClass('hint');
@@ -410,7 +416,7 @@ describe('API Repository - detail and publishing', () => {
     expect(patch.headers.get('If-Match')).toBe(ETAG);
   });
 
-  it('builds its stat strip and history from the version runs, and Metrics has the chart', async () => {
+  it('builds its stat strip and history from the version runs', async () => {
     fakeBackend(baseRoutes());
     renderAt('/queries/films');
     const strip = await waitFor(() => {
@@ -427,32 +433,124 @@ describe('API Repository - detail and publishing', () => {
       within(detail()).getByRole('img', { name: /^Requests per day over the last 7 days: / }),
     ).toBeInTheDocument();
     expect(detail().querySelector('.stat-tiles')).toBeNull();
-    expect(detail().querySelector('.req-day-chart')).toBeNull();
-    await userEvent.click(within(detail()).getByRole('tab', { name: 'Metrics' }));
-    // the chart alone: no tiles repeating the strip's figures
-    expect(detail().querySelector('.stat-tiles')).toBeNull();
-    expect(detail().querySelector('.req-day-chart')).toHaveTextContent('Requests per day');
     await userEvent.click(within(detail()).getByRole('tab', { name: /History/ }));
     expect(within(detail()).getByText('partner')).toBeInTheDocument();
+  });
+
+  it('has Metrics in vertical tabs over a window: performance, availability, activity, callers and doors', async () => {
+    const { calls } = fakeBackend(baseRoutes());
+    renderAt('/queries/films');
+    await userEvent.click(within(await loadedDetail()).getByRole('tab', { name: 'Metrics' }));
+    const list = await within(detail()).findByRole('tablist', { name: 'Metrics sections' });
+    expect(list).toHaveAttribute('aria-orientation', 'vertical');
+    const section = (name: string) => within(list).getByRole('tab', { name });
+    expect(
+      within(list)
+        .getAllByRole('tab')
+        .map((b) => b.textContent),
+    ).toEqual(['Performance', 'Availability', 'Activity', 'Callers', 'Served by']);
+    await waitFor(() =>
+      expect(detail().querySelector('#qm-lead')).toHaveTextContent('40 runs of v2 over the last 24 hours'),
+    );
+    // no tiles: the strip above the tabs has the totals
+    expect(detail().querySelector('.stat-tiles')).toBeNull();
+    // one section at a time: Performance first
+    expect(section('Performance')).toHaveAttribute('aria-selected', 'true');
+    expect(within(detail()).getAllByRole('tabpanel')).toHaveLength(1);
+    expect(detail().querySelector('.qm-strip')).toBeNull();
+    // the percentile picked is the one charted
+    const p95 = within(detail()).getByRole('button', { name: /^p95/ });
+    expect(p95).toHaveTextContent('p9514 ms');
+    await userEvent.click(p95);
+    expect(p95).toHaveAttribute('aria-pressed', 'true');
+    expect(
+      within(detail()).getByRole('heading', { name: 'Latency by hour, p95 and average' }),
+    ).toBeInTheDocument();
+    // a bar an hour, coloured by how it went - the arrow keys move between the tabs
+    section('Performance').focus();
+    await userEvent.keyboard('{ArrowDown}');
+    expect(section('Availability')).toHaveAttribute('aria-selected', 'true');
+    expect(section('Availability')).toHaveFocus();
+    expect(within(detail()).queryByRole('button', { name: /^p95/ })).toBeNull();
+    const cells = detail().querySelectorAll('.qm-strip .qm-cell');
+    expect(cells).toHaveLength(24);
+    expect(cells[22]).toHaveClass('tone-ok');
+    expect(cells[23]).toHaveClass('tone-bad');
+    expect(cells[0]).toHaveClass('tone-none');
+    expect(cells[23]).toHaveAttribute('title', 'Sat Oct 3, 23:00 — 10 runs, 1 failed, 90.0%');
+    expect(detail().querySelector('.qm-strip-wrap .qm-axis')).toHaveTextContent('Now');
+    // callers and doors
+    await userEvent.click(section('Callers'));
+    const callers = within(within(detail()).getByRole('tabpanel')).getByRole('table');
+    expect(within(callers).getAllByRole('row')[1]).toHaveTextContent('partner75%3004.0 ms2');
+    await userEvent.click(section('Served by'));
+    expect(within(within(detail()).getByRole('tabpanel')).getByRole('table')).toHaveTextContent('MCP');
+    // a window and every version are asked for; the tab picked stays
+    await userEvent.click(section('Availability'));
+    await userEvent.click(within(detail()).getByRole('button', { name: '7d' }));
+    await waitFor(() => expect(detail().querySelectorAll('.qm-strip .qm-cell')).toHaveLength(168));
+    await userEvent.click(section('Activity'));
+    await userEvent.click(within(detail()).getByRole('button', { name: 'All versions' }));
+    await waitFor(() =>
+      expect(within(detail()).getByRole('heading', { name: 'Runs by version' })).toBeInTheDocument(),
+    );
+    const asked = calls.filter((c) => c.path.endsWith('/metrics')).map((c) => c.search.toString());
+    expect(asked).toEqual(['version=2&window=24h', 'version=2&window=7d', 'window=7d']);
+  });
+
+  it('opens Metrics in full view and back, as Flow does - with Esc or by leaving the tab', async () => {
+    fakeBackend(baseRoutes());
+    renderAt('/queries/films');
+    await loadedDetail();
+    await within(detail()).findByRole('tablist', { name: 'Metrics sections' });
+    await userEvent.click(within(detail()).getByRole('button', { name: 'Full view' }));
+    expect(document.body).toHaveClass('flow-full');
+    await waitFor(() => expect(document.body).toHaveClass('side-collapsed'));
+    expect(within(detail()).getByRole('button', { name: 'Exit full view' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    // a section picked stays in full view
+    await userEvent.click(within(detail()).getByRole('tab', { name: 'Availability' }));
+    expect(document.body).toHaveClass('flow-full');
+    await userEvent.keyboard('{Escape}');
+    expect(document.body).not.toHaveClass('flow-full');
+    await userEvent.click(within(detail()).getByRole('button', { name: 'Full view' }));
+    await userEvent.click(within(detail()).getByRole('tab', { name: 'SQL' }));
+    expect(document.body).not.toHaveClass('flow-full');
   });
 
   it('lists the keys that reach the query, from their grants', async () => {
     fakeBackend(baseRoutes());
     renderAt('/queries/films');
     await userEvent.click(within(await loadedDetail()).getByRole('tab', { name: 'Access' }));
-    // API keys, Roles and who can call it are sections of Access, each count on its heading
-    expect(within(detail()).getByRole('heading', { name: 'API keys 1' })).toBeInTheDocument();
-    expect(within(detail()).getByRole('heading', { name: /^Roles/ })).toBeInTheDocument();
-    expect(within(detail()).getByRole('heading', { name: 'Who can call it' })).toBeInTheDocument();
-    const keys = within(detail()).getByRole('region', { name: 'API keys 1' });
+    // API keys, Roles, who can call it and the query flow are tabs down the left, the counts on them
+    const list = within(detail()).getByRole('tablist', { name: 'Access sections' });
+    expect(list).toHaveAttribute('aria-orientation', 'vertical');
+    expect(
+      within(list)
+        .getAllByRole('tab')
+        .map((t) => t.textContent),
+    ).toEqual(['API keys 1', 'Roles 1', 'Who can call it', 'Query flow']);
+    expect(within(list).getByRole('tab', { name: 'API keys 1' })).toHaveAttribute('aria-selected', 'true');
+    const keys = within(detail()).getByRole('tabpanel');
+    expect(within(keys).getByRole('heading', { name: 'API keys 1' })).toBeInTheDocument();
     expect(within(keys).getByText('partner')).toBeInTheDocument();
     expect(within(keys).getByText('60/minute')).toBeInTheDocument();
+    // one at a time
+    await userEvent.click(within(list).getByRole('tab', { name: 'Who can call it' }));
+    expect(within(detail()).getAllByRole('tabpanel')).toHaveLength(1);
+    expect(within(detail()).getByRole('heading', { name: 'Who can call it' })).toBeInTheDocument();
+    expect(within(detail()).queryByText('60/minute')).toBeNull();
+    await userEvent.click(within(list).getByRole('tab', { name: 'Query flow' }));
+    expect(within(detail()).getByRole('heading', { name: /^Query flow/ })).toBeInTheDocument();
   });
 
   it('has ten tabs, in order', async () => {
     fakeBackend(baseRoutes());
     renderAt('/queries/films');
-    const tabs = within(await loadedDetail()).getAllByRole('tab');
+    const bar = within(await loadedDetail()).getByRole('tablist', { name: 'films' });
+    const tabs = within(bar).getAllByRole('tab');
     expect(tabs.map((t) => t.textContent?.replace(/\d+$/, ''))).toEqual([
       'Run',
       'SQL',
@@ -465,7 +563,8 @@ describe('API Repository - detail and publishing', () => {
       'Lifecycle',
       'Connect',
     ]);
-    expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
+    // a query opens on Metrics
+    expect(tabs[3]).toHaveAttribute('aria-selected', 'true');
   });
 
   it('opens Cache for the old Cache & limits tab name, and Limits and Lifecycle by theirs', async () => {
