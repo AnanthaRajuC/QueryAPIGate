@@ -226,6 +226,13 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   secret references a server-wide role's, `/metrics` and administrators' names server-wide, and the data plane
   serving `default` only - and what may still be added (per-workspace limits, groups mapped to memberships,
   per-workspace folders or issuers) without removing or renaming anything.
+- **Docs: a staged two-team run of workspaces** (before they graduate) - one server with the data plane, MCP and the
+  events server, a real Keycloak (REST and MCP tokens with a workspace claim, Console SSO), PostgreSQL and Redis,
+  two teams with the same names for everything - found two things in the docs. A workspace's owner applies its own
+  configuration file (the Workspaces section listed applying files as server-wide only, which it isn't); and since a
+  file holds no secret and a reference is a server-wide role's, a workspace's file leaves out its connections and
+  destinations that have a password - one in the file without its `password` loses the stored one. Both are now in
+  the Workspaces section and Configuration as code.
 - **Console:** a query opens on its Metrics tab, not Run - a link to a tab (from Home, say) still opens that tab.
   Its Access tab has tabs down the left, as Metrics does: API keys and Roles, each with its count, Who can call it,
   and the Query flow - one shown at a time, rather than all four down one long page.

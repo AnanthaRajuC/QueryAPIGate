@@ -834,7 +834,9 @@ manages are per workspace too.
 
 Against a running server, for CI: `POST /api/v1/config/diff` and `POST /api/v1/config/apply` (`?prune=true`,
 `?dry_run=true`), with the file as JSON or as YAML (`Content-Type: application/yaml`). Owners only - the
-`config.apply` capability, since a file can change anything; a workspace's own owner applies its file. Or the CLI, with `--server`: it posts the file and shows
+`config.apply` capability, since a file can change anything; a workspace's own owner applies its file - with its
+password-holding connections and destinations left out of it, since their `${VAR}` references are a server-wide
+role's ([what a workspace doesn't do](#workspaces)). Or the CLI, with `--server`: it posts the file and shows
 the answer as it would locally, the key from `QAG_API_KEY` (never an argument, so never in a log), and opens no
 store of its own:
 
@@ -1307,9 +1309,10 @@ see everything. It protects teams from each other's mistakes and reach, not from
   removed. A server that never creates a second workspace sees no difference.
 - **Server-wide roles and memberships.** An administrator's own `role` applies everywhere, as before. A
   **membership** gives them one of the same four roles in one workspace and nothing outside it - without what only a
-  server-wide role gives: managing administrators, the server's settings, re-encrypting secrets, applying
-  configuration files, deleting a person's runs, and creating or removing workspaces. A workspace's owner manages its
-  members. An administrator whose only roles are in other workspaces gets `403 workspace_required`, naming them.
+  server-wide role gives: managing administrators, the server's settings, re-encrypting secrets, deleting a
+  person's runs, the bundled examples, and creating or removing workspaces. A workspace's owner manages its members,
+  and applies its [configuration files](#configuration-as-code) - each to its own workspace only. An administrator
+  whose only roles are in other workspaces gets `403 workspace_required`, naming them.
 - **Removing** a workspace takes it being empty: what it owns is deleted, or moved, first - never with it.
   Removing an administrator ends their memberships.
 - Every change - a workspace created, described or removed, a member added, changed or removed - is in the audit log.
@@ -1382,6 +1385,12 @@ see everything. It protects teams from each other's mistakes and reach, not from
 - **Local files, folders and secret references are the server's.** Connections that open files on the server,
   fields holding `${VAR}`/`${file:...}`/Vault/AWS references, and local-folder destinations (`default` only) are a
   server-wide role's to set up - above.
+- **A workspace's configuration file holds no passwords.** A file never holds a secret, only a reference, and a
+  reference is a server-wide role's - so a workspace's owner keeps the `connections` and `destinations` that have a
+  password out of their file, and sets those up in the Console or the API, where they type the password in. A
+  section left out is left alone; one that's in the file is the truth, so a connection in it without its
+  `password` loses the stored one (`config diff` shows it). Queries, roles, keys, descriptions, exports and webhooks
+  (a webhook's `secret` left out is kept) go in the file as for anyone.
 - **Server-wide views.** `/metrics` covers every workspace, with qualified names (set `QUERYAPIGATE_METRICS_TOKEN`
   on a server with workspaces); verifying the audit chain, the instance list and the server's alerts are server-wide
   roles'. An administrator's name is one caller's on the whole server, so a workspace's owner making a key can learn
@@ -1391,8 +1400,8 @@ see everything. It protects teams from each other's mistakes and reach, not from
   throughput.
 - **The people who run the server**, and the shared process, store and encryption key - the first paragraph above.
 
-**What may still be added.** Per-workspace resource limits, identity-provider groups mapped to memberships, and
-per-workspace folders or issuers are possible later - as new settings, fields and options, without removing or
+**What may still be added.** Per-workspace resource limits, identity-provider groups mapped to memberships,
+per-workspace folders or issuers, and a way for a workspace's file to keep a stored password are possible later - as new settings, fields and options, without removing or
 renaming any route, field or behaviour described here.
 
 ## Authentication and permissions
