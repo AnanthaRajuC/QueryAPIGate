@@ -86,7 +86,8 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   90d: a From and To, starting from what is shown, with Apply. The range or window picked is kept in the address
   (`?window=7d`, `?from=...&to=...`), so a link opens it.
 - **Console: Integrations → Data sources → Cache.** A card for each Redis-compatible server tested in CI: Redis,
-  Valkey, Dragonfly and Garnet. Set up builds the `QUERYAPIGATE_REDIS_URL` line for an instance you already run. The
+  Valkey, Dragonfly and Garnet, each with its mark. Simple Icons has none for the last three, so they come from each
+  project's own repository. Set up builds the `QUERYAPIGATE_REDIS_URL` line for an instance you already run. The
   card says when a password belongs in `QUERYAPIGATE_REDIS_URL_FILE`, and Garnet's card says to start it with
   `--lua true`. Settings' **Cache backend** row now names the server the URL reaches, from its `INFO`, such as
   `Valkey 8.1.12 (redis://cache.internal:6379/0)`, or ends in `not reachable now`. The server asks it at most once a
