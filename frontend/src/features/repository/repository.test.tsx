@@ -511,6 +511,7 @@ describe('API Repository - detail and publishing', () => {
     await waitFor(() =>
       expect(detail().querySelector('#qm-lead')).toHaveTextContent('over the last 24 hours'),
     );
+    expect(detail().querySelector('svg.qm-zoom-svg')).not.toBeNull(); // its charts zoom on a drag too
     const window = within(detail()).getByRole('group', { name: 'Window' });
     await userEvent.click(within(window).getByRole('button', { name: 'Custom' }));
     const form = within(detail()).getByRole('form', { name: 'Custom range' });

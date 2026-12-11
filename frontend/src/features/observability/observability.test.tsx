@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -104,6 +104,46 @@ describe('Metrics', () => {
     await userEvent.click(within(window).getByRole('button', { name: '24h' }));
     await waitFor(() =>
       expect(document.getElementById('qm-lead')).toHaveTextContent('over the last 24 hours'),
+    );
+  });
+
+  it('zooms to what is dragged across on a chart, and Esc cancels a drag', async () => {
+    fakeBackend(metricsRoutes());
+    renderAt('/metrics?section=activity');
+    await waitFor(() =>
+      expect(document.getElementById('qm-lead')).toHaveTextContent('over the last 24 hours'),
+    );
+    // the run bars: 24 hours across 240 px - 10 px an hour (jsdom lays nothing out, so the box is given)
+    const bars = document.querySelector('#qm-activity .qm-zoom') as HTMLElement;
+    vi.spyOn(bars, 'getBoundingClientRect').mockReturnValue({ left: 0, width: 240 } as DOMRect);
+    const drag = (el: Element, from: number, to: number, cancel = false) => {
+      fireEvent.mouseDown(el, { clientX: from, button: 0 });
+      fireEvent.mouseMove(document, { clientX: to });
+      if (cancel) fireEvent.keyDown(document, { key: 'Escape' });
+      fireEvent.mouseUp(document, { clientX: to });
+    };
+    fireEvent.mouseDown(bars, { clientX: 25, button: 0 });
+    fireEvent.mouseMove(document, { clientX: 55 });
+    expect(screen.getByRole('status')).toHaveTextContent('Oct 3 02:00 – Oct 3 06:00'); // what it will zoom to
+    fireEvent.keyDown(document, { key: 'Escape' });
+    fireEvent.mouseUp(document, { clientX: 55 });
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(document.getElementById('qm-lead')).toHaveTextContent('over the last 24 hours'); // cancelled
+    drag(bars, 25, 25); // a click, not a drag: nothing
+    expect(document.getElementById('qm-lead')).toHaveTextContent('over the last 24 hours');
+    drag(bars, 55, 25); // either way
+    await waitFor(() =>
+      expect(document.getElementById('qm-lead')).toHaveTextContent('over Oct 3 02:00 to Oct 3 06:00'),
+    );
+    const window = screen.getByRole('group', { name: 'Window' });
+    expect(within(window).getByRole('button', { name: 'Custom' })).toHaveAttribute('aria-pressed', 'true');
+    // a line chart zooms the same way: its points across the plot, past the axis labels
+    await userEvent.click(screen.getByRole('tab', { name: 'Performance' }));
+    const latency = await screen.findByRole('img', { name: 'Latency by hour' });
+    vi.spyOn(latency, 'getBoundingClientRect').mockReturnValue({ left: 0, width: 800 } as DOMRect);
+    drag(latency, 56, 56 + (736 * 2) / 3); // the 4 hours: points 0 to 2
+    await waitFor(() =>
+      expect(document.getElementById('qm-lead')).toHaveTextContent('over Oct 3 02:00 to Oct 3 05:00'),
     );
   });
 

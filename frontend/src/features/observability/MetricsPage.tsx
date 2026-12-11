@@ -35,6 +35,7 @@ import {
   rangeText,
   runsText,
   useMetricsRange,
+  ZoomContext,
 } from '@/lib/runMetrics';
 
 // Observability's Metrics: every saved query of the workspace together, as a query's own Metrics tab shows one - tabs
@@ -550,7 +551,9 @@ export function MetricsPage() {
               ) : !runs.data ? (
                 <Loading />
               ) : (
-                <Sections data={runs.data} long={rangeText(runs.data)} shown={active} />
+                <ZoomContext.Provider value={(zoomed) => setRange(zoomed, true)}>
+                  <Sections data={runs.data} long={rangeText(runs.data)} shown={active} />
+                </ZoomContext.Provider>
               )}
             </>
           )}

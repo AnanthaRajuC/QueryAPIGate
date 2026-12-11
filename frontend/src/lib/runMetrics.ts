@@ -1,3 +1,4 @@
+import { createContext } from 'react';
 import { useSearchParams } from 'react-router';
 
 import type { components } from '@/api/schema';
@@ -102,14 +103,15 @@ export const rangeKey = (range: MetricsRange) =>
   'from' in range ? `${range.from}..${range.to}` : range.window;
 
 /** The range a Metrics screen shows, kept in its address - ?window=7d, or ?from=...&to=... - so a link opens it. */
-export function useMetricsRange(): [MetricsRange, (range: MetricsRange) => void] {
+export function useMetricsRange(): [MetricsRange, (range: MetricsRange, push?: boolean) => void] {
   const [search, setSearch] = useSearchParams();
   const from = search.get('from');
   const to = search.get('to');
   const asked = search.get('window');
   const range: MetricsRange =
     from && to ? { from, to } : { window: WINDOWS.find((w) => w.id === asked)?.id ?? '24h' };
-  const set = (next: MetricsRange) =>
+  // `push`: a new history entry, so Back returns to the range before (a zoom); otherwise the address is replaced
+  const set = (next: MetricsRange, push = false) =>
     setSearch(
       (p) => {
         p.delete('window');
@@ -121,7 +123,19 @@ export function useMetricsRange(): [MetricsRange, (range: MetricsRange) => void]
         } else if (next.window !== '24h') p.set('window', next.window);
         return p;
       },
-      { replace: true },
+      { replace: !push },
     );
   return [range, set];
+}
+
+/** Where a chart's drag-to-zoom goes: a Metrics screen sets it to show a custom range. No zoom without it. */
+export const ZoomContext = createContext<((range: { from: string; to: string }) => void) | null>(null);
+
+/** The custom range points `a` to `b` (inclusive) of a series cover: from the first's start to the last's end. */
+export function zoomRange(data: Pick<MetricsData, 'series' | 'step'>, a: number, b: number) {
+  const start = data.series[a]!.at;
+  const end = new Date(`${data.series[b]!.at.slice(0, 13)}:00:00Z`);
+  if (data.step === 'hour') end.setUTCHours(end.getUTCHours() + 1);
+  else end.setUTCDate(end.getUTCDate() + 1);
+  return { from: `${start.slice(0, 10)}T${start.slice(11, 13)}:00`, to: end.toISOString().slice(0, 16) };
 }

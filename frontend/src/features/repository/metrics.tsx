@@ -19,7 +19,7 @@ import {
 } from '@/components/RunCharts';
 import { SideTabs } from '@/components/SideTabs';
 import { useFullViewHere } from '@/lib/flowFull';
-import { rangeText, runsText, useMetricsRange } from '@/lib/runMetrics';
+import { rangeText, runsText, useMetricsRange, ZoomContext } from '@/lib/runMetrics';
 
 import { useQueryMetrics, type Query, type QueryMetrics, type QueryVersion } from './api';
 
@@ -88,7 +88,9 @@ export function QueryMetricsTab({ query, v }: { query: Query; v: QueryVersion })
         ) : !data ? (
           <Loading />
         ) : (
-          <Sections data={data} query={query} long={rangeText(data)} every={every} shown={active} />
+          <ZoomContext.Provider value={(zoomed) => setRange(zoomed, true)}>
+            <Sections data={data} query={query} long={rangeText(data)} every={every} shown={active} />
+          </ZoomContext.Provider>
         )}
       </div>
     </div>

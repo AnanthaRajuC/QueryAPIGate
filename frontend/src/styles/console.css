@@ -4133,3 +4133,44 @@ table.busiest .bar-cell {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Drag-to-zoom on a Metrics chart (RunCharts.tsx useZoomDrag): a crosshair cursor, the band dragged over, and what it
+   covers above it. */
+.qm-zoom {
+  position: relative;
+}
+.qm-zoom.on,
+.qm-zoom-svg {
+  cursor: crosshair;
+  user-select: none;
+}
+.qm-zoom-band {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  background: color-mix(in oklab, var(--accent) 14%, transparent);
+  pointer-events: none;
+}
+.qm-zoom-rect {
+  fill: color-mix(in oklab, var(--accent) 14%, transparent);
+  stroke: var(--accent);
+  stroke-width: 1;
+  pointer-events: none;
+}
+.qm-zoom-label {
+  position: absolute;
+  top: -26px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 3;
+  padding: 2px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--ink);
+  font: 11.5px var(--mono);
+  white-space: nowrap;
+  pointer-events: none;
+}

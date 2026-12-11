@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 
 import { Time } from '@/components/Time';
 import {
@@ -19,6 +19,8 @@ import {
   type MetricsPoint,
   type MetricsRange,
   type Percentile,
+  ZoomContext,
+  zoomRange,
 } from '@/lib/runMetrics';
 
 // The charts and tables of figures from every run counted by the hour (runcounts.py): a query's Metrics tab
@@ -132,7 +134,7 @@ function CustomRange({
       </button>
       <span className="hint">
         {wrong ??
-          "The server's time, in whole hours - To isn't included. Up to 7 days an hour a point, longer a day a point; runs are kept 400 days."}
+          "The server's time, in whole hours - To isn't included. Up to 7 days an hour a point, longer a day a point; runs are kept 400 days. Or drag across a chart to zoom in."}
       </span>
     </form>
   );
@@ -388,23 +390,111 @@ function Axis({ data }: { data: MetricsData }) {
   );
 }
 
+type Span = { a: number; b: number };
+
+/** Drag-to-zoom on a chart of points: a press, a drag across some of them and a release zooms the screen to the
+ * stretch dragged over - two points at least - as a custom range (ZoomContext, set by the Metrics screens). Esc
+ * cancels. `indexAt` is the point under a clientX, given the chart's box. Listens on the document while dragging, so
+ * a release outside the chart counts too. */
+function useZoomDrag(data: MetricsData, indexAt: (clientX: number, box: DOMRect) => number) {
+  const zoom = useContext(ZoomContext);
+  const [span, setSpan] = useState<Span | null>(null);
+  const stop = useRef<(() => void) | null>(null);
+  useEffect(() => () => stop.current?.(), []);
+  if (!zoom || data.series.length < 2) return { span: null, onMouseDown: undefined };
+  const n = data.series.length;
+  const onMouseDown = (e: MouseEvent<Element>) => {
+    if (e.button !== 0) return;
+    e.preventDefault(); // no text selected by the drag
+    const el = e.currentTarget;
+    const at = (clientX: number) => {
+      const i = indexAt(clientX, el.getBoundingClientRect());
+      return Number.isFinite(i) ? Math.max(0, Math.min(n - 1, i)) : 0;
+    };
+    let current = { a: at(e.clientX), b: at(e.clientX) };
+    setSpan(current);
+    const move = (ev: globalThis.MouseEvent) => {
+      current = { ...current, b: at(ev.clientX) };
+      setSpan(current);
+    };
+    const up = (ev: globalThis.MouseEvent) => {
+      move(ev);
+      done();
+      if (current.a !== current.b)
+        zoom(zoomRange(data, Math.min(current.a, current.b), Math.max(current.a, current.b)));
+    };
+    const key = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') done();
+    };
+    const done = () => {
+      document.removeEventListener('mousemove', move);
+      document.removeEventListener('mouseup', up);
+      document.removeEventListener('keydown', key);
+      stop.current = null;
+      setSpan(null);
+    };
+    document.addEventListener('mousemove', move);
+    document.addEventListener('mouseup', up);
+    document.addEventListener('keydown', key);
+    stop.current = done;
+  };
+  return { span, onMouseDown };
+}
+
+/** The stretch being dragged over, as a range: `Dec 10 18:00 – Dec 10 21:00`. */
+function spanText(data: MetricsData, span: Span) {
+  const { from, to } = zoomRange(data, Math.min(span.a, span.b), Math.max(span.a, span.b));
+  const name = (t: string) => stampName(`${t.slice(0, 10)} ${t.slice(11, 16)}:00`);
+  return `${name(from)} – ${name(to)}`;
+}
+
+/** The point under a clientX in a row of equal columns - the availability strip, the run bars. */
+const columnAt = (n: number) => (clientX: number, box: DOMRect) =>
+  box.width ? Math.floor(((clientX - box.left) / box.width) * n) : NaN;
+
+/** A row of columns that zooms on a drag: the band over what is dragged, and what it covers. */
+function ZoomColumns({ data, children }: { data: MetricsData; children: ReactNode }) {
+  const n = data.series.length;
+  const { span, onMouseDown } = useZoomDrag(data, columnAt(n));
+  const lo = span ? Math.min(span.a, span.b) : 0;
+  const hi = span ? Math.max(span.a, span.b) : 0;
+  return (
+    <div className={'qm-zoom' + (onMouseDown ? ' on' : '')} onMouseDown={onMouseDown}>
+      {children}
+      {span ? (
+        <>
+          <span
+            className="qm-zoom-band"
+            style={{ left: `${(100 * lo) / n}%`, width: `${(100 * (hi - lo + 1)) / n}%` }}
+          />
+          <span className="qm-zoom-label" role="status">
+            {spanText(data, span)}
+          </span>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
 /** A bar a point, coloured by how its runs went - gray with none - as the reference's uptime strip. */
 function AvailabilityStrip({ data }: { data: MetricsData }) {
   return (
     <div className="qm-strip-wrap">
-      <div
-        className={'qm-strip' + (data.series.length > 100 ? ' dense' : '')}
-        role="img"
-        aria-label={`Availability by ${data.step}: ${data.series.filter((p) => availabilityTone(p) !== 'none' && availabilityTone(p) !== 'ok').length} with failures, ${data.series.filter((p) => !p.runs).length} without runs`}
-      >
-        {data.series.map((p) => (
-          <span
-            key={p.at}
-            className={'qm-cell tone-' + availabilityTone(p)}
-            title={`${pointName(p.at, data.step)} — ${p.runs ? `${runsText(p.runs)}, ${p.errors.toLocaleString()} failed, ${formatPercent(p.availability)}` : 'no runs'}`}
-          />
-        ))}
-      </div>
+      <ZoomColumns data={data}>
+        <div
+          className={'qm-strip' + (data.series.length > 100 ? ' dense' : '')}
+          role="img"
+          aria-label={`Availability by ${data.step}: ${data.series.filter((p) => availabilityTone(p) !== 'none' && availabilityTone(p) !== 'ok').length} with failures, ${data.series.filter((p) => !p.runs).length} without runs`}
+        >
+          {data.series.map((p) => (
+            <span
+              key={p.at}
+              className={'qm-cell tone-' + availabilityTone(p)}
+              title={`${pointName(p.at, data.step)} — ${p.runs ? `${runsText(p.runs)}, ${p.errors.toLocaleString()} failed, ${formatPercent(p.availability)}` : 'no runs'}`}
+            />
+          ))}
+        </div>
+      </ZoomColumns>
       <Axis data={data} />
     </div>
   );
@@ -464,6 +554,12 @@ function LineChart({
   const [hover, setHover] = useState<number | null>(null);
   const [VW, measured] = useWidth();
   const n = data.series.length;
+  // the point under a clientX, as the crosshair finds it
+  const pointAt = (clientX: number, box: DOMRect) => {
+    const at = ((clientX - box.left) / box.width) * VW;
+    return n === 1 ? 0 : Math.round(((at - PAD.left) / (VW - PAD.left - PAD.right)) * (n - 1));
+  };
+  const drag = useZoomDrag(data, pointAt);
   const values = series.map((s) => data.series.map((p) => p[s.key] as number | null));
   const all = values.flat().filter((x): x is number => x !== null);
   if (!all.length) return <p className="hint qm-empty">{empty}</p>;
@@ -491,12 +587,12 @@ function LineChart({
     line.flatMap((v, i) => (v !== null && line[i - 1] == null && line[i + 1] == null ? [i] : []));
   const grid = [0, 0.5, 1].map((f) => lo + (hi - lo) * f);
   const move = (e: MouseEvent<SVGSVGElement>) => {
-    const box = e.currentTarget.getBoundingClientRect();
-    const at = ((e.clientX - box.left) / box.width) * VW;
-    const i = n === 1 ? 0 : Math.round(((at - PAD.left) / w) * (n - 1));
-    setHover(Math.max(0, Math.min(n - 1, i)));
+    const i = pointAt(e.clientX, e.currentTarget.getBoundingClientRect());
+    setHover(Number.isFinite(i) ? Math.max(0, Math.min(n - 1, i)) : null);
   };
-  const point = hover === null ? null : data.series[hover]!;
+  const span = drag.span;
+  // while dragging, the band says what it covers in place of a point's figures
+  const point = hover === null || span ? null : data.series[hover]!;
   return (
     <div className="qm-chart">
       <div className="qm-plot" ref={measured}>
@@ -504,9 +600,20 @@ function LineChart({
           viewBox={`0 0 ${VW} ${VH}`}
           role="img"
           aria-label={`${label} by ${data.step}`}
+          className={drag.onMouseDown ? 'qm-zoom-svg' : undefined}
           onMouseMove={move}
           onMouseLeave={() => setHover(null)}
+          onMouseDown={drag.onMouseDown}
         >
+          {span ? (
+            <rect
+              className="qm-zoom-rect"
+              x={x(Math.min(span.a, span.b))}
+              width={Math.max(2, x(Math.max(span.a, span.b)) - x(Math.min(span.a, span.b)))}
+              y={PAD.top}
+              height={VH - PAD.top - PAD.bottom}
+            />
+          ) : null}
           {grid.map((g) => (
             <g key={g}>
               <line x1={PAD.left} x2={VW - PAD.right} y1={y(g)} y2={y(g)} className="qm-grid" />
@@ -540,6 +647,11 @@ function LineChart({
             </g>
           ) : null}
         </svg>
+        {span ? (
+          <span className="qm-zoom-label" role="status">
+            {spanText(data, span)}
+          </span>
+        ) : null}
         {point ? (
           <div
             className="qm-tip"
@@ -582,26 +694,28 @@ function RunBars({ data }: { data: MetricsData }) {
   const max = Math.max(1, ...data.series.map((p) => p.runs));
   return (
     <div className="qm-strip-wrap">
-      <div
-        className={'qm-bars' + (data.series.length > 100 ? ' dense' : '')}
-        role="img"
-        aria-label="Runs by point"
-      >
-        {data.series.map((p) => (
-          <div
-            key={p.at}
-            className="qm-bar-col"
-            title={`${pointName(p.at, data.step)} — ${runsText(p.runs)}${p.errors ? `, ${p.errors.toLocaleString()} failed` : ''}`}
-          >
-            {p.errors ? (
-              <div className="qm-bar bad" style={{ height: `${(100 * p.errors) / max}%` }} />
-            ) : null}
-            {p.runs - p.errors ? (
-              <div className="qm-bar ok" style={{ height: `${(100 * (p.runs - p.errors)) / max}%` }} />
-            ) : null}
-          </div>
-        ))}
-      </div>
+      <ZoomColumns data={data}>
+        <div
+          className={'qm-bars' + (data.series.length > 100 ? ' dense' : '')}
+          role="img"
+          aria-label="Runs by point"
+        >
+          {data.series.map((p) => (
+            <div
+              key={p.at}
+              className="qm-bar-col"
+              title={`${pointName(p.at, data.step)} — ${runsText(p.runs)}${p.errors ? `, ${p.errors.toLocaleString()} failed` : ''}`}
+            >
+              {p.errors ? (
+                <div className="qm-bar bad" style={{ height: `${(100 * p.errors) / max}%` }} />
+              ) : null}
+              {p.runs - p.errors ? (
+                <div className="qm-bar ok" style={{ height: `${(100 * (p.runs - p.errors)) / max}%` }} />
+              ) : null}
+            </div>
+          ))}
+        </div>
+      </ZoomColumns>
       <Axis data={data} />
       <span className="hint qm-max">
         Busiest {data.step}: {runsText(max === 1 && !data.summary.runs ? 0 : max)}
