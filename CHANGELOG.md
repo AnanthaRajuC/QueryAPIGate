@@ -262,6 +262,20 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   file holds no secret and a reference is a server-wide role's, a workspace's file leaves out its connections and
   destinations that have a password - one in the file without its `password` loses the stored one. Both are now in
   the Workspaces section and Configuration as code.
+- **Console: API Designer.** One way to save: **Save as API** opens the New API screen filled in from the Designer -
+  the SQL, its connection, each parameter typed as it was run (`{"id": {"type": "int"}}`) and the preview's masking -
+  with **← API Designer** back to the query as it was. The save form under the editor is gone. When the run used
+  another database than the connection's own, New API says so: the API runs on the connection's database.
+  - **Parameters** sit under the editor: a field for each `:name` in the query, with its type (str, int, float or
+    bool) guessed from what is typed and changeable. A value with a leading zero, such as `007`, stays text.
+    **As JSON** shows the same values as one object to edit. The Settings tab no longer holds them.
+  - **The connection** is one searchable picker, grouped by type with each one's mark, naming its host and database
+    (or file) and what it has run; the database switch sits beside it. It replaces the Type → Host → Connection
+    selects.
+  - **Format** moves to the results bar, beside the pager: picking another runs the query again in it.
+  - The editor is taller and keeps the height it is dragged to. The schema browser's per-table buttons are one ⋯ menu:
+    Starter query, Preview rows, CREATE TABLE, and Describe (Change its description once it has one). It opens over
+    the page, so a short side panel no longer cuts it off. The row of quick stats over the results is gone.
 - **Console:** a query opens on its Metrics tab, not Run - a link to a tab (from Home, say) still opens that tab.
   Its Access tab has tabs down the left, as Metrics does: API keys and Roles, each with its count, Who can call it,
   and the Query flow - one shown at a time, rather than all four down one long page.

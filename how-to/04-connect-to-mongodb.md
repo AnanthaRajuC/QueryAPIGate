@@ -111,7 +111,7 @@ curl 'http://127.0.0.1:5000/q/orders_by_status?status=refunded' -H 'X-API-Key: d
 # {"error": "Invalid parameters: status must be one of: paid, pending", ...}
 ```
 
-In the admin UI, this is exactly the same **API Designer -> Save as New API** flow as a SQL query - pick
+In the admin UI, this is exactly the same **API Designer -> Save as API** flow as a SQL query - pick
 `shop-mongo` as the connection, and the SQL editor becomes a filter/projection/sort JSON editor instead.
 
 ## What's schemaless documents mean for the response shape

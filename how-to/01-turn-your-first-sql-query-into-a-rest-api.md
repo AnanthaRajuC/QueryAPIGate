@@ -37,7 +37,7 @@ Open **<http://127.0.0.1:5000/console>**. The first time, it asks for an API key
 In the left sidebar, under **API**, click **API Designer**. This is the "write and run SQL, then save it as
 an endpoint" screen - distinct from **API Repository**, which lists endpoints you've already saved.
 
-[![API Designer: the Connection dropdown set to examples, the SQL editor holding this guide's query with its :rating parameter highlighted, the Save as New API, Explain and Run buttons above it, and the Schema tab on the right listing the example tables - address, category, customer, film, payment, rental, staff and store](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-01-api-designer.png)](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-01-api-designer.png)
+[![API Designer: the connection picker showing examples and its file examples.db, the Explain, Save as API and Run buttons beside it, the SQL editor holding this guide's query with its :rating parameter highlighted, the Parameters row under it with :rating set to PG as a str, and the Schema tab on the right listing the example tables - address, category, customer, film, payment, rental, staff and store](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-01-api-designer.png)](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-01-api-designer.png)
 
 *API Designer, with the connection picked in step 3 and the query from step 4 typed in.*
 
@@ -52,8 +52,9 @@ step 1 created, marked with an `example` badge. Your own databases join it there
 
 *The Connections screen, right after `examples load`.*
 
-Back in API Designer, the **Connection** dropdown at the top lists the same connections - every active one.
-Select **examples**.
+Back in API Designer, the connection picker at the top left names the connection a run goes to. Click it for
+the same connections, grouped by type and searchable by name, host or database. Pick **examples** (it's
+picked already when it's the only one).
 
 Click the **Schema** tab on the right side of the screen. It lists every table (`film`, `customer`,
 `rental`, `payment`, `category`, ...) - click one to see its columns. This is the same schema QueryAPIGate
@@ -75,22 +76,23 @@ that's expected. `:rating` is a **bound parameter**: its value arrives with each
 SQL, and is never pasted into it. That's the same mechanism
 [documentation/API.md](../documentation/API.md#parameter-rules) describes everywhere.
 
-To run it with a value, open the **Settings** tab on the right, put this in **Bound parameters**:
-
-```json
-{"rating": "PG"}
-```
-
-and click **Run** again. The result grid fills with the `PG` films. That value is only for this run; nothing
+To run it with a value, use the **Parameters** row under the editor: it has a field for every `:name` in the
+query. Type `PG` in the `:rating` field - its type, beside it, says `str` - and click **Run** again. (**As JSON**
+shows the same values as one JSON object, `{"rating": "PG"}`, if you'd rather type that.) The result grid fills with the `PG` films. That value is only for this run; nothing
 here is saved yet.
 
 ## Step 5: Save it as a new API
 
-Click **Save as New API**, in the toolbar beside **Run**. A form opens below the editor, on the same screen -
-no navigation, and your query stays exactly as you wrote it. Fill in:
+Click **Save as API**, in the toolbar beside **Run**. It opens the **New API** screen with what you tried
+already in it: the SQL, `examples` as its connection, and `query_parameters` holding `{"rating": {"type": "str"}}` -
+each parameter typed as you ran it. **← API Designer** at the top takes you back with your query as you left it.
 
-| Field | Value for this guide |
-|---|---|
+[![The New API screen opened from API Designer: Filename films_by_rating, Author and the description filled in, Default connection examples, this guide's SQL under What it runs, and the Summary on the right - GET /q/films_by_rating, examples (sqlite), :rating - with Cancel, Save as draft and Save](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-01-save-as-api.png)](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-01-save-as-api.png)
+
+*New API, filled in from API Designer.*
+
+Fill in:
+
 | Filename | `films_by_rating` |
 | Author | your name |
 | Description | `Films with a given rating` |
@@ -98,8 +100,8 @@ no navigation, and your query stays exactly as you wrote it. Fill in:
 | Tags | leave blank |
 | `query_parameters` | `{"rating": {"type": "str", "enum": ["G", "PG", "PG-13", "R", "NC-17"], "description": "MPAA rating"}}` |
 
-`query_parameters` starts out holding `{"rating": {}}` - one entry for each parameter in your SQL, with no
-rules yet. Replace it with the line above.
+`query_parameters` starts out holding `{"rating": {"type": "str"}}` - one entry for each parameter in your SQL,
+typed but with no rules yet. Replace it with the line above.
 
 That last field is what turns `:rating` from "any text someone sends" into a validated, documented
 parameter - a request with a rating outside that list gets rejected with a clear error before your SQL ever
