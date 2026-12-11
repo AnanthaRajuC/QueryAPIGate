@@ -50,6 +50,10 @@ const ENTRY_OF: Record<string, string> = {
   jdbc: 'jdbc',
 };
 
+/** The catalog entry a connection type is (its name and mark): postgres is PostgreSQL. */
+export const entryOfDb = (db: string): Integration | undefined =>
+  ENTRY_OF[db] ? ALL_ITEMS.find((i) => i.id === ENTRY_OF[db]) : undefined;
+
 export const isFiles = (c: Connection) => c.db === 'duckdb' && c.database === ':memory:';
 
 /** The entry a files connection is: the object storage its paths name, or this server's own files. */

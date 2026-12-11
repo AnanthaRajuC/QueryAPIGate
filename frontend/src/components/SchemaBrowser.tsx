@@ -12,6 +12,7 @@ import { fetchFlow } from '@/features/repository/api';
 import { AccessPill, ReachDot, queryReach, type Reach } from '@/features/repository/reach';
 import { formatSql, PARSEABLE_DIALECTS } from '@/lib/sql';
 
+import { MenuButton } from './Menu';
 import type { SqlEditorHandle } from './SqlEditor';
 
 // The classic schema browser (ui.py schemaBrowser): Tables, then a table's Columns. Click a column to insert it;
@@ -237,71 +238,57 @@ function SchemaBrowser({
                     <span className="name">{t.name}</span>
                     <span className="tag">{t.type}</span>
                   </button>
-                  <button
-                    type="button"
-                    className="schema-select"
-                    title={'Copy a starter query for ' + t.name + ' into the editor'}
-                    aria-label={'Copy a starter query for ' + t.name}
-                    onClick={() =>
-                      editor.current?.replace(
-                        isMongo
-                          ? JSON.stringify({ collection: t.name, filter: {}, sort: { _id: 1 } }, null, 2)
-                          : buildSqlSelect(t),
-                      )
-                    }
-                  >
-                    ⧉
-                  </button>
-                  {onPreview && (
-                    <button
-                      type="button"
-                      className="schema-preview"
-                      title={'Preview ' + t.name + ' in API Designer'}
-                      aria-label={'Preview ' + t.name}
-                      onClick={() => onPreview(t.name)}
-                    >
-                      👁
-                    </button>
-                  )}
-                  {ddl && (
-                    <button
-                      type="button"
-                      className="schema-ddl"
-                      title={`Show ${t.name}’s CREATE TABLE statement`}
-                      aria-label={`Show ${t.name}’s CREATE TABLE statement`}
-                      onClick={() =>
-                        openDrawer({
-                          title: t.name,
-                          kicker: `${connection} · CREATE TABLE`,
-                          content: (
-                            <TableDdl connection={connection} table={t.name} database={database ?? null} />
-                          ),
-                        })
-                      }
-                    >
-                      ⌸
-                    </button>
-                  )}
-                  {canDescribe && (
-                    <button
-                      type="button"
-                      className="schema-describe"
-                      title={
-                        (t.description ? 'Change' : 'Write') + ' what ' + t.name + ' and its columns mean'
-                      }
-                      aria-label={'Describe ' + t.name}
-                      onClick={() =>
-                        openDrawer({
-                          title: 'Describe ' + t.name,
-                          kicker: connection,
-                          content: <DescribeTable connection={connection} table={t} />,
-                        })
-                      }
-                    >
-                      ✎
-                    </button>
-                  )}
                   {badge}
+                  <MenuButton
+                    label={'Actions for ' + t.name}
+                    className="schema-menu"
+                    fixed
+                    entries={[
+                      {
+                        label: 'Starter query',
+                        title: 'Put a SELECT of its columns in the editor',
+                        onSelect: () =>
+                          editor.current?.replace(
+                            isMongo
+                              ? JSON.stringify({ collection: t.name, filter: {}, sort: { _id: 1 } }, null, 2)
+                              : buildSqlSelect(t),
+                          ),
+                      },
+                      {
+                        label: 'Preview rows',
+                        title: 'Run it in API Designer',
+                        hidden: !onPreview,
+                        onSelect: () => onPreview?.(t.name),
+                      },
+                      {
+                        label: 'CREATE TABLE',
+                        title: `Show ${t.name}’s CREATE TABLE statement`,
+                        hidden: !ddl,
+                        onSelect: () =>
+                          openDrawer({
+                            title: t.name,
+                            kicker: `${connection} · CREATE TABLE`,
+                            content: (
+                              <TableDdl connection={connection} table={t.name} database={database ?? null} />
+                            ),
+                          }),
+                      },
+                      {
+                        label: t.description ? 'Change its description' : 'Describe',
+                        title:
+                          (t.description ? 'Change' : 'Write') + ' what ' + t.name + ' and its columns mean',
+                        hidden: !canDescribe,
+                        onSelect: () =>
+                          openDrawer({
+                            title: 'Describe ' + t.name,
+                            kicker: connection,
+                            content: <DescribeTable connection={connection} table={t} />,
+                          }),
+                      },
+                    ]}
+                  >
+                    <span aria-hidden="true">⋯</span>
+                  </MenuButton>
                 </div>
               );
             })

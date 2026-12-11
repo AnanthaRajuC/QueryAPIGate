@@ -1,4 +1,15 @@
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
+
+import { pageZoom } from '@/app/prefs';
 
 import { useDismiss } from './useDismiss';
 
@@ -33,6 +44,7 @@ export function MenuButton({
   className = 'btn icon',
   placement = 'below',
   header,
+  fixed = false,
   children,
 }: {
   /** The button's accessible name, and the menu's. */
@@ -44,10 +56,14 @@ export function MenuButton({
   /** Something the menu says before its items (the account menu's who-you-are): not an item, not reachable by the
    * arrow keys. */
   header?: ReactNode;
+  /** Place the menu against the window rather than its button's box: for a menu inside a box that clips or scrolls
+   * (the Designer's schema list), which would cut an absolutely placed menu off. It closes when anything scrolls. */
+  fixed?: boolean;
   /** What the button shows: an icon, or text. */
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const [spot, setSpot] = useState<CSSProperties>();
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const id = useId();
@@ -60,6 +76,32 @@ export function MenuButton({
   useEffect(() => {
     if (open) items(menu.current)[0]?.focus();
   }, [open]);
+  useEffect(() => {
+    if (!open || !fixed) return;
+    const onScroll = () => close(false);
+    window.addEventListener('scroll', onScroll, true);
+    window.addEventListener('resize', onScroll);
+    return () => {
+      window.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('resize', onScroll);
+    };
+  }, [open, fixed, close]);
+
+  // Opens it; a fixed menu is placed under its button, right edges aligned, or over it when the window has no room
+  // below. getBoundingClientRect() is in screen pixels and a fixed top/right in page pixels (see pageZoom).
+  const show = () => {
+    if (fixed && button.current) {
+      const r = button.current.getBoundingClientRect();
+      const z = pageZoom();
+      const right = (window.innerWidth - r.right) / z;
+      setSpot(
+        window.innerHeight - r.bottom < 220
+          ? { position: 'fixed', bottom: (window.innerHeight - r.top) / z + 4, top: 'auto', right }
+          : { position: 'fixed', top: r.bottom / z + 4, right },
+      );
+    }
+    setOpen(true);
+  };
 
   const shown = entries.filter((e) => e === 'separator' || !('hidden' in e) || !e.hidden);
   if (!shown.some((e) => e !== 'separator' && ('onSelect' in e || 'href' in e))) return null;
@@ -89,11 +131,11 @@ export function MenuButton({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => (open ? setOpen(false) : show())}
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown' && !open) {
             e.preventDefault();
-            setOpen(true);
+            show();
           }
         }}
       >
@@ -105,6 +147,7 @@ export function MenuButton({
           id={id}
           className={placement === 'above' ? 'menu-pop above' : 'menu-pop'}
           role="menu"
+          style={fixed ? spot : undefined}
           aria-label={label}
           onKeyDown={onMenuKey}
         >

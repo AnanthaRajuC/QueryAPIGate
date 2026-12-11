@@ -70,16 +70,28 @@ const routes = () => ({
 beforeEach(() => resetDesignerState());
 afterEach(() => vi.unstubAllGlobals());
 
+const waitForLite = () =>
+  waitFor(() => expect(screen.getByRole('button', { name: 'Connection: lite' })).toBeInTheDocument());
+
 describe('API Designer', () => {
-  it('picks connections through Type → Host → Connection, showing the picked one in context', async () => {
+  it('picks a connection from one list, grouped by type and searchable, naming the picked one', async () => {
     fakeBackend(routes());
     renderAt('/designer');
-    const connection = await screen.findByLabelText('Connection');
-    await waitFor(() => expect(within(connection).getAllByRole('option')).toHaveLength(2));
-    expect(connection).toHaveValue('lite');
-    expect(await screen.findByText('3 queries · 1 failed · 4.5ms avg')).toBeInTheDocument();
-    await userEvent.selectOptions(screen.getByLabelText('Database type'), 'postgres');
-    expect(screen.getByLabelText('Connection')).toHaveValue('warehouse');
+    const picker = await screen.findByRole('button', { name: 'Connection: lite' });
+    expect(picker).toHaveTextContent('/data/films.db · 3 queries · 1 failed · 4.5ms avg');
+    await userEvent.click(picker);
+    const list = screen.getByRole('listbox', { name: 'Connections' });
+    expect(
+      within(list)
+        .getAllByRole('group')
+        .map((g) => g.getAttribute('aria-label')),
+    ).toEqual(['PostgreSQL', 'SQLite']);
+    expect(within(list).getByRole('option', { name: /lite/ })).toHaveAttribute('aria-selected', 'true');
+    await userEvent.type(screen.getByLabelText('Find a connection'), 'pg.internal');
+    expect(within(list).getAllByRole('option')).toHaveLength(1);
+    await userEvent.keyboard('{Enter}');
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Connection: warehouse' })).toHaveFocus();
     await waitFor(() => expect(screen.getByLabelText('Database')).not.toBeDisabled());
     expect(
       within(screen.getByLabelText('Database'))
@@ -88,14 +100,27 @@ describe('API Designer', () => {
     ).toEqual(['dw', 'staging']);
   });
 
-  it('runs the SQL with its bound parameters and records it in Recent Queries', async () => {
+  it('finds nothing to pick when the search matches nothing, and Escape closes the list', async () => {
+    fakeBackend(routes());
+    renderAt('/designer');
+    await userEvent.click(await screen.findByRole('button', { name: 'Connection: lite' }));
+    await userEvent.type(screen.getByLabelText('Find a connection'), 'nothing-like-it');
+    expect(screen.getByText('Nothing matches.')).toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Connection: lite' })).toHaveFocus();
+  });
+
+  it('runs the SQL with its parameters, typed from what is written, and records it in Recent Queries', async () => {
     const { calls } = fakeBackend(routes());
     renderAt('/designer');
-    await waitFor(() => expect(screen.getByLabelText('Connection')).toHaveValue('lite'));
+    await waitForLite();
+    expect(document.getElementById('run-refs')).toHaveTextContent(
+      'None. Write :name in the query to add one.',
+    );
     await userEvent.type(screen.getByLabelText('SQL'), 'SELECT id, title FROM film WHERE id = :id');
-    await userEvent.click(document.querySelector('.side-tab[data-side-tab="settings"]')!);
-    await userEvent.type(screen.getByLabelText(/Bound parameters/), '{{"id": 1}');
-    expect(document.getElementById('run-refs')).toHaveTextContent(':id');
+    await userEvent.type(screen.getByLabelText(':id'), '1');
+    expect(screen.getByLabelText('Type of :id')).toHaveValue('int');
     await userEvent.click(screen.getByRole('button', { name: 'Run' }));
     expect(await screen.findByText('Alpha')).toBeInTheDocument();
     const run = calls.find((c) => c.path === '/execute_sql')!;
@@ -110,10 +135,35 @@ describe('API Designer', () => {
     expect(screen.getByRole('button', { name: /SELECT id, title FROM film/ })).toHaveTextContent('1 row');
   });
 
+  it('keeps a parameter as text when its type says so, and shows the same values as JSON', async () => {
+    const { calls } = fakeBackend(routes());
+    renderAt('/designer');
+    await waitForLite();
+    await userEvent.type(screen.getByLabelText('SQL'), 'SELECT 1 WHERE :code = :code AND :on');
+    await userEvent.type(screen.getByLabelText(':code'), '007');
+    expect(screen.getByLabelText('Type of :code')).toHaveValue('str'); // a leading zero is not a number
+    await userEvent.selectOptions(screen.getByLabelText('Type of :code'), 'int');
+    await userEvent.type(screen.getByLabelText(':on'), 'true');
+    await userEvent.click(screen.getByRole('button', { name: 'As JSON' }));
+    expect(JSON.parse((screen.getByLabelText('Bound parameters JSON') as HTMLTextAreaElement).value)).toEqual(
+      {
+        code: 7,
+        on: true,
+      },
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'As fields' }));
+    expect(screen.getByLabelText(':code')).toHaveValue('7');
+    await userEvent.click(screen.getByRole('button', { name: 'Run' }));
+    await waitFor(() => expect(calls.some((c) => c.path === '/execute_sql')).toBe(true));
+    expect(calls.find((c) => c.path === '/execute_sql')!.body).toMatchObject({
+      params: { code: 7, on: true },
+    });
+  });
+
   it('sends the preview with a column mask when one is set in Settings', async () => {
     const { calls } = fakeBackend(routes());
     renderAt('/designer');
-    await waitFor(() => expect(screen.getByLabelText('Connection')).toHaveValue('lite'));
+    await waitForLite();
     await userEvent.type(screen.getByLabelText('SQL'), 'SELECT title FROM film');
     await userEvent.click(document.querySelector('.side-tab[data-side-tab="settings"]')!);
     await userEvent.click(screen.getByRole('button', { name: 'Add a masking rule' }));
@@ -129,7 +179,7 @@ describe('API Designer', () => {
   it('Explain prefixes EXPLAIN and Ctrl+Enter runs', async () => {
     const { calls } = fakeBackend(routes());
     renderAt('/designer');
-    await waitFor(() => expect(screen.getByLabelText('Connection')).toHaveValue('lite'));
+    await waitForLite();
     await userEvent.type(screen.getByLabelText('SQL'), 'SELECT 1');
     await userEvent.click(screen.getByRole('button', { name: 'Explain' }));
     await waitFor(() => expect(calls.filter((c) => c.path === '/execute_sql')).toHaveLength(1));
@@ -139,34 +189,59 @@ describe('API Designer', () => {
     expect(calls.filter((c) => c.path === '/execute_sql')[1]!.body).toMatchObject({ sql: 'SELECT 1' });
   });
 
-  it('refuses bound parameters that are not JSON, before sending anything', async () => {
+  it('runs again in another format from the results bar', async () => {
     const { calls } = fakeBackend(routes());
     renderAt('/designer');
-    await waitFor(() => expect(screen.getByLabelText('Connection')).toHaveValue('lite'));
+    await waitForLite();
     await userEvent.type(screen.getByLabelText('SQL'), 'SELECT 1');
-    await userEvent.click(document.querySelector('.side-tab[data-side-tab="settings"]')!);
-    await userEvent.type(screen.getByLabelText(/Bound parameters/), '{{oops');
     await userEvent.click(screen.getByRole('button', { name: 'Run' }));
-    expect(document.getElementById('error-banner')).toHaveTextContent('Bound parameters must be valid JSON');
+    expect(await screen.findByText('Alpha')).toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByLabelText('Format'), 'csv');
+    await waitFor(() => expect(calls.filter((c) => c.path === '/execute_sql')).toHaveLength(2));
+    expect(calls.filter((c) => c.path === '/execute_sql')[1]!.search.get('format')).toBe('csv');
+  });
+
+  it('refuses bound parameters that are not a JSON object, before sending anything', async () => {
+    const { calls } = fakeBackend(routes());
+    renderAt('/designer');
+    await waitForLite();
+    await userEvent.type(screen.getByLabelText('SQL'), 'SELECT 1');
+    await userEvent.click(screen.getByRole('button', { name: 'As JSON' }));
+    await userEvent.clear(screen.getByLabelText('Bound parameters JSON'));
+    await userEvent.type(screen.getByLabelText('Bound parameters JSON'), '{{oops');
+    expect(document.getElementById('run-refs')).toHaveTextContent('The JSON doesn’t parse');
+    await userEvent.click(screen.getByRole('button', { name: 'Run' }));
+    expect(document.getElementById('error-banner')).toHaveTextContent(
+      'Bound parameters must be a JSON object',
+    );
     expect(calls.some((c) => c.path === '/execute_sql')).toBe(false);
   });
 
-  it('Save as New API saves the editor query, published at once, and opens it', async () => {
+  it('Save as API opens New API filled in from the editor, and saves from there', async () => {
     const { calls } = fakeBackend({
       ...routes(),
       'POST /api/v1/queries': () => jsonResponse({ ...FILMS, name: 'by_id', latest_version: 1 }, 201),
       'GET /api/v1/queries/by_id': () => jsonResponse({ ...FILMS, name: 'by_id' }),
     });
     renderAt('/designer');
-    await waitFor(() => expect(screen.getByLabelText('Connection')).toHaveValue('lite'));
+    await waitForLite();
     await userEvent.type(screen.getByLabelText('SQL'), 'SELECT * FROM film WHERE id = :id');
-    await userEvent.click(screen.getByRole('button', { name: 'Save as New API' }));
-    const panel = document.getElementById('run-save-panel')!;
-    expect(within(panel).getByLabelText('query_parameters')).toHaveValue('{\n  "id": {}\n}');
-    await userEvent.type(within(panel).getByLabelText('Filename'), 'by_id');
-    await userEvent.type(within(panel).getByLabelText('Author'), 'bob');
-    await userEvent.type(within(panel).getByLabelText('Description'), 'One film');
-    await userEvent.click(within(panel).getByRole('button', { name: 'Save' }));
+    await userEvent.type(screen.getByLabelText(':id'), '1');
+    await userEvent.click(document.querySelector('.side-tab[data-side-tab="settings"]')!);
+    await userEvent.click(screen.getByRole('button', { name: 'Add a masking rule' }));
+    await userEvent.type(screen.getByLabelText('Masked column 1'), 'film.title');
+    await userEvent.click(screen.getByRole('button', { name: 'Save as API' }));
+    const form = await screen.findByRole('form', { name: 'New API' });
+    expect(screen.getByRole('link', { name: '← API Designer' })).toHaveAttribute('href', '/designer');
+    expect(within(form).getByLabelText('SQL')).toHaveValue('SELECT * FROM film WHERE id = :id');
+    expect(within(form).getByLabelText('Default connection')).toHaveValue('lite');
+    expect(
+      JSON.parse((within(form).getByLabelText('query_parameters') as HTMLTextAreaElement).value),
+    ).toEqual({
+      id: { type: 'int' },
+    });
+    await userEvent.type(within(form).getByLabelText('Filename'), 'by_id');
+    await userEvent.click(within(form).getByRole('button', { name: 'Save' }));
     await waitFor(() =>
       expect(calls.some((c) => c.method === 'POST' && c.path === '/api/v1/queries')).toBe(true),
     );
@@ -174,39 +249,34 @@ describe('API Designer', () => {
       name: 'by_id',
       sql: 'SELECT * FROM film WHERE id = :id',
       connection_name: 'lite',
-      parameters: { id: {} },
+      parameters: { id: { type: 'int' } },
+      mask: [{ column: 'film.title' }],
       publish: true,
     });
     expect(await screen.findByText('Saved by_id v1')).toBeInTheDocument();
   });
 
-  it("Save as New API doesn't offer a developer a collection whose keys would gain the query", async () => {
-    fakeBackend({
-      ...routes(),
-      'GET /api/v1/me': () => ({
-        name: 'dev',
-        role: 'developer',
-        via: 'token',
-        capabilities: ['queries.read', 'queries.write', 'connections.read', 'self'],
-        data_access: true,
-      }),
-      'GET /api/v1/collections': () => ({
-        items: [{ name: 'catalog', queries: ['films'], keys: ['partner'], roles: [] }],
-        uncollected: [],
-      }),
-    });
+  it('Save as API says when the run used another database than the connection’s own', async () => {
+    fakeBackend(routes());
     renderAt('/designer');
-    await waitFor(() => expect(screen.getByLabelText('Connection')).toHaveValue('lite'));
+    await waitForLite();
+    await userEvent.click(screen.getByRole('button', { name: 'Connection: lite' }));
+    await userEvent.click(screen.getByRole('option', { name: /warehouse/ }));
+    await waitFor(() => expect(screen.getByLabelText('Database')).not.toBeDisabled());
+    await userEvent.selectOptions(screen.getByLabelText('Database'), 'staging');
     await userEvent.type(screen.getByLabelText('SQL'), 'SELECT 1');
-    await userEvent.click(screen.getByRole('button', { name: 'Save as New API' }));
-    const panel = within(document.getElementById('run-save-panel')!);
-    await userEvent.type(panel.getByLabelText('Filename'), 'by_id');
-    await userEvent.type(panel.getByLabelText('Collection'), 'catalog');
-    expect(await panel.findByText(/takes an owner or admin/)).toBeInTheDocument();
-    expect(panel.getByRole('button', { name: 'Save' })).toBeDisabled();
-    expect(panel.getByRole('button', { name: 'Save as draft' })).toBeDisabled();
-    await userEvent.clear(panel.getByLabelText('Collection'));
-    expect(panel.getByRole('button', { name: 'Save' })).toBeEnabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Save as API' }));
+    const form = await screen.findByRole('form', { name: 'New API' });
+    expect(form).toHaveTextContent('Tried on database staging: the API runs on warehouse’s own, dw.');
+  });
+
+  it('Save as API asks for a query first', async () => {
+    fakeBackend(routes());
+    renderAt('/designer');
+    await waitForLite();
+    await userEvent.click(screen.getByRole('button', { name: 'Save as API' }));
+    expect(document.getElementById('error-banner')).toHaveTextContent('Write a query first.');
+    expect(screen.queryByRole('form', { name: 'New API' })).toBeNull();
   });
 });
 
@@ -257,7 +327,13 @@ describe('Parameterize', () => {
     });
     renderAt('/designer');
     await userEvent.click(document.querySelector('.side-tab[data-side-tab="schema"]')!);
-    await userEvent.click(await screen.findByRole('button', { name: 'Describe film' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Actions for film' }));
+    expect(
+      within(screen.getByRole('menu', { name: 'Actions for film' }))
+        .getAllByRole('menuitem')
+        .map((i) => i.textContent),
+    ).toEqual(['Starter query', 'Preview rows', 'CREATE TABLE', 'Change its description']);
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Change its description' }));
     expect(screen.getByLabelText('film')).toHaveValue('One row per film');
     expect(screen.getByLabelText('title')).toHaveValue('As released');
     await userEvent.type(screen.getByLabelText('film_id'), 'The film');
@@ -286,7 +362,8 @@ describe('Parameterize', () => {
     renderAt('/designer');
     await userEvent.click(document.querySelector('.side-tab[data-side-tab="schema"]')!);
     expect(await screen.findByText('film')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Describe film' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for film' }));
+    expect(screen.queryByRole('menuitem', { name: /Describe/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Describe connection/ })).not.toBeInTheDocument();
   });
 
@@ -305,8 +382,8 @@ describe('Parameterize', () => {
       }),
     });
     renderAt('/designer');
-    await waitFor(() => expect(screen.getByLabelText('Connection')).toHaveValue('lite'));
-    await userEvent.selectOptions(screen.getByLabelText('Database type'), 'postgres');
+    await userEvent.click(await screen.findByRole('button', { name: 'Connection: lite' }));
+    await userEvent.click(screen.getByRole('option', { name: /warehouse/ }));
     await userEvent.click(document.querySelector('.side-tab[data-side-tab="schema"]')!);
     await userEvent.click(await screen.findByRole('button', { name: /Describe connection/ }));
     await userEvent.click(screen.getByRole('button', { name: 'Import comments' }));
