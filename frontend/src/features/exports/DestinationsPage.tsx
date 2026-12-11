@@ -1,11 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
+import { Link, useNavigate } from 'react-router';
 
 import { ApiError, api, unwrap, unwrapEmpty, unwrapWithEtag, type Schemas } from '@/api/client';
 import { useCan } from '@/app/data';
 import { Field, FormActions, Loading, useFeedback } from '@/app/feedback';
 import { PencilIcon, TrashIcon } from '@/components/icons';
 
+import { Cautions, Section, SummaryFacts } from '@/features/access/newForm';
 import { useDestinations, useReport } from './shared';
 import { ManagedTag } from '@/components/Managed';
 import { NoMatches, SortHeader, TableFilter } from '@/components/TableControls';
@@ -31,13 +33,14 @@ const DESTINATION_COLUMNS: Column<Destination>[] = [
 const destinationText = (d: Destination) => [d.name, d.url, storageText(d), d.user];
 
 export function DestinationsPage() {
+  const navigate = useNavigate();
   const list = useDestinations();
   const can = useCan();
   const { openDrawer, toast } = useFeedback();
   const report = useReport();
   const client = useQueryClient();
   const write = can('destinations.write');
-  const newDestination = () => openDrawer({ title: 'New destination', content: <DestinationForm /> });
+  const newDestination = () => navigate('/destinations/new');
   const table = useTableControls(list.data ?? [], { columns: DESTINATION_COLUMNS, text: destinationText });
 
   const test = async (name: string) => {
@@ -180,7 +183,8 @@ export function DestinationsPage() {
   );
 }
 
-export function DestinationForm({ name }: { name?: string }) {
+/** New / Edit destination. `page`: laid out for its own screen (NewDestinationPage) instead of the drawer. */
+export function DestinationForm({ name, page = false }: { name?: string; page?: boolean }) {
   const detail = useQuery({
     queryKey: ['destinations', 'detail', name],
     queryFn: async () =>
@@ -197,6 +201,7 @@ export function DestinationForm({ name }: { name?: string }) {
       name={name}
       existing={detail.data?.data}
       etag={detail.data?.etag ?? null}
+      page={page}
     />
   );
 }
@@ -205,12 +210,15 @@ function DestinationFields({
   name,
   existing,
   etag,
+  page,
 }: {
   name?: string;
   existing?: Destination;
   etag: string | null;
+  page: boolean;
 }) {
   const isEdit = Boolean(name);
+  const navigate = useNavigate();
   const { closeDrawer, showError, toast } = useFeedback();
   const report = useReport();
   const client = useQueryClient();
@@ -255,7 +263,8 @@ function DestinationFields({
     onSuccess: (saved) => {
       showError('');
       void client.invalidateQueries({ queryKey: ['destinations'] });
-      closeDrawer();
+      if (page) navigate('/destinations');
+      else closeDrawer();
       toast((isEdit ? 'Updated ' : 'Created ') + saved.name);
     },
     onError: report,
@@ -280,8 +289,8 @@ function DestinationFields({
     save.mutate();
   };
 
-  return (
-    <form className="form" noValidate onSubmit={submit}>
+  const nameField = (
+    <>
       <Field
         id="d-name"
         label="Name"
@@ -298,6 +307,10 @@ function DestinationFields({
           onChange={(e) => setDestName(e.target.value)}
         />
       </Field>
+    </>
+  );
+  const urlField = (
+    <>
       <Field
         id="d-url"
         label="Writes under"
@@ -312,77 +325,10 @@ function DestinationFields({
           onChange={(e) => setUrl(e.target.value)}
         />
       </Field>
-      {remote && (
-        <fieldset className="duck-files">
-          <legend>Object storage</legend>
-          <div className="grid2">
-            <Field id="d-user" label="Access key ID">
-              <input
-                id="d-user"
-                value={user}
-                autoComplete="off"
-                spellCheck={false}
-                onChange={(e) => setUser(e.target.value)}
-              />
-            </Field>
-            <Field
-              id="d-password"
-              label="Secret access key"
-              hint={
-                isEdit
-                  ? 'Leave the mask to keep the stored secret.'
-                  : '${ENV_VAR} references are resolved on the server.'
-              }
-            >
-              <input
-                id="d-password"
-                type="password"
-                value={password}
-                autoComplete="off"
-                onChange={(e) => setPassword(e.target.value)}
-              />
-            </Field>
-          </div>
-          <div className="grid2">
-            <Field id="d-region" label="Region">
-              <input
-                id="d-region"
-                value={region}
-                placeholder="eu-west-1"
-                onChange={(e) => setRegion(e.target.value)}
-              />
-            </Field>
-            <Field
-              id="d-endpoint"
-              label="Endpoint"
-              hint="Only for an S3-compatible service, e.g. minio.internal:9000."
-            >
-              <input id="d-endpoint" value={endpoint} onChange={(e) => setEndpoint(e.target.value)} />
-            </Field>
-          </div>
-          <div className="grid2">
-            <Field id="d-url-style" label="URL style">
-              <select id="d-url-style" value={urlStyle} onChange={(e) => setUrlStyle(e.target.value)}>
-                <option value="">Default</option>
-                <option value="vhost">Virtual-hosted (bucket.host)</option>
-                <option value="path">Path (host/bucket)</option>
-              </select>
-            </Field>
-            <Field id="d-account" label="Account ID" hint="Cloudflare R2 only.">
-              <input id="d-account" value={accountId} onChange={(e) => setAccountId(e.target.value)} />
-            </Field>
-          </div>
-          <label className="switch">
-            <input
-              id="d-ssl"
-              type="checkbox"
-              checked={useSsl}
-              onChange={(e) => setUseSsl(e.target.checked)}
-            />
-            Use HTTPS
-          </label>
-        </fieldset>
-      )}
+    </>
+  );
+  const testRow = (
+    <>
       <div className="test-row">
         <button
           type="button"
@@ -399,11 +345,221 @@ function DestinationFields({
       <div className="hint">
         Test writes one small file, {'_queryapigate_probe.csv'}, under the prefix - overwritten each time.
       </div>
-      <FormActions onCancel={closeDrawer}>
-        <button type="submit" className="btn primary" disabled={save.isPending}>
-          {isEdit ? 'Save' : 'Create'}
-        </button>
-      </FormActions>
+    </>
+  );
+  const submitButton = (
+    <button type="submit" className="btn primary" disabled={save.isPending}>
+      {isEdit ? 'Save' : 'Create'}
+    </button>
+  );
+
+  if (!page) {
+    return (
+      <form className="form" noValidate onSubmit={submit}>
+        {nameField}
+        {urlField}
+        {remote && (
+          <fieldset className="duck-files">
+            <legend>Object storage</legend>
+            <div className="grid2">
+              <Field id="d-user" label="Access key ID">
+                <input
+                  id="d-user"
+                  value={user}
+                  autoComplete="off"
+                  spellCheck={false}
+                  onChange={(e) => setUser(e.target.value)}
+                />
+              </Field>
+              <Field
+                id="d-password"
+                label="Secret access key"
+                hint={
+                  isEdit
+                    ? 'Leave the mask to keep the stored secret.'
+                    : '${ENV_VAR} references are resolved on the server.'
+                }
+              >
+                <input
+                  id="d-password"
+                  type="password"
+                  value={password}
+                  autoComplete="off"
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+              </Field>
+            </div>
+            <div className="grid2">
+              <Field id="d-region" label="Region">
+                <input
+                  id="d-region"
+                  value={region}
+                  placeholder="eu-west-1"
+                  onChange={(e) => setRegion(e.target.value)}
+                />
+              </Field>
+              <Field
+                id="d-endpoint"
+                label="Endpoint"
+                hint="Only for an S3-compatible service, e.g. minio.internal:9000."
+              >
+                <input id="d-endpoint" value={endpoint} onChange={(e) => setEndpoint(e.target.value)} />
+              </Field>
+            </div>
+            <div className="grid2">
+              <Field id="d-url-style" label="URL style">
+                <select id="d-url-style" value={urlStyle} onChange={(e) => setUrlStyle(e.target.value)}>
+                  <option value="">Default</option>
+                  <option value="vhost">Virtual-hosted (bucket.host)</option>
+                  <option value="path">Path (host/bucket)</option>
+                </select>
+              </Field>
+              <Field id="d-account" label="Account ID" hint="Cloudflare R2 only.">
+                <input id="d-account" value={accountId} onChange={(e) => setAccountId(e.target.value)} />
+              </Field>
+            </div>
+            <label className="switch">
+              <input
+                id="d-ssl"
+                type="checkbox"
+                checked={useSsl}
+                onChange={(e) => setUseSsl(e.target.checked)}
+              />
+              Use HTTPS
+            </label>
+          </fieldset>
+        )}
+        {testRow}
+        <FormActions onCancel={closeDrawer}>{submitButton}</FormActions>
+      </form>
+    );
+  }
+
+  // its own screen: the same fields in sections, beside a summary of where exports will write
+  const trimmed = destName.trim();
+  const kind = /^s3:/.test(url)
+    ? 'Amazon S3 or S3-compatible'
+    : /^(gs|gcs):/.test(url)
+      ? 'Google Cloud Storage'
+      : /^r2:/.test(url)
+        ? 'Cloudflare R2'
+        : url.trim()
+          ? 'A folder on the server'
+          : '—';
+  const facts: [string, ReactNode][] = [
+    ['Name', trimmed ? <span className="mono">{trimmed}</span> : '—'],
+    ['Writes under', url.trim() ? <span className="mono">{url.trim()}</span> : 'Not set yet'],
+    ['Storage', kind],
+  ];
+  if (remote) {
+    facts.push([
+      'Signs in',
+      user.trim() ? <span className="mono">{user.trim()}</span> : 'The server’s own credentials',
+    ]);
+    if (region.trim()) facts.push(['Region', region.trim()]);
+    if (endpoint.trim()) facts.push(['Endpoint', <span className="mono">{endpoint.trim()}</span>]);
+  }
+  facts.push(['Tested', tested ? (tested.ok ? 'Wrote a probe file' : 'Failed') : 'Not yet']);
+  const cautions: string[] = [];
+  if (url.trim() && !url.trim().endsWith('/'))
+    cautions.push('Writes under should end in /: exports write below it, and nowhere else.');
+  if (remote && !useSsl) cautions.push('HTTPS is off: files and credentials cross the network in the clear.');
+  return (
+    <form className="newkey" noValidate onSubmit={submit} aria-label="New destination">
+      <div className="newkey-main">
+        <Section title="Destination" sub="A bucket prefix or a folder that exports write under.">
+          {nameField}
+          {urlField}
+        </Section>
+        {remote && (
+          <Section title="Object storage" sub="How the server signs in to the bucket.">
+            <div className="grid2">
+              <Field id="d-user" label="Access key ID">
+                <input
+                  id="d-user"
+                  value={user}
+                  autoComplete="off"
+                  spellCheck={false}
+                  onChange={(e) => setUser(e.target.value)}
+                />
+              </Field>
+              <Field
+                id="d-password"
+                label="Secret access key"
+                hint={
+                  isEdit
+                    ? 'Leave the mask to keep the stored secret.'
+                    : '${ENV_VAR} references are resolved on the server.'
+                }
+              >
+                <input
+                  id="d-password"
+                  type="password"
+                  value={password}
+                  autoComplete="off"
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+              </Field>
+            </div>
+            <div className="grid2">
+              <Field id="d-region" label="Region">
+                <input
+                  id="d-region"
+                  value={region}
+                  placeholder="eu-west-1"
+                  onChange={(e) => setRegion(e.target.value)}
+                />
+              </Field>
+              <Field
+                id="d-endpoint"
+                label="Endpoint"
+                hint="Only for an S3-compatible service, e.g. minio.internal:9000."
+              >
+                <input id="d-endpoint" value={endpoint} onChange={(e) => setEndpoint(e.target.value)} />
+              </Field>
+            </div>
+            <div className="grid2">
+              <Field id="d-url-style" label="URL style">
+                <select id="d-url-style" value={urlStyle} onChange={(e) => setUrlStyle(e.target.value)}>
+                  <option value="">Default</option>
+                  <option value="vhost">Virtual-hosted (bucket.host)</option>
+                  <option value="path">Path (host/bucket)</option>
+                </select>
+              </Field>
+              <Field id="d-account" label="Account ID" hint="Cloudflare R2 only.">
+                <input id="d-account" value={accountId} onChange={(e) => setAccountId(e.target.value)} />
+              </Field>
+            </div>
+            <label className="switch">
+              <input
+                id="d-ssl"
+                type="checkbox"
+                checked={useSsl}
+                onChange={(e) => setUseSsl(e.target.checked)}
+              />
+              Use HTTPS
+            </label>
+          </Section>
+        )}
+        <Section title="Test" sub="Before you create it: can the server write there?">
+          {testRow}
+        </Section>
+      </div>
+      <aside className="panel newkey-side" aria-label="Summary">
+        <div className="panel-bar">
+          <h2>Summary</h2>
+        </div>
+        <dl className="newkey-facts" id="newdestination-summary">
+          <SummaryFacts lines={facts} />
+        </dl>
+        <Cautions cautions={cautions} />
+        <div className="newkey-actions">
+          <Link to="/destinations" className="btn ghost">
+            Cancel
+          </Link>
+          {submitButton}
+        </div>
+      </aside>
     </form>
   );
 }

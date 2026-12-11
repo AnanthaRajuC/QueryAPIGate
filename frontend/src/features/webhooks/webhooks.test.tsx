@@ -116,7 +116,9 @@ describe('Webhooks', () => {
     renderAt('/webhooks');
     expect(await screen.findByText(/Webhooks are off/)).toBeInTheDocument();
     await userEvent.click((await screen.findAllByRole('button', { name: 'New webhook' }))[0]!);
-    const drawer = document.getElementById('drawer')!;
+    // a screen of its own, which still says webhooks are off
+    const drawer = await screen.findByRole('form', { name: 'New webhook' });
+    expect(screen.getByText(/Webhooks are off/)).toBeInTheDocument();
     await userEvent.type(within(drawer).getByLabelText('Name'), 'crm-sync');
     const url = within(drawer).getByLabelText('URL');
     await userEvent.clear(url);
@@ -124,9 +126,17 @@ describe('Webhooks', () => {
     await userEvent.click(within(drawer).getByRole('checkbox', { name: /query\.run/ }));
     expect(drawer.querySelector('#w-every-run')).toHaveTextContent('Every run of the workspace');
     await userEvent.selectOptions(within(drawer).getByLabelText('Status'), 'success');
+    const summary = document.getElementById('newwebhook-summary')!;
+    expect(summary).toHaveTextContent('Eventsjob.finished, query.run');
+    expect(summary).toHaveTextContent('Onlystatus success');
+    expect(drawer).toHaveTextContent('Every run of the workspace, one POST each');
     await userEvent.click(within(drawer).getByRole('button', { name: 'Create' }));
-    expect(await within(drawer).findByDisplayValue(SECRET)).toBeInTheDocument();
-    expect(within(drawer).getByText(/webhook-signature/)).toBeInTheDocument();
+    // the secret, shown once on the screen itself; Done goes back to the list
+    const created = await screen.findByRole('region', { name: 'Webhook created' });
+    expect(within(created).getByDisplayValue(SECRET)).toBeInTheDocument();
+    expect(within(created).getByText(/webhook-signature/)).toBeInTheDocument();
+    await userEvent.click(within(created).getByRole('button', { name: 'Done' }));
+    expect(await screen.findAllByRole('button', { name: 'New webhook' })).not.toHaveLength(0);
     expect(calls.find((c) => c.method === 'POST' && c.path === '/api/v1/webhooks')!.body).toEqual({
       name: 'crm-sync',
       url: 'https://crm.example.com/hooks/qag',

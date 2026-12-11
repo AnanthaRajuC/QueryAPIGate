@@ -108,6 +108,15 @@ const NewCdcSourcePage = lazy(() =>
   import('@/features/cdcsources/NewCdcSourcePage').then((m) => ({ default: m.NewCdcSourcePage })),
 );
 
+const NewExportPage = lazy(() =>
+  import('@/features/exports/NewExportPage').then((m) => ({ default: m.NewExportPage })),
+);
+const NewDestinationPage = lazy(() =>
+  import('@/features/exports/NewDestinationPage').then((m) => ({ default: m.NewDestinationPage })),
+);
+const NewWebhookPage = lazy(() =>
+  import('@/features/webhooks/NewWebhookPage').then((m) => ({ default: m.NewWebhookPage })),
+);
 const DestinationsPage = lazy(() =>
   import('@/features/exports/DestinationsPage').then((m) => ({ default: m.DestinationsPage })),
 );
@@ -269,10 +278,26 @@ export function App() {
             }
           />
           <Route
+            path="exports/new"
+            element={
+              <Suspense fallback={<Loading />}>
+                <NewExportPage />
+              </Suspense>
+            }
+          />
+          <Route
             path="destinations"
             element={
               <Suspense fallback={<Loading />}>
                 <DestinationsPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="destinations/new"
+            element={
+              <Suspense fallback={<Loading />}>
+                <NewDestinationPage />
               </Suspense>
             }
           />
@@ -289,6 +314,14 @@ export function App() {
             element={
               <Suspense fallback={<Loading />}>
                 <WebhooksPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="webhooks/new"
+            element={
+              <Suspense fallback={<Loading />}>
+                <NewWebhookPage />
               </Suspense>
             }
           />
