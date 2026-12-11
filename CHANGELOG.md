@@ -176,8 +176,8 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   means: only the workspace's own API keys and roles can call the query, and a key or a signed-in user from another
   workspace can't reach it. Its "Workspace members" link opens that workspace on the Workspaces screen
   (`/workspaces?workspace=<name>`). With `default` alone, neither shows.
-- **Console:** the API Repository's list is hidden and shown again from one labelled button, "Hide list" / "Show
-  list", on the tab row with New collection, rather than a small icon by the filter and another at the start of the
+- **Console:** the API Repository's list is hidden and shown again from one labelled button, "Hide collections" /
+  "Show collections", on the tab row with New collection, rather than a small icon by the filter and another at the start of the
   query's head. While the list is hidden, the button is highlighted.
 - **Console:** the server's version is under the QueryAPIGate wordmark, top left, and its uptime is a tile on Home
   beside Requests, Errors and Latency, with when it started. The sidebar's server card keeps whether it answers, its
@@ -186,6 +186,13 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 - **Console:** Integrations' Scale and monitoring tab is two: Scale (`/integrations/scale`) - Redis for the cache and
   rate limits, PostgreSQL as the store, the ClickHouse run store - and Monitoring (`/integrations/monitoring`) -
   Prometheus, OpenTelemetry and your SIEM. The Connected tab groups what is set up the same way.
+- **Console:** New export, New destination and New webhook are screens of their own (`/exports/new`,
+  `/destinations/new`, `/webhooks/new`), like New connection and New CDC source: the form in sections beside a summary
+  of what it will do, with what is worth a second look - no destination to choose yet, an incremental export missing
+  its column, a destination without HTTPS, a webhook sent every run. New destination's Test is its own section, before
+  you create it. Create takes you back to the list; a new webhook's signing secret is shown there on the screen, once.
+  Editing any of them, rotating a webhook's secret, and Integrations' New destination and New webhook stay in the
+  drawer.
 - **Console:** New CDC source is a screen of its own (`/cdc-sources/new`), like New connection: its name, connection
   and server name beside a summary of where Debezium will post, with the sink lines for Debezium Server's
   `application.properties` shown as you type. Create shows the secret there, once, with those lines to copy. Editing
