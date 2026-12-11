@@ -298,6 +298,43 @@ describe('Integrations', () => {
     });
   });
 
+  it('shows data sources all together, or one kind at a time', async () => {
+    fakeBackend(routes());
+    renderAt('/integrations/data');
+    const kinds = await screen.findByRole('tablist', { name: 'Data sources by kind' });
+    expect(
+      within(kinds)
+        .getAllByRole('tab')
+        .map((t) => t.textContent),
+    ).toEqual(['All 13', 'Relational 5', 'Analytical 3', 'NoSQL 1', 'Files 1', 'Object storage 3']);
+    expect(within(kinds).getByRole('tab', { name: 'All 13' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
+      'Relational',
+      'Analytical',
+      'NoSQL',
+      'Files',
+      'Object storage',
+    ]);
+    await userEvent.click(within(kinds).getByRole('tab', { name: 'Analytical 3' }));
+    expect(await screen.findByRole('button', { name: 'Connect: ClickHouse' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Connect: Trino' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /: PostgreSQL$/ })).toBeNull();
+    expect(within(kinds).getByRole('tab', { name: 'Analytical 3' })).toHaveAttribute('aria-selected', 'true');
+    // a search still looks everywhere
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Search integrations' }), 'postgres');
+    expect(await screen.findByRole('button', { name: /: PostgreSQL$/ })).toBeInTheDocument();
+  });
+
+  it('opens one kind of data source from its address', async () => {
+    fakeBackend(routes());
+    renderAt('/integrations/data/object-storage');
+    expect(await screen.findByRole('button', { name: 'Read files: Cloudflare R2' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Connect: MongoDB' })).toBeNull();
+    expect(screen.getByRole('tab', { name: 'Object storage 3' })).toHaveAttribute('aria-selected', 'true');
+    // and the Data sources tab itself is the one open
+    expect(screen.getByRole('tab', { name: 'Data sources' })).toHaveAttribute('aria-selected', 'true');
+  });
+
   it('starts another form afresh, not with what the last one held', async () => {
     fakeBackend(routes());
     renderAt('/integrations/data');

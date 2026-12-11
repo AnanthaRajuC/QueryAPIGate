@@ -146,7 +146,7 @@ export function App() {
           }
         />
         <Route
-          path="integrations/:tab?"
+          path="integrations/:tab?/:part?"
           element={
             <Suspense fallback={<Loading />}>
               <IntegrationsPage />

@@ -8,7 +8,7 @@ import { SourceForm } from '@/features/cdcsources/CdcSourcesPage';
 import { ConnectionForm } from '@/features/connections/ConnectionsPage';
 import type { ReturnTo } from '@/lib/returnTo';
 
-import { CATALOG, REPO, needsRestart, type Action, type Integration } from './catalog';
+import { CATALOG, REPO, needsRestart, type Action, type Category, type Integration } from './catalog';
 import { useConnected, type Connected } from './connected';
 import { ConnectApp } from './ConnectApp';
 import { ConnectedDetails } from './Details';
@@ -51,7 +51,7 @@ export function IntegrationsPage() {
   const { openDrawer } = useFeedback();
   const settings = useSettings();
   const { list, pending } = useConnected();
-  const { tab: asked } = useParams();
+  const { tab: asked, part } = useParams();
   const [q, setQ] = useState('');
 
   const rows = settings.data?.flatMap((s) => s.rows) ?? [];
@@ -220,6 +220,9 @@ export function IntegrationsPage() {
     body = <ConnectApp settings={rows} />;
   } else {
     const current = tabs.find((t) => t.id === tab)!;
+    // a tab with kinds shows All (every section, as without them) or one kind's section
+    const kind = current.kinds ? current.sections.find((s) => s.id === part) : undefined;
+    const shown = kind ? [kind] : current.sections;
     body = (
       <>
         <p className="ig-line">
@@ -227,7 +230,14 @@ export function IntegrationsPage() {
           {current.sections.some((s) => s.items.some(needsRestart)) &&
             ' “Set up” writes settings for you to add to the server, which reads them when it starts.'}
         </p>
-        {current.sections.map((s) => section(s.title, s.title, s.items))}
+        {current.kinds ? (
+          <KindTabs
+            category={current}
+            active={kind?.id}
+            onSelect={(id) => navigate(`/integrations/${current.id}${id ? `/${id}` : ''}`)}
+          />
+        ) : null}
+        {shown.map((s) => section(s.title, s.title, s.items))}
       </>
     );
   }
@@ -282,6 +292,40 @@ export function IntegrationsPage() {
         {body}
       </div>
     </>
+  );
+}
+
+/** A tab's kinds, as a segmented row: All, then a button each, with how many entries it holds. */
+function KindTabs({
+  category,
+  active,
+  onSelect,
+}: {
+  category: Category;
+  active: string | undefined;
+  onSelect: (id: string | undefined) => void;
+}) {
+  const all = category.sections.reduce((n, s) => n + s.items.length, 0);
+  const kinds = [
+    { id: undefined, title: 'All', n: all, hint: `Every ${category.title.toLowerCase()} entry` },
+    ...category.sections.map((s) => ({ id: s.id, title: s.title, n: s.items.length, hint: s.hint })),
+  ];
+  return (
+    <div className="seg ig-kinds" role="tablist" aria-label={`${category.title} by kind`}>
+      {kinds.map((k) => (
+        <button
+          key={k.id ?? 'all'}
+          type="button"
+          role="tab"
+          aria-selected={active === k.id}
+          className={active === k.id ? 'on' : undefined}
+          title={k.hint}
+          onClick={() => onSelect(k.id)}
+        >
+          {k.title} <span className="n">{k.n}</span>
+        </button>
+      ))}
+    </div>
   );
 }
 
