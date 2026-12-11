@@ -185,12 +185,11 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   uptime.
 - **Console:** Observability's Alerts is a table grouped by severity, with a header row for Critical, Warning and For
   your information, and columns for the alert and what to do about it, the check that raised it, what it affects (the
-  key, query or connection by name, or the server), since when (or when a key expires), and Open and Dismiss. Above
-  it, a row picks a severity - All, Critical, Warning, For your information, and Dismissed once one is - each with its
-  count (`?severity=warning` picks one in a link), and a search box, a Check filter and an Affects filter narrow it,
-  with Clear filters. The Check filter replaces the tab per check and keeps their addresses (`/alerts/slow-queries`),
-  so Home's and the bell's links open the same view. Dismissed alerts are a choice in that row rather than a toggle
-  under the list.
+  key, query or connection by name, or the server), since when (or when a key expires), and Open and Dismiss. The tab
+  per check stays, each with its count, at its own address (`/alerts/slow-queries`) for Home's and the bell's links.
+  Under the tabs, a row picks a severity - All, Critical, Warning, For your information, and Dismissed once one is -
+  each with its count (`?severity=warning` picks one in a link), beside a search box and an Affects filter, with Clear
+  filters. Dismissed alerts are a choice in that row rather than a toggle under the list.
 - **Console:** what an AI agent needs moved from Integrations' Connect an app to its AI agents tab, in one Connect an
   AI agent panel: the clients - Claude Code, Cursor, GitHub Copilot and any MCP client - are its choice, a tile each
   with what is connected through it and its guide, and below the one picked, the MCP server's URL as the client
