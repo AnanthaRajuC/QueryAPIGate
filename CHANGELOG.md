@@ -171,6 +171,11 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   and the Query flow - one shown at a time, rather than all four down one long page.
   Metrics has Flow's full view button too: the sidebar, the API list and the query's head make way for the charts,
   until Esc or another tab.
+- **Console:** a query says which workspace it is in, once workspaces are in use (a second one exists, or the tab is
+  outside `default`). A chip beside its version names the workspace and opens Access, whose first line says what that
+  means: only the workspace's own API keys and roles can call the query, and a key or a signed-in user from another
+  workspace can't reach it. Its "Workspace members" link opens that workspace on the Workspaces screen
+  (`/workspaces?workspace=<name>`). With `default` alone, neither shows.
 - **Console:** the server's version is under the QueryAPIGate wordmark, top left, and its uptime is a tile on Home
   beside Requests, Errors and Latency, with when it started. The sidebar's server card keeps whether it answers, its
   calls a second and its address, with the version and uptime on hover; Home's Server health no longer repeats the
