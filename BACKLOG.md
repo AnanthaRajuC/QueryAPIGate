@@ -3432,3 +3432,21 @@ the query's SQL. These were left:
 last-page cursor and gzipped bodies are small; batched writes need an ADR - the envelope, per-item transactions, how
 `Idempotency-Key` and the data plane apply, MCP's equivalent. The last-page cursor and clamping are the two that
 change today's behaviour.
+
+## 110. A cache server per query
+
+**Status: proposed in [ADR 0037](documentation/adr/0037-cache-server-per-query.md) (2026-12-11), not built.** Today one
+`QUERYAPIGATE_REDIS_URL` holds every cached response, for the whole server. That keeps a hot API's small responses on
+the same server as a few large analytics results, which can evict them, and gives a team no way to use its own server.
+
+- **Named cache servers** kept in the store (schema 26) and added from Integrations → Cache, without a restart.
+  Passwords are references or encrypted, as a connection's are.
+- **`cache_server` on a query version,** beside `cache_ttl`, changed in place. It is chosen in the Cache tab and in API
+  Designer, and absent means the server-wide default.
+- **Python and the data plane** each keep a client per server. Each server fails on its own, and a failure is a miss.
+- **Live queries' counters live beside the entries,** and a signal reaches every server.
+- **Rate limits stay** on the server-wide URL.
+
+**Who it helps:** deployments whose cached queries differ in size and heat, and teams that run their own Valkey,
+Dragonfly or Redis. **Notes:** experimental at first; the ADR lists what to measure before it is accepted, and three
+open questions.

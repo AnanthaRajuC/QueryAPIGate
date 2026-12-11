@@ -10,10 +10,16 @@ cache happens to be down is not a tradeoff a response cache should make.
 import hashlib
 import json
 import logging
+import threading
+import time
 
 from .cache import stale as cache_stale
 
 log = logging.getLogger('queryapigate')
+
+SERVER_TTL = 60  # seconds server_name() keeps what a server said it is
+_SERVERS: dict[str, tuple[float, str | None]] = {}  # url -> (asked at, name or None)
+_SERVERS_LOCK = threading.Lock()
 
 _PREFIX = 'qag:cache:'
 _GENERATIONS = 'qag:cache-generations'  # one hash: field (live.cache_fields()) -> count, shared by every instance
@@ -159,3 +165,34 @@ class RedisResponseCache:
                 self._client.delete(*keys)
         except self._redis_error as e:
             log.warning('Redis cache clear failed: %s', e)
+
+
+def describe_server(info):
+    """What INFO server says the server is: 'Valkey 8.1.12', 'Dragonfly 2.1', 'Garnet 2.2.13' or 'Redis 7.4.12'. Each
+    of the others also reports a redis_version - the Redis it is compatible with - so theirs are read first."""
+    for field, name in (('valkey_version', 'Valkey'), ('dragonfly_version', 'Dragonfly'), ('garnet_version', 'Garnet')):
+        if info.get(field):
+            return f"{name} {str(info[field]).removeprefix('df-v')}"
+    return f"Redis {info['redis_version']}" if info.get('redis_version') else 'Redis'
+
+
+def server_name(url, client=None, now=None):
+    """Which Redis-compatible server ``url`` (QUERYAPIGATE_REDIS_URL) is - describe_server()'s answer - or None when
+    it can't be reached now. Settings shows it; asked at most once a SERVER_TTL per URL, with a half-second timeout,
+    so reading Settings never waits on a server that is down for longer than that."""
+    now = time.monotonic() if now is None else now
+    with _SERVERS_LOCK:
+        known = _SERVERS.get(url)
+        if known is not None and now - known[0] < SERVER_TTL:
+            return known[1]
+    try:
+        if client is None:
+            import redis
+            client = redis.Redis.from_url(url, socket_timeout=0.5, socket_connect_timeout=0.5)
+        name = describe_server(client.info('server'))
+    except Exception as e:  # noqa: BLE001 - unreachable, refused, not Redis at all: the same "can't say"
+        log.info('Redis server not identified: %s', e)
+        name = None
+    with _SERVERS_LOCK:
+        _SERVERS[url] = (now, name)
+    return name

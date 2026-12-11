@@ -197,9 +197,15 @@ export const ALERT_TABS: { id: string; label: string; kinds: Alert['kind'][]; ab
   {
     id: 'instances',
     label: 'Instances',
-    kinds: ['instances_not_shared', 'instances_versions_differ', 'rate_limits_not_shared'],
+    kinds: [
+      'instances_not_shared',
+      'instances_cache_differs',
+      'instances_versions_differ',
+      'rate_limits_not_shared',
+    ],
     about:
-      'Several instances on one store: without Redis to share rate limits, on different versions, or counting rate ' +
+      'Several instances on one store: without Redis to share rate limits, on different cache servers, on different ' +
+      'versions, or counting rate ' +
       'limits each on its own because Redis failed a check in the last 10 minutes.',
   },
   {

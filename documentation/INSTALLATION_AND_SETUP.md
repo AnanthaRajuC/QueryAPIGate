@@ -103,6 +103,12 @@ QUERYAPIGATE_REDIS_URL=redis://localhost:6379/0 queryapigate serve
 If Redis is briefly unreachable, a cached response is simply treated as a miss - the query still runs
 against the real database, it's just not served from cache for that one request.
 
+The Console names what the URL reaches. Settings' **Cache backend** row says which server answers, from its
+`INFO`: `Valkey 8.1.12 (redis://cache.internal:6379/0)`, for example, with the password redacted. If nothing
+answers, the row ends in `not reachable now`. **Integrations → Data sources → Cache** has a card for each server
+that is tested: Redis, Valkey, Dragonfly and Garnet. Each card builds the `.env` line for an instance you already
+run, and the card of the server the URL reaches is marked as set.
+
 The same `QUERYAPIGATE_REDIS_URL` also shares **rate limits**: the server-wide limit per client address and every
 key's own `rate_limit` are counted in Redis, so several instances (and `queryapigate mcp`/`events`) enforce one
 budget, not one each. If Redis fails a check, that process counts on its own for a few seconds before trying Redis

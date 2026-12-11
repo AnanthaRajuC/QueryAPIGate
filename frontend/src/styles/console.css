@@ -4177,3 +4177,184 @@ table.busiest .bar-cell {
 #metrics-apis .qm-table .mono {
   max-width: 220px;
 }
+
+/* API Designer: one connection picker in the bar, an editor that opens tall (its height kept, see DesignerPage), the
+   :name parameters as a row of fields under it, and the format in the results' bar. */
+.runner-bar {
+  flex-wrap: nowrap;
+}
+.cp {
+  min-width: 0;
+  flex: 0 1 420px;
+}
+.cp-button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  padding: 0 10px 0 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.cp-button:hover {
+  border-color: var(--ink-3);
+}
+.cp-button .ig-logo,
+.cp-group .ig-logo {
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+}
+.cp-button .ig-logo svg {
+  width: 18px;
+  height: 18px;
+}
+.cp-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  line-height: 1.25;
+}
+.cp-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 13px;
+}
+.cp-where {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-3);
+  font-size: 11.5px;
+}
+.cp-caret {
+  color: var(--ink-3);
+  font-size: 11px;
+}
+.cp-pop {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 60;
+  width: max(100%, 360px);
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.14);
+}
+.cp-pop input[type='search'] {
+  width: 100%;
+  height: 32px;
+  margin-bottom: 6px;
+}
+.cp-list {
+  max-height: calc(50vh / var(--zoom, 1));
+  overflow: auto;
+}
+.cp-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 6px 4px;
+  color: var(--ink-3);
+  font: 600 11px var(--sans);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.cp-group .ig-logo {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  font-size: 11px;
+}
+.cp-group .ig-logo svg {
+  width: 13px;
+  height: 13px;
+}
+.cp-option {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 8px 6px 34px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.cp-option.active {
+  background: var(--surface-2);
+}
+.cp-option[aria-selected='true'] .cp-name {
+  color: var(--accent);
+}
+.cp-none {
+  padding: 10px 8px;
+  color: var(--ink-3);
+}
+.run-editor .editor {
+  height: 300px;
+  min-height: 140px;
+}
+.run-params {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+.run-params-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.run-params-head .lbl {
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+.run-params-head .hint.err {
+  color: var(--danger);
+}
+.run-param-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 8px 14px;
+}
+.run-param {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+}
+.run-param label {
+  font-size: 12.5px;
+  color: var(--accent);
+}
+.run-param input,
+.run-param select {
+  height: 28px;
+  font-size: 12.5px;
+}
+.run-param select {
+  width: auto;
+}
+.run-params textarea {
+  min-height: 72px;
+  font: 12.5px/1.5 var(--mono);
+}
+.runner-side {
+  overflow: hidden;
+}
+.res-format {
+  width: auto;
+  height: 26px;
+  font-size: 12px;
+}

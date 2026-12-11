@@ -575,7 +575,8 @@ SCHEMAS = {
     },
     'Instance': {
         'type': 'object',
-        'required': ['id', 'host', 'pid', 'role', 'version', 'shared_limits', 'started_at', 'last_seen', 'this'],
+        'required': ['id', 'host', 'pid', 'role', 'version', 'shared_limits', 'started_at', 'last_seen', 'this',
+                     'cache'],
         'properties': {
             'id': {'type': 'string'}, 'host': {'type': 'string'}, 'pid': {'type': 'integer'},
             'role': {'type': 'string', 'enum': ['serve', 'mcp', 'events']},
@@ -585,6 +586,17 @@ SCHEMAS = {
             'started_at': {'type': 'string'},
             'last_seen': {'type': 'string', 'description': 'Refreshed at most every 30 seconds while it serves.'},
             'this': {'type': 'boolean', 'description': 'The process answering this request.'},
+            'cache': {
+                'type': 'object', 'nullable': True, 'required': ['url', 'server'],
+                'description': 'The Redis-compatible server it keeps its response cache and rate limits in '
+                               '(QUERYAPIGATE_REDIS_URL), as it started; null: in its own memory - or an instance '
+                               'started before schema 25, until it restarts.',
+                'properties': {
+                    'url': {'type': 'string', 'description': 'The URL, its password redacted.'},
+                    'server': {'type': 'string', 'nullable': True,
+                               'description': 'What the server said it is ("Valkey 8.1.12"); null: it didn\'t answer.'},
+                },
+            },
         },
     },
     'InstanceList': {
@@ -594,6 +606,7 @@ SCHEMAS = {
             'problems': {'type': 'array', 'items': {
                 'type': 'object', 'required': ['kind', 'message'],
                 'properties': {'kind': {'type': 'string', 'enum': ['instances_not_shared',
+                                                                   'instances_cache_differs',
                                                                    'instances_versions_differ']},
                                'message': {'type': 'string'}}}},
         },

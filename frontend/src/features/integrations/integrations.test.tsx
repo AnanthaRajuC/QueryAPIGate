@@ -92,7 +92,7 @@ const routes = () => ({
         title: 'Cache',
         description: '',
         rows: [
-          row('QUERYAPIGATE_REDIS_URL', 'redis (redis.internal)', 'env'),
+          row('QUERYAPIGATE_REDIS_URL', 'Valkey 8.1.12 (redis://valkey.internal:6379/0)', 'env'),
           row('QUERYAPIGATE_DATABASE_URL', 'SQLite'),
           row('QUERYAPIGATE_MCP_PORT', '8765'),
         ],
@@ -114,15 +114,17 @@ describe('Integrations', () => {
       within(screen.getByRole('tablist', { name: 'Sections' })).getByRole('tab', { name: 'Integrations' }),
     );
     expect(await screen.findByRole('heading', { level: 1, name: 'Integrations' })).toBeInTheDocument();
-    await waitFor(() => expect(names()).toEqual(['crm', 'shop', 'lake', 'support-bot', 'out', 'Redis']));
+    await waitFor(() => expect(names()).toEqual(['crm', 'shop', 'lake', 'Valkey', 'support-bot', 'out']));
     expect(
       [...document.querySelectorAll('#connected-table .ig-group')].map((r) => r.textContent!.trim()),
-    ).toEqual(['Data sources 3', 'AI agents 1', 'Delivery 1', 'Scale 1']);
+    ).toEqual(['Data sources 4', 'AI agents 1', 'Delivery 1']);
     // the files connection is the storage its paths name
     await waitFor(() => expect(screen.getByRole('row', { name: /^lake/ })).toHaveTextContent('Amazon S3'));
     expect(screen.getByRole('row', { name: /^shop/ })).toHaveTextContent('h:1 / d');
     expect(screen.getByRole('row', { name: /^shop/ })).toHaveTextContent('1 saved query');
-    expect(screen.getByRole('row', { name: /^Redis/ })).toHaveTextContent('redis (redis.internal)');
+    expect(screen.getByRole('row', { name: /^Valkey/ })).toHaveTextContent(
+      'Valkey 8.1.12 (redis://valkey.internal:6379/0)',
+    );
   });
 
   describe('Connect an app', () => {
@@ -247,7 +249,7 @@ describe('Integrations', () => {
     expect(await drawer().findByText('340')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Details: out' }));
     expect(await drawer().findByText('s3://bucket/out/')).toBeInTheDocument();
-    await userEvent.click(await screen.findByRole('button', { name: 'Details: Redis' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Details: Valkey' }));
     expect(await drawer().findByText('QUERYAPIGATE_REDIS_URL', { selector: 'code' })).toBeInTheDocument();
     await userEvent.click(drawer().getByRole('button', { name: 'Change' }));
     expect(await drawer().findByLabelText('Environment lines')).toBeInTheDocument();
@@ -306,14 +308,23 @@ describe('Integrations', () => {
       within(kinds)
         .getAllByRole('tab')
         .map((t) => t.textContent),
-    ).toEqual(['All 13', 'Relational 5', 'Analytical 3', 'NoSQL 1', 'Files 1', 'Object storage 3']);
-    expect(within(kinds).getByRole('tab', { name: 'All 13' })).toHaveAttribute('aria-selected', 'true');
+    ).toEqual([
+      'All 17',
+      'Relational 5',
+      'Analytical 3',
+      'NoSQL 1',
+      'Files 1',
+      'Object storage 3',
+      'Cache 4',
+    ]);
+    expect(within(kinds).getByRole('tab', { name: 'All 17' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
       'Relational',
       'Analytical',
       'NoSQL',
       'Files',
       'Object storage',
+      'Cache',
     ]);
     await userEvent.click(within(kinds).getByRole('tab', { name: 'Analytical 3' }));
     expect(await screen.findByRole('button', { name: 'Connect: ClickHouse' })).toBeInTheDocument();
@@ -479,13 +490,109 @@ describe('Integrations', () => {
     );
   });
 
+  it('sets up the cache on a Redis-compatible server you run, and marks the one the server reaches', async () => {
+    fakeBackend(routes());
+    renderAt('/integrations/data/cache');
+    const kinds = await screen.findByRole('tablist', { name: 'Data sources by kind' });
+    expect(within(kinds).getByRole('tab', { name: 'Cache 4' })).toHaveAttribute('aria-selected', 'true');
+    for (const name of ['Redis', 'Valkey', 'Dragonfly', 'Garnet'])
+      expect(await card(name)).toBeInTheDocument();
+    // the server named Valkey: only its card is connected
+    await waitFor(() =>
+      expect(within(screen.getByRole('article', { name: 'Valkey' })).getByText('Set')).toBeInTheDocument(),
+    );
+    expect(within(screen.getByRole('article', { name: 'Redis' })).queryByText('Set')).toBeNull();
+    expect(screen.getByRole('article', { name: 'Garnet' })).toHaveTextContent('--lua true');
+    await userEvent.click(
+      within(screen.getByRole('article', { name: 'Dragonfly' })).getByRole('button', { name: /^Set up/ }),
+    );
+    await userEvent.type(drawer().getByLabelText(/^URL/), 'redis://df.internal:6379/1');
+    expect(drawer().getByText(/QUERYAPIGATE_REDIS_URL=redis:\/\/df\.internal:6379\/1/)).toBeInTheDocument();
+  });
+
+  it("lists every instance's cache server together, each on its card", async () => {
+    const inst = (id: string, url: string | null, server: string | null, me = false) => ({
+      id,
+      host: 'api-1',
+      pid: Number(id.slice(1)),
+      role: 'serve',
+      version: '0.58.0',
+      shared_limits: url !== null,
+      started_at: '2026-12-11 12:00:00',
+      last_seen: '2026-12-11 12:01:00',
+      this: me,
+      cache: url ? { url, server } : null,
+    });
+    fakeBackend({
+      ...routes(),
+      'GET /api/v1/instances': () => ({
+        items: [
+          inst('i1', 'redis://valkey.internal:6379/0', 'Valkey 8.1.12', true),
+          inst('i2', 'redis://valkey.internal:6379/0', 'Valkey 8.1.12'),
+          inst('i3', 'redis://df.internal:6379/0', 'Dragonfly 2.1'),
+          inst('i4', 'redis://gone.internal:6379/0', null),
+          inst('i5', null, null),
+        ],
+        problems: [],
+      }),
+    });
+    renderAt('/integrations');
+    await waitFor(() =>
+      expect(names()).toEqual([
+        'crm',
+        'shop',
+        'lake',
+        'Not identified',
+        'Valkey 8.1.12',
+        'Dragonfly 2.1',
+        'support-bot',
+        'out',
+      ]),
+    );
+    expect(screen.getByRole('row', { name: /^Valkey 8\.1\.12/ })).toHaveTextContent('2 instances, this one');
+    expect(screen.getByRole('row', { name: /^Dragonfly 2\.1/ })).toHaveTextContent('1 instance');
+    expect(screen.getByRole('row', { name: /^Not identified/ })).toHaveTextContent('Didn’t answer at start');
+    await userEvent.click(screen.getByRole('button', { name: 'Details: Dragonfly 2.1' }));
+    expect(await drawer().findByText('redis://df.internal:6379/0')).toBeInTheDocument();
+    expect(drawer().getByText(/Another instance on this store uses it/)).toBeInTheDocument();
+    expect(drawer().getByText(/serve on api-1 · pid 3/)).toBeInTheDocument();
+  });
+
+  it('puts an unreachable cache server on the Redis card, as not reachable', async () => {
+    const base = routes();
+    fakeBackend({
+      ...base,
+      'GET /api/v1/settings': () => ({
+        items: [
+          {
+            id: 'cache',
+            area: 'performance',
+            title: 'Cache',
+            description: '',
+            rows: [
+              row(
+                'QUERYAPIGATE_REDIS_URL',
+                'Redis (redis://gone.internal:6379/0) - not reachable now',
+                'env',
+              ),
+            ],
+          },
+        ],
+      }),
+    });
+    renderAt('/integrations');
+    await waitFor(() =>
+      expect(screen.getByRole('row', { name: /^Redis/ })).toHaveTextContent('Not reachable'),
+    );
+  });
+
   it('is searched in every tab, by what an entry is also called and what is connected', async () => {
     fakeBackend(routes());
     renderAt('/integrations');
     const search = await screen.findByRole('searchbox', { name: 'Search integrations' });
     const found = () => screen.getAllByRole('article').map((a) => a.getAttribute('aria-label'));
-    await userEvent.type(search, 'valkey');
-    expect(found()).toEqual(['Redis']);
+    await userEvent.type(search, 'shared instances');
+    expect(found()).toEqual(['Redis', 'Valkey', 'Dragonfly', 'Garnet']);
     await userEvent.clear(search);
     await userEvent.type(search, 'mariadb');
     expect(found()).toEqual(['MySQL and MariaDB']);

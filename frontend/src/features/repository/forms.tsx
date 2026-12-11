@@ -72,15 +72,28 @@ async function confirmChanges(name: string, body: QueryVersionInput) {
   }
 }
 
-/** New API, or (with `base`) a new version of one. `starter` pre-fills a new one's connection and SQL - the Access
- * map's "New API on <table>". `page`: laid out for its own screen (NewApiPage) instead of the drawer. */
+/** What a new API starts from: the Access map's "New API on <table>" (a connection and SQL), or API Designer's Save
+ * as API - its query, typed parameters and masking, and a note on what it ran against. */
+export interface QueryStarter {
+  connection: string;
+  sql?: string;
+  parameters?: Record<string, unknown>;
+  mask?: MaskRule[];
+  /** Said beside Save, with the cautions. */
+  note?: string;
+  /** Where Cancel goes back to. */
+  back?: string;
+}
+
+/** New API, or (with `base`) a new version of one, pre-filled from a `starter` when there is one. `page`: laid out for
+ * its own screen (NewApiPage) instead of the drawer. */
 export function QueryForm({
   base,
   starter,
   page = false,
 }: {
   base?: { query: Query; version: QueryVersion; etag: string | null };
-  starter?: { connection: string; sql?: string };
+  starter?: QueryStarter;
   page?: boolean;
 }) {
   const navigate = useNavigate();
@@ -113,11 +126,12 @@ export function QueryForm({
   const [description, setDescription] = useState(prefill?.description ?? '');
   const [collection, setCollection] = useState('');
   const [tags, setTags] = useState(prefill?.tags.join(', ') ?? '');
-  const [mask, setMask] = useState<MaskRule[]>(prefill?.mask ?? []);
+  const [mask, setMask] = useState<MaskRule[]>(prefill?.mask ?? starter?.mask ?? []);
   const [keyset, setKeyset] = useState(prefill?.keyset?.join(', ') ?? '');
-  const [params, setParams] = useState(
-    prefill && Object.keys(prefill.parameters).length ? JSON.stringify(prefill.parameters, null, 2) : '',
-  );
+  const [params, setParams] = useState(() => {
+    const given = prefill?.parameters ?? starter?.parameters;
+    return given && Object.keys(given).length ? JSON.stringify(given, null, 2) : '';
+  });
 
   const dialect = connections.data?.find((c) => c.name === connection)?.db;
   const isMongo = dialect === 'mongo';
@@ -467,6 +481,7 @@ export function QueryForm({
   if (named)
     cautions.push(`${named.name} exists already: saving adds version ${named.latest_version + 1} to it.`);
   if (!connection) cautions.push('No default connection: every call must name one.');
+  if (starter?.note) cautions.push(starter.note);
   return (
     <form className="newkey" noValidate onSubmit={submit(true)} aria-label="New API">
       <div className="newkey-main">
@@ -502,7 +517,7 @@ export function QueryForm({
         </dl>
         <Cautions cautions={cautions} />
         <div className="newkey-actions">
-          <Link to="/queries" className="btn ghost">
+          <Link to={starter?.back ?? '/queries'} className="btn ghost">
             Cancel
           </Link>
           {saveButtons}

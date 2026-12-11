@@ -238,6 +238,7 @@ describe('Alerts', () => {
       history_dropped: true,
       query_share: true,
       instances_not_shared: true,
+      instances_cache_differs: true,
       instances_versions_differ: true,
       rate_limits_not_shared: true,
       export_failing: true,

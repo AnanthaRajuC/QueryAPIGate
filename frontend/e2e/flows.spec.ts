@@ -132,26 +132,28 @@ test('a role, and a key created from it', async ({ page }) => {
   await api(page, 'DELETE', '/api/v1/api-keys/e2e-from-role');
 });
 
-test('API Designer to a published API: run, save as draft, publish, call it', async ({
+test('API Designer to a published API: run, save as API, draft, publish, call it', async ({
   page,
   allowStatus,
 }) => {
   allowStatus(404); // the draft isn't served yet
   await openInSection(page, '/designer', 'API', /API Designer/);
-  await expect(page.getByLabel('Connection', { exact: true })).toHaveValue('examples');
+  await expect(page.getByRole('button', { name: 'Connection: examples' })).toBeVisible();
   const editor = page.locator('#run-sql');
   await editor.click();
   await page.keyboard.type('SELECT title FROM film WHERE film_id = :id');
-  await page.locator('.side-tab[data-side-tab="settings"]').click();
-  await page.getByLabel(/Bound parameters/).fill('{"id": 1}');
+  await page.locator('#run-param-id').fill('1');
+  await expect(page.getByLabel('Type of :id')).toHaveValue('int');
   await page.keyboard.press('Control+Enter');
   await expect(page.locator('.resbar').first()).toContainText('200 OK');
-  await page.getByRole('button', { name: 'Save as New API' }).click();
-  const panel = page.locator('#run-save-panel');
-  await panel.getByLabel('Filename').fill('e2e_film_title');
-  await panel.getByLabel('Author').fill('e2e');
-  await panel.getByLabel('Description').fill('One film title');
-  await panel.getByRole('button', { name: 'Save as draft' }).click();
+  await page.getByRole('button', { name: 'Save as API' }).click();
+  const form = page.getByRole('form', { name: 'New API' });
+  await expect(form.getByLabel('Default connection')).toHaveValue('examples');
+  await expect(form.getByLabel('query_parameters')).toHaveValue(/"type": "int"/);
+  await form.getByLabel('Filename').fill('e2e_film_title');
+  await form.getByLabel('Author').fill('e2e');
+  await form.getByLabel('Description').fill('One film title');
+  await page.getByRole('button', { name: 'Save as draft' }).click();
   await expect(page).toHaveURL(/\/console\/queries\/e2e_film_title$/);
   expect(
     (await page.request.get('/q/e2e_film_title?id=1', { headers: { 'X-API-Key': ADMIN_KEY } })).status(),

@@ -278,13 +278,6 @@
   .runner-bar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--line); background: var(--surface); flex-wrap: wrap; }
   .runner-bar select { width: auto; height: 28px; font-size: 12.5px; }
   .runner-bar .lbl { font-size: 11.5px; color: var(--ink-3); }
-  .runner-conn-context { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-bottom: 1px solid var(--line);
-    background: var(--surface-2); font-size: 11.5px; color: var(--ink-2); flex-wrap: wrap; }
-  .runner-conn-context .dot { width: 7px; height: 7px; }
-  .runner-conn-context .dim { color: var(--ink-3); }
-  #run-quick-stats:not(:empty) { display: flex; align-items: center; gap: 10px; padding: 8px 14px; margin-top: 10px;
-    background: var(--surface); border: 1px solid var(--line); border-radius: 8px; font-size: 12px; color: var(--ink-2); flex-wrap: wrap; }
-  #run-quick-stats b { color: var(--ink); font: 600 12px var(--mono); }
   .runner-splitter { position: relative; cursor: col-resize; background: var(--surface); touch-action: none; }
   .runner-splitter::after { content: ''; position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: var(--line); transform: translateX(-50%); }
   .runner-splitter:hover::after, .runner-splitter.dragging::after { width: 3px; background: var(--accent); }
@@ -809,7 +802,6 @@
 
   /* ---- home ---- */
   .home-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-  #run-save-panel { padding: 14px 16px; }
   .panel-head { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
   .panel-head h2 { margin: 0; }
   #home-requests-panel .panel-head .minitabs { padding: 0; }

@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router';
 
 import { timedFetch } from '@/api/client';
 import type { ApiKeyEntry, RoleEntry } from '@/app/data';
-import { useCan, useConnections } from '@/app/data';
+import { useCan, useConnections, useSettings } from '@/app/data';
 import { useWorkspaceInUse } from '@/app/workspaceHooks';
 import { copyText, Empty, Field, Loading, useFeedback } from '@/app/feedback';
 import { preferredPageSize, readPrefs } from '@/app/prefs';
@@ -1312,6 +1312,7 @@ export function CacheTab({ query, v, etag }: { query: Query; v: QueryVersion; et
           />
         </Field>
       )}
+      <CacheStore />
       <button
         type="button"
         id="cache-save"
@@ -1322,6 +1323,37 @@ export function CacheTab({ query, v, etag }: { query: Query; v: QueryVersion; et
         Save
       </button>
     </div>
+  );
+}
+
+/** Where cached responses are kept: one place for the whole server, QUERYAPIGATE_REDIS_URL's (Settings' Cache backend
+ * row: "in-process", "Valkey 8.1.12 (redis://...)" or "... - not reachable now"). Nothing for a role that can't read
+ * the server's settings. */
+function CacheStore() {
+  const can = useCan();
+  const settings = useSettings();
+  const row = settings.data?.flatMap((s) => s.rows).find((r) => r.env === 'QUERYAPIGATE_REDIS_URL');
+  if (!row) return null;
+  const setUp = can('settings.read') && (
+    <Link className="btn-text" to="/integrations/data/cache">
+      {row.source === 'default' ? 'Set up a cache server' : 'Cache servers'}
+    </Link>
+  );
+  if (row.source === 'default')
+    return (
+      <p className="dim" id="cache-store">
+        Cached responses are kept in this process&rsquo;s memory: a restart empties it, and each instance
+        keeps its own. To keep them in Redis, Valkey, Dragonfly or Garnet for every instance: {setUp}.
+      </p>
+    );
+  const unreachable = row.value.endsWith(' - not reachable now');
+  return (
+    <p className="dim" id="cache-store">
+      Cached responses are kept in <strong>{row.value.replace(/ - not reachable now$/, '')}</strong>, shared
+      by every instance and kept through a restart.{' '}
+      {unreachable && 'It isn’t reachable now: until it is, every call runs the query. '}
+      {setUp}
+    </p>
   );
 }
 

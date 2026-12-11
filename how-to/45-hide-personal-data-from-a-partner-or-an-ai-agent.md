@@ -128,8 +128,8 @@ them. Masking an export's incremental column is refused - the watermark is made 
 
 When a column should never leave a particular query unmasked - no matter who calls it, admins included - put the rule
 on the **query** rather than on each caller. In the Console it's the **Column masking** field on the save form (API
-Repository → New version, or the API Designer's **Save as New API**); the same field in the Designer's **Settings**
-pane masks a preview before you save. In a query definition it's a `mask` array, the same shape as a caller's:
+Repository → New API or New version); the same field in the Designer's **Settings** pane masks a preview, and
+**Save as API** carries its rules to the New API screen. In a query definition it's a `mask` array, the same shape as a caller's:
 
 ```bash
 curl -X POST http://127.0.0.1:5000/api/v1/queries -H 'X-API-Key: demo-key' -H 'Content-Type: application/json' -d '{

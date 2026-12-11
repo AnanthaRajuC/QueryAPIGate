@@ -410,6 +410,7 @@
               "history_dropped",
               "query_share",
               "instances_not_shared",
+              "instances_cache_differs",
               "instances_versions_differ",
               "rate_limits_not_shared",
               "export_failing",
@@ -2938,6 +2939,26 @@
       },
       "Instance": {
         "properties": {
+          "cache": {
+            "description": "The Redis-compatible server it keeps its response cache and rate limits in (QUERYAPIGATE_REDIS_URL), as it started; null: in its own memory - or an instance started before schema 25, until it restarts.",
+            "nullable": true,
+            "properties": {
+              "server": {
+                "description": "What the server said it is (\"Valkey 8.1.12\"); null: it didn't answer.",
+                "nullable": true,
+                "type": "string"
+              },
+              "url": {
+                "description": "The URL, its password redacted.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "url",
+              "server"
+            ],
+            "type": "object"
+          },
           "host": {
             "type": "string"
           },
@@ -2983,7 +3004,8 @@
           "shared_limits",
           "started_at",
           "last_seen",
-          "this"
+          "this",
+          "cache"
         ],
         "type": "object"
       },
@@ -3001,6 +3023,7 @@
                 "kind": {
                   "enum": [
                     "instances_not_shared",
+                    "instances_cache_differs",
                     "instances_versions_differ"
                   ],
                   "type": "string"

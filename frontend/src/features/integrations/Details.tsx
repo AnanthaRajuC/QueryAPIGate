@@ -374,16 +374,34 @@ function SettingDetails({ connected, detail }: { connected: Connected; detail: O
   const setup = connected.item.actions.find((a) => a.type === 'setup')!;
   const value = (r: SettingRow) =>
     r.source === 'default' ? <span className="dim">{r.value} (default)</span> : r.value;
+  const used = detail.instances;
   return (
     <div className="form">
-      <p className="d-desc">Set in the server’s environment, and read when it starts.</p>
+      <p className="d-desc">
+        Set in the server’s environment, and read when it starts.
+        {used && !used.some((i) => i.this) && ' Another instance on this store uses it; this one doesn’t.'}
+      </p>
       <Facts
-        facts={detail.rows.map((r): Fact => [
-          r.label,
-          <>
-            {value(r)} <code className="dim">{r.env}</code>
-          </>,
-        ])}
+        facts={[
+          ...detail.rows.map((r): Fact => [
+            r.label,
+            <>
+              {value(r)} <code className="dim">{r.env}</code>
+            </>,
+          ]),
+          used && !detail.rows.length && ['URL', <code>{connected.where}</code>],
+          used && [
+            `Used by ${plural(used.length, 'instance')}`,
+            <>
+              {used.map((i) => (
+                <div key={i.id}>
+                  {i.role} on {i.host} · pid {i.pid} · {i.version}
+                  {i.this && <span className="dim"> · this one</span>}
+                </div>
+              ))}
+            </>,
+          ],
+        ]}
       />
       {connected.item.id === 'siem' && can('observe') && <SiemDelivery />}
       <Foot

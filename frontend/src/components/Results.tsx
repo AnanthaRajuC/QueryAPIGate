@@ -121,6 +121,7 @@ export function Results({
   curl,
   panelProps,
   layout = 'panel',
+  formats,
 }: {
   result: ResultData | null;
   running: boolean;
@@ -134,6 +135,8 @@ export function Results({
   curl?: string;
   /** id/className for the panel, where a screen's own CSS targets it (the API Designer's #run-results-panel). */
   panelProps?: { id?: string; className?: string };
+  /** The format as a choice in the bar, which runs again in the one picked (the API Designer's). */
+  formats?: { options: string[]; onChange: (format: string) => void };
 }) {
   const { toast } = useFeedback();
   const [showHeaders, setShowHeaders] = useState(false);
@@ -215,10 +218,25 @@ export function Results({
           </span>
         ) : null}
         {rows && rows.length ? <span>{`rows ${offset + 1}–${offset + rows.length}`}</span> : null}
-        <span>{result.format}</span>
+        {formats ? null : <span>{result.format}</span>}
         {drawer ? null : <span>{result.elapsed} ms</span>}
       </span>
       <span className="spacer" />
+      {formats && (
+        <select
+          aria-label="Format"
+          className="res-format"
+          value={result.format}
+          title="Run again in another format"
+          onChange={(e) => formats.onChange(e.target.value)}
+        >
+          {formats.options.map((f) => (
+            <option key={f} value={f}>
+              {f}
+            </option>
+          ))}
+        </select>
+      )}
       {drawer ? null : (
         <Pager
           page={result.page}
@@ -353,27 +371,6 @@ function Pager({
       </select>
     </div>
   );
-}
-
-export function widestColumn(rows: Record<string, unknown>[]) {
-  const cols = columnsOf(rows);
-  if (!cols.length || !rows.length) return null;
-  let best: { column: string; maxLen: number } | null = null;
-  for (const c of cols) {
-    let max = 0;
-    for (const r of rows) {
-      const v = r?.[c];
-      const len =
-        v === null || v === undefined
-          ? 0
-          : typeof v === 'object'
-            ? JSON.stringify(v).length
-            : String(v).length;
-      if (len > max) max = len;
-    }
-    if (!best || max > best.maxLen) best = { column: c, maxLen: max };
-  }
-  return best;
 }
 
 export function RowsTable({ rows, offset = 0 }: { rows: Record<string, unknown>[]; offset?: number }) {

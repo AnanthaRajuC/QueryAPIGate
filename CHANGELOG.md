@@ -85,6 +85,24 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   `from` and `to` where it starts and ends. In the Console, both Metrics screens have Custom beside 24h, 7d, 30d and
   90d: a From and To, starting from what is shown, with Apply. The range or window picked is kept in the address
   (`?window=7d`, `?from=...&to=...`), so a link opens it.
+- **Console: Integrations → Data sources → Cache.** A card for each Redis-compatible server tested in CI: Redis,
+  Valkey, Dragonfly and Garnet, each with its mark. Simple Icons has none for the last three, so they come from each
+  project's own repository. Set up builds the `QUERYAPIGATE_REDIS_URL` line for an instance you already run. The
+  card says when a password belongs in `QUERYAPIGATE_REDIS_URL_FILE`, and Garnet's card says to start it with
+  `--lua true`. Settings' **Cache backend** row now names the server the URL reaches, from its `INFO`, such as
+  `Valkey 8.1.12 (redis://cache.internal:6379/0)`, or ends in `not reachable now`. The server asks it at most once a
+  minute per URL, with a half-second timeout. Only the matching card is marked as set, and an unreachable one shows as
+  not reachable on the Redis card. These cards replace Scale's "Cache and rate limits" entry. A query's Cache tab says
+  where its cached responses are kept: in the named server, shared by every instance, or in the process's memory, with
+  a link to set up a cache server.
+- **Every instance's cache server, together.** Each process records its Redis-compatible server in the store as it
+  starts: the URL with the password redacted, and what the server said it is. `GET /api/v1/instances` gives it as
+  `cache` (`null` for one caching in its own memory). The Console lists every server the running instances use
+  under Integrations → Connected and on the Cache cards, with how many instances use each, and Details names them. A
+  new alert, `instances_cache_differs`, says when instances sharing a store point at different cache servers.
+  Before, only instances without Redis were reported, and their limits and cache stayed apart without a word. Schema
+  25 adds two nullable columns to `instances`. An instance that started before the upgrade shows no cache server
+  until it restarts. An older release refuses an upgraded store, as with every schema change.
 - **Console: drag to zoom on the Metrics charts.** On a query's Metrics tab and Observability's Metrics, a drag across
   a chart over time - latency, availability and its strip, runs, rows a run - zooms to the hours or days dragged over,
   as a custom range: a band shows what is picked and what it covers, a release applies it, and Esc cancels. Each zoom
@@ -244,6 +262,18 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   file holds no secret and a reference is a server-wide role's, a workspace's file leaves out its connections and
   destinations that have a password - one in the file without its `password` loses the stored one. Both are now in
   the Workspaces section and Configuration as code.
+- **Console: API Designer.** One way to save: **Save as API** opens the New API screen filled in from the Designer -
+  the SQL, its connection, each parameter typed as it was run (`{"id": {"type": "int"}}`) and the preview's masking -
+  with **← API Designer** back to the query as it was. The save form under the editor is gone. When the run used
+  another database than the connection's own, New API says so: the API runs on the connection's database.
+  - **Parameters** sit under the editor: a field for each `:name` in the query, with its type (str, int, float or
+    bool) guessed from what is typed and changeable. A value with a leading zero, such as `007`, stays text.
+    **As JSON** shows the same values as one object to edit. The Settings tab no longer holds them.
+  - **The connection** is one searchable picker, grouped by type with each one's mark, naming its host and database
+    (or file) and what it has run; the database switch sits beside it. It replaces the Type → Host → Connection
+    selects.
+  - **Format** moves to the results bar, beside the pager: picking another runs the query again in it.
+  - The editor is taller and keeps the height it is dragged to. The row of quick stats over the results is gone.
 - **Console:** a query opens on its Metrics tab, not Run - a link to a tab (from Home, say) still opens that tab.
   Its Access tab has tabs down the left, as Metrics does: API keys and Roles, each with its count, Who can call it,
   and the Query flow - one shown at a time, rather than all four down one long page.

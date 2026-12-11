@@ -29,7 +29,7 @@ import time
 
 from . import config
 
-SCHEMA_VERSION = 24  # 3: execution_history.status/key_name; 4: saved_queries.published_version;
+SCHEMA_VERSION = 25  # 3: execution_history.status/key_name; 4: saved_queries.published_version;
 #                    5: ad-hoc runs in execution_history (query_name/version nullable); 6: instances;
 #                    7: administrators and admin_tokens; 8: destinations, exports, server_secrets;
 #                    9: descriptions; 10: admin_sessions, sso_logins; 11: write_requests;
@@ -37,7 +37,8 @@ SCHEMA_VERSION = 24  # 3: execution_history.status/key_name; 4: saved_queries.pu
 #                    14: audit_log.seq/prev_hash/hash, audit_chain, audit_delivery; 15: config_managed, config_applied;
 #                    16: events; 17: workspaces; 18: run_store, run_writer_leases; 19: cdc_sources;
 #                    20: query_result_columns; 21: idempotency_keys; 22: query_run_hours;
-#                    23: jobs, webhooks, webhook_deliveries; 24: query_run_latency, query_caller_hours
+#                    23: jobs, webhooks, webhook_deliveries; 24: query_run_latency, query_caller_hours;
+#                    25: instances.cache_url/cache_server
 #                    - see _upgrade()
 
 _local = threading.local()
@@ -253,7 +254,9 @@ CREATE TABLE IF NOT EXISTS instances (
   version TEXT NOT NULL,
   shared_limits INTEGER NOT NULL,
   started_at REAL NOT NULL,
-  last_seen REAL NOT NULL
+  last_seen REAL NOT NULL,
+  cache_url TEXT,              -- QUERYAPIGATE_REDIS_URL, password redacted; NULL: in-process (schema 25)
+  cache_server TEXT            -- what that server said it is at start ("Valkey 8.1.12"); NULL: it didn't answer
 );
 -- Named administrators (admins.py, ADR 0003): the people and pipelines that manage this server, each with a role.
 CREATE TABLE IF NOT EXISTS administrators (
@@ -1192,7 +1195,10 @@ def _upgrade(conn, postgres):
     24: query_run_latency and query_caller_hours (runcounts.py) - new tables, made by CREATE TABLE IF NOT EXISTS, and
         not seeded: history keeps too few runs to say a query's percentiles or callers, so both start at the upgrade.
         Additive: a 0.58 process doesn't count its runs there, so they miss its runs until every instance is
-        upgraded."""
+        upgraded.
+    25: instances.cache_url and cache_server (instances.py) - nullable columns: which Redis-compatible server each
+        process keeps its cache and rate limits in. An instance that started before the upgrade has none until it
+        restarts."""
     if 'entry_json' not in _columns(conn, 'execution_history', postgres):
         _replace_placeholder_history(conn, postgres)
     if 'status' not in _columns(conn, 'execution_history', postgres):
@@ -1206,6 +1212,9 @@ def _upgrade(conn, postgres):
                          "key_name = json_extract(entry_json, '$.key_name')")
     if 'history_copied' not in _columns(conn, 'run_store', postgres):  # schema 18, as a pre-release build made it
         conn.execute('ALTER TABLE run_store ADD COLUMN history_copied TEXT')
+    if 'cache_url' not in _columns(conn, 'instances', postgres):
+        conn.execute('ALTER TABLE instances ADD COLUMN cache_url TEXT')
+        conn.execute('ALTER TABLE instances ADD COLUMN cache_server TEXT')
     if 'published_version' not in _columns(conn, 'saved_queries', postgres):
         conn.execute('ALTER TABLE saved_queries ADD COLUMN published_version INTEGER')
         conn.execute('UPDATE saved_queries SET published_version = (SELECT MAX(version) FROM saved_query_versions '

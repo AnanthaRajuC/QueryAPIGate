@@ -2627,6 +2627,7 @@ already reported or dismissed. `target` names what to fix: a `key`, `query`, `co
 | `query_share` | warning | A slow saved query was refused 10 calls or more in the last hour for holding its share of a server process's threads (`QUERYAPIGATE_QUERY_SHARE`, `503 query_share`) |
 | `history_failed`, `history_dropped` | warning | Runs could not be recorded, or were dropped because the store could not keep up |
 | `instances_not_shared` | warning | Several processes share this store, and some of them without Redis - their rate limits and cache are per process |
+| `instances_cache_differs` | warning | Processes sharing this store point at different cache servers (`QUERYAPIGATE_REDIS_URL`) - their rate limits and cache are kept apart |
 | `instances_versions_differ` | warning | Processes sharing this store run different versions - expected only during a rolling upgrade |
 | `break_glass_used` | warning | The shared `QUERYAPIGATE_API_KEY` was used in the last 24 hours although named owners exist |
 | `export_failing` | warning | An export's newest run failed - nothing new reaches its destination until one succeeds |
@@ -2745,13 +2746,17 @@ curl 'http://127.0.0.1:5000/api/v1/usage/agents?since=2026-10-10' -H "X-API-Key:
 ~~~json
 {"items": [{"id": "3f9c2a1b7d4e-4242", "host": "api-1", "pid": 4242, "role": "serve", "version": "0.29.0",
             "shared_limits": true, "started_at": "2026-10-04 09:00:12", "last_seen": "2026-10-04 12:47:03",
-            "this": true}],
+            "this": true, "cache": {"url": "redis://cache.internal:6379/0", "server": "Valkey 8.1.12"}}],
  "problems": []}
 ~~~
 
 Each process records itself at startup and refreshes `last_seen` as it serves requests (at most every 30 seconds), so
-the health checks a deployment already runs keep an idle one listed. `problems` holds `instances_not_shared` and
-`instances_versions_differ`, the same as the alerts of those names; both are also logged at startup.
+the health checks a deployment already runs keep an idle one listed. `cache` is the Redis-compatible server it keeps
+its response cache and rate limits in, as it started: the URL with its password redacted, and what the server said it
+is from `INFO` (`null` when it didn't answer). `cache` is `null` for a process caching in its own memory, and for one
+started before 0.59, until it restarts. `problems` holds `instances_not_shared`, `instances_cache_differs` (the URLs
+differ) and `instances_versions_differ`, the same as the alerts of those names; all three are also logged at
+startup.
 
 ## Run history
 

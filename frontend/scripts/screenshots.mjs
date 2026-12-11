@@ -292,6 +292,13 @@ const go = async (path, ready) => {
   if (ready) await page.waitForSelector(ready, { timeout: 15_000 });
   await wait(700);
 };
+const blur = () => page.evaluate(() => document.activeElement?.blur());
+// The API Designer's connection: its picker's list, searched by name
+const pickConnection = async (name) => {
+  await page.click('#run-connection');
+  await page.getByLabel('Find a connection').fill(name);
+  await page.keyboard.press('Enter');
+};
 const shot = async (name, height = 900, width = 1400) => {
   await page.setViewportSize({ width, height });
   await wait(400);
@@ -305,16 +312,26 @@ const shot = async (name, height = 900, width = 1400) => {
 await go('/connections', 'table.grid tbody tr');
 await shot('guide-01-connections', 560);
 await go('/designer', '.cm-content');
-await page.selectOption('#run-connection', 'examples');
+await pickConnection('examples');
 await page.locator('.cm-content').first().click();
 await page.keyboard.press('Control+a');
 await page.keyboard.type(
   'SELECT film_id, title, rating, rental_rate\nFROM film\nWHERE rating = :rating\nORDER BY title',
 );
 await page.keyboard.press('Escape'); // close the completion popup
+await page.fill('#run-param-rating', 'PG');
 await page.locator('.runner-side').getByRole('tab', { name: 'Schema' }).click();
 await wait(700);
 await shot('guide-01-api-designer', 820);
+// Save as API: New API, filled in from the Designer - its SQL, connection and :rating typed as run
+await page.click('#run-save-as-api-button');
+await page.waitForSelector('#q-filename');
+await page.fill('#q-filename', 'films_by_rating');
+await page.fill('#q-author', 'you');
+await page.fill('#q-description', 'Films with a given rating');
+await blur();
+await wait(500);
+await shot('guide-01-save-as-api', 900);
 
 await seed();
 
@@ -379,7 +396,7 @@ await go('/catalog', '.cat-table tbody tr'); // API Catalog: every saved query a
 await shot('api-catalog', 860);
 
 await go('/designer', '.cm-content');
-await page.selectOption('#run-connection', 'examples');
+await pickConnection('examples');
 await page.locator('.cm-content').first().click();
 await page.keyboard.press('Control+a');
 await page.keyboard.type(
@@ -388,10 +405,8 @@ await page.keyboard.type(
     'ORDER BY rentals DESC',
 );
 await page.keyboard.press('Escape'); // close the completion popup
-const side = page.locator('.runner-side');
-await side.getByRole('tab', { name: 'Settings' }).click();
-await page.fill('#run-params', '{"min_rentals": 5}');
-await side.getByRole('tab', { name: 'Schema' }).click();
+await page.fill('#run-param-min_rentals', '5');
+await page.locator('.runner-side').getByRole('tab', { name: 'Schema' }).click();
 await page.click('#run-button');
 await page.waitForSelector('table.rs tbody tr', { timeout: 15_000 });
 await shot('run-sql', 1180);
@@ -420,7 +435,6 @@ await shot('audit-log', 1000);
 // The how-to guides' own shots (guide-NN-*.png, in how-to/NN-*.md): the forms, tabs and screens the tour above
 // doesn't show, each as the guide's step has it.
 const drawer = page.locator('#drawer');
-const blur = () => page.evaluate(() => document.activeElement?.blur());
 await go('/connections', 'table.grid tbody tr');
 await page.getByRole('button', { name: 'New connection' }).click();
 await page.waitForSelector('#c-db');
@@ -439,7 +453,7 @@ await wait(300);
 await shot('guide-02-new-connection', 900);
 
 await go('/designer', '.cm-content');
-await page.selectOption('#run-connection', 'examples');
+await pickConnection('examples');
 await page.locator('.runner-side').getByRole('tab', { name: 'Schema' }).click();
 await page.locator('.runner-side').getByText('film', { exact: true }).first().click();
 await page.locator('.cm-content').first().click();
