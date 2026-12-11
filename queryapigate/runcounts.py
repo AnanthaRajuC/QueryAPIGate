@@ -448,10 +448,14 @@ def percentile(buckets, p, max_ms=None):
     return None
 
 
-def metrics(workspace, name, version=None, window='24h', now=None):
+def metrics(workspace, name=None, version=None, window='24h', now=None):
     """A saved query's figures over the last ``window`` (WINDOWS) - one version's, or every version's: a summary with
     its availability and latency percentiles, a series of hours (24h, 7d) or days (30d, 90d) with every slot in it, runs
-    by version, by caller and by the door they came through. What the Metrics tab draws."""
+    by version, by caller and by the door they came through. What a query's Metrics tab draws.
+
+    With ``name`` None, every saved query of the workspace together - what Observability's Metrics draws: the same
+    figures, with runs by query (the TOP_QUERIES with the most runs, each with its own figures) in place of runs by
+    version."""
     from . import history
     hours, step = WINDOWS[window]
     history.flush()
@@ -465,8 +469,11 @@ def metrics(workspace, name, version=None, window='24h', now=None):
         first = now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=hours - 1)
         slots = [(first + timedelta(days=i)).strftime('%Y-%m-%d') for i in range(hours)]
         start, slot, width = f'{slots[0]} 00', 'substr(hour, 1, 10)', 10
-    where, params = 'workspace = ? AND query_name = ? AND hour >= ?', [workspace, name, start]
-    if version is not None:
+    if name is None:
+        where, params = 'workspace = ? AND hour >= ?', [workspace, start]
+    else:
+        where, params = 'workspace = ? AND query_name = ? AND hour >= ?', [workspace, name, start]
+    if name is not None and version is not None:
         where += ' AND version = ?'
         params.append(version)
     conn = db.connection()
@@ -510,8 +517,11 @@ def metrics(workspace, name, version=None, window='24h', now=None):
     sources = list(conn.execute(
         'SELECT source, SUM(runs) AS runs, SUM(errors) AS errors, SUM(timed) AS timed, SUM(duration_ms) AS duration_ms '
         f'FROM query_caller_hours WHERE {where} GROUP BY source', params))
-    detail_where, detail_params = 'workspace = ? AND query_name = ?', [workspace, name]
-    if version is not None:
+    detail_where, detail_params = 'workspace = ?', [workspace]
+    if name is not None:
+        detail_where += ' AND query_name = ?'
+        detail_params.append(name)
+    if name is not None and version is not None:
         detail_where += ' AND version = ?'
         detail_params.append(version)
     detail_since = conn.execute(f'SELECT MIN(hour) AS since FROM query_caller_hours WHERE {detail_where}',
@@ -550,9 +560,7 @@ def metrics(workspace, name, version=None, window='24h', now=None):
                 'avg_ms': round(float(row['duration_ms']) / timed, 2) if timed else None}
 
     suffix = ':00:00' if step == 'hour' else ' 00:00:00'
-    return {
-        'query': name,
-        'version': version,
+    common = {
         'window': window,
         'step': step,
         'from': f'{slots[0]}{suffix}',
@@ -561,9 +569,49 @@ def metrics(workspace, name, version=None, window='24h', now=None):
         'last_run_at': last_run,
         'summary': figures(total, overall),
         'series': [{'at': f'{at}{suffix}', **figures(series[at], latency[at])} for at in slots],
-        'versions': [{'version': number, 'runs': [runs.get(at, 0) for at in slots]}
-                     for number, runs in sorted(by_version.items(), reverse=True)],
         'callers': [per_caller(row) for row in shown],
         'other_callers': {'callers': len(rest), 'runs': sum(int(row['runs']) for row in rest)},
         'sources': sorted((per_source(row) for row in sources), key=lambda row: (-row['runs'], row['source'])),
+    }
+    if name is None:
+        return {**common, **_per_query(conn, where, params, figures)}
+    return {
+        'query': name,
+        'version': version,
+        **common,
+        'versions': [{'version': number, 'runs': [runs.get(at, 0) for at in slots]}
+                     for number, runs in sorted(by_version.items(), reverse=True)],
+    }
+
+TOP_QUERIES = 100
+
+
+def _per_query(conn, where, params, figures):
+    """Every query's figures over a window (metrics() with no query): the TOP_QUERIES with the most runs, most first,
+    and the rest together."""
+    rows = list(conn.execute(
+        'SELECT query_name, SUM(runs) AS runs, SUM(errors) AS errors, SUM(timed) AS timed, '
+        'SUM(duration_ms) AS duration_ms, MAX(max_duration_ms) AS max_ms, SUM(counted) AS counted, '
+        f'SUM(rows_returned) AS rows_returned, MAX(last_run) AS last_run FROM query_run_hours WHERE {where} '
+        'GROUP BY query_name', params))
+    rows.sort(key=lambda row: (-int(row['runs']), row['query_name']))
+    shown, rest = rows[:TOP_QUERIES], rows[TOP_QUERIES:]
+    names = {row['query_name'] for row in shown}
+    buckets: dict = {}
+    for row in conn.execute(
+            f'SELECT query_name, bucket, SUM(runs) AS runs FROM query_run_latency WHERE {where} '
+            'GROUP BY query_name, bucket', params):
+        if row['query_name'] in names:
+            buckets.setdefault(row['query_name'], {})[int(row['bucket'])] = int(row['runs'])
+
+    def per_query(row):
+        counts = {'runs': int(row['runs']), 'errors': int(row['errors']), 'timed': int(row['timed']),
+                  'duration_ms': float(row['duration_ms']), 'max_ms': float(row['max_ms']),
+                  'counted': int(row['counted']), 'rows': int(row['rows_returned'])}
+        return {'query': row['query_name'], **figures(counts, buckets.get(row['query_name'], {})),
+                'last_run_at': row['last_run']}
+
+    return {
+        'queries': [per_query(row) for row in shown],
+        'other_queries': {'queries': len(rest), 'runs': sum(int(row['runs']) for row in rest)},
     }

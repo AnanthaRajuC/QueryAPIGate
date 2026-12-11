@@ -5055,6 +5055,202 @@
         ],
         "type": "object"
       },
+      "RunMetrics": {
+        "description": "Every saved query of the workspace together over a window, from every run counted by the hour (runcounts.py): as `QueryMetrics` has them for one query, with runs by query in place of runs by version. Times are in the server's time zone.",
+        "properties": {
+          "callers": {
+            "description": "The 20 callers with the most runs, most first.",
+            "items": {
+              "properties": {
+                "avg_ms": {
+                  "nullable": true,
+                  "type": "number"
+                },
+                "avg_rows": {
+                  "nullable": true,
+                  "type": "number"
+                },
+                "caller": {
+                  "nullable": true,
+                  "type": "string"
+                },
+                "errors": {
+                  "type": "integer"
+                },
+                "last_run_at": {
+                  "nullable": true,
+                  "type": "string"
+                },
+                "runs": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "caller",
+                "runs",
+                "errors",
+                "avg_ms",
+                "avg_rows",
+                "last_run_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "detail_since": {
+            "description": "The first hour with latency and caller detail.",
+            "nullable": true,
+            "type": "string"
+          },
+          "from": {
+            "description": "The start of the first point.",
+            "type": "string"
+          },
+          "last_run_at": {
+            "nullable": true,
+            "type": "string"
+          },
+          "other_callers": {
+            "properties": {
+              "callers": {
+                "type": "integer"
+              },
+              "runs": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "callers",
+              "runs"
+            ],
+            "type": "object"
+          },
+          "other_queries": {
+            "description": "The queries past the first 100, together.",
+            "properties": {
+              "queries": {
+                "type": "integer"
+              },
+              "runs": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "queries",
+              "runs"
+            ],
+            "type": "object"
+          },
+          "queries": {
+            "description": "The 100 queries with the most runs, most first, each with its figures over the window.",
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/QueryMetricsPoint"
+                },
+                {
+                  "properties": {
+                    "last_run_at": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "query": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "query",
+                    "last_run_at"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "type": "array"
+          },
+          "series": {
+            "description": "Every hour or day of the window, oldest first - with no runs as well.",
+            "items": {
+              "$ref": "#/components/schemas/QueryMetricsSlot"
+            },
+            "type": "array"
+          },
+          "sources": {
+            "description": "Runs by the door they came through, most first.",
+            "items": {
+              "properties": {
+                "avg_ms": {
+                  "nullable": true,
+                  "type": "number"
+                },
+                "errors": {
+                  "type": "integer"
+                },
+                "runs": {
+                  "type": "integer"
+                },
+                "source": {
+                  "enum": [
+                    "rest",
+                    "mcp",
+                    "export",
+                    "dataplane"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "source",
+                "runs",
+                "errors",
+                "avg_ms"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "step": {
+            "description": "An hour a point for 24h and 7d, a day for 30d and 90d.",
+            "enum": [
+              "hour",
+              "day"
+            ],
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/QueryMetricsPoint"
+          },
+          "to": {
+            "description": "Now, on the server.",
+            "type": "string"
+          },
+          "window": {
+            "enum": [
+              "24h",
+              "7d",
+              "30d",
+              "90d"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "window",
+          "step",
+          "from",
+          "to",
+          "detail_since",
+          "last_run_at",
+          "summary",
+          "series",
+          "queries",
+          "other_queries",
+          "callers",
+          "other_callers",
+          "sources"
+        ],
+        "type": "object"
+      },
       "Schema": {
         "properties": {
           "notes": {
@@ -12629,6 +12825,84 @@
           }
         },
         "summary": "Who you are: your name, role and what it may do",
+        "tags": [
+          "Management API v1"
+        ]
+      }
+    },
+    "/api/v1/metrics": {
+      "get": {
+        "description": "The workspace's runs, read from every run counted (as a query's /metrics is) - on PostgreSQL every instance's. Needs a role that may observe.",
+        "operationId": "run_metrics",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "window",
+            "schema": {
+              "default": "24h",
+              "enum": [
+                "24h",
+                "7d",
+                "30d",
+                "90d"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunMetrics"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not an administrator (admin_only), or not one whose role may (role_forbidden)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not found"
+          }
+        },
+        "summary": "Every saved query together: availability, latency percentiles, activity, runs by query, callers and doors over a window",
         "tags": [
           "Management API v1"
         ]

@@ -17,7 +17,7 @@ const SCREENS: [string, string, string, string?][] = [
   ['Access', 'Access', 'API KEYS', 'Access map'],
   ['Access', 'Access', 'example-owner', 'Administrators'], // the example workspace's members
   ['Observability', 'Observability', 'What needs attention now', 'Alerts'],
-  ['Observability', 'Observability', 'Requests by status', 'Metrics'],
+  ['Observability', 'Observability', 'Latency by hour', 'Metrics'],
   ['Observability', 'Observability', 'load_examples', 'Audit log'],
   ['Settings', 'Settings', 'QUERYAPIGATE_HOME'],
   ['Help', 'Help', 'Quick reference'],

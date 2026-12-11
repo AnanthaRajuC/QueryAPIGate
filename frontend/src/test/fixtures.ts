@@ -117,6 +117,7 @@ export function baseRoutes(): Record<string, (call: { search: URLSearchParams })
       keep_days: 400,
     }),
     'GET /api/v1/queries/*/metrics': ({ search }) => queryMetrics(search),
+    'GET /api/v1/metrics': ({ search }) => runMetrics(search),
     'GET /api/v1/queries/*/versions/*/flow': () => ({
       tables: ['film'],
       sources: [{ catalog: null, schema: null, table: 'film' }],
@@ -314,5 +315,38 @@ export function queryMetrics(search: URLSearchParams) {
       { source: 'rest', runs: 32, errors: 1, avg_ms: 7 },
       { source: 'mcp', runs: 8, errors: 0, avg_ms: 3 },
     ],
+  };
+}
+
+/** Every query's Metrics (GET /api/v1/metrics) for the window asked: films' figures as queryMetrics() has them, split
+ * between two APIs - films and rentals - with two more past the top. */
+export function runMetrics(search: URLSearchParams) {
+  const rest: Partial<ReturnType<typeof queryMetrics>> = { ...queryMetrics(search) };
+  delete rest.query;
+  delete rest.version;
+  delete rest.versions;
+  const api = (query: string, runs: number, errors: number, p95: number, last: string | null) => ({
+    query,
+    runs,
+    errors,
+    availability: runs ? Math.round((1000 * (runs - errors)) / runs) / 10 : null,
+    avg_ms: p95 / 2,
+    max_ms: p95 * 2,
+    p50: p95 / 3,
+    p75: p95 / 2,
+    p90: p95 * 0.8,
+    p95,
+    p99: p95 * 1.5,
+    avg_rows: 2,
+    rows: runs * 2,
+    last_run_at: last,
+  });
+  return {
+    ...rest,
+    queries: [
+      api('films', 30, 0, 7.5, '2026-10-03T23:20:00+00:00'),
+      api('rentals', 8, 1, 30, '2026-10-03T23:10:00+00:00'),
+    ],
+    other_queries: { queries: 2, runs: 2 },
   };
 }

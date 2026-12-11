@@ -1,0 +1,638 @@
+import { useCallback, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+
+import { Time } from '@/components/Time';
+import {
+  availabilityTone,
+  dateName,
+  dayName,
+  DOORS,
+  formatMs,
+  formatPercent,
+  hourName,
+  PERCENTILES,
+  pointName,
+  runsText,
+  WINDOWS,
+  type MetricsData,
+  type MetricsPoint,
+  type MetricsWindow,
+  type Percentile,
+} from '@/lib/runMetrics';
+
+// The charts and tables of figures from every run counted by the hour (runcounts.py): a query's Metrics tab
+// (features/repository/metrics.tsx) and Observability's Metrics (every query together) draw the same ones. Each section
+// is a card under a SectionHead; the helpers they share are lib/runMetrics.ts. Styled by classic.css (.qm-*).
+
+/** The window picker: 24h, 7d, 30d, 90d. */
+export function WindowPicker({
+  value,
+  onChange,
+}: {
+  value: MetricsWindow;
+  onChange: (w: MetricsWindow) => void;
+}) {
+  return (
+    <div className="seg" role="group" aria-label="Window">
+      {WINDOWS.map((w) => (
+        <button
+          key={w.id}
+          type="button"
+          className={value === w.id ? 'on' : undefined}
+          aria-pressed={value === w.id}
+          onClick={() => onChange(w.id)}
+        >
+          {w.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** When the window starts, on the server's clock. */
+export function WindowRange({ data }: { data: MetricsData }) {
+  return (
+    <span className="hint" title="Times are the server's">
+      {dateName(data.from)} {data.step === 'hour' ? hourName(data.from) : ''} – now
+    </span>
+  );
+}
+
+export function SectionHead({ id, title, children }: { id: string; title: string; children: ReactNode }) {
+  return (
+    <div className="qm-head">
+      <h3 id={`qm-${id}-h`}>
+        <SectionIcon id={id} />
+        {title}
+      </h3>
+      <p>{children}</p>
+    </div>
+  );
+}
+
+/** Latency and callers are counted since schema 24: a window reaching back further says so. */
+export function DetailNote({ data }: { data: MetricsData }) {
+  if (!data.detail_since || data.detail_since <= data.from) return null;
+  return (
+    <p className="hint qm-note">
+      Latency and callers are counted since {dateName(data.detail_since)} {hourName(data.detail_since)} - the
+      upgrade that added them. Runs and errors go back further.
+    </p>
+  );
+}
+
+/** Latency percentiles - one picked, charted by hour or day beside the average. */
+export function PerformanceCard({ data }: { data: MetricsData }) {
+  const [pick, setPick] = useState<Percentile>('p75');
+  const s = data.summary;
+  return (
+    <div className="qm-card">
+      <div className="qm-percentiles">
+        {PERCENTILES.map((p) => (
+          <button
+            key={p}
+            type="button"
+            className={'qm-figure qm-pick' + (pick === p ? ' on' : '')}
+            aria-pressed={pick === p}
+            onClick={() => setPick(p)}
+          >
+            <span className="qm-figure-label">{p}</span>
+            <span className="qm-figure-value">{formatMs(s[p])}</span>
+          </button>
+        ))}
+        <div className="qm-figure">
+          <span className="qm-figure-label">Average</span>
+          <span className="qm-figure-value">{formatMs(s.avg_ms)}</span>
+        </div>
+      </div>
+      <div className="qm-sub">
+        <div className="qm-sub-head">
+          <h4>
+            Latency by {data.step}, {pick} and average
+          </h4>
+        </div>
+        <LineChart
+          data={data}
+          series={[
+            { key: pick, name: pick, className: 'qm-line-accent', value: s[pick] },
+            { key: 'avg_ms', name: 'Average', className: 'qm-line-quiet', value: s.avg_ms },
+          ]}
+          format={formatMs}
+          floor={() => 0}
+          ceiling={(highest) => highest * 1.1}
+          label="Latency"
+          empty="No timed runs in this window - a run that fails has no timing."
+        />
+      </div>
+    </div>
+  );
+}
+
+/** The share of runs that succeeded: the window's figure, a bar a point, and a chart of it. */
+export function AvailabilityCard({ data, long }: { data: MetricsData; long: string }) {
+  const s = data.summary;
+  return (
+    <div className="qm-card">
+      <div className="qm-pair">
+        <div className="qm-figure">
+          <span className="qm-figure-label">Availability ({data.window})</span>
+          <span className={'qm-figure-value tone-' + availabilityTone(s)}>
+            {formatPercent(s.availability)}
+          </span>
+        </div>
+        <div className="qm-figure">
+          <span className="qm-figure-label">Failed runs ({data.window})</span>
+          <span className="qm-figure-value">{s.errors.toLocaleString()}</span>
+        </div>
+      </div>
+      <div className="qm-sub">
+        <div className="qm-sub-head">
+          <h4>Availability over {long}</h4>
+          <span className={'qm-figure-inline tone-' + availabilityTone(s)}>
+            Availability {formatPercent(s.availability)}
+          </span>
+        </div>
+        <AvailabilityStrip data={data} />
+      </div>
+      <div className="qm-sub">
+        <div className="qm-sub-head">
+          <h4>Availability by {data.step}</h4>
+        </div>
+        <LineChart
+          data={data}
+          series={[
+            { key: 'availability', name: 'Availability', className: 'qm-line-ok', value: s.availability },
+          ]}
+          format={formatPercent}
+          floor={(lowest) => Math.max(0, Math.min(95, Math.floor(lowest - 1)))}
+          ceiling={() => 100}
+          label="Availability"
+        />
+      </div>
+    </div>
+  );
+}
+
+/** Runs by hour or day with the failures on top, then `children` (runs by version, by API), then rows a run. */
+export function ActivityCard({ data, children }: { data: MetricsData; children?: ReactNode }) {
+  return (
+    <div className="qm-card">
+      <div className="qm-sub">
+        <div className="qm-sub-head">
+          <h4>Runs by {data.step}</h4>
+          <span className="qm-legend">
+            <i className="qm-key ok" /> Succeeded <i className="qm-key bad" /> Failed
+          </span>
+        </div>
+        <RunBars data={data} />
+      </div>
+      {children}
+      <div className="qm-sub">
+        <div className="qm-sub-head">
+          <h4>Rows a run returned, by {data.step}</h4>
+        </div>
+        <LineChart
+          data={data}
+          series={[
+            {
+              key: 'avg_rows',
+              name: 'Rows a run',
+              className: 'qm-line-accent',
+              value: data.summary.avg_rows,
+            },
+          ]}
+          format={(n) => (n === null || n === undefined ? '—' : n.toLocaleString())}
+          floor={() => 0}
+          ceiling={(highest) => highest * 1.1 || 1}
+          label="Rows a run"
+          empty="No successful runs in this window."
+        />
+      </div>
+    </div>
+  );
+}
+
+/** A labelled share bar a row, as Activity's runs by version. */
+export function ShareSub({
+  title,
+  rows,
+  wide,
+}: {
+  title: string;
+  rows: { label: string; value: number }[];
+  wide?: boolean;
+}) {
+  return (
+    <div className="qm-sub">
+      <div className="qm-sub-head">
+        <h4>{title}</h4>
+      </div>
+      <ShareBars rows={rows} wide={wide} />
+    </div>
+  );
+}
+
+export function SectionIcon({ id }: { id: string }) {
+  const paths: Record<string, string> = {
+    availability: 'M3 12h4l3 -8 4 16 3 -8h4',
+    performance: 'M13 2 4 14h7l-1 8 9 -12h-7z',
+    activity: 'M3 17l6 -6 4 4 8 -8M15 7h6v6',
+    callers:
+      'M16 21v-2a4 4 0 0 0 -4 -4H6a4 4 0 0 0 -4 4v2M9 11a4 4 0 1 0 0 -8 4 4 0 0 0 0 8M22 21v-2a4 4 0 0 0 -3 -3.9M16 3.1a4 4 0 0 1 0 7.8',
+    served: 'M3 5h18v6H3zM3 13h18v6H3zM7 8h.01M7 16h.01',
+    apis: 'M8 8l-4 4 4 4M16 8l4 4 -4 4M14 5l-4 14',
+    live: 'M12 10a2 2 0 1 0 0 4 2 2 0 0 0 0 -4M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14',
+  };
+  return (
+    <svg className="qm-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path d={paths[id]} />
+    </svg>
+  );
+}
+
+/** Where a window's axis is labelled: a point index and its text, `Now` last. */
+function ticks(data: MetricsData): { at: number; text: string }[] {
+  const n = data.series.length;
+  const out: { at: number; text: string }[] = [];
+  data.series.forEach((p, i) => {
+    if (i === n - 1) return;
+    if (data.window === '24h' && i % 6 === 0) out.push({ at: i, text: hourName(p.at) });
+    else if (data.window === '7d' && p.at.slice(11, 13) === '00') out.push({ at: i, text: dayName(p.at) });
+    else if (data.window === '30d' && i % 7 === 0) out.push({ at: i, text: dateName(p.at) });
+    else if (data.window === '90d' && i % 15 === 0) out.push({ at: i, text: dateName(p.at) });
+  });
+  return [...out.filter((t) => n - 1 - t.at >= n / 10), { at: n - 1, text: 'Now' }];
+}
+
+function Axis({ data }: { data: MetricsData }) {
+  const n = data.series.length;
+  return (
+    <div className="qm-axis" aria-hidden="true">
+      {ticks(data).map((t) => (
+        <span
+          key={t.at}
+          style={
+            t.text === 'Now'
+              ? { right: 0 }
+              : { left: `${((t.at + 0.5) / n) * 100}%`, transform: 'translateX(-50%)' }
+          }
+        >
+          {t.text}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/** A bar a point, coloured by how its runs went - gray with none - as the reference's uptime strip. */
+function AvailabilityStrip({ data }: { data: MetricsData }) {
+  return (
+    <div className="qm-strip-wrap">
+      <div
+        className={'qm-strip' + (data.series.length > 100 ? ' dense' : '')}
+        role="img"
+        aria-label={`Availability by ${data.step}: ${data.series.filter((p) => availabilityTone(p) !== 'none' && availabilityTone(p) !== 'ok').length} with failures, ${data.series.filter((p) => !p.runs).length} without runs`}
+      >
+        {data.series.map((p) => (
+          <span
+            key={p.at}
+            className={'qm-cell tone-' + availabilityTone(p)}
+            title={`${pointName(p.at, data.step)} — ${p.runs ? `${runsText(p.runs)}, ${p.errors.toLocaleString()} failed, ${formatPercent(p.availability)}` : 'no runs'}`}
+          />
+        ))}
+      </div>
+      <Axis data={data} />
+    </div>
+  );
+}
+
+/** How wide a chart is drawn until it's measured - jsdom never measures. */
+const DEFAULT_WIDTH = 800;
+const VH = 190;
+
+/** The width of the element `ref` is put on, in CSS pixels, kept as it resizes: a chart is drawn at its own size,
+ * so its labels stay the size of the page's text rather than scaling with the SVG. */
+function useWidth() {
+  const [width, setWidth] = useState(DEFAULT_WIDTH);
+  const observer = useRef<ResizeObserver | null>(null);
+  const ref = useCallback((el: HTMLElement | null) => {
+    observer.current?.disconnect();
+    observer.current = null;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    observer.current = new ResizeObserver(([entry]) => {
+      const next = Math.round(entry?.contentRect.width ?? 0);
+      if (next > 0) setWidth(next);
+    });
+    observer.current.observe(el);
+  }, []);
+  return [width, ref] as const;
+}
+const PAD = { top: 10, right: 8, bottom: 6, left: 56 };
+
+type Series = {
+  key: keyof MetricsPoint;
+  name: string;
+  className: string;
+  /** The window's figure, beside its name in the legend. */
+  value: number | null;
+};
+
+/** One measure over the window, a line a series - broken where a point has no value - on one axis, with a crosshair
+ * and the point's figures on hover. */
+function LineChart({
+  data,
+  series,
+  format,
+  floor,
+  ceiling,
+  label,
+  empty = 'No runs to chart in this window.',
+}: {
+  data: MetricsData;
+  series: Series[];
+  /** What it says with nothing to draw. */
+  empty?: string;
+  format: (n: number | null | undefined) => string;
+  floor: (lowest: number) => number;
+  ceiling: (highest: number) => number;
+  label: string;
+}) {
+  const [hover, setHover] = useState<number | null>(null);
+  const [VW, measured] = useWidth();
+  const n = data.series.length;
+  const values = series.map((s) => data.series.map((p) => p[s.key] as number | null));
+  const all = values.flat().filter((x): x is number => x !== null);
+  if (!all.length) return <p className="hint qm-empty">{empty}</p>;
+  const lo = floor(Math.min(...all));
+  const hi = Math.max(ceiling(Math.max(...all)), lo + 1e-9);
+  const w = VW - PAD.left - PAD.right;
+  const h = VH - PAD.top - PAD.bottom;
+  const x = (i: number) => PAD.left + (n === 1 ? w / 2 : (i / (n - 1)) * w);
+  const y = (v: number) => PAD.top + h - ((v - lo) / (hi - lo)) * h;
+  const path = (line: (number | null)[]) => {
+    let d = '';
+    let open = false;
+    line.forEach((v, i) => {
+      if (v === null) {
+        open = false;
+        return;
+      }
+      d += `${open ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`;
+      open = true;
+    });
+    return d;
+  };
+  // a lone point between gaps draws no line: a dot shows it
+  const lone = (line: (number | null)[]) =>
+    line.flatMap((v, i) => (v !== null && line[i - 1] == null && line[i + 1] == null ? [i] : []));
+  const grid = [0, 0.5, 1].map((f) => lo + (hi - lo) * f);
+  const move = (e: MouseEvent<SVGSVGElement>) => {
+    const box = e.currentTarget.getBoundingClientRect();
+    const at = ((e.clientX - box.left) / box.width) * VW;
+    const i = n === 1 ? 0 : Math.round(((at - PAD.left) / w) * (n - 1));
+    setHover(Math.max(0, Math.min(n - 1, i)));
+  };
+  const point = hover === null ? null : data.series[hover]!;
+  return (
+    <div className="qm-chart">
+      <div className="qm-plot" ref={measured}>
+        <svg
+          viewBox={`0 0 ${VW} ${VH}`}
+          role="img"
+          aria-label={`${label} by ${data.step}`}
+          onMouseMove={move}
+          onMouseLeave={() => setHover(null)}
+        >
+          {grid.map((g) => (
+            <g key={g}>
+              <line x1={PAD.left} x2={VW - PAD.right} y1={y(g)} y2={y(g)} className="qm-grid" />
+              <text x={PAD.left - 8} y={y(g) + 4} className="qm-tick" textAnchor="end">
+                {format(g)}
+              </text>
+            </g>
+          ))}
+          {series.map((s, k) => (
+            <g key={s.name} className={s.className}>
+              <path d={path(values[k]!)} className="qm-line" />
+              {lone(values[k]!).map((i) => (
+                <circle key={i} cx={x(i)} cy={y(values[k]![i]!)} r={3} className="qm-dot" />
+              ))}
+            </g>
+          ))}
+          {hover !== null ? (
+            <g>
+              <line x1={x(hover)} x2={x(hover)} y1={PAD.top} y2={VH - PAD.bottom} className="qm-cross" />
+              {series.map((s, k) =>
+                values[k]![hover] === null ? null : (
+                  <circle
+                    key={s.name}
+                    cx={x(hover)}
+                    cy={y(values[k]![hover]!)}
+                    r={4}
+                    className={'qm-hover-dot ' + s.className}
+                  />
+                ),
+              )}
+            </g>
+          ) : null}
+        </svg>
+        {point ? (
+          <div
+            className="qm-tip"
+            style={
+              hover! / n > 0.6
+                ? { right: `${100 - (x(hover!) / VW) * 100 + 1}%` }
+                : { left: `${(x(hover!) / VW) * 100 + 1}%` }
+            }
+          >
+            <strong>{pointName(point.at, data.step)}</strong>
+            {series.map((s, k) => (
+              <span key={s.name}>
+                <i className={'qm-key ' + s.className} /> {s.name} {format(values[k]![hover!])}
+              </span>
+            ))}
+            <span className="hint">{point.runs ? runsText(point.runs) : 'No runs'}</span>
+          </div>
+        ) : null}
+      </div>
+      <div className="qm-chart-axis" style={{ marginLeft: `${(PAD.left / VW) * 100}%` }}>
+        <Axis data={data} />
+      </div>
+      <ul className="qm-legend-list">
+        {series.map((s) => (
+          <li key={s.name}>
+            <i className={'qm-key ' + s.className} />
+            <span>{s.name}</span>
+            <span className="qm-legend-value">
+              {format(s.value)} <span className="hint">over the window</span>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** Runs a point, those that failed stacked on top. */
+function RunBars({ data }: { data: MetricsData }) {
+  const max = Math.max(1, ...data.series.map((p) => p.runs));
+  return (
+    <div className="qm-strip-wrap">
+      <div
+        className={'qm-bars' + (data.series.length > 100 ? ' dense' : '')}
+        role="img"
+        aria-label="Runs by point"
+      >
+        {data.series.map((p) => (
+          <div
+            key={p.at}
+            className="qm-bar-col"
+            title={`${pointName(p.at, data.step)} — ${runsText(p.runs)}${p.errors ? `, ${p.errors.toLocaleString()} failed` : ''}`}
+          >
+            {p.errors ? (
+              <div className="qm-bar bad" style={{ height: `${(100 * p.errors) / max}%` }} />
+            ) : null}
+            {p.runs - p.errors ? (
+              <div className="qm-bar ok" style={{ height: `${(100 * (p.runs - p.errors)) / max}%` }} />
+            ) : null}
+          </div>
+        ))}
+      </div>
+      <Axis data={data} />
+      <span className="hint qm-max">
+        Busiest {data.step}: {runsText(max === 1 && !data.summary.runs ? 0 : max)}
+      </span>
+    </div>
+  );
+}
+
+export function ShareBars({
+  rows,
+  wide,
+}: {
+  rows: { label: string; value: number }[];
+  /** Room for a long label, such as an API's name. */
+  wide?: boolean;
+}) {
+  const total = rows.reduce((a, r) => a + r.value, 0) || 1;
+  return (
+    <div className={'qm-shares' + (wide ? ' wide' : '')}>
+      {rows.map((r) => (
+        <div className="bar-row" key={r.label}>
+          <span className="bl" title={r.label}>
+            {r.label}
+          </span>
+          <div className="bar-track">
+            <div className="bar-fill" style={{ width: `${Math.max(1, (100 * r.value) / total)}%` }} />
+          </div>
+          <span className="bv">{Math.round((100 * r.value) / total)}%</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function Callers({ data }: { data: MetricsData }) {
+  if (!data.callers.length) return <p className="hint qm-empty">No runs by a caller in this window.</p>;
+  const total = data.callers.reduce((a, c) => a + c.runs, 0) + data.other_callers.runs;
+  return (
+    <div className="qm-card qm-table-card">
+      <table className="qm-table">
+        <thead>
+          <tr>
+            <th scope="col">Caller</th>
+            <th scope="col">Share</th>
+            <th scope="col" className="num">
+              Runs
+            </th>
+            <th scope="col" className="num">
+              Failed
+            </th>
+            <th scope="col" className="num">
+              Avg time
+            </th>
+            <th scope="col" className="num">
+              Avg rows
+            </th>
+            <th scope="col">Last run</th>
+          </tr>
+        </thead>
+        <tbody>
+          {data.callers.map((c) => (
+            <tr key={c.caller ?? ''}>
+              <td className="mono" title={c.caller ?? undefined}>
+                {c.caller ?? <span className="hint">no caller (open access)</span>}
+              </td>
+              <td className="qm-share">
+                <div className="bar-track">
+                  <div className="bar-fill" style={{ width: `${Math.max(1, (100 * c.runs) / total)}%` }} />
+                </div>
+                <span>{Math.round((100 * c.runs) / total)}%</span>
+              </td>
+              <td className="num">{c.runs.toLocaleString()}</td>
+              <td className={'num' + (c.errors ? ' tone-bad' : '')}>{c.errors.toLocaleString()}</td>
+              <td className="num">{formatMs(c.avg_ms)}</td>
+              <td className="num">{c.avg_rows === null ? '—' : c.avg_rows.toLocaleString()}</td>
+              <td>
+                <Time value={c.last_run_at} seconds={false} />
+              </td>
+            </tr>
+          ))}
+          {data.other_callers.callers ? (
+            <tr>
+              <td className="hint">
+                {data.other_callers.callers.toLocaleString()} more{' '}
+                {data.other_callers.callers === 1 ? 'caller' : 'callers'}
+              </td>
+              <td className="qm-share">
+                <span>{Math.round((100 * data.other_callers.runs) / total)}%</span>
+              </td>
+              <td className="num">{data.other_callers.runs.toLocaleString()}</td>
+              <td colSpan={4} />
+            </tr>
+          ) : null}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** Runs by the door they came through: REST, MCP, an export, the data plane. */
+export function DoorsTable({ data }: { data: MetricsData }) {
+  const total = data.sources.reduce((a, x) => a + x.runs, 0) || 1;
+  if (!data.sources.length) return <p className="hint qm-empty">No runs in this window.</p>;
+  return (
+    <table className="qm-table">
+      <thead>
+        <tr>
+          <th scope="col">Door</th>
+          <th scope="col">Share</th>
+          <th scope="col" className="num">
+            Runs
+          </th>
+          <th scope="col" className="num">
+            Failed
+          </th>
+          <th scope="col" className="num">
+            Avg time
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {data.sources.map((x) => (
+          <tr key={x.source}>
+            <td>{DOORS[x.source] ?? x.source}</td>
+            <td className="qm-share">
+              <div className="bar-track">
+                <div className="bar-fill" style={{ width: `${Math.max(1, (100 * x.runs) / total)}%` }} />
+              </div>
+              <span>{Math.round((100 * x.runs) / total)}%</span>
+            </td>
+            <td className="num">{x.runs.toLocaleString()}</td>
+            <td className={'num' + (x.errors ? ' tone-bad' : '')}>{x.errors.toLocaleString()}</td>
+            <td className="num">{formatMs(x.avg_ms)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}

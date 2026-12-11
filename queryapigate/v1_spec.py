@@ -675,6 +675,52 @@ SCHEMAS = {
                                                  'avg_ms': {'type': 'number', 'nullable': True}}}},
         },
     },
+    'RunMetrics': {
+        'type': 'object',
+        'required': ['window', 'step', 'from', 'to', 'detail_since', 'last_run_at', 'summary', 'series', 'queries',
+                     'other_queries', 'callers', 'other_callers', 'sources'],
+        'description': "Every saved query of the workspace together over a window, from every run counted by the hour "
+                       "(runcounts.py): as `QueryMetrics` has them for one query, with runs by query in place of runs "
+                       "by version. Times are in the server's time zone.",
+        'properties': {
+            'window': {'type': 'string', 'enum': ['24h', '7d', '30d', '90d']},
+            'step': {'type': 'string', 'enum': ['hour', 'day'],
+                     'description': 'An hour a point for 24h and 7d, a day for 30d and 90d.'},
+            'from': {'type': 'string', 'description': 'The start of the first point.'},
+            'to': {'type': 'string', 'description': 'Now, on the server.'},
+            'detail_since': {'type': 'string', 'nullable': True,
+                             'description': 'The first hour with latency and caller detail.'},
+            'last_run_at': {'type': 'string', 'nullable': True},
+            'summary': _ref('QueryMetricsPoint'),
+            'series': {'type': 'array', 'items': _ref('QueryMetricsSlot'),
+                       'description': 'Every hour or day of the window, oldest first - with no runs as well.'},
+            'queries': {'type': 'array', 'description': 'The 100 queries with the most runs, most first, each with '
+                                                        'its figures over the window.',
+                        'items': {'allOf': [_ref('QueryMetricsPoint'), {
+                            'type': 'object', 'required': ['query', 'last_run_at'],
+                            'properties': {'query': {'type': 'string'},
+                                           'last_run_at': {'type': 'string', 'nullable': True}}}]}},
+            'other_queries': {'type': 'object', 'required': ['queries', 'runs'],
+                              'description': 'The queries past the first 100, together.',
+                              'properties': {'queries': {'type': 'integer'}, 'runs': {'type': 'integer'}}},
+            'callers': {'type': 'array', 'description': 'The 20 callers with the most runs, most first.',
+                        'items': {'type': 'object',
+                                  'required': ['caller', 'runs', 'errors', 'avg_ms', 'avg_rows', 'last_run_at'],
+                                  'properties': {'caller': {'type': 'string', 'nullable': True},
+                                                 'runs': {'type': 'integer'}, 'errors': {'type': 'integer'},
+                                                 'avg_ms': {'type': 'number', 'nullable': True},
+                                                 'avg_rows': {'type': 'number', 'nullable': True},
+                                                 'last_run_at': {'type': 'string', 'nullable': True}}}},
+            'other_callers': {'type': 'object', 'required': ['callers', 'runs'],
+                              'properties': {'callers': {'type': 'integer'}, 'runs': {'type': 'integer'}}},
+            'sources': {'type': 'array', 'description': 'Runs by the door they came through, most first.',
+                        'items': {'type': 'object', 'required': ['source', 'runs', 'errors', 'avg_ms'],
+                                  'properties': {'source': {'type': 'string',
+                                                            'enum': ['rest', 'mcp', 'export', 'dataplane']},
+                                                 'runs': {'type': 'integer'}, 'errors': {'type': 'integer'},
+                                                 'avg_ms': {'type': 'number', 'nullable': True}}}},
+        },
+    },
     'QueryMetricsPoint': {
         'type': 'object',
         'required': ['runs', 'errors', 'availability', 'avg_ms', 'max_ms', 'p50', 'p75', 'p90', 'p95', 'p99',
@@ -1829,6 +1875,14 @@ PATHS = {
              'description': 'One version; every version without it.'},
             {'name': 'window', 'in': 'query', 'schema': {'type': 'string', 'enum': ['24h', '7d', '30d', '90d'],
                                                          'default': '24h'}}]),
+    },
+    '/api/v1/metrics': {
+        'get': _op("Every saved query together: availability, latency percentiles, activity, runs by query, callers "
+                   'and doors over a window', {'200': _ok(_ref('RunMetrics'))}, parameters=[
+            {'name': 'window', 'in': 'query', 'schema': {'type': 'string', 'enum': ['24h', '7d', '30d', '90d'],
+                                                         'default': '24h'}}],
+                   description="The workspace's runs, read from every run counted (as a query's /metrics is) - on "
+                               "PostgreSQL every instance's. Needs a role that may observe."),
     },
     '/api/v1/history': {
         'get': _op('Every run - of a saved query, or ad-hoc SQL - newest first', {'200': _ok(_ref('HistoryPage'))},

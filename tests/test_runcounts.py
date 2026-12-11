@@ -236,6 +236,43 @@ class RunCountTests(unittest.TestCase):
         self.assertEqual(figures['other_callers'], {'callers': 3, 'runs': 3})
         self.assertEqual([(s['source'], s['runs']) for s in figures['sources']], [('mcp', 23), ('export', 1)])
 
+    def test_metrics_of_every_query_together(self):
+        # Observability's Metrics: the workspace's queries together, with runs by query in place of runs by version
+        self.assertEqual(save_query(self.client, {
+            'filename': 'actors', 'description': 'Actors', 'sql_query': 'SELECT title FROM film',
+            'connection_name': 'films'}, headers=ADMIN).status_code, 201)
+        for n in (1, 2, 3):
+            self.run_film(n)
+        now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        with self.app.app_context(), self.app.test_request_context():
+            runcounts.add('default', 'actors', 1, now, 'success', 5, 4, caller='partner', source='mcp')
+            runcounts.add('default', 'actors', 1, now, 'error', 50, 0, caller='partner', source='mcp')
+            runcounts.add('elsewhere', 'film', 1, now, 'success', 1, 1, caller='other')  # another workspace
+        response = self.client.get('/api/v1/metrics', headers=ADMIN)
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        every = response.get_json()
+        self.assertNotIn('versions', every)
+        self.assertEqual((every['window'], every['step'], len(every['series'])), ('24h', 'hour', 24))
+        self.assertEqual((every['summary']['runs'], every['summary']['errors']), (5, 1))
+        self.assertEqual(every['summary']['availability'], 80.0)
+        self.assertEqual(sum(point['runs'] for point in every['series']), 5)
+        self.assertEqual([(q['query'], q['runs'], q['errors'], q['availability']) for q in every['queries']],
+                         [('film', 3, 0, 100.0), ('actors', 2, 1, 50.0)])
+        actors = every['queries'][1]
+        self.assertEqual((actors['avg_ms'], actors['max_ms'], actors['rows']), (27.5, 50.0, 4))
+        self.assertTrue(actors['p50'] <= actors['p95'] <= 50.0, actors)
+        self.assertIsNotNone(actors['last_run_at'])
+        self.assertEqual(every['other_queries'], {'queries': 0, 'runs': 0})
+        self.assertEqual(sorted((c['caller'], c['runs']) for c in every['callers']), [('admin', 3), ('partner', 2)])
+        self.assertEqual([(s['source'], s['runs']) for s in every['sources']], [('rest', 3), ('mcp', 2)])
+        with mock.patch.object(runcounts, 'TOP_QUERIES', 1):
+            top = self.client.get('/api/v1/metrics?window=90d', headers=ADMIN).get_json()
+        self.assertEqual((top['step'], len(top['series'])), ('day', 90))
+        self.assertEqual([q['query'] for q in top['queries']], ['film'])
+        self.assertEqual(top['other_queries'], {'queries': 1, 'runs': 2})
+        refused = self.client.get('/api/v1/metrics?window=1y', headers=ADMIN)
+        self.assertEqual((refused.status_code, refused.get_json()['code']), (400, 'invalid_filter'))
+
     @unittest.skipIf(TEST_DATABASE_URL, 'schema_version is rewound on the SQLite store')
     @unittest.skipIf(TEST_RUN_STORE_URL, "a run store's history isn't in the metadata store to count from")
     def test_an_upgraded_store_counts_the_runs_history_holds(self):

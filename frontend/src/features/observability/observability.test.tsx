@@ -41,9 +41,76 @@ describe('Metrics', () => {
     ]);
   });
 
-  it('shows the tiles, the charts and the per-connection table', async () => {
+  it('charts every API together, as a query has its own, with a tab a section', async () => {
     fakeBackend(metricsRoutes());
     renderAt('/metrics');
+    const tabs = await screen.findByRole('tablist', { name: 'Metrics sections' });
+    expect(
+      within(tabs)
+        .getAllByRole('tab')
+        .map((t) => t.textContent),
+    ).toEqual(['Performance', 'Availability', 'Activity', 'APIs', 'Callers', 'Served by', 'Live']);
+    await waitFor(() =>
+      expect(document.getElementById('qm-lead')).toHaveTextContent(
+        '40 runs of every API in this workspace over the last 24 hours',
+      ),
+    );
+    // Performance first: the percentiles, one picked and charted
+    const performance = document.getElementById('qm-performance')!;
+    expect(within(performance).getByRole('button', { name: /p95/ })).toHaveTextContent('14 ms');
+    await userEvent.click(within(tabs).getByRole('tab', { name: 'Activity' }));
+    expect(screen.getByRole('heading', { name: 'Runs by API' })).toBeInTheDocument();
+    expect(document.getElementById('qm-activity')).toHaveTextContent('2 more');
+    await userEvent.click(within(tabs).getByRole('tab', { name: 'Callers' }));
+    expect(screen.getByText('partner')).toBeInTheDocument();
+    await userEvent.click(
+      within(screen.getByRole('group', { name: 'Window' })).getByRole('button', { name: '30d' }),
+    );
+    await waitFor(() =>
+      expect(document.getElementById('qm-lead')).toHaveTextContent('over the last 30 days'),
+    );
+  });
+
+  it('lists each API with its own figures, sortable, each opening the API', async () => {
+    fakeBackend(metricsRoutes());
+    renderAt('/metrics?section=apis');
+    await waitFor(() => expect(document.querySelector('[data-api="rentals"]')).not.toBeNull());
+    const rows = () =>
+      [...document.querySelectorAll('#metrics-apis tbody tr[data-api]')].map((r) =>
+        r.getAttribute('data-api'),
+      );
+    expect(rows()).toEqual(['films', 'rentals']);
+    const rentals = document.querySelector('[data-api="rentals"]') as HTMLElement;
+    expect(rentals).toHaveTextContent('rentals20%8187.5%15 ms30 ms2');
+    expect(screen.getByText(/2 more ran 2 runs/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /^p95/ }));
+    await userEvent.click(screen.getByRole('button', { name: /^p95/ }));
+    expect(rows()).toEqual(['rentals', 'films']);
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Filter APIs' }), 'film');
+    expect(rows()).toEqual(['films']);
+    await userEvent.click(
+      within(document.querySelector('[data-api="films"]') as HTMLElement).getByRole('link', {
+        name: 'films',
+      }),
+    );
+    expect(await screen.findByRole('heading', { name: 'API Repository' })).toBeInTheDocument();
+  });
+
+  it('says so when the runs cannot be read', async () => {
+    fakeBackend({
+      ...metricsRoutes(),
+      'GET /api/v1/metrics': () =>
+        new Response(JSON.stringify({ error: 'Forbidden', code: 'role_forbidden', request_id: 'r' }), {
+          status: 403,
+        }),
+    });
+    renderAt('/metrics');
+    expect(await screen.findByText('Metrics could not be read')).toBeInTheDocument();
+  });
+
+  it('shows the tiles, the charts and the per-connection table on Live', async () => {
+    fakeBackend(metricsRoutes());
+    renderAt('/metrics?section=live');
     await waitFor(() => expect(document.querySelector('.stat-tiles')).not.toBeNull());
     const tiles = document.querySelector('.stat-tiles')!;
     expect(tiles).toHaveTextContent('Requests20');
@@ -59,7 +126,7 @@ describe('Metrics', () => {
 
   it('offers Retry when /metrics fails', async () => {
     fakeBackend({ ...baseRoutes(), 'GET /metrics': () => new Response('nope', { status: 500 }) });
-    renderAt('/metrics');
+    renderAt('/metrics?section=live');
     expect(await screen.findByText('Couldn’t load metrics')).toBeInTheDocument();
   });
 });

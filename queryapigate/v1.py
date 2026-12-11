@@ -414,6 +414,17 @@ def query_metrics(name):
     return jsonify(runcounts.metrics(scope.current(), name, version, window)), 200
 
 
+@bp.route('/metrics', methods=['GET'])
+def run_metrics():
+    """Every saved query of the workspace together over a window (runcounts.py): availability, latency percentiles,
+    activity, runs by query, callers and doors - Observability's Metrics. Read from every run counted, not from history,
+    and on PostgreSQL from every instance's."""
+    window = request.args.get('window') or '24h'
+    if window not in runcounts.WINDOWS:
+        raise ApiError(f"window is one of {', '.join(runcounts.WINDOWS)}", code='invalid_filter')
+    return jsonify(runcounts.metrics(scope.current(), None, None, window)), 200
+
+
 # --------------------------------------------------------------------------------------
 # Connections (read side - what the query editor needs; the Connections slice grows this)
 # --------------------------------------------------------------------------------------
