@@ -1074,7 +1074,8 @@ describe('API Repository - the New version drawer', () => {
     });
     // and opens the new API
     expect(await screen.findByText('Saved by_id v1')).toBeInTheDocument();
-    expect(screen.queryByRole('form', { name: 'New API' })).toBeNull();
+    // the toast can render before the navigation commits, so wait for the form to go
+    await waitFor(() => expect(screen.queryByRole('form', { name: 'New API' })).toBeNull());
   });
 
   it('says on New API when the name is taken: saving adds a version', async () => {
@@ -1180,7 +1181,8 @@ describe('API Repository - collections and the example APIs', () => {
     await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true));
     expect(calls.find((c) => c.method === 'PATCH')!.body).toEqual({ collection: 'reports' });
     expect(await screen.findByText('Created reports with 1 query')).toBeInTheDocument();
-    expect(screen.queryByRole('form', { name: 'New collection' })).toBeNull();
+    // the toast can render before the navigation commits, so wait for the form to go
+    await waitFor(() => expect(screen.queryByRole('form', { name: 'New collection' })).toBeNull());
   });
 
   it('renames a collection through /api/v1/collections', async () => {
