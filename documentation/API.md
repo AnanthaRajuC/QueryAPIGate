@@ -254,7 +254,8 @@ query that declares a **`keyset`** pages with a cursor instead:
 
 - **`keyset`** is one to four of the query's result columns, unique together and never null, each written as in an
   `ORDER BY` - a name or a `"quoted"` one, then `asc` (the default) or `desc`. A column the described result doesn't
-  have refuses the save; so does a parameter named `cursor`, or a statement that writes.
+  have refuses the save; so does a parameter named `cursor` or `qag_after_<n>` (the names a cursor's values are bound
+  by), or a statement that writes.
 - **Every page is in the keyset's order.** The statement runs as a subquery, filtered to the rows after the cursor and
   ordered by the keyset: `SELECT * FROM (<sql>) qag_keyset WHERE (created_at < :a0) OR (created_at = :a0 AND id >
   :a1) ORDER BY created_at DESC, id`. The cursor's values are bound as parameters, never written into the SQL. An
@@ -619,7 +620,7 @@ and those `workspaces`.
 | `PATCH /api/v1/collections/{name}` | Rename it: `{"name": "new"}`. Grants follow, and nobody's access narrows part-way. Into an existing collection only with `"merge": true` (409 `collection_exists` otherwise), which also finishes a rename that was interrupted. |
 | `GET /api/v1/collections/{name}/postman` | The collection as a Postman Collection v2.1 file. It holds no key. |
 | `POST /api/v1/collections/import` | A collection bundle - `{"bundle": {...}, "on_conflict": "fail", "collection": null, "dry_run": false}` - imported as `queryapigate collection import` does: checked whole, then all or nothing (409 `query_exists` on a conflict). The answer lists each query with what happens to it (`created`, `new_version`, `skipped`, `conflict`), the connections not defined here, and the keys and roles gaining access. `dry_run: true` answers that and writes nothing, reporting a conflict instead of refusing it. See [Exporting and importing a collection](#exporting-and-importing-a-collection). |
-| `GET /api/v1/examples` | Whether the [example APIs](EXAMPLES.md) are installed: `loaded`, or `partial` after an interrupted load, and what they are. |
+| `GET /api/v1/examples` | Whether the [example APIs](EXAMPLES.md) are installed: `loaded`, or `partial` after an interrupted load, and what they are. A server-wide role's: the examples are the server's. |
 | `POST /api/v1/examples` | Install them, the example workspace and its members too (idempotent; completes an interrupted load). The example keys' secrets and the members' admin tokens are in the response, shown this once. 409 `examples_conflict`, changing nothing, if something that isn't an example holds one of their names. A server-wide owner's. |
 | `DELETE /api/v1/examples` | Remove exactly what is marked as an example, and the example workspace unless something of yours is in it (`workspace_kept`). `keys_still_granted` names other keys granted an example collection, whose grant now reaches nothing. A server-wide owner's. |
 
@@ -2492,6 +2493,12 @@ sends it - with these headers:
 `POST /api/v1/webhooks/{name}/rotate` makes a new secret, shown once; the old one signs too for `grace_minutes`
 (default a day, `0` stops it at once), each signature space-separated in `webhook-signature`, so the receiver can roll
 over without refusing one. `DELETE .../previous` ends that early.
+
+A [configuration file](#configuration-as-code) may give a webhook's `secret` as a `${VAR}` or a secret provider's
+reference, so that the receiver and the server read the same secret. That is a server-wide role's to set, and to send
+elsewhere - changing the URL of a webhook that has one - as a connection's password reference is
+([workspaces](#workspaces)): the allow-lists are the whole server's. A role in a workspace rotates it to a secret of
+the server's making.
 
 **Delivery.** At least once, in event order, per webhook: each has a cursor - the last event acknowledged - and a
 lease in the store, so one instance delivers it at a time. A `2xx` within 10 seconds acknowledges; anything else - a

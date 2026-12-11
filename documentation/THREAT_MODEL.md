@@ -204,9 +204,12 @@ not between a hosted service's tenants. What it holds against, and how:
   request, never on a thread a later request reuses) and every statement on a workspace's table filters on it - names
   are unique per workspace in the store's own keys, so there is nothing for a forgotten filter to match by name
   alone across workspaces. Work that outlives the request - a stream's rows, queued history, events and usage counts
-  - carries the workspace it was started in. `tests/test_workspace_isolation.py` builds two workspaces with the same
-  names for everything and checks each route reaches only its own: a lookup that forgot its workspace shows up there
-  as the other workspace's data.
+  - carries the workspace it was started in. A pooled database session, and an in-memory DuckDB, is one workspace's
+  too: two workspaces' connections with the same settings never share one, so a temporary table or an in-memory
+  DuckDB's tables stay their team's (before 0.59, two `:memory:` DuckDB connections made in the same second shared
+  one - found in the boundary review of 2026-12-11). `tests/test_workspace_isolation.py` builds two workspaces with
+  the same names for everything and checks each route reaches only its own: a lookup that forgot its workspace shows
+  up there as the other workspace's data.
 - **A key can't leave its workspace**, prefix or not: its secret says which workspace it is in. Naming another, or
   one that doesn't exist, is the same `404` - a caller can't use the error to list workspaces.
 - **A signed-in user can't leave their workspace either.** A federated (JWT) user's workspace comes from the token -
@@ -238,7 +241,10 @@ not between a hosted service's tenants. What it holds against, and how:
   providers' prefixes) are one for the whole server; nothing in them says which workspace a secret is for. So saving,
   testing or changing where a connection or destination that holds one - or `credentials` - sends it takes a
   server-wide role (`secretrefs.refuse_member_references()`); a member still runs it, switches it on and off, and
-  replaces the reference with a password of its own. Before 0.52 a workspace owner could test a connection whose
+  replaces the reference with a password of its own. A webhook's signing secret is one too, when a configuration
+  file gives it as a reference: a member may not set one, or send a webhook that has one to another URL - the
+  signatures would be keyed by another team's secret, over messages they know (before 0.59, found in the boundary
+  review of 2026-12-11); they rotate it to a secret of the server's making instead. Before 0.52 a workspace owner could test a connection whose
   password was another team's `${VAR}` against a host of theirs and receive it in the clear (found in the boundary
   review of 2026-11-20, and confirmed with a ClickHouse handshake to a listener).
 - **What happened is per workspace**: audit entries carry their workspace inside the hash chain, so rewriting whose
@@ -258,11 +264,18 @@ What it doesn't protect against - stated in the documentation's first paragraph 
 - **Shared infrastructure.** One process, one store, one encryption key for every workspace's connection passwords.
   A bug outside the lookups above - in the process, or in a driver - is a bug for every workspace. No per-workspace
   resource limits yet: one workspace can exhaust the shared connection pool, event-stream slots or database load for
-  the others (each key's own rate limits and quotas still apply). That includes the audit log the store keeps: it is
-  one log, trimmed to its newest `QUERYAPIGATE_AUDIT_LOG_LIMIT` entries (500 by default) for every workspace together,
+  the others (each key's own rate limits and quotas still apply) - and the async-job runners and webhook delivery
+  threads, which take the oldest waiting job and every webhook in turn, whichever workspace they are in: a workspace
+  with many slow jobs or slow receivers delays the others' (`QUERYAPIGATE_JOB_MAX_QUEUED` caps each caller's queue,
+  not a workspace's). That includes the audit log the store keeps: it is one log, trimmed to its newest
+  `QUERYAPIGATE_AUDIT_LOG_LIMIT` entries (500 by default) for every workspace together,
   so a workspace making many audited changes pushes others' older entries out of it - the hash chain still verifies,
   as a trim moves its anchor. Keep the whole record where no workspace can trim it: stream it to a SIEM, which holds
   undelivered entries back from the trim, or set `QUERYAPIGATE_AUDIT_LOG_EXPORT_FILE`.
+- **Administrators' names.** An administrator's name is one caller's everywhere, and no API key may take it - in any
+  workspace - so a name in the logs, `/metrics` and run history always means one caller. A workspace's owner making
+  a key can therefore learn that an administrator of that name exists somewhere on the server: the name alone, not
+  their roles or workspaces.
 - **The JVM, for what a server administrator set up.** An experimental H2 or JDBC connection is opened read-write on
   one shared JVM with only the SQL guard as its lock. Setting one up, or changing anything but its `active` flag and
   password, is a server-wide role's (above), so a workspace's owner can't choose its URL or jar - but one a server

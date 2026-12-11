@@ -145,6 +145,35 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ### Security
 
+- **The workspace boundary, reviewed a third time** (ADR 0023, before workspaces graduate), across what shipped since
+  the review of 2026-11-20. Workspaces are experimental; no advisory is published.
+  - **Two workspaces' in-memory DuckDB connections no longer share a database.** A pooled session, and the in-memory
+    DuckDB that connections with the same settings share, was keyed by the settings alone. Two `:memory:` DuckDB
+    connections in two workspaces, made in the same second (one script setting up several teams, say), shared one:
+    with writes on, a member of one workspace could read and change tables made in the other. Pooled PostgreSQL and
+    MySQL sessions with identical credentials were shared the same way, temporary tables included. Both are now each
+    workspace's own.
+  - **A webhook's signing secret that refers to a server secret takes a server-wide role.** A workspace's owner
+    could apply a configuration file giving a webhook `secret: ${OTHER_TEAMS_SECRET}` - any reference the server's
+    allow-lists admit - and receive signatures keyed by it, over messages they knew, at a URL of theirs. A
+    connection's password was already refused the same way. Setting such a secret, or changing the URL of a webhook
+    that has one, is now `403 role_forbidden` (`invalid_config` in a file) for a role from a membership; rotating it
+    to a secret of the server's making is still theirs.
+  - **`GET /api/v1/examples` is a server-wide role's.** Any role in a workspace could read it, and it showed the
+    `default` workspace's collections holding an example query - renamed ones too - and the example workspace's
+    members. Loading and removing the examples already took a server-wide role.
+  - **The audit log masks a connection's secrets in older entries.** Entries written before a password in a JDBC URL,
+    a MongoDB URI or a driver option was masked (above) showed it to every role that reads the log; they are now
+    masked as they are listed. What is stored, and its hash chain, is unchanged.
+  - **A deleted API key's async jobs go with it.** A job told its key by its creation time, to the second: a key made
+    with a deleted key's name in the same second could see its jobs' results, and its waiting jobs ran as the new
+    key. Deleting a key now cancels its running jobs and deletes the rest.
+  - **A keyset query's parameters may not be named `qag_after_<n>`.** Those names hold a cursor's values: a cursor
+    could replace such a parameter's value, past its own rules (`enum`, `from_claim`). Saving one is `400
+    invalid_body`; one saved before isn't paged.
+  - Documented in the threat model: async-job runners and webhook delivery are shared by every workspace, as the
+    connection pool is; and since no API key may take an administrator's name, a workspace's owner making a key can
+    learn that an administrator of that name exists.
 - **Creating a query in a collection that API keys or roles are granted needs `access.write`**, as moving one there,
   merging collections and importing one already did. A developer could otherwise give those keys a query that no owner
   or admin had agreed to. It's refused with `403 role_forbidden`; in any other collection, or none, developers create
@@ -153,11 +182,17 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   a MongoDB URI or an option such as `trustStorePassword` was returned by `GET /api/v1/connections/{name}` to every
   administrator role, auditors included, kept in the audit log and written by `config export`. It's now shown as
   `********`, and `config export` writes a `${VAR}`. **If you have one, change that password**: audit log entries
-  already written still hold it. A client that changes such a URL must send its password too
+  already written still hold it in the store, and in any copy streamed to a SIEM or the export file. `GET
+  /api/v1/audit` and the Console mask it in those entries too. A client that changes such a URL must send its password too
   ([secrets in other fields](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/DATABASE_CONNECTION_CONFIGURATION.md#secrets-in-other-fields)).
 
 ### Fixed
 
+- **The security posture page judges a server-wide setting by every workspace.** Its checks of the server's own
+  settings read only the workspace it was opened in: in `default`, it said to turn `QUERYAPIGATE_ALLOW_WRITES` off when
+  nothing there wrote, while another workspace's keys did. "Writes are on only when used" and "Agents sign in as their
+  users" now count every workspace's keys, roles and MCP tools, naming those outside `default` with their workspace
+  (`team-b/films`).
 - **Console: every alert is under one of the Alerts screen's tabs.** Nine kinds were only under All - a failing
   secret provider, the audit log behind its SIEM, a failing export or webhook, a query over its own limits or its share,
   and three about several instances. Slow queries, Rate limits and Audit log take the ones that fit them, and three
