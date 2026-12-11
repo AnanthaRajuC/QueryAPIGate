@@ -183,6 +183,12 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   beside Requests, Errors and Latency, with when it started. The sidebar's server card keeps whether it answers, its
   calls a second and its address, with the version and uptime on hover; Home's Server health no longer repeats the
   uptime.
+- **Console:** what an AI agent needs moved from Integrations' Connect an app to its AI agents tab, combined with the
+  client cards there: a Connect an AI agent panel above them - the client (Claude Code, Cursor, VS Code or another),
+  the MCP server's URL as the client reaches it, and the command or configuration to paste, with links to check the
+  server and make the agent a key. A client card's Connect picks it in that panel (`/integrations/agents?client=cursor`)
+  rather than opening a drawer. Connect an app keeps the terminal, your app, Postman and Prometheus, and links to AI
+  agents.
 - **Console:** Integrations' Data sources tab is sorted by kind, with a row of sub-tabs above the cards: All - every
   kind, under its heading, as before - then Relational (PostgreSQL, MySQL and MariaDB, SQLite, H2, JDBC), Analytical
   (ClickHouse, DuckDB, Trino), NoSQL (MongoDB), Files (on this server) and Object storage (S3, Google Cloud Storage,
