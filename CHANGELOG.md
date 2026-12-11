@@ -85,6 +85,10 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   `from` and `to` where it starts and ends. In the Console, both Metrics screens have Custom beside 24h, 7d, 30d and
   90d: a From and To, starting from what is shown, with Apply. The range or window picked is kept in the address
   (`?window=7d`, `?from=...&to=...`), so a link opens it.
+- **Console: drag to zoom on the Metrics charts.** On a query's Metrics tab and Observability's Metrics, a drag across
+  a chart over time - latency, availability and its strip, runs, rows a run - zooms to the hours or days dragged over,
+  as a custom range: a band shows what is picked and what it covers, a release applies it, and Esc cancels. Each zoom
+  is a step in the browser's history, so Back returns to what was shown before; a window button leaves the zoom too.
 - **Every API's metrics together: `GET /api/v1/metrics?window=24h|7d|30d|90d`.** What a query's
   `/api/v1/queries/{name}/metrics` gives for one query, for every saved query of the workspace at once - read from
   every run counted by the hour, on PostgreSQL every instance's: availability, latency percentiles p50 to p99, runs and
