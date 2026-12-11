@@ -12,10 +12,12 @@ import {
   PERCENTILES,
   pointName,
   runsText,
+  stampName,
+  windowShort,
   WINDOWS,
   type MetricsData,
   type MetricsPoint,
-  type MetricsWindow,
+  type MetricsRange,
   type Percentile,
 } from '@/lib/runMetrics';
 
@@ -23,36 +25,128 @@ import {
 // (features/repository/metrics.tsx) and Observability's Metrics (every query together) draw the same ones. Each section
 // is a card under a SectionHead; the helpers they share are lib/runMetrics.ts. Styled by classic.css (.qm-*).
 
-/** The window picker: 24h, 7d, 30d, 90d. */
-export function WindowPicker({
+/** The window picker - 24h, 7d, 30d, 90d - and Custom, which opens a from and to of its own, in whole hours on the
+ * server's clock. `data` is what is shown: the range Custom starts from. */
+export function RangePicker({
   value,
   onChange,
+  data,
 }: {
-  value: MetricsWindow;
-  onChange: (w: MetricsWindow) => void;
+  value: MetricsRange;
+  onChange: (range: MetricsRange) => void;
+  data?: MetricsData;
 }) {
+  const [editing, setEditing] = useState(false);
+  const custom = 'from' in value;
   return (
-    <div className="seg" role="group" aria-label="Window">
-      {WINDOWS.map((w) => (
+    <>
+      <div className="seg" role="group" aria-label="Window">
+        {WINDOWS.map((w) => {
+          const on = !custom && value.window === w.id;
+          return (
+            <button
+              key={w.id}
+              type="button"
+              className={on ? 'on' : undefined}
+              aria-pressed={on}
+              onClick={() => {
+                setEditing(false);
+                onChange({ window: w.id });
+              }}
+            >
+              {w.label}
+            </button>
+          );
+        })}
         <button
-          key={w.id}
           type="button"
-          className={value === w.id ? 'on' : undefined}
-          aria-pressed={value === w.id}
-          onClick={() => onChange(w.id)}
+          className={custom || editing ? 'on' : undefined}
+          aria-pressed={custom}
+          aria-expanded={editing}
+          aria-controls="qm-range"
+          onClick={() => setEditing((e) => !e)}
         >
-          {w.label}
+          Custom
         </button>
-      ))}
-    </div>
+      </div>
+      {editing && (
+        <CustomRange
+          start={custom ? value.from : data ? inputValue(data.from) : ''}
+          end={custom ? value.to : data ? inputValue(data.to, true) : ''}
+          onApply={(range) => {
+            setEditing(false);
+            onChange(range);
+          }}
+          onCancel={() => setEditing(false)}
+        />
+      )}
+    </>
   );
 }
 
-/** When the window starts, on the server's clock. */
-export function WindowRange({ data }: { data: MetricsData }) {
+/** `YYYY-MM-DD HH:MM:SS` as a datetime-local input takes it, to the hour - or, `up`, to the next whole hour (a window's
+ * now: To isn't included, so its own hour would leave the latest runs out). */
+function inputValue(at: string, up = false) {
+  const hour = new Date(`${at.slice(0, 13)}:00:00Z`);
+  if (up && at.slice(14, 19) !== '00:00') hour.setUTCHours(hour.getUTCHours() + 1);
+  return hour.toISOString().slice(0, 14) + '00';
+}
+
+function CustomRange({
+  start,
+  end,
+  onApply,
+  onCancel,
+}: {
+  start: string;
+  end: string;
+  onApply: (range: { from: string; to: string }) => void;
+  onCancel: () => void;
+}) {
+  const [from, setFrom] = useState(start);
+  const [to, setTo] = useState(end);
+  const wrong = !from || !to ? 'Pick both ends.' : from >= to ? 'From is before To.' : null;
   return (
-    <span className="hint" title="Times are the server's">
-      {dateName(data.from)} {data.step === 'hour' ? hourName(data.from) : ''} – now
+    <form
+      id="qm-range"
+      className="qm-range"
+      aria-label="Custom range"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!wrong) onApply({ from, to });
+      }}
+    >
+      <label>
+        <span>From</span>
+        <input type="datetime-local" step={3600} value={from} onChange={(e) => setFrom(e.target.value)} />
+      </label>
+      <label>
+        <span>To</span>
+        <input type="datetime-local" step={3600} value={to} onChange={(e) => setTo(e.target.value)} />
+      </label>
+      <button type="submit" className="btn sm primary" disabled={Boolean(wrong)}>
+        Apply
+      </button>
+      <button type="button" className="btn sm ghost" onClick={onCancel}>
+        Cancel
+      </button>
+      <span className="hint">
+        {wrong ??
+          "The server's time, in whole hours - To isn't included. Up to 7 days an hour a point, longer a day a point; runs are kept 400 days."}
+      </span>
+    </form>
+  );
+}
+
+/** What the figures cover, on the server's clock: from, to now or to a custom range's end. */
+export function WindowRange({ data }: { data: MetricsData }) {
+  const text =
+    data.window === 'custom'
+      ? `${stampName(data.from)} – ${stampName(data.to)}`
+      : `${dateName(data.from)} ${data.step === 'hour' ? hourName(data.from) : ''} – now`;
+  return (
+    <span className="hint" title={`${text} - times are the server's`}>
+      {text}
     </span>
   );
 }
@@ -134,13 +228,13 @@ export function AvailabilityCard({ data, long }: { data: MetricsData; long: stri
     <div className="qm-card">
       <div className="qm-pair">
         <div className="qm-figure">
-          <span className="qm-figure-label">Availability ({data.window})</span>
+          <span className="qm-figure-label">Availability ({windowShort(data)})</span>
           <span className={'qm-figure-value tone-' + availabilityTone(s)}>
             {formatPercent(s.availability)}
           </span>
         </div>
         <div className="qm-figure">
-          <span className="qm-figure-label">Failed runs ({data.window})</span>
+          <span className="qm-figure-label">Failed runs ({windowShort(data)})</span>
           <span className="qm-figure-value">{s.errors.toLocaleString()}</span>
         </div>
       </div>
@@ -249,18 +343,29 @@ export function SectionIcon({ id }: { id: string }) {
   );
 }
 
-/** Where a window's axis is labelled: a point index and its text, `Now` last. */
+/** Where a window's axis is labelled: a point index and its text, `Now` (or a custom range's last point) last. */
 function ticks(data: MetricsData): { at: number; text: string }[] {
   const n = data.series.length;
   const out: { at: number; text: string }[] = [];
+  // a custom range: an hour a point - every 3, 6 or 12 hours, or each midnight past 2 days; a day a point - about 8
+  const hourly = n <= 24 ? 3 : n <= 48 ? 6 : n <= 96 ? 12 : 24;
+  const daily = Math.max(1, Math.ceil(n / 8));
   data.series.forEach((p, i) => {
     if (i === n - 1) return;
-    if (data.window === '24h' && i % 6 === 0) out.push({ at: i, text: hourName(p.at) });
+    const hour = Number(p.at.slice(11, 13));
+    if (data.window === 'custom' && data.step === 'hour') {
+      if (hour % hourly === 0) out.push({ at: i, text: hourly === 24 ? dayName(p.at) : hourName(p.at) });
+    } else if (data.window === 'custom') {
+      if (i % daily === 0) out.push({ at: i, text: dateName(p.at) });
+    } else if (data.window === '24h' && i % 6 === 0) out.push({ at: i, text: hourName(p.at) });
     else if (data.window === '7d' && p.at.slice(11, 13) === '00') out.push({ at: i, text: dayName(p.at) });
     else if (data.window === '30d' && i % 7 === 0) out.push({ at: i, text: dateName(p.at) });
     else if (data.window === '90d' && i % 15 === 0) out.push({ at: i, text: dateName(p.at) });
   });
-  return [...out.filter((t) => n - 1 - t.at >= n / 10), { at: n - 1, text: 'Now' }];
+  const last = data.series[n - 1];
+  const end =
+    data.window !== 'custom' || !last ? 'Now' : data.step === 'hour' ? hourName(last.at) : dateName(last.at);
+  return [...out.filter((t) => n - 1 - t.at >= n / 10), { at: n - 1, text: end }];
 }
 
 function Axis({ data }: { data: MetricsData }) {
@@ -271,7 +376,7 @@ function Axis({ data }: { data: MetricsData }) {
         <span
           key={t.at}
           style={
-            t.text === 'Now'
+            t.at === n - 1
               ? { right: 0 }
               : { left: `${((t.at + 0.5) / n) * 100}%`, transform: 'translateX(-50%)' }
           }

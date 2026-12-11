@@ -17,7 +17,7 @@ import {
   SectionIcon,
   ShareBars,
   ShareSub,
-  WindowPicker,
+  RangePicker,
   WindowRange,
 } from '@/components/RunCharts';
 import { SideTabs } from '@/components/SideTabs';
@@ -29,18 +29,19 @@ import { PageTitle } from '@/components/PageTitle';
 import { Time } from '@/components/Time';
 import { useFullViewHere } from '@/lib/flowFull';
 import {
+  availabilityTone,
   formatMs,
   formatPercent,
-  availabilityTone,
+  rangeText,
   runsText,
-  WINDOWS,
-  type MetricsWindow,
+  useMetricsRange,
 } from '@/lib/runMetrics';
 
 // Observability's Metrics: every saved query of the workspace together, as a query's own Metrics tab shows one - tabs
 // down the left (Performance, Availability, Activity, APIs, Callers, Served by), each section alone, over 24 hours, 7,
-// 30 or 90 days. Read from every run counted by the hour (GET /api/v1/metrics, runcounts.metrics()) - on PostgreSQL,
-// every instance's - with the same charts (components/RunCharts.tsx). APIs is every query's own figures, sortable.
+// 30 or 90 days or a custom range (?window=, ?from=&to=). Read from every run counted by the hour (GET /api/v1/metrics,
+// runcounts.metrics()) - on PostgreSQL, every instance's - with the same charts (components/RunCharts.tsx). APIs is
+// every query's own figures, sortable.
 // Live is the classic Metrics screen (ui.py #tab-metrics): this process's totals since it started, from /metrics -
 // the two pool tiles refresh every 2s, the rest on Refresh. The section picked is ?section= (performance by default).
 
@@ -501,10 +502,9 @@ export function MetricsPage() {
   const [search, setSearch] = useSearchParams();
   const asked = search.get('section');
   const active: SectionId = SECTIONS.some((x) => x.id === asked) ? (asked as SectionId) : 'performance';
-  const [window, setWindow] = useState<MetricsWindow>('24h');
-  const runs = useRunMetrics(window);
+  const [range, setRange] = useMetricsRange();
+  const runs = useRunMetrics(range);
   const full = useFullViewHere();
-  const long = WINDOWS.find((w) => w.id === window)!.long;
   const select = (id: SectionId) =>
     setSearch(
       (p) => {
@@ -540,7 +540,7 @@ export function MetricsPage() {
           ) : (
             <>
               <div className="qm-toolbar">
-                <WindowPicker value={window} onChange={setWindow} />
+                <RangePicker value={range} onChange={setRange} data={runs.data} />
                 <span className="spacer" />
                 {runs.data ? <WindowRange data={runs.data} /> : null}
                 <FullViewButton full={full} what="every chart at full width" />
@@ -550,7 +550,7 @@ export function MetricsPage() {
               ) : !runs.data ? (
                 <Loading />
               ) : (
-                <Sections data={runs.data} long={long} shown={active} />
+                <Sections data={runs.data} long={rangeText(runs.data)} shown={active} />
               )}
             </>
           )}

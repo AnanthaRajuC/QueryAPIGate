@@ -1,3 +1,5 @@
+import { useSearchParams } from 'react-router';
+
 import type { components } from '@/api/schema';
 
 // Figures from every run counted by the hour (runcounts.py), as a query's Metrics tab and Observability's Metrics
@@ -8,12 +10,25 @@ type Schemas = components['schemas'];
 /** What the charts read - a query's figures (QueryMetrics) and every query's (RunMetrics) both have it. */
 export type MetricsData = Pick<
   Schemas['QueryMetrics'],
-  'window' | 'step' | 'from' | 'detail_since' | 'summary' | 'series' | 'callers' | 'other_callers' | 'sources'
+  | 'window'
+  | 'step'
+  | 'from'
+  | 'to'
+  | 'detail_since'
+  | 'summary'
+  | 'series'
+  | 'callers'
+  | 'other_callers'
+  | 'sources'
 >;
 export type MetricsPoint = Schemas['QueryMetricsSlot'];
 export type MetricsWindow = MetricsData['window'];
+/** The windows that count back from now - everything but `custom`. */
+export type FixedWindow = Exclude<MetricsWindow, 'custom'>;
+/** What a metrics read asks for: a window back from now, or a custom range (`YYYY-MM-DDTHH:MM`, the server's clock). */
+export type MetricsRange = { window: FixedWindow } | { from: string; to: string };
 
-export const WINDOWS: { id: MetricsWindow; label: string; long: string }[] = [
+export const WINDOWS: { id: FixedWindow; label: string; long: string }[] = [
   { id: '24h', label: '24h', long: 'the last 24 hours' },
   { id: '7d', label: '7d', long: 'the last 7 days' },
   { id: '30d', label: '30d', long: 'the last 30 days' },
@@ -64,3 +79,49 @@ export function availabilityTone(point: Pick<MetricsPoint, 'runs' | 'availabilit
 }
 
 export const runsText = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'run' : 'runs'}`;
+
+/** A point's or a range end's day and hour: `Dec 4 10:00`. */
+export const stampName = (at: string) => `${dateName(at)} ${hourName(at)}`;
+
+/** What the figures cover, for a sentence: "the last 7 days", or "Dec 4 10:00 to Dec 6 14:00". */
+export function rangeText(data: Pick<MetricsData, 'window' | 'from' | 'to'>) {
+  if (data.window === 'custom') return `${stampName(data.from)} to ${stampName(data.to)}`;
+  return WINDOWS.find((w) => w.id === data.window)!.long;
+}
+
+/** The window's short name, as a figure's label has it: "7d", or "range". */
+export const windowShort = (data: Pick<MetricsData, 'window'>) =>
+  data.window === 'custom' ? 'range' : data.window;
+
+/** A range as the API's query parameters. */
+export const rangeQuery = (range: MetricsRange) =>
+  'from' in range ? { from: range.from, to: range.to } : { window: range.window };
+
+/** A range as a cache key's parts. */
+export const rangeKey = (range: MetricsRange) =>
+  'from' in range ? `${range.from}..${range.to}` : range.window;
+
+/** The range a Metrics screen shows, kept in its address - ?window=7d, or ?from=...&to=... - so a link opens it. */
+export function useMetricsRange(): [MetricsRange, (range: MetricsRange) => void] {
+  const [search, setSearch] = useSearchParams();
+  const from = search.get('from');
+  const to = search.get('to');
+  const asked = search.get('window');
+  const range: MetricsRange =
+    from && to ? { from, to } : { window: WINDOWS.find((w) => w.id === asked)?.id ?? '24h' };
+  const set = (next: MetricsRange) =>
+    setSearch(
+      (p) => {
+        p.delete('window');
+        p.delete('from');
+        p.delete('to');
+        if ('from' in next) {
+          p.set('from', next.from);
+          p.set('to', next.to);
+        } else if (next.window !== '24h') p.set('window', next.window);
+        return p;
+      },
+      { replace: true },
+    );
+  return [range, set];
+}

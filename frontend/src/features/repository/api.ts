@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 
 import { api, unwrap, unwrapEmpty, unwrapWithEtag, type Schemas } from '@/api/client';
+import { rangeKey, rangeQuery, type MetricsRange } from '@/lib/runMetrics';
 
 export type Query = Schemas['Query'];
 export type QueryVersion = Schemas['QueryVersion'];
@@ -18,8 +19,8 @@ export const keys = {
   detail: (name: string) => ['queries', 'detail', name] as const,
   history: (name: string, version: number) => ['queries', 'history', name, version] as const,
   stats: (name: string, version?: number) => ['queries', 'stats', name, version ?? 'all'] as const,
-  metrics: (name: string, version: number | undefined, window: string) =>
-    ['queries', 'metrics', name, version ?? 'all', window] as const,
+  metrics: (name: string, version: number | undefined, range: string) =>
+    ['queries', 'metrics', name, version ?? 'all', range] as const,
 };
 
 /** A version's plan check, as Check plan, a publish or an import last answered it in this session - nothing stores one
@@ -97,18 +98,21 @@ export function useQueryStats(name: string, version?: number) {
   });
 }
 
-/** A query's availability, latency percentiles, activity, callers and doors over a window (runcounts.metrics()):
- * one version's, or every version's without `version`. Read again every minute while it's open. */
-export function useQueryMetrics(name: string, version: number | undefined, window: MetricsWindow) {
+/** A query's availability, latency percentiles, activity, callers and doors over a window or a custom range
+ * (runcounts.metrics()): one version's, or every version's without `version`. Read again every minute while it's open. */
+export function useQueryMetrics(name: string, version: number | undefined, range: MetricsRange) {
   return useQuery({
-    queryKey: keys.metrics(name, version, window),
+    queryKey: keys.metrics(name, version, rangeKey(range)),
     queryFn: async () =>
       unwrap(
         await api.GET('/api/v1/queries/{name}/metrics', {
-          params: { path: { name }, query: version === undefined ? { window } : { version, window } },
+          params: {
+            path: { name },
+            query: version === undefined ? rangeQuery(range) : { version, ...rangeQuery(range) },
+          },
         }),
       ),
-    placeholderData: (previous) => (previous?.query === name ? previous : undefined), // a window or version switch
+    placeholderData: (previous) => (previous?.query === name ? previous : undefined), // a range or version switch
     refetchInterval: 60_000,
     retry: false,
   });

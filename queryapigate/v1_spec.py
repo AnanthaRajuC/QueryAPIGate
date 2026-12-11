@@ -637,11 +637,13 @@ SCHEMAS = {
         'properties': {
             'query': {'type': 'string'},
             'version': {'type': 'integer', 'nullable': True, 'description': 'Null: every version together.'},
-            'window': {'type': 'string', 'enum': ['24h', '7d', '30d', '90d']},
+            'window': {'type': 'string', 'enum': ['24h', '7d', '30d', '90d', 'custom'],
+                       'description': '`custom`: the range `from` and `to` asked for.'},
             'step': {'type': 'string', 'enum': ['hour', 'day'],
-                     'description': 'An hour a point for 24h and 7d, a day for 30d and 90d.'},
-            'from': {'type': 'string', 'description': 'The start of the first point.'},
-            'to': {'type': 'string', 'description': 'Now, on the server.'},
+                     'description': 'An hour a point for 24h, 7d and a custom range up to 7 days; a day for 30d, '
+                                    '90d and a longer range.'},
+            'from': {'type': 'string', 'description': 'Where the figures start, on the server\'s clock.'},
+            'to': {'type': 'string', 'description': 'Where they end: now, or a custom range\'s end (not included).'},
             'detail_since': {'type': 'string', 'nullable': True,
                              'description': 'The first hour with latency and caller detail: hours before it (counted '
                                             'before the upgrade to schema 24) have totals only.'},
@@ -683,11 +685,13 @@ SCHEMAS = {
                        "(runcounts.py): as `QueryMetrics` has them for one query, with runs by query in place of runs "
                        "by version. Times are in the server's time zone.",
         'properties': {
-            'window': {'type': 'string', 'enum': ['24h', '7d', '30d', '90d']},
+            'window': {'type': 'string', 'enum': ['24h', '7d', '30d', '90d', 'custom'],
+                       'description': '`custom`: the range `from` and `to` asked for.'},
             'step': {'type': 'string', 'enum': ['hour', 'day'],
-                     'description': 'An hour a point for 24h and 7d, a day for 30d and 90d.'},
-            'from': {'type': 'string', 'description': 'The start of the first point.'},
-            'to': {'type': 'string', 'description': 'Now, on the server.'},
+                     'description': 'An hour a point for 24h, 7d and a custom range up to 7 days; a day for 30d, '
+                                    '90d and a longer range.'},
+            'from': {'type': 'string', 'description': 'Where the figures start, on the server\'s clock.'},
+            'to': {'type': 'string', 'description': 'Where they end: now, or a custom range\'s end (not included).'},
             'detail_since': {'type': 'string', 'nullable': True,
                              'description': 'The first hour with latency and caller detail.'},
             'last_run_at': {'type': 'string', 'nullable': True},
@@ -1759,6 +1763,16 @@ SCHEMAS = {
 }
 
 
+# A metrics read's custom range, in place of its window (runcounts.span()).
+_RANGE = (
+    {'name': 'from', 'in': 'query', 'schema': {'type': 'string'},
+     'description': "A custom range's start, such as 2026-12-04T10:00 - on the server's clock unless it has an "
+                    'offset; down to its hour. With `to`, in place of `window`; counts go back 400 days.'},
+    {'name': 'to', 'in': 'query', 'schema': {'type': 'string'},
+     'description': "A custom range's end, not included - up to the next whole hour, and no later than now."},
+)
+
+
 def _op(summary, responses, parameters=(), body=None, description=None):
     op = {'summary': summary, 'tags': [TAG], 'responses': {**responses, **_ERRORS}}
     if parameters:
@@ -1874,13 +1888,15 @@ PATHS = {
             {'name': 'version', 'in': 'query', 'schema': {'type': 'integer'},
              'description': 'One version; every version without it.'},
             {'name': 'window', 'in': 'query', 'schema': {'type': 'string', 'enum': ['24h', '7d', '30d', '90d'],
-                                                         'default': '24h'}}]),
+                                                         'default': '24h'}},
+            *_RANGE]),
     },
     '/api/v1/metrics': {
         'get': _op("Every saved query together: availability, latency percentiles, activity, runs by query, callers "
                    'and doors over a window', {'200': _ok(_ref('RunMetrics'))}, parameters=[
             {'name': 'window', 'in': 'query', 'schema': {'type': 'string', 'enum': ['24h', '7d', '30d', '90d'],
-                                                         'default': '24h'}}],
+                                                         'default': '24h'}},
+            *_RANGE],
                    description="The workspace's runs, read from every run counted (as a query's /metrics is) - on "
                                "PostgreSQL every instance's. Needs a role that may observe."),
     },

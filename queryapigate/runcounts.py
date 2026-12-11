@@ -448,31 +448,83 @@ def percentile(buckets, p, max_ms=None):
     return None
 
 
-def metrics(workspace, name=None, version=None, window='24h', now=None):
+def span(start_text, end_text, now=None):
+    """A custom range for metrics(): ``from`` and ``to`` as the Console's picker or a caller sends them - an ISO date
+    and time (`2026-12-04T10:00`, `2026-12-04 10:00`, `2026-12-04`), on the server's clock unless it has an offset -
+    widened to whole hours, since runs are counted by the hour: from down to its hour, to up to the next. A ``to`` past
+    now stops at this hour's end. Raises ValueError, saying why, for one that can't be read, that ends before it
+    starts, or that starts before the KEEP_DAYS counts are kept."""
+    now = now or datetime.now()
+
+    def parse(text, what):
+        try:
+            value = datetime.fromisoformat((text or '').strip())
+        except ValueError:
+            raise ValueError(f'{what} is a date and time, such as 2026-12-04T10:00') from None
+        return value.astimezone().replace(tzinfo=None) if value.tzinfo else value
+
+    hour = timedelta(hours=1)
+    begin = parse(start_text, 'from').replace(minute=0, second=0, microsecond=0)
+    end = parse(end_text, 'to')
+    if end != end.replace(minute=0, second=0, microsecond=0):
+        end = end.replace(minute=0, second=0, microsecond=0) + hour
+    latest = now.replace(minute=0, second=0, microsecond=0) + hour
+    end = min(end, latest)
+    if begin >= end:
+        raise ValueError('from is before to, and before now')
+    if begin < latest - timedelta(days=KEEP_DAYS):
+        raise ValueError(f'Runs are counted for {KEEP_DAYS} days: from is further back than that')
+    return begin, end
+
+
+CUSTOM_HOURLY = 168  # a custom range up to this many hours is drawn an hour a point; a longer one a day a point
+
+
+def metrics(workspace, name=None, version=None, window='24h', now=None, between=None):
     """A saved query's figures over the last ``window`` (WINDOWS) - one version's, or every version's: a summary with
     its availability and latency percentiles, a series of hours (24h, 7d) or days (30d, 90d) with every slot in it, runs
     by version, by caller and by the door they came through. What a query's Metrics tab draws.
+
+    ``between``, a (start, end) pair of whole hours from span(), is a custom range in place of the window: window
+    "custom", an hour a point up to CUSTOM_HOURLY hours and a day a point past that, end not included.
 
     With ``name`` None, every saved query of the workspace together - what Observability's Metrics draws: the same
     figures, with runs by query (the TOP_QUERIES with the most runs, each with its own figures) in place of runs by
     version."""
     from . import history
-    hours, step = WINDOWS[window]
     history.flush()
     write()
     now = now or datetime.now()
-    if step == 'hour':
-        first = now.replace(minute=0, second=0, microsecond=0) - timedelta(hours=hours - 1)
-        slots = [(first + timedelta(hours=i)).strftime(HOUR_FORMAT) for i in range(hours)]
-        start, slot, width = slots[0], 'hour', 13
+    upper = None
+    if between is not None:
+        begin, end = between
+        hours = int((end - begin).total_seconds() // 3600)
+        window, step = 'custom', 'hour' if hours <= CUSTOM_HOURLY else 'day'
+        if step == 'hour':
+            slots = [(begin + timedelta(hours=i)).strftime(HOUR_FORMAT) for i in range(hours)]
+            slot, width = 'hour', 13
+        else:
+            first, last = begin.date(), (end - timedelta(hours=1)).date()
+            slots = [(first + timedelta(days=i)).strftime('%Y-%m-%d') for i in range((last - first).days + 1)]
+            slot, width = 'substr(hour, 1, 10)', 10
+        start, upper = begin.strftime(HOUR_FORMAT), end.strftime(HOUR_FORMAT)
     else:
-        first = now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=hours - 1)
-        slots = [(first + timedelta(days=i)).strftime('%Y-%m-%d') for i in range(hours)]
-        start, slot, width = f'{slots[0]} 00', 'substr(hour, 1, 10)', 10
+        hours, step = WINDOWS[window]
+        if step == 'hour':
+            first = now.replace(minute=0, second=0, microsecond=0) - timedelta(hours=hours - 1)
+            slots = [(first + timedelta(hours=i)).strftime(HOUR_FORMAT) for i in range(hours)]
+            start, slot, width = slots[0], 'hour', 13
+        else:
+            first = now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=hours - 1)
+            slots = [(first + timedelta(days=i)).strftime('%Y-%m-%d') for i in range(hours)]
+            start, slot, width = f'{slots[0]} 00', 'substr(hour, 1, 10)', 10
     if name is None:
         where, params = 'workspace = ? AND hour >= ?', [workspace, start]
     else:
         where, params = 'workspace = ? AND query_name = ? AND hour >= ?', [workspace, name, start]
+    if upper is not None:
+        where += ' AND hour < ?'
+        params.append(upper)
     if name is not None and version is not None:
         where += ' AND version = ?'
         params.append(version)
@@ -563,8 +615,8 @@ def metrics(workspace, name=None, version=None, window='24h', now=None):
     common = {
         'window': window,
         'step': step,
-        'from': f'{slots[0]}{suffix}',
-        'to': now.strftime('%Y-%m-%d %H:%M:%S'),
+        'from': f'{start}:00:00',
+        'to': f'{upper}:00:00' if upper else now.strftime('%Y-%m-%d %H:%M:%S'),
         'detail_since': f'{detail_since}:00:00' if detail_since else None,
         'last_run_at': last_run,
         'summary': figures(total, overall),

@@ -209,10 +209,19 @@ export function role(name: string, extra: Record<string, unknown> = {}) {
 /** A query's Metrics (GET /api/v1/queries/{name}/metrics) for the window and version asked: two hours with runs, the
  * last of them with a failure, two callers and two doors. */
 export function queryMetrics(search: URLSearchParams) {
-  const window = (search.get('window') ?? '24h') as '24h' | '7d' | '30d' | '90d';
   const version = search.get('version') === null ? null : Number(search.get('version'));
-  const hourly = window === '24h' || window === '7d';
-  const n = { '24h': 24, '7d': 168, '30d': 30, '90d': 90 }[window];
+  // a custom range (from, to): an hour a point up to 7 days, as the server draws it
+  const [rangeFrom, rangeTo] = [search.get('from'), search.get('to')];
+  const span =
+    rangeFrom && rangeTo ? (Date.parse(`${rangeTo}:00Z`) - Date.parse(`${rangeFrom}:00Z`)) / 3_600_000 : 0;
+  const window = span ? 'custom' : ((search.get('window') ?? '24h') as '24h' | '7d' | '30d' | '90d');
+  const hourly = window === '24h' || window === '7d' || (window === 'custom' && span <= 168);
+  const n =
+    window === 'custom'
+      ? hourly
+        ? span
+        : Math.ceil(span / 24)
+      : { '24h': 24, '7d': 168, '30d': 30, '90d': 90 }[window];
   const empty: Omit<Schemas['QueryMetricsSlot'], 'at'> = {
     runs: 0,
     errors: 0,
@@ -227,7 +236,9 @@ export function queryMetrics(search: URLSearchParams) {
     avg_rows: null,
     rows: 0,
   };
-  const start = Date.parse('2026-10-03T00:00:00Z') - (hourly ? 0 : 86_400_000 * (n - 1));
+  const start = span
+    ? Date.parse(`${rangeFrom}:00Z`)
+    : Date.parse('2026-10-03T00:00:00Z') - (hourly ? 0 : 86_400_000 * (n - 1));
   const series: Schemas['QueryMetricsSlot'][] = Array.from({ length: n }, (_, i) => {
     const at = new Date(start + i * (hourly ? 3_600_000 : 86_400_000)).toISOString();
     return { at: `${at.slice(0, 10)} ${at.slice(11, 19)}`, ...empty };
@@ -267,7 +278,7 @@ export function queryMetrics(search: URLSearchParams) {
     window,
     step: hourly ? 'hour' : 'day',
     from: series[0]!.at,
-    to: '2026-10-03 23:30:00',
+    to: span ? `${rangeTo!.slice(0, 10)} ${rangeTo!.slice(11, 16)}:00` : '2026-10-03 23:30:00',
     detail_since: series[0]!.at,
     last_run_at: '2026-10-03T23:20:00+00:00',
     summary: {

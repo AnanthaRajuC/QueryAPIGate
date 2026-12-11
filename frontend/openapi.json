@@ -3775,7 +3775,7 @@
             "type": "string"
           },
           "from": {
-            "description": "The start of the first point.",
+            "description": "Where the figures start, on the server's clock.",
             "type": "string"
           },
           "last_run_at": {
@@ -3843,7 +3843,7 @@
             "type": "array"
           },
           "step": {
-            "description": "An hour a point for 24h and 7d, a day for 30d and 90d.",
+            "description": "An hour a point for 24h, 7d and a custom range up to 7 days; a day for 30d, 90d and a longer range.",
             "enum": [
               "hour",
               "day"
@@ -3854,7 +3854,7 @@
             "$ref": "#/components/schemas/QueryMetricsPoint"
           },
           "to": {
-            "description": "Now, on the server.",
+            "description": "Where they end: now, or a custom range's end (not included).",
             "type": "string"
           },
           "version": {
@@ -3885,11 +3885,13 @@
             "type": "array"
           },
           "window": {
+            "description": "`custom`: the range `from` and `to` asked for.",
             "enum": [
               "24h",
               "7d",
               "30d",
-              "90d"
+              "90d",
+              "custom"
             ],
             "type": "string"
           }
@@ -5103,7 +5105,7 @@
             "type": "string"
           },
           "from": {
-            "description": "The start of the first point.",
+            "description": "Where the figures start, on the server's clock.",
             "type": "string"
           },
           "last_run_at": {
@@ -5210,7 +5212,7 @@
             "type": "array"
           },
           "step": {
-            "description": "An hour a point for 24h and 7d, a day for 30d and 90d.",
+            "description": "An hour a point for 24h, 7d and a custom range up to 7 days; a day for 30d, 90d and a longer range.",
             "enum": [
               "hour",
               "day"
@@ -5221,15 +5223,17 @@
             "$ref": "#/components/schemas/QueryMetricsPoint"
           },
           "to": {
-            "description": "Now, on the server.",
+            "description": "Where they end: now, or a custom range's end (not included).",
             "type": "string"
           },
           "window": {
+            "description": "`custom`: the range `from` and `to` asked for.",
             "enum": [
               "24h",
               "7d",
               "30d",
-              "90d"
+              "90d",
+              "custom"
             ],
             "type": "string"
           }
@@ -12848,6 +12852,22 @@
               ],
               "type": "string"
             }
+          },
+          {
+            "description": "A custom range's start, such as 2026-12-04T10:00 - on the server's clock unless it has an offset; down to its hour. With `to`, in place of `window`; counts go back 400 days.",
+            "in": "query",
+            "name": "from",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A custom range's end, not included - up to the next whole hour, and no later than now.",
+            "in": "query",
+            "name": "to",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -13591,6 +13611,22 @@
                 "30d",
                 "90d"
               ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "A custom range's start, such as 2026-12-04T10:00 - on the server's clock unless it has an offset; down to its hour. With `to`, in place of `window`; counts go back 400 days.",
+            "in": "query",
+            "name": "from",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A custom range's end, not included - up to the next whole hour, and no later than now.",
+            "in": "query",
+            "name": "to",
+            "schema": {
               "type": "string"
             }
           }

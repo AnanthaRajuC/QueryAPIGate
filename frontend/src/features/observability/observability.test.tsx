@@ -71,6 +71,51 @@ describe('Metrics', () => {
     );
   });
 
+  it('takes a custom range, from and to in whole hours, kept in the address', async () => {
+    fakeBackend(metricsRoutes());
+    renderAt('/metrics?window=7d');
+    await waitFor(() => expect(document.getElementById('qm-lead')).toHaveTextContent('over the last 7 days'));
+    const window = screen.getByRole('group', { name: 'Window' });
+    expect(within(window).getByRole('button', { name: '7d' })).toHaveAttribute('aria-pressed', 'true');
+    await userEvent.click(within(window).getByRole('button', { name: 'Custom' }));
+    const form = screen.getByRole('form', { name: 'Custom range' });
+    const from = within(form).getByLabelText('From');
+    const to = within(form).getByLabelText('To');
+    expect(from).toHaveValue('2026-10-03T00:00'); // where what is shown starts (the fixture's 7d does there)
+    await userEvent.clear(from);
+    await userEvent.type(from, '2026-10-03T12:00');
+    await userEvent.clear(to);
+    await userEvent.type(to, '2026-10-03T06:00');
+    expect(within(form).getByRole('button', { name: 'Apply' })).toBeDisabled();
+    expect(form).toHaveTextContent('From is before To.');
+    await userEvent.clear(to);
+    await userEvent.type(to, '2026-10-03T18:00');
+    await userEvent.click(within(form).getByRole('button', { name: 'Apply' }));
+    await waitFor(() =>
+      expect(document.getElementById('qm-lead')).toHaveTextContent('over Oct 3 12:00 to Oct 3 18:00'),
+    );
+    expect(screen.queryByRole('form', { name: 'Custom range' })).toBeNull();
+    expect(within(window).getByRole('button', { name: 'Custom' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(window).getByRole('button', { name: '7d' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByText('Oct 3 12:00 – Oct 3 18:00')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: 'Availability' }));
+    expect(screen.getByText('Availability (range)')).toBeInTheDocument();
+    // back to a window
+    await userEvent.click(within(window).getByRole('button', { name: '24h' }));
+    await waitFor(() =>
+      expect(document.getElementById('qm-lead')).toHaveTextContent('over the last 24 hours'),
+    );
+  });
+
+  it('opens a custom range from its address', async () => {
+    fakeBackend(metricsRoutes());
+    renderAt('/metrics?section=availability&from=2026-10-01T00:00&to=2026-10-03T00:00');
+    await waitFor(() =>
+      expect(document.getElementById('qm-lead')).toHaveTextContent('over Oct 1 00:00 to Oct 3 00:00'),
+    );
+    expect(document.getElementById('qm-availability')).not.toBeNull();
+  });
+
   it('lists each API with its own figures, sortable, each opening the API', async () => {
     fakeBackend(metricsRoutes());
     renderAt('/metrics?section=apis');

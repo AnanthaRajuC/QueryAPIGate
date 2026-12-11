@@ -14,18 +14,19 @@ import {
   SectionIcon,
   ShareBars,
   ShareSub,
-  WindowPicker,
+  RangePicker,
   WindowRange,
 } from '@/components/RunCharts';
 import { SideTabs } from '@/components/SideTabs';
 import { useFullViewHere } from '@/lib/flowFull';
-import { runsText, WINDOWS } from '@/lib/runMetrics';
+import { rangeText, runsText, useMetricsRange } from '@/lib/runMetrics';
 
-import { useQueryMetrics, type MetricsWindow, type Query, type QueryMetrics, type QueryVersion } from './api';
+import { useQueryMetrics, type Query, type QueryMetrics, type QueryVersion } from './api';
 
 // A query's Metrics tab: a vertical list of tabs on the left (SideTabs) - Performance, Availability, Activity, Callers, Served
-// by - each showing its section alone, over a window of 24 hours, 7, 30 or 90 days, for this version or every version. All of
-// it from the server's counts of every run by the hour (runcounts.metrics()), not from history, which keeps only each
+// by - each showing its section alone, over a window of 24 hours, 7, 30 or 90 days or a custom range (kept in the
+// address: ?window=, ?from=&to=), for this version or every version. All of it from the server's counts of every run by
+// the hour (runcounts.metrics()), not from history, which keeps only each
 // version's newest runs or a sample of them. Times are the server's: a point is an hour or a day on its clock. No
 // tiles: the stat strip above the tabs has the query's totals. The charts are components/RunCharts.tsx, which
 // Observability's Metrics draws every query's with.
@@ -40,14 +41,13 @@ const SECTIONS = [
 type SectionId = (typeof SECTIONS)[number]['id'];
 
 export function QueryMetricsTab({ query, v }: { query: Query; v: QueryVersion }) {
-  const [window, setWindow] = useState<MetricsWindow>('24h');
+  const [range, setRange] = useMetricsRange();
   const [every, setEvery] = useState(false);
-  const metrics = useQueryMetrics(query.name, every ? undefined : v.version, window);
+  const metrics = useQueryMetrics(query.name, every ? undefined : v.version, range);
   const [active, setActive] = useState<SectionId>('performance');
   // full view, as the Flow tab has: ends with Esc, and when the tab goes
   const full = useFullViewHere();
   const data = metrics.data;
-  const long = WINDOWS.find((w) => w.id === window)!.long;
 
   return (
     <div className="qm vtabbed">
@@ -60,7 +60,7 @@ export function QueryMetricsTab({ query, v }: { query: Query; v: QueryVersion })
       />
       <div className="qm-body">
         <div className="qm-toolbar">
-          <WindowPicker value={window} onChange={setWindow} />
+          <RangePicker value={range} onChange={setRange} data={data} />
           <div className="seg" role="group" aria-label="Versions">
             <button
               type="button"
@@ -88,7 +88,7 @@ export function QueryMetricsTab({ query, v }: { query: Query; v: QueryVersion })
         ) : !data ? (
           <Loading />
         ) : (
-          <Sections data={data} query={query} long={long} every={every} shown={active} />
+          <Sections data={data} query={query} long={rangeText(data)} every={every} shown={active} />
         )}
       </div>
     </div>

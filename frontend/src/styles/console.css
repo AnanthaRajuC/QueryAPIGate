@@ -4092,3 +4092,44 @@ table.busiest .bar-cell {
   padding-left: 8px;
   padding-right: 8px;
 }
+
+/* A Metrics screen's custom range (RunCharts.tsx RangePicker): From, To, Apply - on a line of its own under the
+   toolbar's other controls. */
+.qm-range {
+  order: 10;
+  flex-basis: 100%;
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+.qm-range label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.qm-range input {
+  width: auto;
+  height: 30px;
+  padding: 0 8px;
+  background: var(--bg);
+  font: 12.5px var(--mono);
+}
+.qm-range .hint {
+  flex-basis: 100%;
+}
+/* The toolbar's range hint gives way first, so the window buttons and full view stay on one line. */
+.qm-toolbar > .hint {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
