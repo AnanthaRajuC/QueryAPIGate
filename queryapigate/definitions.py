@@ -170,6 +170,10 @@ def validate_definition(data):
         if keyset.PARAMETER in {*query_parameters, *used}:
             raise ApiError(f"A query with a keyset can't have a parameter named {keyset.PARAMETER}: it's the "
                            'next page\'s cursor', code='invalid_body')
+        taken = keyset.own_parameter({*query_parameters, *used})
+        if taken is not None:
+            raise ApiError(f"A query with a keyset can't have a parameter named {taken}: names starting with "
+                           f"{keyset._PREFIX} hold the cursor's values", code='invalid_body')
         if not sqltools.is_read_only(data['sql_query']):
             raise ApiError('keyset pages a query that reads - this one writes', code='invalid_body')
     column_types = resultcolumns.validate_declared(data.get('column_types'))

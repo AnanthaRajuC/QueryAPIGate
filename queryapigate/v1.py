@@ -1446,7 +1446,10 @@ def collection_postman(name):
 
 @bp.route('/examples', methods=['GET'])
 def examples_status():
-    """Whether the example APIs are installed: `loaded` (all of them), `partial` (an interrupted load), and what."""
+    """Whether the example APIs are installed: `loaded` (all of them), `partial` (an interrupted load), and what. The
+    examples are the server's - default's collections and the example workspace's members among them - so a server-wide
+    role's to see, as to load and remove (review of 2026-12-11)."""
+    _require_server_wide("see the server's examples")
     return jsonify(collections.examples_status()), 200
 
 

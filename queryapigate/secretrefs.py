@@ -475,12 +475,13 @@ def _unchanged(after, before, probe):
 
 
 def refuse_member_references(after, before=None, capability='connections.write', probe=False):
-    """Saving, testing or changing a connection or destination that reaches a secret through the server's identity
-    takes a server-wide role (ADR 0023). The allow-lists (QUERYAPIGATE_SECRET_ENV_VARS, QUERYAPIGATE_SECRET_FILE_DIRS,
-    Vault's and AWS's prefixes) are the server's, one for every workspace: a role from a workspace membership naming
-    one - or repointing a connection that holds one at a host of theirs - would have the server send them another
-    team's secret as a password. A member still runs these, switches them on and off, and replaces a reference with a
-    password of their own; outside a request - the CLI, startup - it is the server's own doing."""
+    """Saving, testing or changing a connection, destination or webhook that reaches a secret through the server's
+    identity takes a server-wide role (ADR 0023). The allow-lists (QUERYAPIGATE_SECRET_ENV_VARS,
+    QUERYAPIGATE_SECRET_FILE_DIRS, Vault's and AWS's prefixes) are the server's, one for every workspace: a role from a
+    workspace membership naming one - or repointing a connection that holds one at a host of theirs - would have the
+    server send them another team's secret as a password. A member still runs these, switches them on and off, and
+    replaces a reference with a password of their own; outside a request - the CLI, startup - it is the server's own
+    doing."""
     if before is not None and after.get('password') == config.PASSWORD_MASK:
         after = {**after, 'password': before.get('password')}  # the mask keeps the stored password - and its secret
     if not holds_secrets(after):
@@ -493,10 +494,11 @@ def refuse_member_references(after, before=None, capability='connections.write',
         return
     if before is not None and _unchanged(after, before, probe):
         return
-    raise ApiError('A connection or destination that reaches a secret through the server - a ${VAR}, ${file:...}, '
-                   "Vault or AWS reference, or `credentials` - is set up and changed by a server-wide role: the "
-                   'allow-lists are the whole server\'s, so a role in a workspace could otherwise send another '
-                   "team's secret to a host of its own. Type the password itself, or ask a server administrator",
+    raise ApiError('A connection, destination or webhook that reaches a secret through the server - a ${VAR}, '
+                   "${file:...}, Vault or AWS reference, or `credentials` - is set up and changed by a server-wide "
+                   "role: the allow-lists are the whole server's, so a role in a workspace could otherwise send "
+                   "another team's secret to a host of its own. Type the password itself (a webhook: leave its "
+                   'secret to the server), or ask a server administrator',
                    403, code='role_forbidden', capability=capability, role=getattr(permission, 'role', None))
 
 

@@ -133,6 +133,23 @@ class KeysetTests(unittest.TestCase):
         res = self.client.get(f'/q/feed2?cursor={cursor}', headers=ADMIN)
         self.assertEqual((res.status_code, res.get_json()['code']), (400, 'invalid_cursor'))
 
+    def test_no_parameter_takes_a_cursors_value_name(self):
+        # qag_after_<i> holds a cursor's values: a parameter of that name would take a forged cursor's value past its
+        # own rules (review of 2026-12-11) - refused when saved, and refused to page one saved before
+        for declared in ({'qag_after_1': {'type': 'integer', 'enum': [1]}}, {}):
+            with self.subTest(declared=declared):
+                res = save_query(self.client, {'filename': 'p',
+                                               'sql_query': 'SELECT id FROM events WHERE id = :qag_after_1',
+                                               'connection_name': 'a', 'description': 'd', 'keyset': ['id'],
+                                               'query_parameters': declared}, headers=ADMIN)
+                self.assertEqual((res.status_code, res.get_json()['code']), (400, 'invalid_body'))
+                self.assertIn('qag_after_1', res.get_json()['error'])
+        from queryapigate import engine
+        with self.client.application.app_context(), self.assertRaises(ApiError) as refused:
+            engine.execute_sql('SELECT id FROM events WHERE id = :qag_after_0', 'a', 10, 0, params={'qag_after_0': 1},
+                               keyset=(keyset.parse(['id']), [1]))
+        self.assertIn("the cursor's values take", refused.exception.message)
+
     def test_a_cursor_is_never_a_parameter(self):
         res = save_query(self.client, {'filename': 'p', 'sql_query': 'SELECT id FROM events WHERE id > :cursor',
                                        'connection_name': 'a', 'description': 'd', 'keyset': ['id'],

@@ -14,7 +14,7 @@ import time
 from collections import deque
 from contextlib import contextmanager
 
-from . import config
+from . import config, scope
 
 log = logging.getLogger('queryapigate')
 
@@ -44,8 +44,10 @@ class Session:
 
 
 def fingerprint(details, read_only):
-    """Pool key: connections are interchangeable when their settings and read-only mode are identical."""
-    blob = json.dumps(details, sort_keys=True, default=str)
+    """Pool key: connections are interchangeable when their settings and read-only mode are identical - within one
+    workspace (ADR 0023). Two workspaces' connections with the same settings never share a session: a session keeps
+    what was made in it (a temporary table, an in-memory DuckDB's tables), and that is one team's."""
+    blob = json.dumps([scope.current(), details], sort_keys=True, default=str)
     return hashlib.sha256(blob.encode('utf-8')).hexdigest(), bool(read_only)
 
 

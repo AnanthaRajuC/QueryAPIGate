@@ -5,7 +5,6 @@ import json
 import os
 import sqlite3
 import tempfile
-import time
 import unittest
 from unittest import mock
 
@@ -190,10 +189,14 @@ class JobsTests(unittest.TestCase):
     def test_a_new_key_with_a_deleted_keys_name_does_not_get_its_jobs(self):
         job_id = self.submit().get_json()['id']
         self.run_all()
+        waiting = self.submit().get_json()['id']
         self.assertEqual(self.client.delete('/api/v1/api-keys/reader', headers=ADMIN).status_code, 204)
-        time.sleep(1.1)  # created_at has one-second precision
+        # at once - in the same second, which created_at can't tell apart: a deleted key's jobs went with it
         again = {'X-API-Key': secret_of(create_key(self.client, headers=ADMIN, name='reader', queries=['orders']))}
-        self.assertEqual(self.client.get(f'/api/v1/jobs/{job_id}', headers=again).status_code, 404)
+        self.run_all()
+        for job in (job_id, waiting):
+            self.assertEqual(self.client.get(f'/api/v1/jobs/{job}', headers=again).status_code, 404)
+            self.assertIsNone(jobs._load(job))
         self.assertEqual(self.client.get('/api/v1/jobs', headers=again).get_json()['items'], [])
 
     def test_a_key_revoked_while_its_job_waited_fails_it(self):

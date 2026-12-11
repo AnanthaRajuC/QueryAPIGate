@@ -134,7 +134,7 @@ function ExamplesStrip() {
     queryKey: ['examples'],
     queryFn: async () => unwrap(await api.GET('/api/v1/examples')),
     retry: false,
-    enabled: inDefault,
+    enabled: inDefault && can('examples.write'), // the server's: a server-wide role's to see
   });
   const collections = useCollections();
   const connections = useConnections();

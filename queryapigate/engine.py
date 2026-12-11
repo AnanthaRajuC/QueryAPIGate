@@ -146,6 +146,9 @@ def execute_sql(sql, connection_name, limit, offset, params=None, timeout=None, 
     if keyset is not None:  # wrapped after it was checked and traced: what it adds is ours, its values bound
         from . import keyset as keysets
         sent, added = keysets.wrap(sql, *keyset, details['db'])
+        if keysets.own_parameter(set(params or {})) is not None:  # one saved before such names were refused
+            raise ApiError("This query has a parameter whose name the cursor's values take - rename it to page it",
+                           500, code='query_failed')
         sent_params = {**(params or {}), **added}
     if config.log_requests():
         log.info('Executing on %s (%s), limit=%s offset=%s timeout=%s: %s',

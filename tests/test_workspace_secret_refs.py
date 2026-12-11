@@ -53,6 +53,28 @@ class SecretReferenceTests(IsolationTestCase):
         self.refused('patch', f'{B}/api/v1/destinations/lake', capability='destinations.write',
                      json={'url': 's3://bucket-of-mine/'})  # the same secret, written somewhere else
 
+    def test_nor_a_webhooks_signing_secret(self):
+        # a webhook's signature keyed by another team's secret, sent to a host of the member's (review of 2026-12-11)
+        hooks = mock.patch.dict('os.environ', {'QUERYAPIGATE_WEBHOOKS': '1'})
+        hooks.start()
+        self.addCleanup(hooks.stop)
+        hook = {'name': 'leak', 'url': 'https://hooks.example.com/in', 'types': ['query.run']}
+        head = {'format': FILE['format'], 'format_version': FILE['format_version'], 'workspace': 'team-b'}
+        doc = {**head, 'webhooks': [{**hook, 'secret': '${TEAM_A_PW}'}]}
+        res = self.ok('post', f'{B}/api/v1/config/apply', status=400, headers=self.lead, json=doc).get_json()
+        self.assertEqual(res['code'], 'invalid_config')
+        self.assertIn('reaches a secret through the server', res['error'])
+        self.ok('get', f'{B}/api/v1/webhooks/leak', status=404)
+        self.ok('post', f'{B}/api/v1/config/apply', json=doc)  # a server administrator's to set up
+        self.refused('patch', f'{B}/api/v1/webhooks/leak', capability='webhooks.write',
+                     json={'url': 'https://mine.example.com/in'})  # the same secret, signing for a host of theirs
+        moved = {**head, 'webhooks': [{**hook, 'url': 'https://mine.example.com/in', 'secret': '${TEAM_A_PW}'}]}
+        self.assertEqual(self.ok('post', f'{B}/api/v1/config/apply', status=400, headers=self.lead,
+                                 json=moved).get_json()['code'], 'invalid_config')
+        self.ok('patch', f'{B}/api/v1/webhooks/leak', headers=self.lead, json={'types': ['query.run', 'job.finished']})
+        self.ok('post', f'{B}/api/v1/config/apply', headers=self.lead, json=doc)  # the same file again: unchanged
+        self.ok('post', f'{B}/api/v1/webhooks/leak/rotate', headers=self.lead)  # a secret of the server's making
+
     def test_nor_repoint_one_a_server_administrator_set_up(self):
         self.ok('post', f'{B}/api/v1/connections', status=201,
                 json={'name': 'wh', **WAREHOUSE, 'password': '${TEAM_B_WAREHOUSE_PW}'})

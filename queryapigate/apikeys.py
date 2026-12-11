@@ -106,7 +106,7 @@ _NAME_RE = re.compile(r'^[\w .\-]{1,100}$')
 _DATE_RE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
 _UNSET = object()  # distinguishes "not passed to update_key()" from an explicit expires_at=None (clear it)
 _USE_RECORD_INTERVAL = 60.0  # seconds between last_used_at writes for the same key - see _record_use()
-_last_recorded_use: dict[tuple, float] = {}  # (key name, old secret?) -> time.monotonic() of the last write
+_last_recorded_use: dict[tuple, float] = {}  # (workspace, key name, old secret?) -> monotonic time of the last write
 MAX_GRACE_MINUTES = 7 * 24 * 60  # how long an old secret may keep working after a rotation
 DEFAULT_GRACE_MINUTES = 60
 
@@ -757,10 +757,12 @@ def end_previous(name):
 
 
 def delete_key(name):
+    from . import jobs
     with db.transaction() as conn:
         if not conn.execute('DELETE FROM api_keys WHERE workspace = ? AND name = ?',
                             (scope.current(), name)).rowcount:
             raise ApiError(f"API key '{name}' not found", 404, code='key_not_found')
+        jobs.end_for_key(conn, scope.current(), name)
 
 
 # --------------------------------------------------------------------------------------

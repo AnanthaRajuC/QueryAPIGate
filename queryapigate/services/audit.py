@@ -56,6 +56,30 @@ def _matches(entry, action, actor, target, text):
 
 ALL = object()
 
+_CONNECTION_ACTIONS = ('create_connection', 'update_connection', 'delete_connection')
+
+
+def _shown(entry):
+    """An entry as it is shown: a connection's secrets masked as they are everywhere else - those a JDBC URL, a MongoDB
+    URI or a driver option held, in entries written before they were masked there (0.59), too. Only on the way out:
+    the stored entry, and its hash, are as they were (review of 2026-12-11)."""
+    changes = entry.get('changes')
+    if entry.get('action') not in _CONNECTION_ACTIONS or not isinstance(changes, dict):
+        return entry
+    from .. import connsecrets
+    if entry['action'] == 'update_connection':
+        shown = {}
+        for key, change in changes.items():
+            if key == 'password':
+                shown[key] = 'changed'
+            elif isinstance(change, dict) and set(change) == {'from', 'to'}:
+                shown[key] = {way: connsecrets.mask_details({key: value})[key] for way, value in change.items()}
+            else:
+                shown[key] = change
+    else:
+        shown = store.mask_passwords({'-': connsecrets.mask_details(changes)})['-']
+    return {**entry, 'changes': shown}
+
 
 def listing(action=None, actor=None, target=None, text=None, workspace=ALL, limit=None, cursor=None):
     """A page of the matching entries, newest first - `limit` of them (default MAX_PAGE), and a `next_cursor` for the
@@ -72,7 +96,7 @@ def listing(action=None, actor=None, target=None, text=None, workspace=ALL, limi
                 and _matches(e, action, actor, target, (text or '').strip())]
     page = matching[:limit]
     return {
-        'items': [e for _, e in page],
+        'items': [_shown(e) for _, e in page],
         'next_cursor': encode_cursor(page[-1][0]) if len(matching) > limit else None,
         'total': len(entries),
         'actions': sorted({e['action'] for _, e in entries if e.get('action')}),
