@@ -530,7 +530,9 @@ pub struct App {
     refused: Mutex<HashMap<Refusal, Vec<f64>>>,
     /// The answers from the cache since the last report: the seconds each took
     hits: Mutex<HashMap<Hit, Vec<f64>>>,
-    /// (connection, saved query) -> its share of the connection's pool (ADR 0036)
+    /// (connection, saved query) -> its share of the connection's pool (ADR 0036). No workspace in the key: the data
+    /// plane serves `default` alone and forwards every other workspace's call to Python (`serve()`), so a name here is
+    /// always default's - serving another workspace means adding it here, as to the pools and the row caches.
     shares: Mutex<HashMap<(String, String), Arc<Semaphore>>>,
     /// Runs served but not queued for Python (the queue was full): sent with the next report, for its /metrics
     dropped: AtomicU64,

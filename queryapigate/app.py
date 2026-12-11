@@ -261,7 +261,7 @@ def create_app():
     db.init_schema()
     runstore.check_marker()
     store.refuse_legacy_home()
-    experimental.warn_in_use(log, os.environ, store.read_connections(), store.workspace_names())
+    experimental.warn_in_use(log, os.environ, store.read_connections())
     warn_env_references()
     instances.register('serve')
     instances.warn_if_unshared(log)

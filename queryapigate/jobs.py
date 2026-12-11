@@ -734,6 +734,16 @@ def forget(caller, workspace=None):
         return conn.execute('DELETE FROM jobs WHERE caller = ? AND workspace = ?', (caller, workspace)).rowcount
 
 
+def end_for_key(conn, workspace, name):
+    """A deleted key's jobs go with it, in the deleting transaction: one waiting never runs, one running is asked to
+    stop, and the rest - their parameters and results - are deleted. A key made later with the name, even in the same
+    second (the created_at a job tells its key by), finds none of them (review of 2026-12-11). An administrator never
+    has a key's name (admins.refuse_taken_name()), so `caller` is the key's alone."""
+    conn.execute("UPDATE jobs SET cancel_requested = 1 WHERE workspace = ? AND caller = ? AND status = 'running'",
+                 (workspace, name))
+    conn.execute("DELETE FROM jobs WHERE workspace = ? AND caller = ? AND status != 'running'", (workspace, name))
+
+
 def count(caller):
     """How many jobs ``caller`` has, in every workspace - what forget() would delete."""
     return db.connection().execute('SELECT COUNT(*) FROM jobs WHERE caller = ?', (caller,)).fetchone()[0]

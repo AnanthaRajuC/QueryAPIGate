@@ -104,7 +104,7 @@ nothing that isn't listed here.
 | `QUERYAPIGATE_JWT_ISSUER`, `QUERYAPIGATE_JWT_AUDIENCE` | unset | What a signed-in user's token must name. |
 | `QUERYAPIGATE_JWT_ALGORITHMS` | `RS256` with a JWKS URL, else `HS256` | The algorithms accepted, comma-separated. |
 | `QUERYAPIGATE_JWT_USER_CLAIM` | `sub` | The claim naming the user. |
-| `QUERYAPIGATE_JWT_WORKSPACE_CLAIM` | unset | The claim naming the user's workspace (experimental, with workspaces). |
+| `QUERYAPIGATE_JWT_WORKSPACE_CLAIM` | unset | The claim naming the user's [workspace](API.md#workspaces). |
 | `QUERYAPIGATE_SSO_GROUPS_CLAIM` | `groups` | The ID token's claim listing the groups roles are mapped from. |
 | `QUERYAPIGATE_SSO_ALLOWED_DOMAINS`, `QUERYAPIGATE_SSO_DEFAULT_ROLE` | unset | For providers whose tokens carry no groups: verified emails at these domains get this role. |
 | `QUERYAPIGATE_SSO_SESSION_HOURS` | `8` | How long a Console session lasts. |

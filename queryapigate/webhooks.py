@@ -314,11 +314,32 @@ def _start_cursor():
         return 0
 
 
+def _signing(details, url=None):
+    """What a webhook's signatures reach through the server, for secretrefs.refuse_member_references(): its secrets
+    as written - a ${VAR} or a provider's reference, if a configuration file gave one - and where they go."""
+    found = {'url': details.get('url') if url is None else url,
+             'secret': store._decrypt_password(details.get('secret') or '')}
+    if _previous_live(details):
+        found['previous_secret'] = store._decrypt_password(details.get('previous_secret') or '')
+    return found
+
+
+def _refuse_member_reference(after, before=None):
+    """A webhook signs with its secret: one that is a reference to a server secret - the allow-lists are the whole
+    server's - is set, or sent somewhere new, by a server-wide role alone, as a connection's password is (ADR 0023;
+    the review of 2026-12-11). A member still switches it on and off, changes what it hears, and rotates it to a
+    secret of the server's making."""
+    from . import secretrefs
+    secretrefs.refuse_member_references(after, before, capability='webhooks.write')
+
+
 def create(name, fields, secret=None):
     """Save a new webhook with a new secret (or ``secret``, from a configuration file). Returns (the webhook, the
     secret) - the only time it is shown."""
     _check_name(name)
     fields = validate(fields)
+    if secret:
+        _refuse_member_reference({'url': fields.get('url'), 'secret': secret})
     secret = secret or new_secret()
     cursor = _start_cursor()
     with db.transaction() as conn:
@@ -342,6 +363,8 @@ def update(name, changes):
         if row is None:
             raise _not_found(name)
         before = dict(details)
+        if 'url' in fields:
+            _refuse_member_reference(_signing(details, fields['url']), _signing(details))
         details.update(fields)
         _write(conn, name, details, row['created_at'], store.now())
         if fields.get('url', before.get('url')) != before.get('url') or (fields.get('active') and not before.get(
@@ -412,6 +435,8 @@ def set_secret(name, secret):
         details, row = _load(conn, name)
         if row is None:
             raise _not_found(name)
+        _refuse_member_reference({'url': details.get('url'), 'secret': secret},
+                                 {'url': details.get('url'), 'secret': store._decrypt_password(details['secret'])})
         details['secret'] = store._encrypt_password(secret)
         details.pop('previous_secret', None)
         details.pop('previous_expires_at', None)

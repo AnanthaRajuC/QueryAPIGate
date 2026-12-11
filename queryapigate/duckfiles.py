@@ -38,7 +38,7 @@ import tempfile
 import threading
 import uuid
 
-from . import config
+from . import config, scope
 from .errors import ApiError
 
 REMOTE_SCHEMES = ('s3://', 'gs://', 'gcs://', 'r2://', 'http://', 'https://')
@@ -143,14 +143,16 @@ _replaced: dict[str, int] = {}  # how many times a database was replaced, after 
 
 
 def _memory_key(details, read_only):
-    blob = json.dumps([details, bool(read_only)], sort_keys=True, default=str).encode()
+    # the workspace too (ADR 0023): two workspaces' connections with the same settings are two databases
+    blob = json.dumps([scope.current(), details, bool(read_only)], sort_keys=True, default=str).encode()
     return hmac.new(_NAME_KEY, blob, hashlib.sha256).hexdigest()
 
 
 def memory_database(details, read_only):
-    """The name of the in-memory DuckDB that connections with exactly these settings share. DuckDB opens it with the
-    first connection and drops it with the last; changed settings are another name, so another DuckDB. Sessions that
-    may write have their own, as they have their own pool: a table or macro one makes is never in a reader's."""
+    """The name of the in-memory DuckDB that connections with exactly these settings share, in one workspace. DuckDB
+    opens it with the first connection and drops it with the last; changed settings are another name, so another
+    DuckDB. Sessions that may write have their own, as they have their own pool: a table or macro one makes is never in
+    a reader's."""
     key = _memory_key(details, read_only)
     return f':memory:queryapigate-{key}-{_replaced.get(key, 0)}'
 

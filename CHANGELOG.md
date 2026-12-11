@@ -31,7 +31,7 @@ is a minor release, called out under **Breaking** - never a patch.
 release still never breaks them), and every such change is noted here. Each is marked where you meet it - a
 callout in its documentation, `x-experimental: true` on its operations in `/openapi.json`, an "experimental" tag on
 its rows in the Console's Settings, and a warning in the log at startup while one is in use. Today: H2, JDBC and Trino
-connections, workspaces, secrets and credentials from AWS (`${aws-sm:...}`, `aws-rds-iam`), semantic search (embed
+connections, secrets and credentials from AWS (`${aws-sm:...}`, `aws-rds-iam`), semantic search (embed
 parameters), live queries (`QUERYAPIGATE_LIVE_QUERIES`), typed result columns (ADR 0034), list parameters, query plan
 checks, generated queries, Spring Data repository import, async jobs (`QUERYAPIGATE_JOBS`) and webhooks
 (`QUERYAPIGATE_WEBHOOKS`, ADR 0035). The list is `queryapigate/experimental.py`.
@@ -145,6 +145,35 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ### Security
 
+- **The workspace boundary, reviewed a third time** (ADR 0023, before workspaces graduate), across what shipped since
+  the review of 2026-11-20. Workspaces are experimental; no advisory is published.
+  - **Two workspaces' in-memory DuckDB connections no longer share a database.** A pooled session, and the in-memory
+    DuckDB that connections with the same settings share, was keyed by the settings alone. Two `:memory:` DuckDB
+    connections in two workspaces, made in the same second (one script setting up several teams, say), shared one:
+    with writes on, a member of one workspace could read and change tables made in the other. Pooled PostgreSQL and
+    MySQL sessions with identical credentials were shared the same way, temporary tables included. Both are now each
+    workspace's own.
+  - **A webhook's signing secret that refers to a server secret takes a server-wide role.** A workspace's owner
+    could apply a configuration file giving a webhook `secret: ${OTHER_TEAMS_SECRET}` - any reference the server's
+    allow-lists admit - and receive signatures keyed by it, over messages they knew, at a URL of theirs. A
+    connection's password was already refused the same way. Setting such a secret, or changing the URL of a webhook
+    that has one, is now `403 role_forbidden` (`invalid_config` in a file) for a role from a membership; rotating it
+    to a secret of the server's making is still theirs.
+  - **`GET /api/v1/examples` is a server-wide role's.** Any role in a workspace could read it, and it showed the
+    `default` workspace's collections holding an example query - renamed ones too - and the example workspace's
+    members. Loading and removing the examples already took a server-wide role.
+  - **The audit log masks a connection's secrets in older entries.** Entries written before a password in a JDBC URL,
+    a MongoDB URI or a driver option was masked (above) showed it to every role that reads the log; they are now
+    masked as they are listed. What is stored, and its hash chain, is unchanged.
+  - **A deleted API key's async jobs go with it.** A job told its key by its creation time, to the second: a key made
+    with a deleted key's name in the same second could see its jobs' results, and its waiting jobs ran as the new
+    key. Deleting a key now cancels its running jobs and deletes the rest.
+  - **A keyset query's parameters may not be named `qag_after_<n>`.** Those names hold a cursor's values: a cursor
+    could replace such a parameter's value, past its own rules (`enum`, `from_claim`). Saving one is `400
+    invalid_body`; one saved before isn't paged.
+  - Documented in the threat model: async-job runners and webhook delivery are shared by every workspace, as the
+    connection pool is; and since no API key may take an administrator's name, a workspace's owner making a key can
+    learn that an administrator of that name exists.
 - **Creating a query in a collection that API keys or roles are granted needs `access.write`**, as moving one there,
   merging collections and importing one already did. A developer could otherwise give those keys a query that no owner
   or admin had agreed to. It's refused with `403 role_forbidden`; in any other collection, or none, developers create
@@ -153,11 +182,17 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   a MongoDB URI or an option such as `trustStorePassword` was returned by `GET /api/v1/connections/{name}` to every
   administrator role, auditors included, kept in the audit log and written by `config export`. It's now shown as
   `********`, and `config export` writes a `${VAR}`. **If you have one, change that password**: audit log entries
-  already written still hold it. A client that changes such a URL must send its password too
+  already written still hold it in the store, and in any copy streamed to a SIEM or the export file. `GET
+  /api/v1/audit` and the Console mask it in those entries too. A client that changes such a URL must send its password too
   ([secrets in other fields](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/DATABASE_CONNECTION_CONFIGURATION.md#secrets-in-other-fields)).
 
 ### Fixed
 
+- **The security posture page judges a server-wide setting by every workspace.** Its checks of the server's own
+  settings read only the workspace it was opened in: in `default`, it said to turn `QUERYAPIGATE_ALLOW_WRITES` off when
+  nothing there wrote, while another workspace's keys did. "Writes are on only when used" and "Agents sign in as their
+  users" now count every workspace's keys, roles and MCP tools, naming those outside `default` with their workspace
+  (`team-b/films`).
 - **Console: every alert is under one of the Alerts screen's tabs.** Nine kinds were only under All - a failing
   secret provider, the audit log behind its SIEM, a failing export or webhook, a query over its own limits or its share,
   and three about several instances. Slow queries, Rate limits and Audit log take the ones that fit them, and three
@@ -184,6 +219,31 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ### Changed
 
+- **Workspaces graduate: they're stable** ([ADR 0023](documentation/adr/0023-workspaces.md)), under the compatibility
+  promise from this release. That covers the `/w/<workspace>/` prefix on every route, the `/api/v1/workspaces` routes
+  and their members, the `workspace` fields, the `workspace_*` error codes, the workspace-qualified names in
+  `/metrics`, `QUERYAPIGATE_JWT_WORKSPACE_CLAIM` and `QUERYAPIGATE_MCP_WORKSPACE_CLAIM`, the CLI's `--workspace`, and
+  the boundary itself: a key, a signed-in user or an agent acts only in its own workspace, a membership's role only in
+  its own. Nothing changes on upgrade: no schema change, no setting to change. A server with a second workspace, or
+  with either claim setting, no longer logs an experimental warning at startup; the routes lose `x-experimental` in
+  `/openapi.json`, and the Console's Workspaces screen its experimental tag. Their limits are written down
+  ([API.md](documentation/API.md#workspaces)). CI now holds the claims against a real Keycloak
+  (`tests/test_workspace_keycloak.py`, in the integration job): REST and MCP tokens whose workspace comes from the
+  user's own attributes.
+- **Docs: what a workspace doesn't do** (ADR 0023, before workspaces graduate). The API reference's Workspaces
+  section lists the limits in one place - no per-workspace resource limits (pool, event streams, job runners,
+  webhook threads; a key's own limits still apply), one audit log trimmed for every workspace together, one JWT
+  issuer with a claim picking the workspace, SSO groups giving server-wide roles only, local files, folders and
+  secret references a server-wide role's, `/metrics` and administrators' names server-wide, and the data plane
+  serving `default` only - and what may still be added (per-workspace limits, groups mapped to memberships,
+  per-workspace folders or issuers) without removing or renaming anything.
+- **Docs: a staged two-team run of workspaces** (before they graduate) - one server with the data plane, MCP and the
+  events server, a real Keycloak (REST and MCP tokens with a workspace claim, Console SSO), PostgreSQL and Redis,
+  two teams with the same names for everything - found two things in the docs. A workspace's owner applies its own
+  configuration file (the Workspaces section listed applying files as server-wide only, which it isn't); and since a
+  file holds no secret and a reference is a server-wide role's, a workspace's file leaves out its connections and
+  destinations that have a password - one in the file without its `password` loses the stored one. Both are now in
+  the Workspaces section and Configuration as code.
 - **Console:** a query opens on its Metrics tab, not Run - a link to a tab (from Home, say) still opens that tab.
   Its Access tab has tabs down the left, as Metrics does: API keys and Roles, each with its count, Who can call it,
   and the Query flow - one shown at a time, rather than all four down one long page.

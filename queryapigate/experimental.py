@@ -15,7 +15,8 @@ stay, until tested against AWS. The connection types have their own terms (datab
 in 0.37, with streaming exports (ADR 0022). The ClickHouse run store graduated in 0.49 (ADR 0029), once upgrades from
 each release that had it were tested; tracing in 0.50 (ADR 0010), once OpenTelemetry's database conventions were
 stable and its spans were tested against a real Collector; the Rust data plane in front of /q/ in 0.58 (ADR 0030),
-once its shipped form had a security review and 0.57 had released it as it is.
+once its shipped form had a security review and 0.57 had released it as it is; workspaces in 0.59 (ADR 0023), after
+four reviews of their boundary, a staged run of two teams against a real Keycloak, and their limits written down.
 """
 from typing import Any
 
@@ -39,18 +40,6 @@ FEATURES: dict[str, dict[str, Any]] = {
         'db_types': ('h2', 'jdbc', 'trino'),
         'settings': ('QUERYAPIGATE_H2_JAR',),
         'docs': ('documentation/DATABASE_CONNECTION_CONFIGURATION.md', 'Experimental: h2, jdbc and trino'),
-    },
-    'workspaces': {
-        'name': 'Workspaces',
-        'why': 'new in 0.38 (ADR 0023) - the routes, memberships and `workspace` fields may change once a real '
-               'multi-team deployment uses them; a server with only `default` behaves exactly as before',
-        'operations': (('get', '/api/v1/workspaces'), ('post', '/api/v1/workspaces'),
-                       ('get', '/api/v1/workspaces/{name}'), ('patch', '/api/v1/workspaces/{name}'),
-                       ('delete', '/api/v1/workspaces/{name}'), ('get', '/api/v1/workspaces/{name}/members'),
-                       ('put', '/api/v1/workspaces/{name}/members/{admin}'),
-                       ('delete', '/api/v1/workspaces/{name}/members/{admin}')),
-        'settings': ('QUERYAPIGATE_JWT_WORKSPACE_CLAIM', 'QUERYAPIGATE_MCP_WORKSPACE_CLAIM'),
-        'docs': ('documentation/API.md', 'Workspaces'),
     },
     'embeddings': {
         'name': 'Semantic search (embed parameters)',
@@ -144,15 +133,11 @@ SETTINGS = frozenset(s for f in FEATURES.values() for s in f.get('settings', ())
 OPERATIONS = frozenset(op for f in FEATURES.values() for op in f.get('operations', ()))
 
 
-def in_use(environ, connections, workspaces=()):
-    """The experimental features this server is using - an environment variable of theirs set, a connection of an
-    experimental type active, or a workspace besides `default` (`workspaces`: their names) - as {feature id: what shows
-    it}. An inactive connection isn't in use: `queryapigate init` seeds an inactive template of every type, H2
-    included, and that alone shouldn't warn."""
+def in_use(environ, connections):
+    """The experimental features this server is using - an environment variable of theirs set, or a connection of an
+    experimental type active - as {feature id: what shows it}. An inactive connection isn't in use: `queryapigate
+    init` seeds an inactive template of every type, H2 included, and that alone shouldn't warn."""
     used = {}
-    others = sorted(name for name in workspaces if name != 'default')
-    if others:
-        used['workspaces'] = 'workspace ' + ', '.join(others)
     for key, feature in FEATURES.items():
         set_here = sorted(s for s in feature.get('settings', ()) if environ.get(s, '').strip())
         typed = sorted(name for name, details in connections.items()
@@ -166,9 +151,9 @@ def in_use(environ, connections, workspaces=()):
     return used
 
 
-def warn_in_use(log, environ, connections, workspaces=()):
+def warn_in_use(log, environ, connections):
     """One warning per experimental feature in use, so nobody comes to depend on one without having been told."""
-    used = in_use(environ, connections, workspaces)
+    used = in_use(environ, connections)
     for key, evidence in sorted(used.items()):
         feature = FEATURES[key]
         log.warning('Experimental: %s (%s) - may change in any minor release, noted in the changelog - %s.',

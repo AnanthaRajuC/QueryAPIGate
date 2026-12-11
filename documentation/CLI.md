@@ -85,7 +85,7 @@ run a saved query and write the full result to a file (for cron/systemd/Kubernet
 | `--param` `name=value` | a query parameter, e.g. --param customer_id=42 (repeatable) (repeatable) |
 | `--timeout` `TIMEOUT` | seconds allowed for the query (default: the server setting, QUERYAPIGATE_QUERY_TIMEOUT) |
 | `--home` `HOME` | folder holding queryapigate.db (default: $QUERYAPIGATE_HOME or the current directory) |
-| `--workspace` `NAME` | experimental, with workspaces: the workspace whose queries, connections, keys and exports this acts on (default: default) |
+| `--workspace` `NAME` | the workspace whose queries, connections, keys and exports this acts on (default: default) |
 
 ### `queryapigate collection`
 
@@ -103,7 +103,7 @@ write a collection's queries (latest version of each: SQL, description, tags, pa
 | `--base-url` `BASE_URL` | the {{baseUrl}} variable of a postman export (default: %(default)s) (default `http://127.0.0.1:5000`) |
 | `--out` `OUT` | write to this file instead of stdout (written to a temp file and renamed into place, so a failure leaves nothing behind) |
 | `--home` `HOME` | folder holding queryapigate.db (default: $QUERYAPIGATE_HOME or the current directory) |
-| `--workspace` `NAME` | experimental, with workspaces: the workspace whose queries, connections, keys and exports this acts on (default: default) |
+| `--workspace` `NAME` | the workspace whose queries, connections, keys and exports this acts on (default: default) |
 
 #### `queryapigate collection import`
 
@@ -116,7 +116,7 @@ save every query in a bundle into this home folder, into its collection - valida
 | `--collection` `COLLECTION` | import into this collection instead of the bundle's own |
 | `--dry-run` | report what would happen; write nothing |
 | `--home` `HOME` | folder holding queryapigate.db (default: $QUERYAPIGATE_HOME or the current directory) |
-| `--workspace` `NAME` | experimental, with workspaces: the workspace whose queries, connections, keys and exports this acts on (default: default) |
+| `--workspace` `NAME` | the workspace whose queries, connections, keys and exports this acts on (default: default) |
 
 ### `queryapigate config`
 
@@ -133,7 +133,7 @@ write connections, destinations, roles, saved queries, API keys, descriptions an
 | `--examples` | include the bundled examples too |
 | `--out` `OUT` | write to this file instead of stdout |
 | `--server` `URL` | a running server's base URL, instead of this home's store - the key in QAG_API_KEY (an owner's) |
-| `--workspace` `NAME` | experimental, with workspaces: the workspace whose queries, connections, keys and exports this acts on (default: default) |
+| `--workspace` `NAME` | the workspace whose queries, connections, keys and exports this acts on (default: default) |
 
 #### `queryapigate config diff`
 
@@ -170,7 +170,7 @@ copy saved queries from one running server to another - development to staging t
 | `--prune` | also delete, on --to, what a file put there and --from no longer has |
 | `--dry-run` | say what would change on --to; change nothing |
 | `--json` | the result as JSON, for a script |
-| `--workspace` `NAME` | experimental, with workspaces: the workspace to copy (default: default) |
+| `--workspace` `NAME` | the workspace to copy (default: default) |
 
 #### `queryapigate config new-key`
 
@@ -189,7 +189,7 @@ install four worked example scenarios - queries in collections, roles, and a sma
 | Argument | Meaning |
 |---|---|
 | `--home` `HOME` | folder holding queryapigate.db (default: $QUERYAPIGATE_HOME or the current directory) |
-| `--workspace` `NAME` | experimental, with workspaces: the workspace whose queries, connections, keys and exports this acts on (default: default) |
+| `--workspace` `NAME` | the workspace whose queries, connections, keys and exports this acts on (default: default) |
 
 #### `queryapigate examples unload`
 
@@ -198,7 +198,7 @@ remove exactly what `examples load` installed (and nothing else)
 | Argument | Meaning |
 |---|---|
 | `--home` `HOME` | folder holding queryapigate.db (default: $QUERYAPIGATE_HOME or the current directory) |
-| `--workspace` `NAME` | experimental, with workspaces: the workspace whose queries, connections, keys and exports this acts on (default: default) |
+| `--workspace` `NAME` | the workspace whose queries, connections, keys and exports this acts on (default: default) |
 
 #### `queryapigate examples status`
 
@@ -207,7 +207,7 @@ say whether the examples are loaded
 | Argument | Meaning |
 |---|---|
 | `--home` `HOME` | folder holding queryapigate.db (default: $QUERYAPIGATE_HOME or the current directory) |
-| `--workspace` `NAME` | experimental, with workspaces: the workspace whose queries, connections, keys and exports this acts on (default: default) |
+| `--workspace` `NAME` | the workspace whose queries, connections, keys and exports this acts on (default: default) |
 
 ### `queryapigate admins`
 
@@ -283,7 +283,7 @@ describe published saved queries' result columns and their types (ADR 0034) - th
 | `NAME` | saved queries to describe (optional; several) |
 | `--all` | describe every published query again |
 | `--home` `HOME` | folder holding queryapigate.db (default: $QUERYAPIGATE_HOME or the current directory) |
-| `--workspace` `NAME` | experimental, with workspaces: the workspace whose queries, connections, keys and exports this acts on (default: default) |
+| `--workspace` `NAME` | the workspace whose queries, connections, keys and exports this acts on (default: default) |
 
 ### `queryapigate generate-queries`
 
@@ -299,7 +299,7 @@ experimental: generate tables' read queries - each one's list and its lookups by
 | `--schema` `SCHEMA` | the tables' schema (PostgreSQL) or database (MySQL), if not the connection's |
 | `--out` `OUT` | write to this file instead of stdout |
 | `--home` `HOME` | folder holding queryapigate.db (default: $QUERYAPIGATE_HOME or the current directory) |
-| `--workspace` `NAME` | experimental, with workspaces: the workspace whose queries, connections, keys and exports this acts on (default: default) |
+| `--workspace` `NAME` | the workspace whose queries, connections, keys and exports this acts on (default: default) |
 
 ### `queryapigate import-spring-repository`
 
@@ -317,7 +317,7 @@ experimental: import Spring Data repositories' query methods - native and JPQL @
 | `--no-check` | don't look the tables and columns up on the connection - the Java alone |
 | `--out` `OUT` | write to this file instead of stdout |
 | `--home` `HOME` | folder holding queryapigate.db (default: $QUERYAPIGATE_HOME or the current directory) |
-| `--workspace` `NAME` | experimental, with workspaces: the workspace whose queries, connections, keys and exports this acts on (default: default) |
+| `--workspace` `NAME` | the workspace whose queries, connections, keys and exports this acts on (default: default) |
 
 ### `queryapigate check-plans`
 
@@ -330,7 +330,7 @@ experimental: EXPLAIN published saved queries (PostgreSQL, MySQL, MariaDB) and l
 | `--json` | the findings as JSON, for a script |
 | `--fail-on-findings` | exit 1 when any query has a finding - a gate for CI |
 | `--home` `HOME` | folder holding queryapigate.db (default: $QUERYAPIGATE_HOME or the current directory) |
-| `--workspace` `NAME` | experimental, with workspaces: the workspace whose queries, connections, keys and exports this acts on (default: default) |
+| `--workspace` `NAME` | the workspace whose queries, connections, keys and exports this acts on (default: default) |
 
 ### `queryapigate runs`
 
@@ -369,7 +369,7 @@ run a saved export once, now
 |---|---|
 | `name` | the export |
 | `--home` `HOME` | folder holding queryapigate.db (default: $QUERYAPIGATE_HOME or the current directory) |
-| `--workspace` `NAME` | experimental, with workspaces: the workspace whose queries, connections, keys and exports this acts on (default: default) |
+| `--workspace` `NAME` | the workspace whose queries, connections, keys and exports this acts on (default: default) |
 
 #### `queryapigate exports list`
 
@@ -378,4 +378,4 @@ list saved exports
 | Argument | Meaning |
 |---|---|
 | `--home` `HOME` | folder holding queryapigate.db (default: $QUERYAPIGATE_HOME or the current directory) |
-| `--workspace` `NAME` | experimental, with workspaces: the workspace whose queries, connections, keys and exports this acts on (default: default) |
+| `--workspace` `NAME` | the workspace whose queries, connections, keys and exports this acts on (default: default) |

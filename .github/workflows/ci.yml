@@ -178,7 +178,7 @@ jobs:
               | grep -q "created bucket" && break
             sleep 2
           done
-      - name: Start Keycloak, for the MCP server's OAuth and Console sign-in
+      - name: Start Keycloak, for the MCP server's OAuth, Console sign-in and workspace claims
         run: |
           docker run -d --name keycloak -p 8080:8080 -e KC_BOOTSTRAP_ADMIN_USERNAME=admin \
             -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin quay.io/keycloak/keycloak:26.0.7 start-dev
@@ -198,7 +198,7 @@ jobs:
           for i in $(seq 30); do curl -sf http://localhost:5500/moto-api/ > /dev/null && break; sleep 1; done
       - name: Real SIEM receivers - rsyslog and syslog-ng over mutual TLS, an OpenTelemetry Collector (ADR 0019)
         run: .github/scripts/siem_receivers.sh start /tmp/qag-siem
-      - name: Exports, files, OAuth, SSO, Vault, AWS, the SIEM stream and tracing against the real services - none may skip
+      - name: Exports, files, OAuth, SSO, workspace claims, Vault, AWS, the SIEM stream and tracing against the real services - none may skip
         env:
           QUERYAPIGATE_TEST_S3: localhost:8333,testkey,testsecret,qagtest
           QUERYAPIGATE_TEST_KEYCLOAK: http://localhost:8080
@@ -212,6 +212,7 @@ jobs:
           set -o pipefail  # the tests' own result, not tee's
           python -m unittest -v tests.test_duckdb_files tests.test_destinations tests.test_exports \
             tests.test_exporting tests.test_export_security tests.test_mcp_keycloak tests.test_sso_keycloak \
+            tests.test_workspace_keycloak \
             tests.test_vault tests.test_aws tests.test_audit_siem tests.test_tracing 2>&1 | tee /tmp/services.log
           ! grep -E "skipped '(set QUERYAPIGATE_TEST|DuckDB's httpfs)" /tmp/services.log
       - name: The Vault tests again on OpenBao, Vault's open-source fork - none may skip

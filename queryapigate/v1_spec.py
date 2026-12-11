@@ -1397,7 +1397,7 @@ SCHEMAS = {
     },
     'ExamplesWorkspace': {
         'type': 'object', 'required': ['name', 'workspace', 'connection', 'queries', 'roles', 'keys', 'members'],
-        'description': "The example workspace (experimental), `example-stores`: in a status, what it holds; in a "
+        'description': "The example workspace, `example-stores`: in a status, what it holds; in a "
                        "load's `added` or an unload's `removed`, what was added to it or removed from it. `members` "
                        "are the examples' administrators, each with only a role in it.",
         'properties': {

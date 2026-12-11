@@ -2212,7 +2212,7 @@
         "type": "object"
       },
       "ExamplesWorkspace": {
-        "description": "The example workspace (experimental), `example-stores`: in a status, what it holds; in a load's `added` or an unload's `removed`, what was added to it or removed from it. `members` are the examples' administrators, each with only a role in it.",
+        "description": "The example workspace, `example-stores`: in a status, what it holds; in a load's `added` or an unload's `removed`, what was added to it or removed from it. `members` are the examples' administrators, each with only a role in it.",
         "properties": {
           "connection": {
             "type": "boolean"
@@ -16161,7 +16161,6 @@
     },
     "/api/v1/workspaces": {
       "get": {
-        "description": "**Experimental** - may change in any minor release, noted in the changelog.",
         "operationId": "list_workspaces",
         "responses": {
           "200": {
@@ -16218,11 +16217,9 @@
         "summary": "List workspaces - every one for a server-wide owner, admin or auditor; your own otherwise",
         "tags": [
           "Management API v1"
-        ],
-        "x-experimental": true
+        ]
       },
       "post": {
-        "description": "**Experimental** - may change in any minor release, noted in the changelog.",
         "operationId": "create_workspace",
         "requestBody": {
           "content": {
@@ -16307,13 +16304,11 @@
         "summary": "Create a workspace (owners)",
         "tags": [
           "Management API v1"
-        ],
-        "x-experimental": true
+        ]
       }
     },
     "/api/v1/workspaces/{name}": {
       "delete": {
-        "description": "**Experimental** - may change in any minor release, noted in the changelog.",
         "operationId": "delete_workspace",
         "parameters": [
           {
@@ -16383,11 +16378,9 @@
         "summary": "Remove an empty workspace and its memberships (owners); never 'default'",
         "tags": [
           "Management API v1"
-        ],
-        "x-experimental": true
+        ]
       },
       "get": {
-        "description": "**Experimental** - may change in any minor release, noted in the changelog.",
         "operationId": "get_workspace",
         "parameters": [
           {
@@ -16462,11 +16455,9 @@
         "summary": "Get a workspace (404 for one you may not see, as for one that does not exist)",
         "tags": [
           "Management API v1"
-        ],
-        "x-experimental": true
+        ]
       },
       "patch": {
-        "description": "**Experimental** - may change in any minor release, noted in the changelog.",
         "operationId": "update_workspace",
         "parameters": [
           {
@@ -16551,13 +16542,11 @@
         "summary": "Change its description (owners)",
         "tags": [
           "Management API v1"
-        ],
-        "x-experimental": true
+        ]
       }
     },
     "/api/v1/workspaces/{name}/members": {
       "get": {
-        "description": "**Experimental** - may change in any minor release, noted in the changelog.",
         "operationId": "list_workspace_members",
         "parameters": [
           {
@@ -16624,13 +16613,11 @@
         "summary": "List who has a role in it",
         "tags": [
           "Management API v1"
-        ],
-        "x-experimental": true
+        ]
       }
     },
     "/api/v1/workspaces/{name}/members/{admin}": {
       "delete": {
-        "description": "**Experimental** - may change in any minor release, noted in the changelog.",
         "operationId": "remove_workspace_member",
         "parameters": [
           {
@@ -16699,11 +16686,9 @@
         "summary": "Take an administrator out of it",
         "tags": [
           "Management API v1"
-        ],
-        "x-experimental": true
+        ]
       },
       "put": {
-        "description": "**Experimental** - may change in any minor release, noted in the changelog.",
         "operationId": "set_workspace_member",
         "parameters": [
           {
@@ -16789,8 +16774,7 @@
         "summary": "Give an administrator a role in it, or change it - a server owner's, or the workspace's owner's",
         "tags": [
           "Management API v1"
-        ],
-        "x-experimental": true
+        ]
       }
     },
     "/api/v1/write-requests": {
