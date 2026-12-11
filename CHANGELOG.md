@@ -94,6 +94,14 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   not reachable on the Redis card. These cards replace Scale's "Cache and rate limits" entry. A query's Cache tab says
   where its cached responses are kept: in the named server, shared by every instance, or in the process's memory, with
   a link to set up a cache server.
+- **Every instance's cache server, together.** Each process records its Redis-compatible server in the store as it
+  starts: the URL with the password redacted, and what the server said it is. `GET /api/v1/instances` gives it as
+  `cache` (`null` for one caching in its own memory). The Console lists every server the running instances use
+  under Integrations → Connected and on the Cache cards, with how many instances use each, and Details names them. A
+  new alert, `instances_cache_differs`, says when instances sharing a store point at different cache servers.
+  Before, only instances without Redis were reported, and their limits and cache stayed apart without a word. Schema
+  25 adds two nullable columns to `instances`. An instance that started before the upgrade shows no cache server
+  until it restarts. An older release refuses an upgraded store, as with every schema change.
 - **Console: drag to zoom on the Metrics charts.** On a query's Metrics tab and Observability's Metrics, a drag across
   a chart over time - latency, availability and its strip, runs, rows a run - zooms to the hours or days dragged over,
   as a custom range: a band shows what is picked and what it covers, a release applies it, and Esc cancels. Each zoom
