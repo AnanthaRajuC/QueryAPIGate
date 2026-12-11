@@ -295,3 +295,73 @@ describe('the Workspaces screen', () => {
     expect(calls.some((c) => c.path.endsWith('/api/v1/administrators'))).toBe(false);
   });
 });
+
+describe('a query’s workspace', () => {
+  // the whole Console is on the page: role queries over it are slow enough to time out, so these find by selector
+  const findIn = (selector: string) =>
+    waitFor(
+      () => {
+        const found = document.querySelector(selector);
+        if (!found) throw new Error(`no ${selector} yet`);
+        return found as HTMLElement;
+      },
+      { timeout: 3000 },
+    );
+
+  it('says nothing while default is the only workspace', async () => {
+    fakeBackend({
+      ...baseRoutes(),
+      'GET /api/v1/me': () => me(),
+      'GET /api/v1/workspaces': () => ({ items: [workspace('default')] }),
+    });
+    renderAt('/queries/films');
+    await userEvent.click(await findIn('[data-subtab="access"]'));
+    await findIn('#access-keys');
+    expect(document.querySelector('.d-ws')).toBeNull();
+    expect(document.getElementById('access-scope')).toBeNull();
+  });
+
+  it('is beside the version, and opens Access, which says what it bounds', async () => {
+    setWorkspace('team-b');
+    fakeBackend({
+      ...baseRoutes(),
+      ...under('team-b'),
+      'GET /w/team-b/api/v1/me': () => me({ workspace: 'team-b' }),
+      'GET /w/team-b/api/v1/workspaces': TWO,
+    });
+    renderAt('/queries/films');
+    const chip = await findIn('.d-ws');
+    expect(chip).toHaveTextContent('Workspace team-b');
+    expect(chip).not.toHaveClass('is-default');
+    await userEvent.click(chip);
+    expect(document.querySelector('[data-subtab="access"]')).toHaveAttribute('aria-selected', 'true');
+    const scope = await findIn('#access-scope');
+    expect(scope).toHaveTextContent(
+      'In the team-b workspace. Only its own API keys and roles can call this API',
+    );
+    expect(within(scope).getByRole('link', { name: 'Workspace members' })).toHaveAttribute(
+      'href',
+      '/workspaces?workspace=team-b',
+    );
+  });
+
+  it('names default too, quietly, once there is another', async () => {
+    fakeBackend({ ...baseRoutes(), 'GET /api/v1/me': () => me(), 'GET /api/v1/workspaces': TWO });
+    renderAt('/queries/films');
+    const chip = await findIn('.d-ws');
+    expect(chip).toHaveTextContent('Workspace default');
+    expect(chip).toHaveClass('is-default');
+  });
+
+  it('the Workspaces screen opens the one a link names', async () => {
+    fakeBackend({
+      ...baseRoutes(),
+      'GET /api/v1/me': () => me(),
+      'GET /api/v1/workspaces': TWO,
+      'GET /api/v1/workspaces/default/members': () => ({ items: [] }),
+      'GET /api/v1/workspaces/team-b/members': () => ({ items: [] }),
+    });
+    renderAt('/workspaces?workspace=team-b');
+    expect(await screen.findByText('Members of team-b')).toBeInTheDocument();
+  });
+});

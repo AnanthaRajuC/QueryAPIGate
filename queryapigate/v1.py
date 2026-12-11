@@ -408,10 +408,34 @@ def query_metrics(name):
     Console's Metrics tab."""
     name, _ = queries.load(name)
     version = get_int(request.args.get('version'), 'version', 'invalid_filter')
+    window, between = _metrics_range()
+    return jsonify(runcounts.metrics(scope.current(), name, version, window, between=between)), 200
+
+
+def _metrics_range():
+    """A metrics read's window (24h, 7d, 30d, 90d), or the custom range ``from`` and ``to`` give in its place: the
+    window, and the range (runcounts.span()) or None."""
+    start, end = request.args.get('from'), request.args.get('to')
+    if start or end:
+        if not (start and end):
+            raise ApiError('from and to go together', code='invalid_filter')
+        try:
+            return '24h', runcounts.span(start, end)
+        except ValueError as error:
+            raise ApiError(str(error), code='invalid_filter') from None
     window = request.args.get('window') or '24h'
     if window not in runcounts.WINDOWS:
         raise ApiError(f"window is one of {', '.join(runcounts.WINDOWS)}", code='invalid_filter')
-    return jsonify(runcounts.metrics(scope.current(), name, version, window)), 200
+    return window, None
+
+
+@bp.route('/metrics', methods=['GET'])
+def run_metrics():
+    """Every saved query of the workspace together over a window (runcounts.py): availability, latency percentiles,
+    activity, runs by query, callers and doors - Observability's Metrics. Read from every run counted, not from history,
+    and on PostgreSQL from every instance's."""
+    window, between = _metrics_range()
+    return jsonify(runcounts.metrics(scope.current(), None, None, window, between=between)), 200
 
 
 # --------------------------------------------------------------------------------------

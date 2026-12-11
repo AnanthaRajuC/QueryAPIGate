@@ -117,7 +117,7 @@ describe('Integrations', () => {
     await waitFor(() => expect(names()).toEqual(['crm', 'shop', 'lake', 'support-bot', 'out', 'Redis']));
     expect(
       [...document.querySelectorAll('#connected-table .ig-group')].map((r) => r.textContent!.trim()),
-    ).toEqual(['Data sources 3', 'AI agents 1', 'Events and delivery 1', 'Scale 1']);
+    ).toEqual(['Data sources 3', 'AI agents 1', 'Delivery 1', 'Scale 1']);
     // the files connection is the storage its paths name
     await waitFor(() => expect(screen.getByRole('row', { name: /^lake/ })).toHaveTextContent('Amazon S3'));
     expect(screen.getByRole('row', { name: /^shop/ })).toHaveTextContent('h:1 / d');
@@ -182,9 +182,9 @@ describe('Integrations', () => {
           "curl 'https://api.example.com/q/rentals'",
         ),
       );
-      expect(screen.getByLabelText('MCP client configuration')).toHaveTextContent(
-        'https://api.example.com:8765/mcp',
-      );
+      // an AI agent's configuration is on the AI agents tab now, with the clients
+      expect(screen.queryByLabelText('MCP client configuration')).toBeNull();
+      expect(screen.getByRole('link', { name: 'AI agents' })).toHaveAttribute('href', '/integrations/agents');
       expect(screen.getByLabelText('OpenAPI commands')).toHaveTextContent(
         'https://api.example.com/openapi.json',
       );
@@ -205,7 +205,7 @@ describe('Integrations', () => {
       });
       renderAt('/integrations/app?query=rentals');
       expect(await screen.findByLabelText('curl command')).toHaveTextContent('/q/rentals');
-      expect(screen.queryByLabelText('MCP client configuration')).toBeNull();
+      expect(screen.queryByRole('link', { name: 'AI agents' })).toBeNull();
       expect(screen.queryByLabelText('Prometheus configuration')).toBeNull();
       expect(screen.queryByRole('link', { name: 'make one for your app' })).toBeNull();
     });
@@ -298,6 +298,43 @@ describe('Integrations', () => {
     });
   });
 
+  it('shows data sources all together, or one kind at a time', async () => {
+    fakeBackend(routes());
+    renderAt('/integrations/data');
+    const kinds = await screen.findByRole('tablist', { name: 'Data sources by kind' });
+    expect(
+      within(kinds)
+        .getAllByRole('tab')
+        .map((t) => t.textContent),
+    ).toEqual(['All 13', 'Relational 5', 'Analytical 3', 'NoSQL 1', 'Files 1', 'Object storage 3']);
+    expect(within(kinds).getByRole('tab', { name: 'All 13' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
+      'Relational',
+      'Analytical',
+      'NoSQL',
+      'Files',
+      'Object storage',
+    ]);
+    await userEvent.click(within(kinds).getByRole('tab', { name: 'Analytical 3' }));
+    expect(await screen.findByRole('button', { name: 'Connect: ClickHouse' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Connect: Trino' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /: PostgreSQL$/ })).toBeNull();
+    expect(within(kinds).getByRole('tab', { name: 'Analytical 3' })).toHaveAttribute('aria-selected', 'true');
+    // a search still looks everywhere
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Search integrations' }), 'postgres');
+    expect(await screen.findByRole('button', { name: /: PostgreSQL$/ })).toBeInTheDocument();
+  });
+
+  it('opens one kind of data source from its address', async () => {
+    fakeBackend(routes());
+    renderAt('/integrations/data/object-storage');
+    expect(await screen.findByRole('button', { name: 'Read files: Cloudflare R2' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Connect: MongoDB' })).toBeNull();
+    expect(screen.getByRole('tab', { name: 'Object storage 3' })).toHaveAttribute('aria-selected', 'true');
+    // and the Data sources tab itself is the one open
+    expect(screen.getByRole('tab', { name: 'Data sources' })).toHaveAttribute('aria-selected', 'true');
+  });
+
   it('starts another form afresh, not with what the last one held', async () => {
     fakeBackend(routes());
     renderAt('/integrations/data');
@@ -324,6 +361,29 @@ describe('Integrations', () => {
       database: ':memory:',
       options: { storage: 'r2', account_id: 'abc123', allowed_paths: ['r2://lake/'] },
     });
+  });
+
+  it('opens New destination and New webhook as the Delivery screens, coming back here', async () => {
+    fakeBackend(routes());
+    renderAt('/integrations/delivery');
+    await userEvent.click(await screen.findByRole('button', { name: /: File exports$/ }));
+    const destination = await screen.findByRole('form', { name: 'New destination' });
+    expect(document.getElementById('drawer')).not.toHaveClass('open');
+    expect(screen.getByRole('link', { name: '← Integrations' })).toHaveAttribute(
+      'href',
+      '/integrations/delivery',
+    );
+    await userEvent.click(within(destination).getByRole('link', { name: 'Cancel' }));
+    // webhooks are on Events, beside the changes that come in
+    await userEvent.click(await screen.findByRole('tab', { name: 'Events' }));
+    expect(screen.getByRole('button', { name: /: Debezium Server$/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /: File exports$/ })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: /: Webhooks$/ }));
+    const webhook = await screen.findByRole('form', { name: 'New webhook' });
+    expect(within(webhook).getByRole('link', { name: 'Cancel' })).toHaveAttribute(
+      'href',
+      '/integrations/events',
+    );
   });
 
   it('writes the environment lines of a server setting, sending nothing', async () => {
@@ -355,10 +415,68 @@ describe('Integrations', () => {
   it('shows what an AI client needs, at the port the MCP server has', async () => {
     fakeBackend(routes());
     renderAt('/integrations/agents');
+    // one panel: the clients are its choice, each with what is connected through it
+    const panel = await screen.findByRole('region', { name: 'Connect an AI agent' });
     await within(await card('Any MCP client')).findByRole('button', { name: 'support-bot' });
-    await userEvent.click(screen.getByRole('button', { name: 'Connect: GitHub Copilot' }));
-    const text = drawer().getByLabelText('MCP client configuration').textContent!;
+    expect(within(panel).getByRole('article', { name: 'Any MCP client' })).toBeInTheDocument();
+    const clients = within(panel).getByRole('radiogroup', { name: 'AI client' });
+    expect(
+      within(clients)
+        .getAllByRole('radio')
+        .map((r) => r.textContent),
+    ).toEqual([
+      expect.stringContaining('Claude Code'),
+      expect.stringContaining('Cursor'),
+      expect.stringContaining('GitHub Copilot'),
+      expect.stringContaining('Any MCP client'),
+    ]);
+    // no Clients section of cards beside it, and no second choice
+    expect(screen.queryByRole('heading', { level: 2, name: 'Clients' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Connect: / })).toBeNull();
+    // Claude Code to begin with, at the MCP server's port
+    expect(within(clients).getByRole('radio', { name: /Claude Code/ })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    expect(within(panel).getByLabelText('MCP client configuration')).toHaveTextContent(
+      'claude mcp add --transport http queryapigate http://localhost:8765/mcp',
+    );
+    await userEvent.click(within(clients).getByRole('radio', { name: /GitHub Copilot/ }));
+    await waitFor(() =>
+      expect(within(clients).getByRole('radio', { name: /GitHub Copilot/ })).toHaveAttribute(
+        'aria-checked',
+        'true',
+      ),
+    );
+    expect(within(panel).getByText('GitHub Copilot: In .vscode/mcp.json')).toBeInTheDocument();
+    const text = within(panel).getByLabelText('MCP client configuration').textContent!;
     expect(JSON.parse(text).servers.queryapigate.url).toBe('http://localhost:8765/mcp');
+    // and the URL is the one the client reaches the server by
+    const url = within(panel).getByLabelText('The MCP server’s URL');
+    await userEvent.clear(url);
+    await userEvent.type(url, 'https://mcp.example.com/mcp');
+    expect(
+      JSON.parse(within(panel).getByLabelText('MCP client configuration').textContent!).servers.queryapigate
+        .url,
+    ).toBe('https://mcp.example.com/mcp');
+  });
+
+  it('picks the client a link names, from a search too', async () => {
+    fakeBackend(routes());
+    renderAt('/integrations/agents?client=cursor');
+    const panel = await screen.findByRole('region', { name: 'Connect an AI agent' });
+    expect(within(panel).getByRole('radio', { name: /Cursor/ })).toHaveAttribute('aria-checked', 'true');
+    expect(within(panel).getByText(/~\/\.cursor\/mcp\.json/)).toBeInTheDocument();
+    // a search result is a card, whose Connect picks it in the panel
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Search integrations' }), 'langchain');
+    await userEvent.click(await screen.findByRole('button', { name: 'Connect: Any MCP client' }));
+    const again = await screen.findByRole('region', { name: 'Connect an AI agent' });
+    await waitFor(() =>
+      expect(within(again).getByRole('radio', { name: /Any MCP client/ })).toHaveAttribute(
+        'aria-checked',
+        'true',
+      ),
+    );
   });
 
   it('is searched in every tab, by what an entry is also called and what is connected', async () => {

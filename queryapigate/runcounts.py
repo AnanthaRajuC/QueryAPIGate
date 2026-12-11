@@ -448,25 +448,84 @@ def percentile(buckets, p, max_ms=None):
     return None
 
 
-def metrics(workspace, name, version=None, window='24h', now=None):
+def span(start_text, end_text, now=None):
+    """A custom range for metrics(): ``from`` and ``to`` as the Console's picker or a caller sends them - an ISO date
+    and time (`2026-12-04T10:00`, `2026-12-04 10:00`, `2026-12-04`), on the server's clock unless it has an offset -
+    widened to whole hours, since runs are counted by the hour: from down to its hour, to up to the next. A ``to`` past
+    now stops at this hour's end. Raises ValueError, saying why, for one that can't be read, that ends before it
+    starts, or that starts before the KEEP_DAYS counts are kept."""
+    now = now or datetime.now()
+
+    def parse(text, what):
+        try:
+            value = datetime.fromisoformat((text or '').strip())
+        except ValueError:
+            raise ValueError(f'{what} is a date and time, such as 2026-12-04T10:00') from None
+        return value.astimezone().replace(tzinfo=None) if value.tzinfo else value
+
+    hour = timedelta(hours=1)
+    begin = parse(start_text, 'from').replace(minute=0, second=0, microsecond=0)
+    end = parse(end_text, 'to')
+    if end != end.replace(minute=0, second=0, microsecond=0):
+        end = end.replace(minute=0, second=0, microsecond=0) + hour
+    latest = now.replace(minute=0, second=0, microsecond=0) + hour
+    end = min(end, latest)
+    if begin >= end:
+        raise ValueError('from is before to, and before now')
+    if begin < latest - timedelta(days=KEEP_DAYS):
+        raise ValueError(f'Runs are counted for {KEEP_DAYS} days: from is further back than that')
+    return begin, end
+
+
+CUSTOM_HOURLY = 168  # a custom range up to this many hours is drawn an hour a point; a longer one a day a point
+
+
+def metrics(workspace, name=None, version=None, window='24h', now=None, between=None):
     """A saved query's figures over the last ``window`` (WINDOWS) - one version's, or every version's: a summary with
     its availability and latency percentiles, a series of hours (24h, 7d) or days (30d, 90d) with every slot in it, runs
-    by version, by caller and by the door they came through. What the Metrics tab draws."""
+    by version, by caller and by the door they came through. What a query's Metrics tab draws.
+
+    ``between``, a (start, end) pair of whole hours from span(), is a custom range in place of the window: window
+    "custom", an hour a point up to CUSTOM_HOURLY hours and a day a point past that, end not included.
+
+    With ``name`` None, every saved query of the workspace together - what Observability's Metrics draws: the same
+    figures, with runs by query (the TOP_QUERIES with the most runs, each with its own figures) in place of runs by
+    version."""
     from . import history
-    hours, step = WINDOWS[window]
     history.flush()
     write()
     now = now or datetime.now()
-    if step == 'hour':
-        first = now.replace(minute=0, second=0, microsecond=0) - timedelta(hours=hours - 1)
-        slots = [(first + timedelta(hours=i)).strftime(HOUR_FORMAT) for i in range(hours)]
-        start, slot, width = slots[0], 'hour', 13
+    upper = None
+    if between is not None:
+        begin, end = between
+        hours = int((end - begin).total_seconds() // 3600)
+        window, step = 'custom', 'hour' if hours <= CUSTOM_HOURLY else 'day'
+        if step == 'hour':
+            slots = [(begin + timedelta(hours=i)).strftime(HOUR_FORMAT) for i in range(hours)]
+            slot, width = 'hour', 13
+        else:
+            first, last = begin.date(), (end - timedelta(hours=1)).date()
+            slots = [(first + timedelta(days=i)).strftime('%Y-%m-%d') for i in range((last - first).days + 1)]
+            slot, width = 'substr(hour, 1, 10)', 10
+        start, upper = begin.strftime(HOUR_FORMAT), end.strftime(HOUR_FORMAT)
     else:
-        first = now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=hours - 1)
-        slots = [(first + timedelta(days=i)).strftime('%Y-%m-%d') for i in range(hours)]
-        start, slot, width = f'{slots[0]} 00', 'substr(hour, 1, 10)', 10
-    where, params = 'workspace = ? AND query_name = ? AND hour >= ?', [workspace, name, start]
-    if version is not None:
+        hours, step = WINDOWS[window]
+        if step == 'hour':
+            first = now.replace(minute=0, second=0, microsecond=0) - timedelta(hours=hours - 1)
+            slots = [(first + timedelta(hours=i)).strftime(HOUR_FORMAT) for i in range(hours)]
+            start, slot, width = slots[0], 'hour', 13
+        else:
+            first = now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=hours - 1)
+            slots = [(first + timedelta(days=i)).strftime('%Y-%m-%d') for i in range(hours)]
+            start, slot, width = f'{slots[0]} 00', 'substr(hour, 1, 10)', 10
+    if name is None:
+        where, params = 'workspace = ? AND hour >= ?', [workspace, start]
+    else:
+        where, params = 'workspace = ? AND query_name = ? AND hour >= ?', [workspace, name, start]
+    if upper is not None:
+        where += ' AND hour < ?'
+        params.append(upper)
+    if name is not None and version is not None:
         where += ' AND version = ?'
         params.append(version)
     conn = db.connection()
@@ -510,8 +569,11 @@ def metrics(workspace, name, version=None, window='24h', now=None):
     sources = list(conn.execute(
         'SELECT source, SUM(runs) AS runs, SUM(errors) AS errors, SUM(timed) AS timed, SUM(duration_ms) AS duration_ms '
         f'FROM query_caller_hours WHERE {where} GROUP BY source', params))
-    detail_where, detail_params = 'workspace = ? AND query_name = ?', [workspace, name]
-    if version is not None:
+    detail_where, detail_params = 'workspace = ?', [workspace]
+    if name is not None:
+        detail_where += ' AND query_name = ?'
+        detail_params.append(name)
+    if name is not None and version is not None:
         detail_where += ' AND version = ?'
         detail_params.append(version)
     detail_since = conn.execute(f'SELECT MIN(hour) AS since FROM query_caller_hours WHERE {detail_where}',
@@ -550,20 +612,58 @@ def metrics(workspace, name, version=None, window='24h', now=None):
                 'avg_ms': round(float(row['duration_ms']) / timed, 2) if timed else None}
 
     suffix = ':00:00' if step == 'hour' else ' 00:00:00'
-    return {
-        'query': name,
-        'version': version,
+    common = {
         'window': window,
         'step': step,
-        'from': f'{slots[0]}{suffix}',
-        'to': now.strftime('%Y-%m-%d %H:%M:%S'),
+        'from': f'{start}:00:00',
+        'to': f'{upper}:00:00' if upper else now.strftime('%Y-%m-%d %H:%M:%S'),
         'detail_since': f'{detail_since}:00:00' if detail_since else None,
         'last_run_at': last_run,
         'summary': figures(total, overall),
         'series': [{'at': f'{at}{suffix}', **figures(series[at], latency[at])} for at in slots],
-        'versions': [{'version': number, 'runs': [runs.get(at, 0) for at in slots]}
-                     for number, runs in sorted(by_version.items(), reverse=True)],
         'callers': [per_caller(row) for row in shown],
         'other_callers': {'callers': len(rest), 'runs': sum(int(row['runs']) for row in rest)},
         'sources': sorted((per_source(row) for row in sources), key=lambda row: (-row['runs'], row['source'])),
+    }
+    if name is None:
+        return {**common, **_per_query(conn, where, params, figures)}
+    return {
+        'query': name,
+        'version': version,
+        **common,
+        'versions': [{'version': number, 'runs': [runs.get(at, 0) for at in slots]}
+                     for number, runs in sorted(by_version.items(), reverse=True)],
+    }
+
+TOP_QUERIES = 100
+
+
+def _per_query(conn, where, params, figures):
+    """Every query's figures over a window (metrics() with no query): the TOP_QUERIES with the most runs, most first,
+    and the rest together."""
+    rows = list(conn.execute(
+        'SELECT query_name, SUM(runs) AS runs, SUM(errors) AS errors, SUM(timed) AS timed, '
+        'SUM(duration_ms) AS duration_ms, MAX(max_duration_ms) AS max_ms, SUM(counted) AS counted, '
+        f'SUM(rows_returned) AS rows_returned, MAX(last_run) AS last_run FROM query_run_hours WHERE {where} '
+        'GROUP BY query_name', params))
+    rows.sort(key=lambda row: (-int(row['runs']), row['query_name']))
+    shown, rest = rows[:TOP_QUERIES], rows[TOP_QUERIES:]
+    names = {row['query_name'] for row in shown}
+    buckets: dict = {}
+    for row in conn.execute(
+            f'SELECT query_name, bucket, SUM(runs) AS runs FROM query_run_latency WHERE {where} '
+            'GROUP BY query_name, bucket', params):
+        if row['query_name'] in names:
+            buckets.setdefault(row['query_name'], {})[int(row['bucket'])] = int(row['runs'])
+
+    def per_query(row):
+        counts = {'runs': int(row['runs']), 'errors': int(row['errors']), 'timed': int(row['timed']),
+                  'duration_ms': float(row['duration_ms']), 'max_ms': float(row['max_ms']),
+                  'counted': int(row['counted']), 'rows': int(row['rows_returned'])}
+        return {'query': row['query_name'], **figures(counts, buckets.get(row['query_name'], {})),
+                'last_run_at': row['last_run']}
+
+    return {
+        'queries': [per_query(row) for row in shown],
+        'other_queries': {'queries': len(rest), 'runs': sum(int(row['runs']) for row in rest)},
     }

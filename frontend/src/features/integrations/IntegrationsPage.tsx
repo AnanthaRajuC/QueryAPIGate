@@ -6,15 +6,14 @@ import { Loading, useFeedback } from '@/app/feedback';
 import { ExperimentalTag } from '@/components/Experimental';
 import { SourceForm } from '@/features/cdcsources/CdcSourcesPage';
 import { ConnectionForm } from '@/features/connections/ConnectionsPage';
-import { DestinationForm } from '@/features/exports/DestinationsPage';
-import { WebhookForm } from '@/features/webhooks/WebhooksPage';
+import type { ReturnTo } from '@/lib/returnTo';
 
-import { CATALOG, REPO, needsRestart, type Action, type Integration } from './catalog';
+import { CATALOG, REPO, needsRestart, type Action, type Category, type Integration } from './catalog';
 import { useConnected, type Connected } from './connected';
 import { ConnectApp } from './ConnectApp';
 import { ConnectedDetails } from './Details';
 import { Logo } from './Logo';
-import { McpClientForm } from './McpClientForm';
+import { AgentConnect } from './AgentConnect';
 import { SetupForm } from './SetupForm';
 
 // Integrations: everything QueryAPIGate connects to. The first tab is what is connected now, each with its details
@@ -52,7 +51,7 @@ export function IntegrationsPage() {
   const { openDrawer } = useFeedback();
   const settings = useSettings();
   const { list, pending } = useConnected();
-  const { tab: asked } = useParams();
+  const { tab: asked, part } = useParams();
   const [q, setQ] = useState('');
 
   const rows = settings.data?.flatMap((s) => s.rows) ?? [];
@@ -73,6 +72,7 @@ export function IntegrationsPage() {
       content: <ConnectedDetails key={c.key} connected={c} />,
     });
 
+  const backHere: ReturnTo = { back: `/integrations/${tab}`, backLabel: 'Integrations' };
   const open = (item: Integration, action: Action) => {
     switch (action.type) {
       case 'connection':
@@ -81,23 +81,17 @@ export function IntegrationsPage() {
           kicker: 'POST /api/v1/connections',
           content: <ConnectionForm key={item.id} preset={action.preset} />,
         });
-      case 'destination':
-        return openDrawer({ title: 'New destination', content: <DestinationForm key="new" /> });
+      case 'destination': // the Delivery screen, coming back here
+        return navigate('/destinations/new', { state: backHere });
       case 'cdc':
         return openDrawer({ title: 'New CDC source', content: <SourceForm key="new" /> });
       case 'webhook':
-        return openDrawer({ title: 'New webhook', content: <WebhookForm key="new" /> });
-      case 'mcp':
-        return openDrawer({
-          title: `Connect ${item.name}`,
-          content: (
-            <McpClientForm
-              key={item.id}
-              client={action.client}
-              port={rows.find((r) => r.env === 'QUERYAPIGATE_MCP_PORT')?.value || '5001'}
-            />
-          ),
-        });
+        return navigate('/webhooks/new', { state: backHere });
+      case 'mcp': // the AI agents tab's panel, with this client picked
+        setQ('');
+        navigate(`/integrations/agents?client=${action.client}`);
+        document.getElementById('agent-connect')?.scrollIntoView?.({ block: 'nearest' });
+        return;
       case 'setup':
         return openDrawer({
           title: `Set up ${item.name}`,
@@ -106,22 +100,11 @@ export function IntegrationsPage() {
     }
   };
 
-  const card = (item: Integration) => {
+  /** What is connected through an entry: a chip each, opening its details, up to ON_CARD. */
+  const chips = (item: Integration) => {
     const connected = list.filter((c) => c.item.id === item.id);
-    const actions = item.actions.filter((a) => can(NEEDS[a.type]));
     return (
-      <article
-        key={item.id}
-        className={connected.length ? 'ig-card on' : 'ig-card'}
-        data-integration={item.id}
-        aria-label={item.name}
-      >
-        <div className="ig-head">
-          <Logo name={item.name} logo={item.logo} />
-          <h3>{item.name}</h3>
-          {item.experimental && <ExperimentalTag />}
-        </div>
-        <p>{item.line}</p>
+      <>
         {connected.length > 0 && (
           <ul className="ig-chips" aria-label="Connected">
             {connected.slice(0, ON_CARD).map((c) => (
@@ -140,6 +123,27 @@ export function IntegrationsPage() {
             )}
           </ul>
         )}
+      </>
+    );
+  };
+
+  const card = (item: Integration) => {
+    const connected = list.filter((c) => c.item.id === item.id);
+    const actions = item.actions.filter((a) => can(NEEDS[a.type]));
+    return (
+      <article
+        key={item.id}
+        className={connected.length ? 'ig-card on' : 'ig-card'}
+        data-integration={item.id}
+        aria-label={item.name}
+      >
+        <div className="ig-head">
+          <Logo name={item.name} logo={item.logo} />
+          <h3>{item.name}</h3>
+          {item.experimental && <ExperimentalTag />}
+        </div>
+        <p>{item.line}</p>
+        {chips(item)}
         <div className="ig-actions">
           {actions.map((a, i) => {
             const label = buttonLabel(a, connected.length > 0);
@@ -220,6 +224,14 @@ export function IntegrationsPage() {
     body = <ConnectApp settings={rows} />;
   } else {
     const current = tabs.find((t) => t.id === tab)!;
+    // a tab with kinds shows All (every section, as without them) or one kind's section
+    const kind = current.kinds ? current.sections.find((s) => s.id === part) : undefined;
+    const shown = kind ? [kind] : current.sections;
+    // AI agents: the clients are the choice in Connect an AI agent, not cards of their own
+    const agentClients =
+      current.id === 'agents' && can('observe')
+        ? current.sections.flatMap((s) => s.items).filter(isClient)
+        : [];
     body = (
       <>
         <p className="ig-line">
@@ -227,7 +239,23 @@ export function IntegrationsPage() {
           {current.sections.some((s) => s.items.some(needsRestart)) &&
             ' “Set up” writes settings for you to add to the server, which reads them when it starts.'}
         </p>
-        {current.sections.map((s) => section(s.title, s.title, s.items))}
+        {current.kinds ? (
+          <KindTabs
+            category={current}
+            active={kind?.id}
+            onSelect={(id) => navigate(`/integrations/${current.id}${id ? `/${id}` : ''}`)}
+          />
+        ) : null}
+        {agentClients.length ? (
+          <AgentConnect
+            port={rows.find((r) => r.env === 'QUERYAPIGATE_MCP_PORT')?.value || '5001'}
+            clients={agentClients}
+            connected={chips}
+          />
+        ) : null}
+        {shown
+          .filter((s) => !agentClients.length || !s.items.every(isClient))
+          .map((s) => section(s.title, s.title, s.items))}
       </>
     );
   }
@@ -282,6 +310,43 @@ export function IntegrationsPage() {
         {body}
       </div>
     </>
+  );
+}
+
+/** An AI client: an entry connected by pasting what the MCP server needs into it. */
+const isClient = (item: Integration) => item.actions.some((a) => a.type === 'mcp');
+
+/** A tab's kinds, as a segmented row: All, then a button each, with how many entries it holds. */
+function KindTabs({
+  category,
+  active,
+  onSelect,
+}: {
+  category: Category;
+  active: string | undefined;
+  onSelect: (id: string | undefined) => void;
+}) {
+  const all = category.sections.reduce((n, s) => n + s.items.length, 0);
+  const kinds = [
+    { id: undefined, title: 'All', n: all, hint: `Every ${category.title.toLowerCase()} entry` },
+    ...category.sections.map((s) => ({ id: s.id, title: s.title, n: s.items.length, hint: s.hint })),
+  ];
+  return (
+    <div className="seg ig-kinds" role="tablist" aria-label={`${category.title} by kind`}>
+      {kinds.map((k) => (
+        <button
+          key={k.id ?? 'all'}
+          type="button"
+          role="tab"
+          aria-selected={active === k.id}
+          className={active === k.id ? 'on' : undefined}
+          title={k.hint}
+          onClick={() => onSelect(k.id)}
+        >
+          {k.title} <span className="n">{k.n}</span>
+        </button>
+      ))}
+    </div>
   );
 }
 

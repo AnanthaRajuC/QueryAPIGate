@@ -77,6 +77,24 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
   They come from `/metrics`, so a role that can't read it sees Home without them. Recent requests arrive as they run
   rather than every few seconds.
+- **Metrics over a custom range.** A query's and every API's metrics (`/api/v1/queries/{name}/metrics`,
+  `/api/v1/metrics`) take `from` and `to` in place of `window` - such as `?from=2026-12-04T10:00&to=2026-12-04T16:00`,
+  on the server's clock unless they carry an offset. Runs are counted by the hour, so a range is widened to whole hours
+  (from down, to up) and `to` isn't included; one ending past now stops at this hour. Up to 7 days it is an hour a
+  point, longer a day a point, as far back as the 400 days runs are counted; the response's `window` is `custom`, with
+  `from` and `to` where it starts and ends. In the Console, both Metrics screens have Custom beside 24h, 7d, 30d and
+  90d: a From and To, starting from what is shown, with Apply. The range or window picked is kept in the address
+  (`?window=7d`, `?from=...&to=...`), so a link opens it.
+- **Console: drag to zoom on the Metrics charts.** On a query's Metrics tab and Observability's Metrics, a drag across
+  a chart over time - latency, availability and its strip, runs, rows a run - zooms to the hours or days dragged over,
+  as a custom range: a band shows what is picked and what it covers, a release applies it, and Esc cancels. Each zoom
+  is a step in the browser's history, so Back returns to what was shown before; a window button leaves the zoom too.
+- **Every API's metrics together: `GET /api/v1/metrics?window=24h|7d|30d|90d`.** What a query's
+  `/api/v1/queries/{name}/metrics` gives for one query, for every saved query of the workspace at once - read from
+  every run counted by the hour, on PostgreSQL every instance's: availability, latency percentiles p50 to p99, runs and
+  failures by hour or day, rows a run, callers and the doors runs came through. In place of runs by version it has
+  runs by query: the 100 with the most runs, each with its own runs, failures, availability, average and percentile
+  times, rows and last run, and the rest together. It needs a role that may observe, as run history does.
 - **A query's Metrics tab, in sections.** Tabs listed down the left - Performance, Availability, Activity, Callers,
   Served by - each showing its section alone, over the last 24 hours, 7, 30 or 90 days, for the version open or every
   version:
@@ -171,13 +189,59 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   and the Query flow - one shown at a time, rather than all four down one long page.
   Metrics has Flow's full view button too: the sidebar, the API list and the query's head make way for the charts,
   until Esc or another tab.
+- **Console:** a query says which workspace it is in, once workspaces are in use (a second one exists, or the tab is
+  outside `default`). A chip beside its version names the workspace and opens Access, whose first line says what that
+  means: only the workspace's own API keys and roles can call the query, and a key or a signed-in user from another
+  workspace can't reach it. Its "Workspace members" link opens that workspace on the Workspaces screen
+  (`/workspaces?workspace=<name>`). With `default` alone, neither shows.
+- **Console:** the API Repository's list is hidden and shown again from one labelled button, "Hide collections" /
+  "Show collections", on the tab row with New collection, rather than a small icon by the filter and another at the start of the
+  query's head. While the list is hidden, the button is highlighted.
 - **Console:** the server's version is under the QueryAPIGate wordmark, top left, and its uptime is a tile on Home
   beside Requests, Errors and Latency, with when it started. The sidebar's server card keeps whether it answers, its
   calls a second and its address, with the version and uptime on hover; Home's Server health no longer repeats the
   uptime.
+- **Console:** Observability's Metrics shows every API in the workspace the way a query's Metrics tab shows one:
+  tabs down the left - Performance, Availability, Activity, APIs, Callers, Served by - over the last 24 hours, 7, 30
+  or 90 days, from every run counted rather than this process's counters. Activity adds runs by API; APIs is a
+  sortable, filterable table of each API's runs, share, failures, availability, average time, p95, rows a run and last
+  run, each opening the API. Served by sums the response cache over every API. The screen it was - tiles, requests by
+  status, queries by connection, since this process started - is its Live tab. A tab has its own address
+  (`/metrics?section=apis`). A query's Metrics tab and this one draw the same charts, and both say from when callers
+  and doors are counted on Served by too.
+- **Console:** Observability's Alerts is a table grouped by severity, with a header row for Critical, Warning and For
+  your information, and columns for the alert and what to do about it, the check that raised it, what it affects (the
+  key, query or connection by name, or the server), since when (or when a key expires), and Open and Dismiss. The tab
+  per check stays, each with its count, at its own address (`/alerts/slow-queries`) for Home's and the bell's links.
+  Under the tabs, a row picks a severity - All, Critical, Warning, For your information, and Dismissed once one is -
+  each with its count (`?severity=warning` picks one in a link), beside a search box and an Affects filter, with Clear
+  filters. Dismissed alerts are a choice in that row rather than a toggle under the list.
+- **Console:** what an AI agent needs moved from Integrations' Connect an app to its AI agents tab, in one Connect an
+  AI agent panel: the clients - Claude Code, Cursor, GitHub Copilot and any MCP client - are its choice, a tile each
+  with what is connected through it and its guide, and below the one picked, the MCP server's URL as the client
+  reaches it and the command or configuration to paste, with links to check the server and make the agent a key. They
+  replace the client cards and their drawers. A link can pick one (`/integrations/agents?client=cursor`), and so does
+  a search result's Connect. Connect an app keeps the terminal, your app, Postman and Prometheus, and links to AI
+  agents.
+- **Console:** Integrations' Data sources tab is sorted by kind, with a row of sub-tabs above the cards: All - every
+  kind, under its heading, as before - then Relational (PostgreSQL, MySQL and MariaDB, SQLite, H2, JDBC), Analytical
+  (ClickHouse, DuckDB, Trino), NoSQL (MongoDB), Files (on this server) and Object storage (S3, Google Cloud Storage,
+  R2), each with how many it holds. A kind has its own address, such as `/integrations/data/analytical`. Search still
+  looks through everything.
+- **Console:** Integrations' Events and delivery tab is two: Events (`/integrations/events`) - webhooks going out and
+  Debezium Server's changes coming in - and Delivery (`/integrations/delivery`, its address as before) - file
+  exports. The Connected tab groups what is set up the same way.
 - **Console:** Integrations' Scale and monitoring tab is two: Scale (`/integrations/scale`) - Redis for the cache and
   rate limits, PostgreSQL as the store, the ClickHouse run store - and Monitoring (`/integrations/monitoring`) -
   Prometheus, OpenTelemetry and your SIEM. The Connected tab groups what is set up the same way.
+- **Console:** New export, New destination and New webhook are screens of their own (`/exports/new`,
+  `/destinations/new`, `/webhooks/new`), like New connection and New CDC source: the form in sections beside a summary
+  of what it will do, with what is worth a second look - no destination to choose yet, an incremental export missing
+  its column, a destination without HTTPS, a webhook sent every run. New destination's Test is its own section, before
+  you create it. Create takes you back to the list; a new webhook's signing secret is shown there on the screen, once.
+  Integrations' File exports and Webhooks cards open the same screens, whose way back - the link above the title,
+  Cancel and Create - then leads to Integrations. Editing any of them and rotating a webhook's secret stay in the
+  drawer.
 - **Console:** New CDC source is a screen of its own (`/cdc-sources/new`), like New connection: its name, connection
   and server name beside a summary of where Debezium will post, with the sink lines for Debezium Server's
   `application.properties` shown as you type. Create shows the secret there, once, with those lines to copy. Editing
@@ -208,6 +272,11 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   it doesn't use that option.
 - **CI:** the upgrade fixtures from 0.58.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.58.0.
+- **Docs:** the Console screenshots are retaken for this release's screens. `metrics.png` now shows Observability's
+  Metrics on its APIs tab, and a new `metrics-live.png` shows its Live tab (the numbers `/metrics` serves), in guides
+  35 and 62. Guide 62's section 4 now covers the whole Metrics screen: its tabs, the range, Custom, drag to zoom and
+  `GET /api/v1/metrics`. On that screen, the APIs table's Last run column shows the short date and time, and long
+  API names are cut short, so the table fits at 1400 px.
 - **Data plane:** `serde_json` 1.0.157, for RUSTSEC-2026-0649 and RUSTSEC-2026-0650. The data plane wasn't affected: both
   need a `serde_json` feature it doesn't build with.
 

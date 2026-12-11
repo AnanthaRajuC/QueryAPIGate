@@ -16,17 +16,10 @@ import {
   type Language,
 } from './callSnippet';
 import { Logo } from './Logo';
-import { mcpSnippet } from './mcpSnippet';
 
-// Integrations > Connect an app: how an application, an AI client or Prometheus reaches this server - what to paste,
-// for its address and one of its published queries. The other tabs are the other way round: what this server reaches.
-
-const MCP_CLIENTS = [
-  { id: 'claude', label: 'Claude Code' },
-  { id: 'cursor', label: 'Cursor' },
-  { id: 'vscode', label: 'VS Code' },
-  { id: 'other', label: 'Other' },
-] as const;
+// Integrations > Connect an app: how an application, Postman or Prometheus reaches this server - what to paste, for its
+// address and one of its published queries. An AI agent's is on the AI agents tab (AgentConnect), with the clients.
+// The other tabs are the other way round: what this server reaches.
 
 interface Setting {
   env: string | null;
@@ -40,7 +33,6 @@ export function ConnectApp({ settings }: { settings: Setting[] }) {
   const [params, setParams] = useSearchParams();
   const [typed, setTyped] = useState(window.location.origin);
   const [language, setLanguage] = useState<Language>('python');
-  const [client, setClient] = useState<(typeof MCP_CLIENTS)[number]['id']>('claude');
 
   const published = (queries.data ?? [])
     .filter((q) => q.published_version !== null)
@@ -54,8 +46,6 @@ export function ConnectApp({ settings }: { settings: Setting[] }) {
   const address = base ? typed.trim().replace(/\/+$/, '') : window.location.origin;
   const url = base ?? new URL(window.location.origin);
   const setting = (env: string) => settings.find((s) => s.env === env);
-  const mcpUrl = `${url.protocol}//${url.hostname}:${setting('QUERYAPIGATE_MCP_PORT')?.value || '5001'}/mcp`;
-  const mcp = mcpSnippet(client, mcpUrl);
   const token = setting('QUERYAPIGATE_METRICS_TOKEN');
   const hasToken = token !== undefined && token.source !== 'default';
 
@@ -106,6 +96,12 @@ export function ConnectApp({ settings }: { settings: Setting[] }) {
             A key is shown once, when it’s made: <Link to="/api-keys/new">make one for your app</Link>.
           </>
         )}
+        {can('observe') && (
+          <>
+            {' '}
+            For an AI agent, see <Link to="/integrations/agents">AI agents</Link>.
+          </>
+        )}
         {call && call.toFill.length > 0 && (
           <>
             {' '}
@@ -153,21 +149,6 @@ export function ConnectApp({ settings }: { settings: Setting[] }) {
           )}
         </div>
         <div className="ca-col">
-          {can('observe') && (
-            <Card
-              title="AI agents"
-              logo="modelcontextprotocol"
-              line={
-                <>
-                  Your queries as tools, from <code>queryapigate mcp</code> running beside this server.{' '}
-                  {mcp.where}:
-                </>
-              }
-              choice={<Choice label="AI client" options={MCP_CLIENTS} value={client} onChange={setClient} />}
-            >
-              <Snippet what="MCP client configuration" text={mcp.text} />
-            </Card>
-          )}
           <Card
             title="Postman and typed clients"
             logo="openapiinitiative"
@@ -262,7 +243,7 @@ function Choice<T extends string>({
   );
 }
 
-function Snippet({ what, text }: { what: string; text: string }) {
+export function Snippet({ what, text }: { what: string; text: string }) {
   return (
     <div className="ca-snippet">
       <pre className="curlbox" aria-label={what}>

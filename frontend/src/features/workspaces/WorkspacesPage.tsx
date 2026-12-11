@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 
 import { ApiError, api, unwrap, unwrapEmpty, type Schemas } from '@/api/client';
 import { useAdministrators, useCan, useMe, useWorkspaces, type Workspace } from '@/app/data';
@@ -57,7 +57,10 @@ export function WorkspacesPage() {
   const { openDrawer } = useFeedback();
   const [selected, setSelected] = useState<string | null>(null);
   const owner = Boolean(me.data) && can('workspaces.write');
-  const shown = selected ?? list.data?.[0]?.name ?? null;
+  const [params] = useSearchParams();
+  const asked = params.get('workspace'); // a link from a query's Access tab opens its workspace
+  const shown =
+    selected ?? (list.data?.some((w) => w.name === asked) ? asked : null) ?? list.data?.[0]?.name ?? null;
 
   let body: React.ReactNode;
   if (list.isPending) body = <Loading text="Loading workspaces…" />;

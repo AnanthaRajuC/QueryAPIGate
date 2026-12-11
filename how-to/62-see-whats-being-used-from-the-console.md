@@ -68,17 +68,27 @@ curl http://127.0.0.1:5000/api/v1/usage/quotas -H 'X-API-Key: demo-key'
 These are the numbers a key's quota is measured against ([Give a partner a quota and a concurrency
 cap](52-give-a-partner-a-quota-and-a-concurrency-cap.md)).
 
-## 4. Server-wide, right now: the Metrics screen
+## 4. Every API together: the Metrics screen
 
-**Observability → Metrics** shows request volume, latency and error rate across the whole server. These come from
-in-memory counters, the same ones `/metrics` exposes in Prometheus format - so they count **only since this process
-started**, and a restart resets them. That's why a freshly restarted server shows low "Usage" numbers on the key and
-connection tables even when the 30-day sparklines are full: the sparklines read the durable run log, the Usage column
-reads these live counters.
+**Observability → Metrics** shows every API in the workspace the way a query's own Metrics tab shows one: tabs down the
+left for Performance (latency percentiles p50 to p99), Availability, Activity (runs by hour or day, and by API), APIs,
+Callers and Served by, over the last 24 hours, 7, 30 or 90 days, or a range of your own - Custom, or drag across a
+chart to zoom in. These come from the durable count of every run, kept 400 days, so a restart loses nothing; on
+PostgreSQL they add up every instance's runs. `GET /api/v1/metrics` backs it.
 
-[![The Metrics screen: stat tiles for requests, error rate, active queries, pool and rate limiting, and bars for requests by status and queries by connection - counted since this process started](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/metrics.png)](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/metrics.png)
+[![The Metrics screen's APIs tab: each API's runs, share, failures, availability, average time, p95, rows a run and last run over the last 24 hours, sortable and filterable, beside tabs for Performance, Availability, Activity, Callers, Served by and Live](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/metrics.png)](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/metrics.png)
 
-*Observability → Metrics.*
+*Observability → Metrics → APIs.*
+
+Its **Live** tab is different: request volume, error rate and connection pool across the whole server, from in-memory
+counters - the same ones `/metrics` exposes in Prometheus format - so they count **only since this process started**,
+and a restart resets them. That's why a freshly restarted server shows low "Usage" numbers on the key and connection
+tables even when the 30-day sparklines are full: the sparklines read the durable run log, the Usage column reads these
+live counters.
+
+[![The Metrics screen's Live tab: stat tiles for requests, error rate, active queries, pool and rate limiting, and bars for requests by status and queries by connection - counted since this process started](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/metrics-live.png)](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/metrics-live.png)
+
+*Observability → Metrics → Live.*
 
 For dashboards and alerting over time, scrape `/metrics` - [Wire up Prometheus and
 Grafana](35-wire-up-prometheus-and-grafana.md).

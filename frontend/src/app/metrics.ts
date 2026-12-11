@@ -1,7 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
 
 import { api, apiFetch, unwrap } from '@/api/client';
+import type { components } from '@/api/schema';
 import { callRate, parseMetricsText, type Series } from '@/lib/metrics';
+import { rangeKey, rangeQuery, type MetricsRange } from '@/lib/runMetrics';
 
 import { useMe } from './data';
 import { useLive } from './live';
@@ -48,4 +50,18 @@ export function useServerPulse() {
     failing: pulse.isError,
     several: (instances.data ?? 1) > 1,
   };
+}
+
+export type RunMetrics = components['schemas']['RunMetrics'];
+
+/** Every saved query of the workspace together over a window or a custom range (GET /api/v1/metrics,
+ * runcounts.metrics()): what Observability's Metrics charts. Read again every minute while it's open. */
+export function useRunMetrics(range: MetricsRange) {
+  return useQuery({
+    queryKey: ['run-metrics', rangeKey(range)],
+    queryFn: async () => unwrap(await api.GET('/api/v1/metrics', { params: { query: rangeQuery(range) } })),
+    placeholderData: (previous) => previous, // a range switch keeps the last one until the next is in
+    refetchInterval: 60_000,
+    retry: false,
+  });
 }

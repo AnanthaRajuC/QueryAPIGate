@@ -96,14 +96,20 @@ describe('API Repository - list', () => {
     const view = renderAt('/queries/films');
     await waitFor(() => expect(document.querySelector('.qitem[data-name="films"]')).not.toBeNull());
     const panel = document.getElementById('queries-panel')!;
-    await userEvent.click(screen.getByRole('button', { name: 'Hide the list' }));
+    // one button, on the section's tab row with its actions, before New collection
+    const toggle = screen.getByRole('button', { name: 'Hide collections' });
+    expect(toggle.closest('.section-actions')).not.toBeNull();
+    expect(toggle.nextElementSibling).toBe(document.getElementById('new-collection'));
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await userEvent.click(toggle);
     expect(panel).not.toBeVisible();
     expect(document.querySelector('.split')).toHaveClass('list-hidden');
     expect(localStorage.getItem('queryapigate-ui-repo-list-hidden')).toBe('1');
-    // the detail stays, and the way back leads its head, before the query's name
-    const head = (await loadedDetail()).querySelector('.d-title')!;
-    expect(head.firstElementChild).toBe(screen.getByRole('button', { name: 'Show the list' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Show the list' }));
+    // the detail stays; the same button brings the list back
+    await loadedDetail();
+    expect(toggle).toHaveTextContent('Show collections');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await userEvent.click(toggle);
     expect(panel).toBeVisible();
     // the same collection, still open
     expect(document.querySelector('.qg-head')).toHaveTextContent('catalog1 query');
@@ -113,7 +119,7 @@ describe('API Repository - list', () => {
     // hidden again on the next visit, as it was left
     localStorage.setItem('queryapigate-ui-repo-list-hidden', '1');
     renderAt('/queries/films');
-    expect(await screen.findByRole('button', { name: 'Show the list' })).toHaveAttribute(
+    expect(await screen.findByRole('button', { name: 'Show collections' })).toHaveAttribute(
       'aria-expanded',
       'false',
     );
@@ -496,6 +502,38 @@ describe('API Repository - detail and publishing', () => {
     );
     const asked = calls.filter((c) => c.path.endsWith('/metrics')).map((c) => c.search.toString());
     expect(asked).toEqual(['version=2&window=24h', 'version=2&window=7d', 'window=7d']);
+  });
+
+  it("takes a custom range on a query's Metrics, asking for it by from and to", async () => {
+    const { calls } = fakeBackend(baseRoutes());
+    renderAt('/queries/films');
+    await userEvent.click(within(await loadedDetail()).getByRole('tab', { name: 'Metrics' }));
+    await waitFor(() =>
+      expect(detail().querySelector('#qm-lead')).toHaveTextContent('over the last 24 hours'),
+    );
+    expect(detail().querySelector('svg.qm-zoom-svg')).not.toBeNull(); // its charts zoom on a drag too
+    const window = within(detail()).getByRole('group', { name: 'Window' });
+    await userEvent.click(within(window).getByRole('button', { name: 'Custom' }));
+    const form = within(detail()).getByRole('form', { name: 'Custom range' });
+    await userEvent.clear(within(form).getByLabelText('From'));
+    await userEvent.type(within(form).getByLabelText('From'), '2026-10-02T06:00');
+    await userEvent.clear(within(form).getByLabelText('To'));
+    await userEvent.type(within(form).getByLabelText('To'), '2026-10-03T06:00');
+    await userEvent.click(within(form).getByRole('button', { name: 'Apply' }));
+    await waitFor(() =>
+      expect(detail().querySelector('#qm-lead')).toHaveTextContent(
+        '40 runs of v2 over Oct 2 06:00 to Oct 3 06:00',
+      ),
+    );
+    expect(
+      calls.some(
+        (c) =>
+          c.path === '/api/v1/queries/films/metrics' &&
+          c.search.get('from') === '2026-10-02T06:00' &&
+          c.search.get('to') === '2026-10-03T06:00' &&
+          !c.search.has('window'),
+      ),
+    ).toBe(true);
   });
 
   it('opens Metrics in full view and back, as Flow does - with Esc or by leaving the tab', async () => {

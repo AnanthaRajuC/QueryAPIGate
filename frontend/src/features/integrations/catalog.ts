@@ -48,6 +48,10 @@ export interface Integration {
 export interface Section {
   title: string;
   items: Integration[];
+  /** Its sub-tab's path segment, in a category that has them (`kinds`). */
+  id?: string;
+  /** What its sub-tab's tooltip says it holds. */
+  hint?: string;
 }
 
 /** A tab of the screen. */
@@ -56,6 +60,8 @@ export interface Category {
   title: string;
   line: string;
   sections: Section[];
+  /** Sub-tabs by section - All, then one a section - at /integrations/<id>/<section id>. */
+  kinds?: boolean;
 }
 
 const DB_DOC = 'documentation/DATABASE_CONNECTION_CONFIGURATION.md';
@@ -81,9 +87,12 @@ export const CATALOG: Category[] = [
     id: 'data',
     title: 'Data sources',
     line: 'What your queries read. Grants, masking and the audit trail work the same on all of them.',
+    kinds: true,
     sections: [
       {
-        title: 'Databases',
+        id: 'relational',
+        title: 'Relational',
+        hint: 'Tables and SQL: PostgreSQL, MySQL, SQLite and the rest',
         items: [
           database(
             'postgresql',
@@ -96,26 +105,7 @@ export const CATALOG: Category[] = [
             kind: 'mysql',
             port: '3306',
           }),
-          database(
-            'mongodb',
-            'MongoDB',
-            'find() queries. Also FerretDB.',
-            { kind: 'mongo', port: '27017' },
-            { doc: 'how-to/04-connect-to-mongodb.md' },
-          ),
-          database('clickhouse', 'ClickHouse', 'Over its native protocol.', {
-            kind: 'clickhouse',
-            port: '9000',
-          }),
           database('sqlite', 'SQLite', 'A database file on this server.', { kind: 'sqlite' }),
-          database('duckdb', 'DuckDB', 'A database file on this server, for analytics.', { kind: 'duckdb' }),
-          database(
-            'trino',
-            'Trino',
-            'One connection to many catalogs, Iceberg and Delta among them.',
-            { kind: 'trino', port: '8080' },
-            { experimental: true, doc: 'how-to/61-connect-to-trino.md' },
-          ),
           database(
             'h2',
             'H2',
@@ -135,7 +125,42 @@ export const CATALOG: Category[] = [
         ],
       },
       {
-        title: 'Files and object storage',
+        id: 'analytical',
+        title: 'Analytical',
+        hint: 'OLAP: columnar engines and query engines over a lake',
+        items: [
+          database('clickhouse', 'ClickHouse', 'Over its native protocol.', {
+            kind: 'clickhouse',
+            port: '9000',
+          }),
+          database('duckdb', 'DuckDB', 'A database file on this server, for analytics.', { kind: 'duckdb' }),
+          database(
+            'trino',
+            'Trino',
+            'One connection to many catalogs, Iceberg and Delta among them.',
+            { kind: 'trino', port: '8080' },
+            { experimental: true, doc: 'how-to/61-connect-to-trino.md' },
+          ),
+        ],
+      },
+      {
+        id: 'nosql',
+        title: 'NoSQL',
+        hint: 'Document databases',
+        items: [
+          database(
+            'mongodb',
+            'MongoDB',
+            'find() queries. Also FerretDB.',
+            { kind: 'mongo', port: '27017' },
+            { doc: 'how-to/04-connect-to-mongodb.md' },
+          ),
+        ],
+      },
+      {
+        id: 'files',
+        title: 'Files',
+        hint: 'CSV, Parquet and JSON files in a folder on this server',
         items: [
           {
             id: 'local-files',
@@ -145,6 +170,13 @@ export const CATALOG: Category[] = [
             doc: DB_DOC,
             actions: [{ type: 'connection', label: 'Read files', preset: { kind: 'files' } }],
           },
+        ],
+      },
+      {
+        id: 'object-storage',
+        title: 'Object storage',
+        hint: 'Files in a bucket: S3, Google Cloud Storage, R2',
+        items: [
           {
             id: 's3',
             name: 'Amazon S3',
@@ -261,9 +293,9 @@ export const CATALOG: Category[] = [
     ],
   },
   {
-    id: 'delivery',
-    title: 'Events and delivery',
-    line: 'Results and events that leave on their own, and changes that come in.',
+    id: 'events',
+    title: 'Events',
+    line: 'Events sent to your systems as they happen, and changes that come in from a database.',
     sections: [
       {
         title: 'Going out',
@@ -276,14 +308,6 @@ export const CATALOG: Category[] = [
             experimental: true,
             doc: 'documentation/API.md',
             actions: [{ type: 'webhook' }],
-          },
-          {
-            id: 'exports',
-            name: 'File exports',
-            line: 'Results delivered to S3, Google Cloud Storage, R2 or a folder.',
-            also: 'destination bucket s3 gcs r2 minio schedule partner',
-            doc: 'how-to/44-deliver-a-daily-file-to-a-partners-bucket.md',
-            actions: [{ type: 'destination' }],
           },
         ],
       },
@@ -298,6 +322,26 @@ export const CATALOG: Category[] = [
             experimental: true,
             doc: 'how-to/67-push-new-results-when-the-data-changes.md',
             actions: [{ type: 'cdc' }],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'delivery',
+    title: 'Delivery',
+    line: 'Saved query results delivered as files, on a schedule or on demand.',
+    sections: [
+      {
+        title: 'Files',
+        items: [
+          {
+            id: 'exports',
+            name: 'File exports',
+            line: 'Results delivered to S3, Google Cloud Storage, R2 or a folder.',
+            also: 'destination bucket s3 gcs r2 minio schedule partner',
+            doc: 'how-to/44-deliver-a-daily-file-to-a-partners-bucket.md',
+            actions: [{ type: 'destination' }],
           },
         ],
       },

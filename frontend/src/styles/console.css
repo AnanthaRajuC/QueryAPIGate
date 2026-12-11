@@ -180,19 +180,42 @@ aside.side {
   max-height: calc(100vh / var(--zoom, 1) - 110px);
 }
 
-/* The API Repository's list, put away: the detail takes the width, and the button that brings the list back leads its
-   head, before the query's name - where the list was. */
+/* The API Repository's list, put away: the detail takes the width. One button on the section's tab row hides it and
+   brings it back, set apart from the actions beside it by a rule. */
 .split.list-hidden {
   grid-template-columns: minmax(0, 1fr);
 }
 #queries-panel[hidden] {
   display: none;
 }
-.d-title .list-show {
-  margin: 0 -2px 0 -8px;
+.list-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 8px;
+  position: relative;
 }
-.d-lead {
-  padding: 12px 14px 0;
+.list-toggle::after {
+  content: '';
+  position: absolute;
+  right: -13px;
+  top: 6px;
+  bottom: 6px;
+  border-right: 1px solid var(--line);
+}
+.list-toggle svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.list-toggle:not(.on) {
+  border-color: color-mix(in oklch, var(--accent) 40%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 /* Settings > Appearance > Reduce motion: On, or System when the operating system asks for less motion. Loading
@@ -263,44 +286,134 @@ body.reduce-motion {
   height: calc(100vh / var(--zoom, 1) - 210px); /* the font size zoom (see aside.side above) */
 }
 
-/* Alerts: one row per alert, grouped by severity; the same tones as Home's System health. */
-.alerts-group {
-  margin-bottom: 16px;
-  padding: 0;
-  overflow: hidden;
-}
-.alerts-group h2 {
-  margin: 0;
-  padding: 14px 18px 10px;
+/* Alerts: a table grouped by severity (a tbody each, under a header row), narrowed by a tab per check and, above the
+   table, the severity row, a search and the Affects filter; the same tones as Home's System health. */
+.alerts-bar {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
 }
-.alerts-group h2 .count {
-  font: 11px var(--mono);
+.alerts-severity {
+  flex-wrap: wrap;
+}
+.alerts-severity .n.on {
+  padding: 0 5px;
+  border-radius: 7px;
+}
+.alerts-severity .warning .n.on {
+  background: color-mix(in oklab, var(--warn) 18%, transparent);
+  color: var(--warn);
+}
+.alerts-severity .critical .n.on {
+  background: color-mix(in oklab, var(--danger) 16%, transparent);
+  color: var(--danger);
+}
+.alerts-bar .search {
+  width: 240px;
+}
+.alerts-bar select {
+  width: auto;
+  height: 30px;
+  padding: 0 8px;
+  background: var(--bg);
+  border-color: var(--line-strong);
+  font-size: 12.5px;
+}
+/* Alerts' check tabs: All, then one per check, each with its count - highlighted while it has something to report. */
+.alerts-tabs {
+  flex-wrap: wrap;
+  padding: 0 0 12px;
+}
+.alerts-tabs .minitab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.alerts-tabs .n {
+  font: 10.5px var(--mono);
   color: var(--ink-3);
 }
-.alert-row {
-  display: grid;
-  grid-template-columns: 76px minmax(0, 1fr) auto;
-  gap: 14px;
-  align-items: start;
-  padding: 12px 18px;
+.alerts-tabs .n.on {
+  padding: 0 5px;
+  border-radius: 7px;
+  background: color-mix(in oklab, var(--warn) 18%, transparent);
+  color: var(--warn);
+}
+.alerts-tabs .n.critical {
+  background: color-mix(in oklab, var(--danger) 16%, transparent);
+  color: var(--danger);
+}
+.alerts-table {
+  padding: 0;
+  overflow: hidden;
+}
+.alerts-table .alerts-group th {
+  padding-top: 9px;
+  padding-bottom: 9px;
   border-top: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font: 600 12px var(--sans);
+  text-transform: none;
+  letter-spacing: 0;
+}
+.alerts-table thead + tbody .alerts-group th {
+  border-top: 0;
+}
+.alerts-table .alerts-group .count {
+  margin-left: 2px;
+  color: var(--ink-3);
+  font: 11px var(--mono);
+}
+.alerts-table tbody tr:last-child td {
+  border-bottom: 1px solid var(--line);
+}
+.alerts-table tbody:last-child tr:last-child td {
+  border-bottom: 0;
+}
+.alerts-table .alert-row td {
+  vertical-align: top;
 }
 .alert-what {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
+  min-width: 260px;
+}
+.alert-what strong,
+.alert-detail {
+  display: block;
 }
 .alert-detail {
+  margin-top: 3px;
   color: var(--ink-2);
   font-size: 12.5px;
 }
+.alert-check,
 .alert-since {
-  color: var(--ink-3);
-  font-size: 11.5px;
+  white-space: nowrap;
+  font-size: 12.5px;
+}
+.alert-check,
+.alert-since,
+.alert-actions {
+  width: 1%;
+}
+.alert-affects {
+  min-width: 110px;
+  font-size: 12.5px;
+}
+.alert-affects code {
+  display: block;
+  margin-bottom: 2px;
+  font: 12px var(--mono);
+  overflow-wrap: break-word;
+}
+.alert-actions {
+  white-space: nowrap;
+  text-align: right;
+}
+.alert-actions .btn + .btn {
+  margin-left: 6px;
 }
 .sev {
   justify-self: start;
@@ -321,14 +434,6 @@ body.reduce-motion {
 .sev.info {
   background: var(--surface-2);
   color: var(--ink-2);
-}
-.alerts-dismissed {
-  margin-top: 4px;
-}
-@media (max-width: 700px) {
-  .alert-row {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 
 /* The header's alerts bell: a count of critical and warning alerts, red while any is critical. */
@@ -353,30 +458,6 @@ body.reduce-motion {
   color: #fff;
 }
 
-/* Alerts' tabs: All, then one per check, each with its count - highlighted while it has something to report. */
-.alerts-tabs {
-  flex-wrap: wrap;
-  padding: 0 0 12px;
-}
-.alerts-tabs .minitab {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.alerts-tabs .n {
-  font: 10.5px var(--mono);
-  color: var(--ink-3);
-}
-.alerts-tabs .n.on {
-  padding: 0 5px;
-  border-radius: 7px;
-  background: color-mix(in oklab, var(--warn) 18%, transparent);
-  color: var(--warn);
-}
-.alerts-tabs .n.critical {
-  background: color-mix(in oklab, var(--danger) 16%, transparent);
-  color: var(--danger);
-}
 .alerts-about {
   margin: 0 0 12px;
   color: var(--ink-2);
@@ -1431,6 +1512,95 @@ body.side-collapsed .side-toggle-icon i {
 .ca .ig-line a,
 .ca-card > p a {
   color: var(--accent);
+}
+/* Integrations > AI agents: what to paste into an AI client, above the client cards */
+.agent-connect {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0 0 22px;
+  padding: 16px;
+}
+.agent-connect-head {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.agent-connect-head h2 {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+.agent-connect-head p {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+/* the clients are the choice: a tile each, the picked one outlined in the accent */
+.agent-clients {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+.ig-card.agent-client {
+  gap: 6px;
+  padding: 0;
+}
+.agent-client-pick {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 12px 12px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 8px;
+}
+.agent-client-name {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  font-size: 13.5px;
+}
+.agent-client-line {
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+.agent-client .ig-chips {
+  padding: 0 12px;
+}
+.agent-client-guide {
+  align-self: flex-start;
+  margin: 0 12px 12px;
+  font-size: 12px;
+}
+.agent-client:hover {
+  border-color: var(--line-strong);
+}
+.ig-card.agent-client.picked {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  background: color-mix(in oklch, var(--accent-soft) 45%, var(--surface));
+}
+.agent-client-pick:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.agent-connect-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.agent-connect-body .field {
+  margin: 0;
+}
+.agent-connect-links {
+  display: flex;
+  gap: 8px;
 }
 .ca-grid {
   display: grid;
@@ -3207,6 +3377,11 @@ a.flow-node:focus-visible {
   font-size: 12.5px;
   color: var(--ink-2);
 }
+/* Data sources' kinds: All, Relational, Analytical... above the cards */
+.ig-kinds {
+  margin: 0 0 16px;
+  flex-wrap: wrap;
+}
 .ig-section + .ig-section {
   margin-top: 24px;
 }
@@ -3882,4 +4057,123 @@ table.busiest .bar-cell {
 .key-usage-filters {
   flex-wrap: wrap;
   gap: 8px;
+}
+
+/* Observability's Metrics: every API's figures (MetricsPage.tsx) - the query Metrics tab's .qm-table, sortable. */
+.qm-table th.sortable {
+  padding: 0;
+}
+.qm-table th.sortable .th-sort {
+  padding: 8px 12px;
+}
+.qm-table th.num .th-sort {
+  flex-direction: row-reverse;
+  justify-content: flex-start;
+}
+.qm-table td.tone-bad {
+  color: var(--danger);
+}
+.qm-table td.tone-warn {
+  color: var(--warn);
+}
+#metrics-apis .panel-bar {
+  border-bottom: 0;
+}
+#metrics-apis .qm-share {
+  width: 14%;
+  min-width: 110px;
+}
+.qm-shares.wide .bar-row {
+  grid-template-columns: minmax(120px, 240px) minmax(0, 1fr) 48px;
+}
+#metrics-apis .qm-table td,
+#metrics-apis .qm-table th.sortable .th-sort,
+#metrics-apis .qm-table th:not(.sortable) {
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+/* A Metrics screen's custom range (RunCharts.tsx RangePicker): From, To, Apply - on a line of its own under the
+   toolbar's other controls. */
+.qm-range {
+  order: 10;
+  flex-basis: 100%;
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+.qm-range label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.qm-range input {
+  width: auto;
+  height: 30px;
+  padding: 0 8px;
+  background: var(--bg);
+  font: 12.5px var(--mono);
+}
+.qm-range .hint {
+  flex-basis: 100%;
+}
+/* The toolbar's range hint gives way first, so the window buttons and full view stay on one line. */
+.qm-toolbar > .hint {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Drag-to-zoom on a Metrics chart (RunCharts.tsx useZoomDrag): a crosshair cursor, the band dragged over, and what it
+   covers above it. */
+.qm-zoom {
+  position: relative;
+}
+.qm-zoom.on,
+.qm-zoom-svg {
+  cursor: crosshair;
+  user-select: none;
+}
+.qm-zoom-band {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  background: color-mix(in oklab, var(--accent) 14%, transparent);
+  pointer-events: none;
+}
+.qm-zoom-rect {
+  fill: color-mix(in oklab, var(--accent) 14%, transparent);
+  stroke: var(--accent);
+  stroke-width: 1;
+  pointer-events: none;
+}
+.qm-zoom-label {
+  position: absolute;
+  top: -26px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 3;
+  padding: 2px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--ink);
+  font: 11.5px var(--mono);
+  white-space: nowrap;
+  pointer-events: none;
+}
+#metrics-apis .qm-table .mono {
+  max-width: 220px;
 }

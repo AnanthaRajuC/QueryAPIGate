@@ -4,6 +4,8 @@ import { useNavigate, useLocation } from 'react-router';
 import { ApiError } from '@/api/client';
 import { useApiKeys, useCan, useRoles } from '@/app/data';
 import { Empty, Loading, useFeedback } from '@/app/feedback';
+import { useWorkspaceInUse } from '@/app/workspaceHooks';
+import { DEFAULT_WORKSPACE } from '@/auth/workspace';
 
 import {
   planNote,
@@ -33,7 +35,7 @@ import { QueryMetricsTab } from './metrics';
 import { StatStrip } from './stats';
 import { Time } from '@/components/Time';
 import { ManagedTag } from '@/components/Managed';
-import { MoreIcon } from '@/components/icons';
+import { MoreIcon, WorkspaceIcon } from '@/components/icons';
 import { MenuButton, type MenuEntry } from '@/components/Menu';
 
 // The classic saved-query detail panel (ui.py renderDetail): title row with the version switcher and actions,
@@ -70,14 +72,11 @@ const STATUS_LABEL: Record<QueryVersion['status'], string> = {
   previous: 'Previous',
 };
 
-/** `lead` goes before everything in the panel's head - the button that brings the hidden list back. */
-export function QueryDetail({ name, lead }: { name: string | undefined; lead?: React.ReactNode }) {
+export function QueryDetail({ name }: { name: string | undefined }) {
   const detail = useQueryDetail(name);
-  const leadRow = lead ? <div className="d-lead">{lead}</div> : null;
   if (!name) {
     return (
       <div id="query-detail" className="panel detail">
-        {leadRow}
         <Empty title="No query selected">
           Pick a saved query to run it, read its SQL or see its history.
         </Empty>
@@ -87,7 +86,6 @@ export function QueryDetail({ name, lead }: { name: string | undefined; lead?: R
   if (detail.isPending) {
     return (
       <div id="query-detail" className="panel detail">
-        {leadRow}
         <Loading />
       </div>
     );
@@ -96,17 +94,16 @@ export function QueryDetail({ name, lead }: { name: string | undefined; lead?: R
     const missing = detail.error instanceof ApiError && detail.error.code === 'query_not_found';
     return (
       <div id="query-detail" className="panel detail">
-        {leadRow}
         <Empty title={missing ? 'No such query' : 'Couldn’t load this query'}>
           {missing ? `There is no saved query named “${name}”.` : detail.error.message}
         </Empty>
       </div>
     );
   }
-  return <Detail key={name} query={detail.data.data} etag={detail.data.etag} lead={lead} />;
+  return <Detail key={name} query={detail.data.data} etag={detail.data.etag} />;
 }
 
-function Detail({ query, etag, lead }: { query: Query; etag: string | null; lead?: React.ReactNode }) {
+function Detail({ query, etag }: { query: Query; etag: string | null }) {
   const latest = query.versions[query.versions.length - 1]!;
   // Home's request rows open a query on its History tab, at the version that ran
   const opened = useLocation().state as { tab?: string; version?: number } | null;
@@ -158,7 +155,6 @@ function Detail({ query, etag, lead }: { query: Query; etag: string | null; lead
     <div id="query-detail" className="panel detail">
       <div className="d-head">
         <div className="d-title">
-          {lead}
           <h3>
             {query.name} <ManagedTag kind="queries" name={query.name} />
           </h3>
@@ -184,6 +180,12 @@ function Detail({ query, etag, lead }: { query: Query; etag: string | null; lead
               older version
             </span>
           )}
+          <QueryWorkspace
+            onOpen={() => {
+              setTab('access');
+              setPart(undefined);
+            }}
+          />
           <span
             className={`d-status ${v.status === 'published' ? 'ok' : 'off'}`}
             title={statusTitle(v, query)}
@@ -296,6 +298,25 @@ function statusTitle(v: QueryVersion, query: Query) {
   if (v.status === 'published') return `Served at ${query.endpoint}`;
   if (v.status === 'draft') return `Not served - only the admin key can run it, with ?version=${v.version}`;
   return `Served before; still runnable with ?version=${v.version}`;
+}
+
+/** The workspace the query is in, beside its version - when workspaces are in use; with `default` alone, nothing. It
+ * opens Access, whose first line says what the workspace means for who can call it. */
+function QueryWorkspace({ onOpen }: { onOpen: () => void }) {
+  const { current, inUse } = useWorkspaceInUse();
+  if (!inUse) return null;
+  return (
+    <button
+      type="button"
+      className={current === DEFAULT_WORKSPACE ? 'd-ws is-default' : 'd-ws'}
+      title={`In the ${current} workspace: only its own API keys and roles can call it - see the Access tab`}
+      onClick={onOpen}
+    >
+      <WorkspaceIcon />
+      <span className="visually-hidden">Workspace </span>
+      {current}
+    </button>
+  );
 }
 
 function MetaItem({ k, v }: { k: string; v: string | ReactElement }) {

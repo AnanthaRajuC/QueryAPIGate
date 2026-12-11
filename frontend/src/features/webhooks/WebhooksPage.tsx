@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent, type ReactNode } from 'react';
+import { Link, useNavigate } from 'react-router';
 
 import { api, unwrap, unwrapEmpty, unwrapWithEtag, type Schemas } from '@/api/client';
 import { useAllQueries, useApiKeys, useCan, useConnections, useSettings } from '@/app/data';
@@ -11,6 +12,8 @@ import { NoMatches, SortHeader, TableFilter } from '@/components/TableControls';
 import { useTableControls, type Column } from '@/components/useTableControls';
 import { Time } from '@/components/Time';
 import { useReport } from '@/features/exports/shared';
+import { Cautions, Section, SummaryFacts } from '@/features/access/newForm';
+import { useReturnTo } from '@/lib/returnTo';
 
 import { EVENT_TYPES, useWebhooks, verifySnippet } from './shared';
 
@@ -90,13 +93,14 @@ function Delivery({ webhook }: { webhook: Webhook }) {
 }
 
 export function WebhooksPage() {
+  const navigate = useNavigate();
   const list = useWebhooks();
   const can = useCan();
   const { openDrawer, toast } = useFeedback();
   const report = useReport();
   const client = useQueryClient();
   const write = can('webhooks.write');
-  const newWebhook = () => openDrawer({ title: 'New webhook', content: <WebhookForm /> });
+  const newWebhook = () => navigate('/webhooks/new');
   const table = useTableControls(list.data ?? [], { columns: COLUMNS, text: webhookText });
 
   const remove = async (name: string) => {
@@ -266,7 +270,7 @@ export function WebhooksPage() {
 
 /** Webhooks can be set up while delivery is off, but nothing is sent until it's on - say so, to whoever may read
  * the settings. */
-function WebhooksOff() {
+export function WebhooksOff() {
   const can = useCan();
   const settings = useSettings();
   if (!can('settings.read') || !settings.data) return null;
@@ -280,7 +284,9 @@ function WebhooksOff() {
   );
 }
 
-export function WebhookForm({ name }: { name?: string }) {
+/** New / Edit webhook. `page`: laid out for its own screen (NewWebhookPage) instead of the drawer - the secret then
+ * shown there, once, too. */
+export function WebhookForm({ name, page = false }: { name?: string; page?: boolean }) {
   const detail = useQuery({
     queryKey: ['webhooks', 'detail', name],
     queryFn: async () =>
@@ -297,12 +303,26 @@ export function WebhookForm({ name }: { name?: string }) {
       name={name}
       existing={detail.data?.data}
       etag={detail.data?.etag ?? null}
+      page={page}
     />
   );
 }
 
-function WebhookFields({ name, existing, etag }: { name?: string; existing?: Webhook; etag: string | null }) {
+function WebhookFields({
+  name,
+  existing,
+  etag,
+  page,
+}: {
+  name?: string;
+  existing?: Webhook;
+  etag: string | null;
+  page: boolean;
+}) {
   const isEdit = Boolean(name);
+  const navigate = useNavigate();
+  const back = useReturnTo('/webhooks', 'Webhooks');
+  const [created, setCreated] = useState<Schemas['WebhookWithSecret'] | null>(null);
   const can = useCan();
   const { closeDrawer, openDrawer, showError, toast } = useFeedback();
   const report = useReport();
@@ -349,7 +369,10 @@ function WebhookFields({ name, existing, etag }: { name?: string; existing?: Web
     onSuccess: (saved) => {
       showError('');
       void client.invalidateQueries({ queryKey: ['webhooks'] });
-      if (!isEdit) {
+      if (!isEdit && page) {
+        setCreated(saved as Schemas['WebhookWithSecret']);
+        window.scrollTo?.(0, 0);
+      } else if (!isEdit) {
         const created = saved as Schemas['WebhookWithSecret'];
         openDrawer({
           title: 'Webhook created',
@@ -385,8 +408,8 @@ function WebhookFields({ name, existing, etag }: { name?: string; existing?: Web
     kind: ['saved', 'adhoc'],
   };
 
-  return (
-    <form className="form" noValidate onSubmit={submit}>
+  const nameField = (
+    <>
       <Field id="w-name" label="Name" hint={isEdit ? undefined : 'e.g. crm-sync.'}>
         <input
           id="w-name"
@@ -399,6 +422,10 @@ function WebhookFields({ name, existing, etag }: { name?: string; existing?: Web
           onChange={(e) => setWebhookName(e.target.value)}
         />
       </Field>
+    </>
+  );
+  const urlField = (
+    <>
       <Field
         id="w-url"
         label="URL"
@@ -413,6 +440,10 @@ function WebhookFields({ name, existing, etag }: { name?: string; existing?: Web
           onChange={(e) => setUrl(e.target.value)}
         />
       </Field>
+    </>
+  );
+  const eventsField = (
+    <>
       <Field label="Events">
         <div id="w-types">
           {EVENT_TYPES.map(([type, what]) => (
@@ -437,6 +468,10 @@ function WebhookFields({ name, existing, etag }: { name?: string; existing?: Web
           /events.
         </div>
       )}
+    </>
+  );
+  const filterFields = (
+    <>
       <div className="grid2">
         {FILTERS.map(([key, label]) => (
           <Field
@@ -460,6 +495,10 @@ function WebhookFields({ name, existing, etag }: { name?: string; existing?: Web
           </Field>
         ))}
       </div>
+    </>
+  );
+  const asKeyField = (
+    <>
       {can('access.read') && (
         <Field
           id="w-as-key"
@@ -478,21 +517,124 @@ function WebhookFields({ name, existing, etag }: { name?: string; existing?: Web
           </select>
         </Field>
       )}
+    </>
+  );
+  const descriptionField = (
+    <>
       <Field id="w-description" label="Description">
         <input id="w-description" value={description} onChange={(e) => setDescription(e.target.value)} />
       </Field>
+    </>
+  );
+  const activeField = (
+    <>
       <label className="switch">
         <input id="w-active" type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />
         Active<span className="hint">— paused, it resumes from where it stopped</span>
       </label>
-      {!isEdit && (
-        <div className="hint">The signing secret is generated when you create it, and shown once.</div>
-      )}
-      <FormActions onCancel={closeDrawer}>
-        <button type="submit" className="btn primary" disabled={save.isPending}>
-          {isEdit ? 'Save' : 'Create'}
-        </button>
-      </FormActions>
+    </>
+  );
+  const submitButton = (
+    <button type="submit" className="btn primary" disabled={save.isPending}>
+      {isEdit ? 'Save' : 'Create'}
+    </button>
+  );
+
+  if (!page) {
+    return (
+      <form className="form" noValidate onSubmit={submit}>
+        {nameField}
+        {urlField}
+        {eventsField}
+        {filterFields}
+        {asKeyField}
+        {descriptionField}
+        {activeField}
+        {!isEdit && (
+          <div className="hint">The signing secret is generated when you create it, and shown once.</div>
+        )}
+        <FormActions onCancel={closeDrawer}>{submitButton}</FormActions>
+      </form>
+    );
+  }
+
+  // its own screen: once created, its secret, shown this once
+  if (created) {
+    return (
+      <section className="panel newkey-created" aria-label="Webhook created">
+        <div className="panel-bar">
+          <h2>
+            Created <span className="mono">{created.name}</span>
+          </h2>
+        </div>
+        <SecretShown secret={created.secret} onDone={() => navigate(back.path)} />
+      </section>
+    );
+  }
+
+  // the same fields in sections, beside a summary of what the receiver will be sent
+  const trimmed = webhookName.trim();
+  const filterText = Object.entries(filters)
+    .map(([k, v]) => `${k} ${v}`)
+    .join(', ');
+  const facts: [string, ReactNode][] = [
+    ['Name', trimmed ? <span className="mono">{trimmed}</span> : '—'],
+    [
+      'Posts to',
+      /^https?:\/\/./.test(url.trim()) ? <span className="mono">{url.trim()}</span> : 'No URL yet',
+    ],
+    ['Events', types.length ? <span className="mono">{types.join(', ')}</span> : 'None chosen'],
+    ['Only', filterText || 'Every event of those kinds'],
+    [
+      'Sees',
+      asKey ? (
+        <>
+          What <span className="mono">{asKey}</span> sees
+        </>
+      ) : (
+        'The whole workspace'
+      ),
+    ],
+    ['State', active ? 'Active' : 'Paused'],
+    ['Secret', 'Made on Create, shown once'],
+  ];
+  const cautions: string[] = [];
+  if (url.trim().startsWith('http://'))
+    cautions.push('http:// is refused unless the server allows it: use https://.');
+  if (types.includes('query.run') && !filters.query)
+    cautions.push('Every run of the workspace, one POST each: choose a saved query to send fewer.');
+  return (
+    <form className="newkey" noValidate onSubmit={submit} aria-label="New webhook">
+      <div className="newkey-main">
+        <Section title="Webhook" sub="A receiver the server POSTs events to, each signed with a secret.">
+          {nameField}
+          {urlField}
+          {descriptionField}
+          {activeField}
+        </Section>
+        <Section title="Events" sub="The kinds it is sent.">
+          {eventsField}
+        </Section>
+        <Section title="Only these" sub="Narrow the events down; Any sends them all.">
+          {filterFields}
+          {asKeyField}
+        </Section>
+      </div>
+      <aside className="panel newkey-side" aria-label="Summary">
+        <div className="panel-bar">
+          <h2>Summary</h2>
+        </div>
+        <dl className="newkey-facts" id="newwebhook-summary">
+          <SummaryFacts lines={facts} />
+        </dl>
+        <Cautions cautions={cautions} />
+        <div className="newkey-actions">
+          <Link to={back.path} className="btn ghost">
+            Cancel
+          </Link>
+          {submitButton}
+        </div>
+      </aside>
     </form>
   );
 }
@@ -603,7 +745,7 @@ function RotateForm({ webhook }: { webhook: Webhook }) {
 }
 
 /** The secret, shown this once, and how a receiver checks a signature with it. */
-function SecretShown({ secret, hint }: { secret: string; hint?: ReactNode }) {
+function SecretShown({ secret, hint, onDone }: { secret: string; hint?: ReactNode; onDone?: () => void }) {
   const { closeDrawer, toast } = useFeedback();
   const snippet = verifySnippet();
   return (
@@ -635,7 +777,7 @@ function SecretShown({ secret, hint }: { secret: string; hint?: ReactNode }) {
         <button type="button" className="btn ghost" onClick={() => copyText(secret, toast)}>
           Copy secret
         </button>
-        <button type="button" className="btn primary" onClick={closeDrawer}>
+        <button type="button" className="btn primary" onClick={onDone ?? closeDrawer}>
           Done
         </button>
       </div>

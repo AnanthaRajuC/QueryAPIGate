@@ -236,6 +236,100 @@ class RunCountTests(unittest.TestCase):
         self.assertEqual(figures['other_callers'], {'callers': 3, 'runs': 3})
         self.assertEqual([(s['source'], s['runs']) for s in figures['sources']], [('mcp', 23), ('export', 1)])
 
+    def test_metrics_of_every_query_together(self):
+        # Observability's Metrics: the workspace's queries together, with runs by query in place of runs by version
+        self.assertEqual(save_query(self.client, {
+            'filename': 'actors', 'description': 'Actors', 'sql_query': 'SELECT title FROM film',
+            'connection_name': 'films'}, headers=ADMIN).status_code, 201)
+        for n in (1, 2, 3):
+            self.run_film(n)
+        now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        with self.app.app_context(), self.app.test_request_context():
+            runcounts.add('default', 'actors', 1, now, 'success', 5, 4, caller='partner', source='mcp')
+            runcounts.add('default', 'actors', 1, now, 'error', 50, 0, caller='partner', source='mcp')
+            runcounts.add('elsewhere', 'film', 1, now, 'success', 1, 1, caller='other')  # another workspace
+        response = self.client.get('/api/v1/metrics', headers=ADMIN)
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        every = response.get_json()
+        self.assertNotIn('versions', every)
+        self.assertEqual((every['window'], every['step'], len(every['series'])), ('24h', 'hour', 24))
+        self.assertEqual((every['summary']['runs'], every['summary']['errors']), (5, 1))
+        self.assertEqual(every['summary']['availability'], 80.0)
+        self.assertEqual(sum(point['runs'] for point in every['series']), 5)
+        self.assertEqual([(q['query'], q['runs'], q['errors'], q['availability']) for q in every['queries']],
+                         [('film', 3, 0, 100.0), ('actors', 2, 1, 50.0)])
+        actors = every['queries'][1]
+        self.assertEqual((actors['avg_ms'], actors['max_ms'], actors['rows']), (27.5, 50.0, 4))
+        self.assertTrue(actors['p50'] <= actors['p95'] <= 50.0, actors)
+        self.assertIsNotNone(actors['last_run_at'])
+        self.assertEqual(every['other_queries'], {'queries': 0, 'runs': 0})
+        self.assertEqual(sorted((c['caller'], c['runs']) for c in every['callers']), [('admin', 3), ('partner', 2)])
+        self.assertEqual([(s['source'], s['runs']) for s in every['sources']], [('rest', 3), ('mcp', 2)])
+        with mock.patch.object(runcounts, 'TOP_QUERIES', 1):
+            top = self.client.get('/api/v1/metrics?window=90d', headers=ADMIN).get_json()
+        self.assertEqual((top['step'], len(top['series'])), ('day', 90))
+        self.assertEqual([q['query'] for q in top['queries']], ['film'])
+        self.assertEqual(top['other_queries'], {'queries': 1, 'runs': 2})
+        refused = self.client.get('/api/v1/metrics?window=1y', headers=ADMIN)
+        self.assertEqual((refused.status_code, refused.get_json()['code']), (400, 'invalid_filter'))
+
+    def test_metrics_over_a_custom_range(self):
+        # from and to in place of a window: whole hours, an hour a point up to 7 days, a day a point past that
+        hour = datetime.now().replace(minute=0, second=0, microsecond=0)
+
+        def at(moment):
+            return moment.strftime('%Y-%m-%d %H:%M:%S')
+
+        with self.app.app_context(), self.app.test_request_context():
+            for when, runs in ((hour - timedelta(hours=5), 2), (hour - timedelta(hours=3), 1), (hour, 4)):
+                for _ in range(runs):
+                    runcounts.add('default', 'film', 1, at(when), 'success', 2, 1, caller='partner')
+            runcounts.add('default', 'film', 1, at(hour - timedelta(days=20)), 'error', 2, 0, caller='partner')
+
+        def read(url):
+            response = self.client.get(url, headers=ADMIN)
+            self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+            return response.get_json()
+
+        start = (hour - timedelta(hours=5)).strftime('%Y-%m-%dT%H:%M')
+        end = (hour - timedelta(hours=3) + timedelta(minutes=20)).strftime('%Y-%m-%dT%H:%M')  # up to the next hour
+        figures = read(f'/api/v1/queries/film/metrics?from={start}&to={end}')
+        self.assertEqual((figures['window'], figures['step'], len(figures['series'])), ('custom', 'hour', 3))
+        self.assertEqual([point['runs'] for point in figures['series']], [2, 0, 1])
+        self.assertEqual((figures['from'], figures['to']),
+                         (at(hour - timedelta(hours=5)), at(hour - timedelta(hours=2))))
+        self.assertEqual(figures['summary']['runs'], 3)
+        # the end isn't included: to at the current hour leaves its 4 runs out
+        exact = read(f'/api/v1/metrics?from={start}&to={hour.strftime("%Y-%m-%dT%H:%M")}')
+        self.assertEqual((exact['summary']['runs'], len(exact['series'])), (3, 5))
+        self.assertEqual([q['query'] for q in exact['queries']], ['film'])
+        # past 7 days, a day a point - partial days at either end counted only inside the range
+        month = read(f'/api/v1/metrics?from={(hour - timedelta(days=25)).strftime("%Y-%m-%dT%H:%M")}'
+                     f'&to={(hour + timedelta(days=2)).strftime("%Y-%m-%d")}')
+        self.assertEqual((month['step'], len(month['series'])), ('day', 26))
+        self.assertEqual((month['summary']['runs'], month['summary']['errors']), (8, 1))
+        self.assertEqual(month['to'], at(hour + timedelta(hours=1)))  # a to past now stops at this hour's end
+
+        def refused(query):
+            response = self.client.get('/api/v1/metrics?' + query, headers=ADMIN)
+            self.assertEqual((response.status_code, response.get_json()['code']), (400, 'invalid_filter'), query)
+            return response.get_json()['error']
+
+        self.assertIn('go together', refused(f'from={start}'))
+        self.assertIn('date and time', refused(f'from=yesterday&to={end}'))
+        self.assertIn('before to', refused(f'from={end}&to={start}'))
+        self.assertIn('400 days', refused(f'from=2020-01-01&to={end}'))
+
+    def test_a_custom_range_is_whole_hours(self):
+        now = datetime(2026, 12, 11, 9, 40)
+        self.assertEqual(runcounts.span('2026-12-10T08:59', '2026-12-10 10:00', now=now),
+                         (datetime(2026, 12, 10, 8), datetime(2026, 12, 10, 10)))
+        self.assertEqual(runcounts.span('2026-12-10', '2026-12-10T10:01', now=now),
+                         (datetime(2026, 12, 10), datetime(2026, 12, 10, 11)))
+        self.assertEqual(runcounts.span('2026-12-11T09:00', '2027-01-01', now=now)[1], datetime(2026, 12, 11, 10))
+        with self.assertRaises(ValueError):
+            runcounts.span('2026-12-11T11:00', '2026-12-12', now=now)  # starts after now
+
     @unittest.skipIf(TEST_DATABASE_URL, 'schema_version is rewound on the SQLite store')
     @unittest.skipIf(TEST_RUN_STORE_URL, "a run store's history isn't in the metadata store to count from")
     def test_an_upgraded_store_counts_the_runs_history_holds(self):

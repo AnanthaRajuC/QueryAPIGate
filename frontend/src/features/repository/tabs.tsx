@@ -4,10 +4,11 @@ import { Link, useNavigate } from 'react-router';
 import { timedFetch } from '@/api/client';
 import type { ApiKeyEntry, RoleEntry } from '@/app/data';
 import { useCan, useConnections } from '@/app/data';
+import { useWorkspaceInUse } from '@/app/workspaceHooks';
 import { copyText, Empty, Field, Loading, useFeedback } from '@/app/feedback';
 import { preferredPageSize, readPrefs } from '@/app/prefs';
 import { CodeBox } from '@/components/CodeBox';
-import { KeyIcon, ShieldIcon } from '@/components/icons';
+import { KeyIcon, ShieldIcon, WorkspaceIcon } from '@/components/icons';
 import { readResult, Results, type ResultData } from '@/components/Results';
 import { SideTabs } from '@/components/SideTabs';
 import { formatSql, PARSEABLE_DIALECTS, shQuote } from '@/lib/sql';
@@ -979,45 +980,65 @@ export function AccessTab({
   const [shown, setShown] = useState<AccessPart>(focus ?? 'keys');
   const counts: Partial<Record<AccessPart, number>> = { keys: reach.keys.length, roles: reach.roles.length };
   return (
-    <div className="vtabbed access-tabbed">
-      <SideTabs
-        label="Access sections"
-        prefix="access"
-        tabs={ACCESS_PARTS.map((x) => ({ ...x, icon: <AccessIcon id={x.id} />, count: counts[x.id] }))}
-        active={shown}
-        onSelect={setShown}
-      />
-      <section
-        className="access-panel"
-        id={`access-${shown}`}
-        role="tabpanel"
-        aria-labelledby={`access-tab-${shown}`}
-      >
-        {shown === 'keys' && (
-          <>
-            <h4 className="access-h">
-              API keys <span className="count">{reach.keys.length}</span>
-            </h4>
-            <KeysTab reach={reach} keys={keys} />
-          </>
-        )}
-        {shown === 'roles' && (
-          <>
-            <h4 className="access-h">
-              Roles <span className="count">{reach.roles.length}</span>
-            </h4>
-            <RolesTab reach={reach} keys={keys} roles={roles} />
-          </>
-        )}
-        {shown === 'who' && (
-          <>
-            <h4 className="access-h">Who can call it</h4>
-            <ReachSummary query={query} reach={reach} />
-          </>
-        )}
-        {shown === 'flow' && <FlowPanel query={query} v={v} reach={reach} titled="access" />}
-      </section>
-    </div>
+    <>
+      <WorkspaceScope />
+      <div className="vtabbed access-tabbed">
+        <SideTabs
+          label="Access sections"
+          prefix="access"
+          tabs={ACCESS_PARTS.map((x) => ({ ...x, icon: <AccessIcon id={x.id} />, count: counts[x.id] }))}
+          active={shown}
+          onSelect={setShown}
+        />
+        <section
+          className="access-panel"
+          id={`access-${shown}`}
+          role="tabpanel"
+          aria-labelledby={`access-tab-${shown}`}
+        >
+          {shown === 'keys' && (
+            <>
+              <h4 className="access-h">
+                API keys <span className="count">{reach.keys.length}</span>
+              </h4>
+              <KeysTab reach={reach} keys={keys} />
+            </>
+          )}
+          {shown === 'roles' && (
+            <>
+              <h4 className="access-h">
+                Roles <span className="count">{reach.roles.length}</span>
+              </h4>
+              <RolesTab reach={reach} keys={keys} roles={roles} />
+            </>
+          )}
+          {shown === 'who' && (
+            <>
+              <h4 className="access-h">Who can call it</h4>
+              <ReachSummary query={query} reach={reach} />
+            </>
+          )}
+          {shown === 'flow' && <FlowPanel query={query} v={v} reach={reach} titled="access" />}
+        </section>
+      </div>
+    </>
+  );
+}
+
+/** Access's first line, when workspaces are in use: the workspace is the outer bound on who can call the query - the
+ * keys and roles below are its own, and a key or a signed-in user from another workspace can't reach it (ADR 0023). */
+function WorkspaceScope() {
+  const { current, inUse } = useWorkspaceInUse();
+  if (!inUse) return null;
+  return (
+    <p className="access-scope" id="access-scope">
+      <WorkspaceIcon />
+      <span>
+        In the <b>{current}</b> workspace. Only its own API keys and roles can call this API; a key or a
+        signed-in user from another workspace can’t reach it.
+      </span>
+      <Link to={`/workspaces?workspace=${encodeURIComponent(current)}`}>Workspace members</Link>
+    </p>
   );
 }
 

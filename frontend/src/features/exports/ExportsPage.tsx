@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
+import { Link, useNavigate } from 'react-router';
 
 import { api, unwrap, unwrapEmpty, unwrapWithEtag, type Schemas } from '@/api/client';
 import { useAllQueries, useCan } from '@/app/data';
@@ -9,6 +10,7 @@ import { Time } from '@/components/Time';
 
 import { useDestinations, useExports, useReport } from './shared';
 import { MaskRulesField } from '@/features/access/MaskRules';
+import { Cautions, Section, SummaryFacts } from '@/features/access/newForm';
 import { maskPayload, type MaskRule } from '@/features/access/maskRules';
 import { ManagedTag } from '@/components/Managed';
 import { NoMatches, SortHeader, TableFilter } from '@/components/TableControls';
@@ -43,13 +45,14 @@ const exportText = (x: Export) => [
 ];
 
 export function ExportsPage() {
+  const navigate = useNavigate();
   const list = useExports();
   const can = useCan();
   const { openDrawer, toast } = useFeedback();
   const report = useReport();
   const client = useQueryClient();
   const write = can('exports.write');
-  const newExport = () => openDrawer({ title: 'New export', wide: true, content: <ExportForm /> });
+  const newExport = () => navigate('/exports/new');
   const table = useTableControls(list.data ?? [], { columns: EXPORT_COLUMNS, text: exportText });
 
   const run = useMutation({
@@ -269,7 +272,8 @@ function Runs({ name }: { name: string }) {
   );
 }
 
-function ExportForm({ name }: { name?: string }) {
+/** New / Edit export. `page`: laid out for its own screen (NewExportPage) instead of the drawer. */
+export function ExportForm({ name, page = false }: { name?: string; page?: boolean }) {
   const detail = useQuery({
     queryKey: ['exports', 'detail', name],
     queryFn: async () =>
@@ -286,12 +290,24 @@ function ExportForm({ name }: { name?: string }) {
       name={name}
       existing={detail.data?.data}
       etag={detail.data?.etag ?? null}
+      page={page}
     />
   );
 }
 
-function ExportFields({ name, existing, etag }: { name?: string; existing?: Export; etag: string | null }) {
+function ExportFields({
+  name,
+  existing,
+  etag,
+  page,
+}: {
+  name?: string;
+  existing?: Export;
+  etag: string | null;
+  page: boolean;
+}) {
   const isEdit = Boolean(name);
+  const navigate = useNavigate();
   const { closeDrawer, showError, toast } = useFeedback();
   const report = useReport();
   const client = useQueryClient();
@@ -362,7 +378,8 @@ function ExportFields({ name, existing, etag }: { name?: string; existing?: Expo
     onSuccess: (saved) => {
       showError('');
       void client.invalidateQueries({ queryKey: ['exports'] });
-      closeDrawer();
+      if (page) navigate('/exports');
+      else closeDrawer();
       toast((isEdit ? 'Updated ' : 'Created ') + saved.name);
     },
     onError: report,
@@ -379,8 +396,8 @@ function ExportFields({ name, existing, etag }: { name?: string; existing?: Expo
 
   const queryNames = (queries.data ?? []).map((q) => q.name).sort();
   const destinationNames = (destinations.data ?? []).map((d) => d.name);
-  return (
-    <form className="form" noValidate onSubmit={submit}>
+  const nameFields = (
+    <>
       <div className="grid2">
         <Field id="x-name" label="Name">
           <input
@@ -398,6 +415,10 @@ function ExportFields({ name, existing, etag }: { name?: string; existing?: Expo
           <input id="x-description" value={description} onChange={(e) => setDescription(e.target.value)} />
         </Field>
       </div>
+    </>
+  );
+  const queryFields = (
+    <>
       <div className="grid2">
         <Field id="x-query" label="Saved query" hint="Its published version runs.">
           <select id="x-query" value={query} onChange={(e) => setQuery(e.target.value)}>
@@ -420,6 +441,10 @@ function ExportFields({ name, existing, etag }: { name?: string; existing?: Expo
           </select>
         </Field>
       </div>
+    </>
+  );
+  const fileFields = (
+    <>
       <div className="grid2">
         <Field
           id="x-path"
@@ -438,6 +463,10 @@ function ExportFields({ name, existing, etag }: { name?: string; existing?: Expo
           </select>
         </Field>
       </div>
+    </>
+  );
+  const paramsField = (
+    <>
       <Field id="x-params" label="Parameters" hint='JSON, e.g. {"region": "EU"}. Optional.'>
         <input
           id="x-params"
@@ -447,6 +476,10 @@ function ExportFields({ name, existing, etag }: { name?: string; existing?: Expo
           onChange={(e) => setParams(e.target.value)}
         />
       </Field>
+    </>
+  );
+  const incrementalFields = (
+    <>
       <label className="switch">
         <input
           id="x-incremental"
@@ -483,7 +516,15 @@ function ExportFields({ name, existing, etag }: { name?: string; existing?: Expo
           </Field>
         </div>
       )}
+    </>
+  );
+  const maskField = (
+    <>
       <MaskRulesField id="x-mask" rules={mask} onChange={setMask} who="this export writes" />
+    </>
+  );
+  const skipField = (
+    <>
       <label className="switch">
         <input
           id="x-skip-empty"
@@ -493,11 +534,85 @@ function ExportFields({ name, existing, etag }: { name?: string; existing?: Expo
         />
         Skip empty runs<span className="hint">— a run with no rows writes no file</span>
       </label>
-      <FormActions onCancel={closeDrawer}>
-        <button type="submit" className="btn primary" disabled={save.isPending}>
-          {isEdit ? 'Save' : 'Create'}
-        </button>
-      </FormActions>
+    </>
+  );
+  const submitButton = (
+    <button type="submit" className="btn primary" disabled={save.isPending}>
+      {isEdit ? 'Save' : 'Create'}
+    </button>
+  );
+
+  if (!page) {
+    return (
+      <form className="form" noValidate onSubmit={submit}>
+        {nameFields}
+        {queryFields}
+        {fileFields}
+        {paramsField}
+        {incrementalFields}
+        {maskField}
+        {skipField}
+        <FormActions onCancel={closeDrawer}>{submitButton}</FormActions>
+      </form>
+    );
+  }
+
+  // its own screen: the same fields in sections, beside a summary of what each run will do
+  const trimmed = exportName.trim();
+  const facts: [string, ReactNode][] = [
+    ['Name', trimmed ? <span className="mono">{trimmed}</span> : '—'],
+    ['Runs', query ? <span className="mono">{query}</span> : 'No query chosen yet'],
+    ['Writes to', destination ? <span className="mono">{destination}</span> : 'No destination chosen yet'],
+    ['File', <span className="mono">{path.trim() || '—'}</span>],
+    ['Format', format],
+    [
+      'Each run',
+      incremental
+        ? `Only rows past the largest ${column.trim() || 'column value'} delivered`
+        : 'The whole result',
+    ],
+    ['Masked', mask.length ? `${mask.length} column${mask.length === 1 ? '' : 's'}` : 'Nothing'],
+    ['Empty runs', skipEmpty ? 'Write no file' : 'Write an empty file'],
+  ];
+  const cautions: string[] = [];
+  if (!destinationNames.length)
+    cautions.push('There is no destination yet: create one on Destinations first, then choose it here.');
+  if (incremental && (!column.trim() || !parameter.trim()))
+    cautions.push('Incremental needs both its column and the parameter the last value is bound to.');
+  return (
+    <form className="newkey" noValidate onSubmit={submit} aria-label="New export">
+      <div className="newkey-main">
+        <Section title="Export" sub="A saved query's result, delivered as a file.">
+          {nameFields}
+          {queryFields}
+          {paramsField}
+        </Section>
+        <Section title="File" sub="Where under the destination it's written, and in what format.">
+          {fileFields}
+          {skipField}
+        </Section>
+        <Section title="Each run" sub="Everything every time, or only what changed since the last run.">
+          {incrementalFields}
+        </Section>
+        <Section title="Masking" sub="Columns changed or dropped before the file is written.">
+          {maskField}
+        </Section>
+      </div>
+      <aside className="panel newkey-side" aria-label="Summary">
+        <div className="panel-bar">
+          <h2>Summary</h2>
+        </div>
+        <dl className="newkey-facts" id="newexport-summary">
+          <SummaryFacts lines={facts} />
+        </dl>
+        <Cautions cautions={cautions} />
+        <div className="newkey-actions">
+          <Link to="/exports" className="btn ghost">
+            Cancel
+          </Link>
+          {submitButton}
+        </div>
+      </aside>
     </form>
   );
 }
