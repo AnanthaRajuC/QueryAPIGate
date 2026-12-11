@@ -48,57 +48,105 @@ const routes = (items: unknown[] = ALERTS) => ({
 });
 
 describe('Alerts', () => {
-  it('groups them by severity, most severe first, with where to fix each', async () => {
+  it('lists them in a table grouped by severity, most severe first, with where to fix each', async () => {
     fakeBackend(routes());
     renderAt('/alerts');
     const critical = await screen.findByText("Connection 'pg' is failing");
     expect(critical.closest('#alerts-critical')).not.toBeNull();
     expect(within(document.getElementById('alerts-warning')!).getAllByText(/slow|expires/)).toHaveLength(2);
     expect(within(document.getElementById('alerts-info')!).getByText(/hasn't been used/)).toBeInTheDocument();
-    const slow = document.querySelector('[data-alert="query_slow:films"]')!;
-    await userEvent.click(within(slow as HTMLElement).getByRole('button', { name: 'Open query' }));
+    expect([...document.querySelectorAll('#alerts-list tbody')].map((g) => g.id)).toEqual([
+      'alerts-critical',
+      'alerts-warning',
+      'alerts-info',
+    ]);
+    const slow = document.querySelector('[data-alert="query_slow:films"]') as HTMLElement;
+    // the check it comes from, and what it is about
+    expect(slow.querySelector('.alert-check')).toHaveTextContent('Slow queries');
+    expect(slow.querySelector('.alert-affects')).toHaveTextContent('filmsQuery');
+    expect(
+      (document.querySelector('[data-alert="key_expiring:partner"]') as HTMLElement).querySelector(
+        '.alert-since',
+      ),
+    ).toHaveTextContent(/^Expires /);
+    await userEvent.click(within(slow).getByRole('button', { name: 'Open query' }));
     expect(await screen.findByRole('heading', { name: 'API Repository' })).toBeInTheDocument();
   });
 
-  it('has a tab per check, each with its count, its alerts and what it watches', async () => {
+  it('narrows them by severity, each with its count', async () => {
     fakeBackend(routes());
     renderAt('/alerts');
-    const tabs = await screen.findByRole('tablist', { name: 'Checks' });
+    const row = await screen.findByRole('group', { name: 'Severity' });
     await waitFor(() =>
-      expect([...tabs.querySelectorAll('[role=tab]')].map((t) => t.textContent)).toEqual([
+      expect([...row.querySelectorAll('button')].map((b) => b.textContent)).toEqual([
         'All4',
-        'Key expiry1',
-        'Unused keys1',
-        'Failing connections1',
-        'Query errors0',
-        'Slow queries1',
-        'Rate limits0',
-        'Delivery0',
-        'Agents0',
-        'Sign-in0',
-        'Open access0',
-        'Audit log0',
-        'Secrets0',
-        'Instances0',
-        'Run history0',
+        'Critical1',
+        'Warning2',
+        'For your information1',
       ]),
     );
-    expect(
-      within(tabs)
-        .getByRole('tab', { name: /Failing connections/ })
-        .querySelector('.n'),
-    ).toHaveClass('critical');
-    await userEvent.click(within(tabs).getByRole('tab', { name: /Slow queries/ }));
-    expect(within(tabs).getByRole('tab', { name: /Slow queries/ })).toHaveAttribute('aria-selected', 'true');
+    expect(within(row).getByRole('button', { name: /^All/ })).toHaveAttribute('aria-pressed', 'true');
+    await userEvent.click(within(row).getByRole('button', { name: /^Warning/ }));
+    expect(screen.getByText("Query 'films' is slow")).toBeInTheDocument();
+    expect(screen.queryByText("Connection 'pg' is failing")).toBeNull();
+    expect(document.getElementById('alerts-critical')).toBeNull();
+    expect(screen.getByText('2 alerts')).toBeInTheDocument();
+  });
+
+  it('filters by check, what it affects and text, each check at its own address', async () => {
+    fakeBackend(routes());
+    renderAt('/alerts');
+    await screen.findByText("Connection 'pg' is failing");
+    const check = screen.getByRole('combobox', { name: 'Check' });
+    expect([...check.querySelectorAll('option')].map((o) => o.textContent)).toEqual([
+      'Every check (4)',
+      'Key expiry (1)',
+      'Unused keys (1)',
+      'Failing connections (1)',
+      'Query errors (0)',
+      'Slow queries (1)',
+      'Rate limits (0)',
+      'Delivery (0)',
+      'Agents (0)',
+      'Sign-in (0)',
+      'Open access (0)',
+      'Audit log (0)',
+      'Secrets (0)',
+      'Instances (0)',
+      'Run history (0)',
+    ]);
+    await userEvent.selectOptions(check, 'slow-queries');
     expect(screen.getByText("Query 'films' is slow")).toBeInTheDocument();
     expect(screen.queryByText("Connection 'pg' is failing")).toBeNull();
     expect(screen.getByText(/typical \(median\) run/)).toBeInTheDocument();
-    await userEvent.click(within(tabs).getByRole('tab', { name: /Rate limits/ }));
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Check' }), 'rate-limits');
     expect(screen.getByText('Nothing to report from this check right now.')).toBeInTheDocument();
     expect(screen.getByText(/refused by their own rate_limit/)).toBeInTheDocument();
+
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Check' }), '');
+    const affects = await screen.findByRole('combobox', { name: 'Affects' });
+    // only what something here is about
+    expect([...affects.querySelectorAll('option')].map((o) => o.textContent)).toEqual([
+      'Affects anything',
+      'API keys',
+      'Queries',
+      'Connections',
+    ]);
+    await userEvent.selectOptions(affects, 'key');
+    expect(screen.getByText(/expires in 3 days/)).toBeInTheDocument();
+    expect(screen.getByText(/hasn't been used/)).toBeInTheDocument();
+    expect(screen.queryByText("Query 'films' is slow")).toBeNull();
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Search alerts' }), 'partner');
+    expect(screen.queryByText(/hasn't been used/)).toBeNull();
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Search alerts' }), 'zzz');
+    expect(screen.getByText(/No alerts match these filters/)).toBeInTheDocument();
+    await userEvent.click(
+      within(document.getElementById('alerts-list')!).getByRole('button', { name: 'Clear filters' }),
+    );
+    expect(screen.getAllByRole('row').filter((r) => r.hasAttribute('data-alert'))).toHaveLength(4);
   });
 
-  it("opens a check's tab from its address, as Home links to it", async () => {
+  it('opens a check from its address, as Home links to it', async () => {
     fakeBackend(routes());
     renderAt('/');
     await waitFor(() => expect(document.getElementById('home-health')).not.toBeNull());
@@ -106,9 +154,8 @@ describe('Alerts', () => {
     await userEvent.click(
       await within(document.getElementById('home-health')!).findByText("Connection 'pg' is failing"),
     );
-    const checks = await screen.findByRole('tablist', { name: 'Checks' });
-    const selected = within(checks).getByRole('tab', { selected: true });
-    expect(selected).toHaveTextContent('Failing connections');
+    const check = await screen.findByRole('combobox', { name: 'Check' });
+    expect(check).toHaveValue('connections');
     expect(screen.queryByText("Query 'films' is slow")).toBeNull();
   });
 
@@ -138,9 +185,13 @@ describe('Alerts', () => {
     await userEvent.click(within(row()!).getByRole('button', { name: 'Dismiss' }));
     expect(document.getElementById('alerts-critical')).toBeNull();
     expect(screen.getByRole('button', { name: 'Alerts: 2 need attention' })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: /1 dismissed in this browser/ }));
+    const severity = screen.getByRole('group', { name: 'Severity' });
+    await userEvent.click(within(severity).getByRole('button', { name: 'Dismissed1' }));
+    expect(row()!.closest('#alerts-dismissed')).not.toBeNull();
     await userEvent.click(within(row()!).getByRole('button', { name: 'Restore' }));
+    await userEvent.click(within(severity).getByRole('button', { name: /^All/ }));
     expect(row()!.closest('#alerts-critical')).not.toBeNull();
+    expect(within(severity).queryByRole('button', { name: /^Dismissed/ })).toBeNull();
   });
 
   it('forgets a dismissal once its alert clears, so the problem coming back is shown again', async () => {
