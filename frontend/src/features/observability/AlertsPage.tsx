@@ -11,9 +11,10 @@ import { PageTitle } from '@/components/PageTitle';
 // does. Dismissing hides one in this browser until it clears (see app/alerts.ts).
 //
 // One table, grouped by severity (a tbody each), narrowed by:
-//   - severity, the row above it: All, Critical, Warning, For your information, Dismissed - each with its count;
+//   - severity, in the row above it: All, Critical, Warning, For your information, Dismissed - each with its count;
 //     at ?severity= so a link can name one
-//   - the check (one of ALERT_TABS), at its own address (/alerts/slow-queries) so Home and the bell can open it
+//   - the check (one of ALERT_TABS), a tab each with its count, at its own address (/alerts/slow-queries) so Home and
+//     the bell can open it
 //   - what it affects (API keys, queries, connections, ...) and a text search, both kept on this screen only
 
 type Severity = Alert['severity'];
@@ -230,7 +231,35 @@ export function AlertsPage() {
   const types = (Object.keys(AFFECTS) as TargetType[]).filter((t) => scope.some((a) => a.target?.type === t));
   const aboutServer = scope.some((a) => !a.target);
 
-  const count = (kinds?: string[]) => everything.filter((a) => !kinds || kinds.includes(a.kind)).length;
+  const of = (kinds?: string[]) => everything.filter((a) => !kinds || kinds.includes(a.kind));
+
+  // a tab per check, each with its count - highlighted while it has something to report, red while any is critical
+  const checkTab = (id: string, label: string, alerts: Alert[]) => (
+    <button
+      key={id || 'all'}
+      type="button"
+      role="tab"
+      aria-selected={(tab?.id ?? '') === id}
+      className={'minitab' + ((tab?.id ?? '') === id ? ' active' : '')}
+      onClick={() => {
+        setAffects('');
+        navigate({ pathname: id ? '/alerts/' + id : '/alerts', search: '?' + search });
+      }}
+    >
+      {label}
+      {query.data ? (
+        <span
+          className={
+            'n' +
+            (alerts.length ? ' on' : '') +
+            (alerts.some((a) => a.severity === 'critical') ? ' critical' : '')
+          }
+        >
+          {alerts.length}
+        </span>
+      ) : null}
+    </button>
+  );
 
   const segButton = (id: string, label: string, n: number, tone?: string) => (
     <button
@@ -311,7 +340,11 @@ export function AlertsPage() {
           Check now
         </button>
       </div>
-      <div className="alerts-bar">
+      <div className="minitabs alerts-tabs" role="tablist" aria-label="Checks">
+        {checkTab('', 'All', of())}
+        {ALERT_TABS.map((t) => checkTab(t.id, t.label, of(t.kinds)))}
+      </div>
+      <div className="alerts-bar" role="group" aria-label="Filter alerts">
         <div className="seg alerts-severity" role="group" aria-label="Severity">
           {segButton('', 'All', active.length)}
           {SEVERITIES.map((s) =>
@@ -320,8 +353,6 @@ export function AlertsPage() {
           {(dismissed.length > 0 || showing === 'dismissed') &&
             segButton('dismissed', 'Dismissed', dismissed.length)}
         </div>
-      </div>
-      <div className="alerts-bar alerts-filters" role="group" aria-label="Filter alerts">
         <input
           id="alerts-search"
           className="search"
@@ -331,25 +362,6 @@ export function AlertsPage() {
           value={text}
           onChange={(e) => setText(e.target.value)}
         />
-        <select
-          id="alerts-check"
-          aria-label="Check"
-          value={tab?.id ?? ''}
-          onChange={(e) => {
-            setAffects('');
-            navigate({
-              pathname: e.target.value ? '/alerts/' + e.target.value : '/alerts',
-              search: '?' + search,
-            });
-          }}
-        >
-          <option value="">{`Every check${query.data ? ` (${count()})` : ''}`}</option>
-          {ALERT_TABS.map((t) => (
-            <option key={t.id} value={t.id}>
-              {`${t.label}${query.data ? ` (${count(t.kinds)})` : ''}`}
-            </option>
-          ))}
-        </select>
         <select
           id="alerts-affects"
           aria-label="Affects"

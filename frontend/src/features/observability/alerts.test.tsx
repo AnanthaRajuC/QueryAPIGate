@@ -93,37 +93,48 @@ describe('Alerts', () => {
     expect(screen.getByText('2 alerts')).toBeInTheDocument();
   });
 
-  it('filters by check, what it affects and text, each check at its own address', async () => {
+  it('has a tab per check, each with its count, its alerts and what it watches', async () => {
     fakeBackend(routes());
     renderAt('/alerts');
-    await screen.findByText("Connection 'pg' is failing");
-    const check = screen.getByRole('combobox', { name: 'Check' });
-    expect([...check.querySelectorAll('option')].map((o) => o.textContent)).toEqual([
-      'Every check (4)',
-      'Key expiry (1)',
-      'Unused keys (1)',
-      'Failing connections (1)',
-      'Query errors (0)',
-      'Slow queries (1)',
-      'Rate limits (0)',
-      'Delivery (0)',
-      'Agents (0)',
-      'Sign-in (0)',
-      'Open access (0)',
-      'Audit log (0)',
-      'Secrets (0)',
-      'Instances (0)',
-      'Run history (0)',
-    ]);
-    await userEvent.selectOptions(check, 'slow-queries');
+    const tabs = await screen.findByRole('tablist', { name: 'Checks' });
+    await waitFor(() =>
+      expect([...tabs.querySelectorAll('[role=tab]')].map((t) => t.textContent)).toEqual([
+        'All4',
+        'Key expiry1',
+        'Unused keys1',
+        'Failing connections1',
+        'Query errors0',
+        'Slow queries1',
+        'Rate limits0',
+        'Delivery0',
+        'Agents0',
+        'Sign-in0',
+        'Open access0',
+        'Audit log0',
+        'Secrets0',
+        'Instances0',
+        'Run history0',
+      ]),
+    );
+    expect(
+      within(tabs)
+        .getByRole('tab', { name: /Failing connections/ })
+        .querySelector('.n'),
+    ).toHaveClass('critical');
+    await userEvent.click(within(tabs).getByRole('tab', { name: /Slow queries/ }));
+    expect(within(tabs).getByRole('tab', { name: /Slow queries/ })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByText("Query 'films' is slow")).toBeInTheDocument();
     expect(screen.queryByText("Connection 'pg' is failing")).toBeNull();
     expect(screen.getByText(/typical \(median\) run/)).toBeInTheDocument();
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Check' }), 'rate-limits');
+    await userEvent.click(within(tabs).getByRole('tab', { name: /Rate limits/ }));
     expect(screen.getByText('Nothing to report from this check right now.')).toBeInTheDocument();
     expect(screen.getByText(/refused by their own rate_limit/)).toBeInTheDocument();
+  });
 
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Check' }), '');
+  it('filters by what it affects and by text', async () => {
+    fakeBackend(routes());
+    renderAt('/alerts');
+    await screen.findByText("Connection 'pg' is failing");
     const affects = await screen.findByRole('combobox', { name: 'Affects' });
     // only what something here is about
     expect([...affects.querySelectorAll('option')].map((o) => o.textContent)).toEqual([
@@ -154,8 +165,8 @@ describe('Alerts', () => {
     await userEvent.click(
       await within(document.getElementById('home-health')!).findByText("Connection 'pg' is failing"),
     );
-    const check = await screen.findByRole('combobox', { name: 'Check' });
-    expect(check).toHaveValue('connections');
+    const checks = await screen.findByRole('tablist', { name: 'Checks' });
+    expect(within(checks).getByRole('tab', { selected: true })).toHaveTextContent('Failing connections');
     expect(screen.queryByText("Query 'films' is slow")).toBeNull();
   });
 
