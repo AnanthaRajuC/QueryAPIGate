@@ -621,6 +621,58 @@ describe('API Repository - detail and publishing', () => {
     }
   });
 
+  it.each([
+    ['in-process', 'default', /this process’s memory/, 'Set up a cache server'],
+    [
+      'Valkey 8.1.12 (redis://cache.internal:6379/0)',
+      'env',
+      /kept in Valkey 8\.1\.12 \(redis:\/\/cache\.internal:6379\/0\), shared by every instance/,
+      'Cache servers',
+    ],
+    [
+      'Redis (redis://gone.internal:6379/0) - not reachable now',
+      'env',
+      /isn’t reachable now/,
+      'Cache servers',
+    ],
+  ])('says on Cache where responses are kept: %s', async (value, source, says, link) => {
+    fakeBackend({
+      ...baseRoutes(),
+      'GET /api/v1/settings': () =>
+        jsonResponse({
+          items: [
+            {
+              id: 'cache',
+              area: 'performance',
+              title: 'Cache',
+              description: '',
+              rows: [
+                {
+                  label: 'Cache backend',
+                  description: '',
+                  env: 'QUERYAPIGATE_REDIS_URL',
+                  value,
+                  source,
+                  env_value: null,
+                  secret: false,
+                  experimental: false,
+                  group: null,
+                },
+              ],
+            },
+          ],
+        }),
+    });
+    renderAt('/queries/films', { tab: 'cache' });
+    await loadedDetail();
+    await waitFor(() => expect(document.getElementById('cache-store')).toHaveTextContent(says));
+    expect(within(document.getElementById('cache-store')!).getByRole('link', { name: link })).toHaveAttribute(
+      'href',
+      expect.stringMatching(/\/integrations\/data\/cache$/),
+    );
+    expect(document.getElementById('cache-store')).not.toHaveTextContent('not reachable now');
+  });
+
   it('opens the old API Keys tab name on Access', async () => {
     fakeBackend(baseRoutes());
     renderAt('/queries/films', { tab: 'keys' });
