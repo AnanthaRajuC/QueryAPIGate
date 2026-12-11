@@ -261,9 +261,9 @@ export const CATALOG: Category[] = [
     ],
   },
   {
-    id: 'delivery',
-    title: 'Events and delivery',
-    line: 'Results and events that leave on their own, and changes that come in.',
+    id: 'events',
+    title: 'Events',
+    line: 'Events sent to your systems as they happen, and changes that come in from a database.',
     sections: [
       {
         title: 'Going out',
@@ -276,14 +276,6 @@ export const CATALOG: Category[] = [
             experimental: true,
             doc: 'documentation/API.md',
             actions: [{ type: 'webhook' }],
-          },
-          {
-            id: 'exports',
-            name: 'File exports',
-            line: 'Results delivered to S3, Google Cloud Storage, R2 or a folder.',
-            also: 'destination bucket s3 gcs r2 minio schedule partner',
-            doc: 'how-to/44-deliver-a-daily-file-to-a-partners-bucket.md',
-            actions: [{ type: 'destination' }],
           },
         ],
       },
@@ -298,6 +290,26 @@ export const CATALOG: Category[] = [
             experimental: true,
             doc: 'how-to/67-push-new-results-when-the-data-changes.md',
             actions: [{ type: 'cdc' }],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'delivery',
+    title: 'Delivery',
+    line: 'Saved query results delivered as files, on a schedule or on demand.',
+    sections: [
+      {
+        title: 'Files',
+        items: [
+          {
+            id: 'exports',
+            name: 'File exports',
+            line: 'Results delivered to S3, Google Cloud Storage, R2 or a folder.',
+            also: 'destination bucket s3 gcs r2 minio schedule partner',
+            doc: 'how-to/44-deliver-a-daily-file-to-a-partners-bucket.md',
+            actions: [{ type: 'destination' }],
           },
         ],
       },

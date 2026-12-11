@@ -117,7 +117,7 @@ describe('Integrations', () => {
     await waitFor(() => expect(names()).toEqual(['crm', 'shop', 'lake', 'support-bot', 'out', 'Redis']));
     expect(
       [...document.querySelectorAll('#connected-table .ig-group')].map((r) => r.textContent!.trim()),
-    ).toEqual(['Data sources 3', 'AI agents 1', 'Events and delivery 1', 'Scale 1']);
+    ).toEqual(['Data sources 3', 'AI agents 1', 'Delivery 1', 'Scale 1']);
     // the files connection is the storage its paths name
     await waitFor(() => expect(screen.getByRole('row', { name: /^lake/ })).toHaveTextContent('Amazon S3'));
     expect(screen.getByRole('row', { name: /^shop/ })).toHaveTextContent('h:1 / d');
@@ -337,11 +337,15 @@ describe('Integrations', () => {
       '/integrations/delivery',
     );
     await userEvent.click(within(destination).getByRole('link', { name: 'Cancel' }));
-    await userEvent.click(await screen.findByRole('button', { name: /: Webhooks$/ }));
+    // webhooks are on Events, beside the changes that come in
+    await userEvent.click(await screen.findByRole('tab', { name: 'Events' }));
+    expect(screen.getByRole('button', { name: /: Debezium Server$/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /: File exports$/ })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: /: Webhooks$/ }));
     const webhook = await screen.findByRole('form', { name: 'New webhook' });
     expect(within(webhook).getByRole('link', { name: 'Cancel' })).toHaveAttribute(
       'href',
-      '/integrations/delivery',
+      '/integrations/events',
     );
   });
 
