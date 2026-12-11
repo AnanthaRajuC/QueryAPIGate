@@ -77,6 +77,14 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
   They come from `/metrics`, so a role that can't read it sees Home without them. Recent requests arrive as they run
   rather than every few seconds.
+- **Metrics over a custom range.** A query's and every API's metrics (`/api/v1/queries/{name}/metrics`,
+  `/api/v1/metrics`) take `from` and `to` in place of `window` - such as `?from=2026-12-04T10:00&to=2026-12-04T16:00`,
+  on the server's clock unless they carry an offset. Runs are counted by the hour, so a range is widened to whole hours
+  (from down, to up) and `to` isn't included; one ending past now stops at this hour. Up to 7 days it is an hour a
+  point, longer a day a point, as far back as the 400 days runs are counted; the response's `window` is `custom`, with
+  `from` and `to` where it starts and ends. In the Console, both Metrics screens have Custom beside 24h, 7d, 30d and
+  90d: a From and To, starting from what is shown, with Apply. The range or window picked is kept in the address
+  (`?window=7d`, `?from=...&to=...`), so a link opens it.
 - **Every API's metrics together: `GET /api/v1/metrics?window=24h|7d|30d|90d`.** What a query's
   `/api/v1/queries/{name}/metrics` gives for one query, for every saved query of the workspace at once - read from
   every run counted by the hour, on PostgreSQL every instance's: availability, latency percentiles p50 to p99, runs and
