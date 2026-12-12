@@ -129,12 +129,15 @@ export function FlowTab({
   reach,
   keys,
   roles,
+  inPopup = false,
 }: {
   query: Query;
   v: Version;
   reach: Reach;
   keys: Record<string, ApiKeyEntry>;
   roles: Record<string, RoleEntry>;
+  /** Shown in the API Catalog's popup (FlowPopup): no full view there - the popup already has the screen. */
+  inPopup?: boolean;
 }) {
   const connections = useConnections();
   const exports = useExports();
@@ -593,7 +596,7 @@ export function FlowTab({
             )}
           </span>
         )}
-        <FullViewButton full={full} what="the whole flow" />
+        {!inPopup && <FullViewButton full={full} what="the whole flow" />}
       </div>
       <FlowCanvas lanes={lanes} label={`Everything ${query.name} touches`} traffic={traffic} />
       <p className="flow-legend dim">
