@@ -10,15 +10,24 @@ import { useSchema } from '@/components/SchemaBrowser';
 
 import { MiniFlow } from './TemplatesPage';
 import {
+  MAX_JOINS,
+  addJoin,
   initialChoices,
   isDate,
   isNumber,
+  joinCandidates,
+  makeSource,
+  manualJoin,
   primaryKey,
   rememberTemplate,
+  removeJoin,
   tableLabel,
   templateById,
   type Ask,
   type Choices,
+  type Join,
+  type Source,
+  type SourceColumn,
   type Table,
   type Template,
 } from './templates';
@@ -104,8 +113,8 @@ function Builder({
   const label = tableLabel;
   const table = tables.find((t) => label(t) === asked) ?? tables[0];
 
-  const where = (
-    <Section title="1 · Where it reads" sub="The connection and table the API runs on.">
+  const top = (
+    <>
       <div className="grid2">
         <div className="field">
           <label htmlFor="tp-connection">Connection</label>
@@ -146,7 +155,7 @@ function Builder({
       ) : !tables.length ? (
         <p className="hint">This connection has no tables to read.</p>
       ) : null}
-    </Section>
+    </>
   );
   return table ? (
     <Choose
@@ -155,12 +164,220 @@ function Builder({
       connection={connection}
       dialect={dialect}
       table={table}
-      where={where}
+      tables={tables}
+      top={top}
     />
   ) : (
     <div className="newkey tp-use">
-      <div className="newkey-main">{where}</div>
+      <div className="newkey-main">
+        <WhereSection template={template}>{top}</WhereSection>
+      </div>
     </div>
+  );
+}
+
+function WhereSection({ template, children }: { template: Template; children: ReactNode }) {
+  return (
+    <Section
+      title="1 · Where it reads"
+      sub={
+        template.joins
+          ? 'The connection and table the API runs on, and the tables related to it.'
+          : 'The connection and table the API runs on.'
+      }
+    >
+      {children}
+    </Section>
+  );
+}
+
+const joinLabel = (j: Join) => `${j.from}.${j.on.from} = ${j.alias}.${j.on.to}`;
+
+/** The tables joined to the source, and how to add one: those its foreign keys point to, or one picked by hand. */
+function Joins({
+  src,
+  tables,
+  onAdd,
+  onRemove,
+  onLeft,
+}: {
+  src: Source;
+  tables: Table[];
+  onAdd: (join: Join) => void;
+  onRemove: (alias: string) => void;
+  onLeft: (alias: string, left: boolean) => void;
+}) {
+  const [byHand, setByHand] = useState(false);
+  const candidates = joinCandidates(src, tables);
+  const full = src.joins.length >= MAX_JOINS;
+  return (
+    <div className="tp-joins">
+      {src.joins.length > 0 && (
+        <ul aria-label="Joined tables">
+          {src.joins.map((j) => (
+            <li key={j.alias}>
+              <span className="mono">
+                {j.left ? 'LEFT JOIN' : 'JOIN'} {tableLabel(j.table)}
+                {j.alias !== j.table.name ? ` ${j.alias}` : ''}
+              </span>
+              <span className="dim mono">on {joinLabel(j)}</span>
+              {!j.checked && <span className="tag">by hand</span>}
+              <label className="switch">
+                <input type="checkbox" checked={j.left} onChange={(e) => onLeft(j.alias, e.target.checked)} />
+                Keep rows with no match
+              </label>
+              <button
+                type="button"
+                className="btn-text danger"
+                aria-label={`Remove join: ${j.alias}`}
+                onClick={() => onRemove(j.alias)}
+              >
+                Remove
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {full ? (
+        <p className="hint">{MAX_JOINS + 1} tables at most: remove one to join another.</p>
+      ) : (
+        <div className="tp-addjoin">
+          <select
+            aria-label="Add a related table"
+            value=""
+            disabled={!candidates.length}
+            onChange={(e) => {
+              const join = candidates[Number(e.target.value)];
+              if (join) onAdd(join);
+            }}
+          >
+            <option value="">
+              {candidates.length ? '+ Add a related table…' : 'No foreign keys to follow from here'}
+            </option>
+            {candidates.map((j, i) => (
+              <option key={j.alias + joinLabel(j)} value={i}>
+                {tableLabel(j.table)} · by {j.from}.{j.on.from}
+              </option>
+            ))}
+          </select>
+          {!byHand && (
+            <button type="button" className="btn-text" onClick={() => setByHand(true)}>
+              Join a table by hand…
+            </button>
+          )}
+        </div>
+      )}
+      {byHand && !full && (
+        <ManualJoin
+          src={src}
+          tables={tables}
+          onAdd={(join) => {
+            onAdd(join);
+            setByHand(false);
+          }}
+          onCancel={() => setByHand(false)}
+        />
+      )}
+      {src.joins.length > 0 && (
+        <p className="hint">
+          A related table adds its columns to each row: following a foreign key, each row has one match, so
+          the row count stays the same.
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** A join the database doesn't declare: a column of the source equals one of another table. */
+function ManualJoin({
+  src,
+  tables,
+  onAdd,
+  onCancel,
+}: {
+  src: Source;
+  tables: Table[];
+  onAdd: (join: Join) => void;
+  onCancel: () => void;
+}) {
+  const [tableName, setTableName] = useState(tableLabel(tables[0]!));
+  const table = tables.find((t) => tableLabel(t) === tableName) ?? tables[0]!;
+  const [fromId, setFromId] = useState(src.columns[0]?.id ?? '');
+  const from = src.columns.find((c) => c.id === fromId);
+  // what it most likely joins to: a column of the same name, else the table's primary key
+  const guess = (t: Table) =>
+    t.columns.find((c) => c.name === from?.name)?.name ?? primaryKey(t)[0] ?? t.columns[0]?.name ?? '';
+  const [to, setTo] = useState<string | null>(null);
+  const toColumn = to ?? guess(table);
+  const [left, setLeft] = useState(false);
+  return (
+    <fieldset className="tp-manual" aria-label="Join by hand">
+      <div className="tp-manual-row">
+        <span>Join</span>
+        <select
+          aria-label="Table to join"
+          value={tableName}
+          onChange={(e) => {
+            setTableName(e.target.value);
+            setTo(null);
+          }}
+        >
+          {tables.map((t) => (
+            <option key={tableLabel(t)} value={tableLabel(t)}>
+              {tableLabel(t)}
+            </option>
+          ))}
+        </select>
+        <span>where</span>
+        <select
+          aria-label="Column of this query"
+          value={fromId}
+          onChange={(e) => {
+            setFromId(e.target.value);
+            setTo(null);
+          }}
+        >
+          {src.columns.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.alias}.{c.name}
+            </option>
+          ))}
+        </select>
+        <span>equals</span>
+        <select
+          aria-label="Column of the joined table"
+          value={toColumn}
+          onChange={(e) => setTo(e.target.value)}
+        >
+          {table.columns.map((c) => (
+            <option key={c.name} value={c.name}>
+              {table.name}.{c.name}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="tp-manual-row">
+        <label className="switch">
+          <input type="checkbox" checked={left} onChange={(e) => setLeft(e.target.checked)} />
+          Keep rows with no match
+        </label>
+        <span className="spacer" />
+        <button type="button" className="btn ghost sm" onClick={onCancel}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          className="btn sm"
+          disabled={!fromId || !toColumn}
+          onClick={() => onAdd(manualJoin(src, table, fromId, toColumn, left))}
+        >
+          Add join
+        </button>
+      </div>
+      <p className="hint">
+        Not checked against a key: join on the other table’s primary key, or each match repeats the row.
+      </p>
+    </fieldset>
   );
 }
 
@@ -183,13 +400,15 @@ function Choose({
   connection,
   dialect,
   table,
-  where,
+  tables,
+  top,
 }: {
   template: Template;
   connection: string;
   dialect: string | undefined;
   table: Table;
-  where: ReactNode;
+  tables: Table[];
+  top: ReactNode;
 }) {
   const navigate = useNavigate();
   const [c, setC] = useState<Choices>(() => initialChoices(template, table));
@@ -197,31 +416,56 @@ function Choose({
   const toggle = (list: string[], name: string) =>
     list.includes(name) ? list.filter((n) => n !== name) : [...list, name];
   const pk = primaryKey(table);
+  const src = makeSource(dialect, table, c.joins);
+  const joined = c.joins.length > 0;
   const problem =
     template.problem?.(table, c) ?? (c.columns.length ? undefined : 'Pick at least one column.');
   const built = problem ? null : template.build(dialect, table, c);
 
+  /** A column as a select shows it: by its table when there are joins. */
+  const named = (col: SourceColumn) => (joined ? `${col.alias}.${col.name}` : col.name);
   const columnBoxes = (
     name: string,
     picked: string[],
     onPick: (next: string[]) => void,
-    from = table.columns,
-  ) => (
-    <fieldset className="tp-columns" aria-label={name}>
-      {from.map((col) => (
-        <label key={col.name}>
-          <input
-            type="checkbox"
-            checked={picked.includes(col.name)}
-            onChange={() => onPick(toggle(picked, col.name))}
-          />
-          <span className="mono">{col.name}</span>
-          <span className="dim">{col.type ?? ''}</span>
-          {col.primary_key && <span className="tag">key</span>}
-        </label>
-      ))}
-    </fieldset>
-  );
+    from = src.columns,
+  ) => {
+    const box = (col: SourceColumn) => (
+      <label key={col.id}>
+        <input
+          type="checkbox"
+          aria-label={named(col)}
+          checked={picked.includes(col.id)}
+          onChange={() => onPick(toggle(picked, col.id))}
+        />
+        <span className="mono">{col.name}</span>
+        <span className="dim">{col.type ?? ''}</span>
+        {col.out !== col.name && <span className="dim mono">as {col.out}</span>}
+        {col.primary_key && col.alias === src.baseAlias && <span className="tag">key</span>}
+      </label>
+    );
+    if (!joined)
+      return (
+        <fieldset className="tp-columns" aria-label={name}>
+          {from.map(box)}
+        </fieldset>
+      );
+    const groups = [src.baseAlias, ...c.joins.map((j) => j.alias)]
+      .map((alias) => ({ alias, cols: from.filter((col) => col.alias === alias) }))
+      .filter((g) => g.cols.length);
+    return (
+      <fieldset className="tp-grouped" aria-label={name}>
+        {groups.map((g) => (
+          <div key={g.alias} className="tp-group">
+            <div className="tp-group-head mono">
+              {g.alias === src.baseAlias ? tableLabel(table) : `${g.alias} (joined)`}
+            </div>
+            <div className="tp-columns">{g.cols.map(box)}</div>
+          </div>
+        ))}
+      </fieldset>
+    );
+  };
 
   const field = (ask: Ask): ReactNode => {
     switch (ask) {
@@ -234,15 +478,15 @@ function Choose({
           'Masked columns',
           c.masked,
           (masked) => set({ masked }),
-          table.columns.filter((col) => c.columns.includes(col.name)),
+          src.columns.filter((col) => c.columns.includes(col.id)),
         );
       case 'key':
         return (
           <select aria-label="Key column" value={c.key} onChange={(e) => set({ key: e.target.value })}>
-            {table.columns.map((col) => (
-              <option key={col.name} value={col.name}>
-                {col.name}
-                {col.primary_key ? ' (primary key)' : ''}
+            {src.columns.map((col) => (
+              <option key={col.id} value={col.id}>
+                {named(col)}
+                {col.primary_key && col.alias === src.baseAlias ? ' (primary key)' : ''}
               </option>
             ))}
           </select>
@@ -252,11 +496,11 @@ function Choose({
           <div className="grid2">
             <select aria-label="Order by" value={c.order} onChange={(e) => set({ order: e.target.value })}>
               {pk.length > 0 && <option value="">{`Primary key (${pk.join(', ')})`}</option>}
-              {table.columns
-                .filter((col) => !(pk.length === 1 && col.primary_key))
+              {src.columns
+                .filter((col) => !(pk.length === 1 && col.primary_key && col.alias === src.baseAlias))
                 .map((col) => (
-                  <option key={col.name} value={col.name}>
-                    {col.name}
+                  <option key={col.id} value={col.id}>
+                    {named(col)}
                   </option>
                 ))}
             </select>
@@ -275,12 +519,12 @@ function Choose({
         return (
           <select aria-label="Measure" value={c.measure} onChange={(e) => set({ measure: e.target.value })}>
             <option value="">Count of rows</option>
-            {table.columns.filter(isNumber).flatMap((col) => [
-              <option key={'sum' + col.name} value={`sum:${col.name}`}>
-                Total of {col.name}
+            {src.columns.filter(isNumber).flatMap((col) => [
+              <option key={'sum' + col.id} value={`sum:${col.id}`}>
+                Total of {named(col)}
               </option>,
-              <option key={'avg' + col.name} value={`avg:${col.name}`}>
-                Average of {col.name}
+              <option key={'avg' + col.id} value={`avg:${col.id}`}>
+                Average of {named(col)}
               </option>,
             ])}
           </select>
@@ -290,9 +534,9 @@ function Choose({
         return (
           <select aria-label={SUBS[ask][0]} value={c.date} onChange={(e) => set({ date: e.target.value })}>
             <option value="">{ask === 'since' ? 'Every row, every run' : 'Pick a column'}</option>
-            {table.columns.filter(isDate).map((col) => (
-              <option key={col.name} value={col.name}>
-                {col.name}
+            {src.columns.filter(isDate).map((col) => (
+              <option key={col.id} value={col.id}>
+                {named(col)}
               </option>
             ))}
           </select>
@@ -325,7 +569,23 @@ function Choose({
   return (
     <div className="newkey tp-use">
       <div className="newkey-main">
-        {where}
+        <WhereSection template={template}>
+          {top}
+          {template.joins && (
+            <Joins
+              src={src}
+              tables={tables}
+              onAdd={(join) => setC((prev) => addJoin(table, prev, join))}
+              onRemove={(alias) => setC((prev) => removeJoin(table, prev, alias))}
+              onLeft={(alias, left) =>
+                setC((prev) => ({
+                  ...prev,
+                  joins: prev.joins.map((j) => (j.alias === alias ? { ...j, left } : j)),
+                }))
+              }
+            />
+          )}
+        </WhereSection>
         {template.asks.map((ask, i) => (
           <Section key={ask} title={`${i + 2} · ${SUBS[ask][0]}`} sub={SUBS[ask][1]}>
             {field(ask)}
@@ -389,6 +649,12 @@ function Choose({
                   <dd className="mono">{built.mask.map((m) => m.column).join(', ')}</dd>
                 </div>
               ) : null}
+              {c.joins.length > 0 && (
+                <div>
+                  <dt>Joins</dt>
+                  <dd className="mono">{c.joins.map((j) => j.table.name).join(', ')}</dd>
+                </div>
+              )}
               {built.collection && (
                 <div>
                   <dt>Collection</dt>
