@@ -2661,6 +2661,48 @@ table.cat-table .tags {
   flex-wrap: nowrap;
   align-items: center;
 }
+.cat-details-col {
+  text-align: center;
+}
+table.cat-table td.cat-details-col {
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+.btn.icon.cat-details {
+  width: 26px;
+  height: 26px;
+  color: var(--ink-2);
+}
+.btn.icon.cat-details:hover {
+  color: var(--accent);
+}
+/* the API Catalog's Details: an API's Flow tab, centred over the page (FlowPopup) */
+.flow-popup {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  z-index: 41;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  width: min(1600px, calc(100vw - 48px));
+  max-height: calc(100vh - 48px);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+}
+.flow-popup .drawer-head {
+  align-items: center;
+}
+.flow-popup-body {
+  flex: 1;
+  overflow: auto;
+  padding: 14px 18px 18px;
+}
+.flow-popup-version {
+  margin: 0 0 8px;
+}
 .cat-desc {
   display: inline-block;
   max-width: 360px;

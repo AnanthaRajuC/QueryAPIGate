@@ -47,6 +47,7 @@ describe('API Catalog', () => {
     expect(screen.getByRole('navigation', { name: 'API' })).toHaveTextContent('API Catalog');
     expect(headers(t)).toEqual([
       'Identifier',
+      'Details',
       'Status',
       'Description',
       'Tags',
@@ -107,6 +108,36 @@ describe('API Catalog', () => {
     first.unmount();
     renderAt('/catalog');
     expect(headers(await table())).toContain('Endpoint');
+  });
+
+  it("opens an API's flow in a popup from its Details eye, and closes it back to the eye", async () => {
+    fakeBackend(routes());
+    renderAt('/catalog');
+    const t = await table();
+    const eye = within(row(t, 'films')).getByRole('button', { name: 'Details of films' });
+    await userEvent.click(eye);
+    const popup = screen.getByRole('dialog', { name: 'films' });
+    // the served version's flow (films has a draft v2 too), the same boxes as the Flow tab, without full view
+    expect(within(popup).getByText(/Version 1, the one served/)).toBeInTheDocument();
+    const flow = within(await within(popup).findByRole('group', { name: 'Everything films touches' }));
+    expect(
+      within(flow.getByRole('region', { name: 'Who calls' })).getByRole('link', { name: /partner/ }),
+    ).toHaveAttribute('href', '/api-keys/partner');
+    expect(within(popup).queryByRole('button', { name: 'Full view' })).toBeNull();
+    expect(within(popup).getByRole('link', { name: 'Open in API Repository' })).toHaveAttribute(
+      'href',
+      '/queries/films',
+    );
+    expect(within(popup).getByRole('button', { name: 'Close' })).toHaveFocus();
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'films' })).toBeNull();
+    expect(eye).toHaveFocus();
+    // and with ×, for another API
+    await userEvent.click(within(row(t, 'rentals')).getByRole('button', { name: 'Details of rentals' }));
+    await userEvent.click(
+      within(screen.getByRole('dialog', { name: 'rentals' })).getByRole('button', { name: 'Close' }),
+    );
+    expect(screen.queryByRole('dialog', { name: 'rentals' })).toBeNull();
   });
 
   it('downloads what is shown as CSV', async () => {

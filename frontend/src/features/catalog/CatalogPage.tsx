@@ -1,21 +1,24 @@
 import { useQuery } from '@tanstack/react-query';
-import { useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 
 import { api, unwrap, type Schemas } from '@/api/client';
 import { useAllQueries, useCollections } from '@/app/data';
 import { Loading } from '@/app/feedback';
+import { EyeIcon } from '@/components/icons';
 import { PageTitle } from '@/components/PageTitle';
 import { PopoverButton } from '@/components/Popover';
 import { NoMatches, SortHeader, TableFilter } from '@/components/TableControls';
 import { Time } from '@/components/Time';
 import { useTableControls, type Column } from '@/components/useTableControls';
+import { FlowPopup } from '@/features/repository/FlowPopup';
 
 // API Catalog (the API area's third tab): every saved query - every API - as one row of a wide table, the way an API
 // catalog lists them: its status, what it says about itself, where it is filed and who is granted it, its ages, whether
 // agents can call it over MCP, and a few checks (described, tagged, filed). Search, sortable columns, a column chooser
 // (kept in this browser), a CSV or JSON of what is shown, and under each column a summary of it. From what the Console already
-// reads - saved queries, collections and the MCP tools list.
+// reads - saved queries, collections and the MCP tools list. Details, by the identifier, opens an API's Flow tab in a
+// popup (FlowPopup).
 
 type Query = Schemas['QuerySummary'];
 type Grants = { roles: string[]; keys: string[] };
@@ -31,10 +34,10 @@ type CatalogColumn = Column<Row> & {
   /** Shown until hidden in Columns. */
   shown: boolean;
   cell: (row: Row) => ReactNode;
-  /** The column in the CSV. */
-  csv: (row: Row) => string;
+  /** The column in the CSV; a column without one (Details, a button) isn't in the downloads. */
+  csv?: (row: Row) => string;
   /** The column in the JSON: its field's name, and its value as it is - a list, a number, true or false, or null. */
-  json: [string, (row: Row) => unknown];
+  json?: [string, (row: Row) => unknown];
   /** Under the column: a summary of what it shows. */
   foot?: (rows: Row[]) => ReactNode;
 };
@@ -62,6 +65,24 @@ function Split({ label, parts }: { label: string; parts: { name: string; n: numb
   );
 }
 
+/** Opens a row's flow in the popup - the page's, given to the Details cells. */
+const ShowFlow = createContext<(name: string) => void>(() => {});
+
+function DetailsButton({ name }: { name: string }) {
+  const show = useContext(ShowFlow);
+  return (
+    <button
+      type="button"
+      className="btn ghost icon cat-details"
+      aria-label={`Details of ${name}`}
+      title="Its flow: who calls it, what applies, and the tables it reads"
+      onClick={() => show(name)}
+    >
+      <EyeIcon />
+    </button>
+  );
+}
+
 const COLUMNS: CatalogColumn[] = [
   {
     key: 'name',
@@ -75,6 +96,14 @@ const COLUMNS: CatalogColumn[] = [
     ),
     csv: (r) => r.name,
     json: ['name', (r) => r.name],
+  },
+  {
+    key: 'details',
+    label: 'Details',
+    title: "The API's flow, in a popup",
+    className: 'cat-details-col',
+    shown: true,
+    cell: (r) => <DetailsButton name={r.name} />,
   },
   {
     key: 'status',
@@ -377,7 +406,14 @@ function save(text: string, type: string, filename: string) {
   setTimeout(() => URL.revokeObjectURL(a.href), 0);
 }
 
-function downloadCsv(columns: CatalogColumn[], rows: Row[]) {
+/** The columns a download holds: those shown that have a value to write. */
+const downloaded = (columns: CatalogColumn[]) =>
+  columns.filter((c): c is CatalogColumn & Required<Pick<CatalogColumn, 'csv' | 'json'>> =>
+    Boolean(c.csv && c.json),
+  );
+
+function downloadCsv(shown: CatalogColumn[], rows: Row[]) {
+  const columns = downloaded(shown);
   const lines = [
     columns.map((c) => csvCell(String(c.label))),
     ...rows.map((r) => columns.map((c) => csvCell(c.csv(r)))),
@@ -386,7 +422,8 @@ function downloadCsv(columns: CatalogColumn[], rows: Row[]) {
 }
 
 /** The same rows and columns as the CSV: an array, an object per API, each value as it is. */
-function downloadJson(columns: CatalogColumn[], rows: Row[]) {
+function downloadJson(shown: CatalogColumn[], rows: Row[]) {
+  const columns = downloaded(shown);
   const items = rows.map((r) => Object.fromEntries(columns.map((c) => [c.json[0], c.json[1](r)])));
   save(JSON.stringify(items, null, 2) + '\n', 'application/json', 'queryapigate-apis.json');
 }
@@ -400,6 +437,8 @@ export function CatalogPage() {
     retry: false,
   });
   const [hidden, setHidden] = useState(initialHidden);
+  const [flowOf, setFlowOf] = useState<string | null>(null);
+  const closeFlow = useCallback(() => setFlowOf(null), []);
   const toggleColumn = (key: string) =>
     setHidden((h) => {
       const next = new Set(h);
@@ -543,7 +582,8 @@ export function CatalogPage() {
           Download JSON
         </button>
       </div>
-      {body}
+      <ShowFlow.Provider value={setFlowOf}>{body}</ShowFlow.Provider>
+      {flowOf !== null && <FlowPopup name={flowOf} onClose={closeFlow} />}
     </>
   );
 }

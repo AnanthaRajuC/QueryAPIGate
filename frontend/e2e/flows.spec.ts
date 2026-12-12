@@ -258,6 +258,20 @@ test('Caching: a cached response is listed, viewable and evictable', async ({ pa
   await expect(entries).toContainText('0 live entries right now.');
 });
 
+test("API Catalog: a row's Details opens its flow in a popup", async ({ page }) => {
+  await openInSection(page, '/catalog', 'API', /API Catalog/);
+  const row = page.locator('.cat-table tbody tr', {
+    has: page.getByRole('link', { name: 'example_top_films' }),
+  });
+  await row.getByRole('button', { name: 'Details of example_top_films' }).click();
+  const popup = page.getByRole('dialog', { name: 'example_top_films' });
+  await expect(popup.getByRole('group', { name: 'Everything example_top_films touches' })).toBeVisible();
+  await expect(popup.getByRole('region', { name: 'Tables' })).toContainText('rental');
+  await expect(popup.locator('.flow-lines path').first()).toBeAttached();
+  await page.keyboard.press('Escape');
+  await expect(popup).toBeHidden();
+});
+
 test('Access map: the table drill-down and View in Access map', async ({ page }) => {
   await openInSection(page, '/access-map', 'Access', /Access map/);
   await page.getByLabel('Connection', { exact: true }).selectOption('examples');

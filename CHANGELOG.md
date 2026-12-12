@@ -108,6 +108,9 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 - A query's **SQL** tab lists its sections down the left, as Metrics and Access do: Parameters, Result columns,
   Query, Query plan (SQL queries) and Query flow, one shown at a time, opening on Parameters. The experimental ones say
   so under their name, and Parameters and Result columns carry their count.
+- API Catalog has a **Details** column beside the identifier: its eye opens that API's Flow tab in a popup - who
+  calls it, what applies, its cache, database and tables, at the version that is served - with **Open in API
+  Repository** to go on there. The CSV and JSON downloads leave it out.
 
 - **CI:** the upgrade fixtures from 0.59.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.59.0.
