@@ -1455,9 +1455,14 @@ def examples_status():
 
 @bp.route('/examples', methods=['POST'])
 def load_examples():
-    """Install the example APIs. Idempotent; 409 `examples_conflict`, changing nothing, if something that isn't an
-    example holds one of their names. The example keys' secrets are in the response, shown this once."""
-    response = jsonify(collections.load_examples(caller_key_name()))
+    """Install the example APIs - all of them, or the `scenarios` named. Idempotent; 409 `examples_conflict`, changing
+    nothing, if something that isn't an example holds one of their names. The example keys' secrets are in the
+    response, shown this once."""
+    body = get_json_body(required=False) or {}
+    scenarios = body.get('scenarios')
+    if scenarios is not None and (not isinstance(scenarios, list) or not all(isinstance(s, str) for s in scenarios)):
+        raise ApiError('scenarios must be a list of scenario names', 400, code='invalid_body')
+    response = jsonify(collections.load_examples(caller_key_name(), scenarios))
     response.headers['Cache-Control'] = 'no-store'
     compression.never(response)
     return response, 200

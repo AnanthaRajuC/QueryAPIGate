@@ -20,6 +20,13 @@ const RepositoryPage = lazy(() =>
   import('@/features/repository/RepositoryPage').then((m) => ({ default: m.RepositoryPage })),
 );
 
+const TemplatesPage = lazy(() =>
+  import('@/features/templates/TemplatesPage').then((m) => ({ default: m.TemplatesPage })),
+);
+const UseTemplatePage = lazy(() =>
+  import('@/features/templates/UseTemplatePage').then((m) => ({ default: m.UseTemplatePage })),
+);
+
 const DesignerPage = lazy(() =>
   import('@/features/designer/DesignerPage').then((m) => ({ default: m.DesignerPage })),
 );
@@ -247,6 +254,22 @@ export function App() {
             element={
               <Suspense fallback={<Loading />}>
                 <RepositoryPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="templates"
+            element={
+              <Suspense fallback={<Loading />}>
+                <TemplatesPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="templates/:id"
+            element={
+              <Suspense fallback={<Loading />}>
+                <UseTemplatePage />
               </Suspense>
             }
           />

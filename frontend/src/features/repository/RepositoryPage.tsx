@@ -7,6 +7,8 @@ import { useAllQueries, useCan, useCollections, useConnections } from '@/app/dat
 import { useFeedback } from '@/app/feedback';
 import { DEFAULT_WORKSPACE, getWorkspace } from '@/auth/workspace';
 
+import { EXAMPLE_SCENARIOS } from '@/features/templates/templates';
+
 import { ImportCollectionForm } from './ImportCollection';
 import { QueryDetail } from './QueryDetail';
 import { QueryList } from './QueryList';
@@ -103,6 +105,15 @@ export function RepositoryPage() {
         </button>
         <button
           hidden={!can('queries.write')}
+          id="from-template"
+          type="button"
+          className="btn"
+          onClick={() => navigate('/templates')}
+        >
+          From a template
+        </button>
+        <button
+          hidden={!can('queries.write')}
           id="new-query"
           type="button"
           className="btn primary"
@@ -121,6 +132,7 @@ export function RepositoryPage() {
   );
 }
 
+const SCENARIO_COUNT = EXAMPLE_SCENARIOS.length;
 const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
 /** The examples are the server's - the default workspace's APIs and the example workspace beside them - so the line
@@ -199,7 +211,7 @@ function ExamplesStrip() {
         </span>
         <span>
           {st.partial
-            ? 'The example APIs are only partly loaded (an interrupted load).'
+            ? `Some of the example APIs are loaded: ${plural(st.scenarios.length, 'scenario')} of ${SCENARIO_COUNT}, ${plural(st.queries.length, 'query', 'queries')}.`
             : `Example data is loaded: ${plural(st.queries.length, 'query', 'queries')} in ${plural(
                 st.collections.length,
                 'collection',
@@ -217,8 +229,13 @@ function ExamplesStrip() {
           </button>
         )}
         {st.partial && (
-          <button type="button" className="btn-text" onClick={load}>
-            Finish loading
+          <button
+            type="button"
+            className="btn-text"
+            title="Load every example scenario: what is there already stays as it is"
+            onClick={load}
+          >
+            Load the rest
           </button>
         )}
         <button type="button" className="btn-text danger" onClick={remove}>

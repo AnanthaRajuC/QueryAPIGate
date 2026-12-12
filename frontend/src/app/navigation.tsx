@@ -162,7 +162,7 @@ export const NAV_GROUPS: NavGroup[] = [
       label: 'API',
       path: '/api',
       description:
-        'Saved queries published as REST endpoints, the designer to write and try them first, and a catalog of them all.',
+        'Saved queries published as REST endpoints, templates to start one from, the designer to write and try them first, and a catalog of them all.',
       icon: svg(
         <>
           <path d="M8 6l-5 6 5 6" />
@@ -184,6 +184,22 @@ export const NAV_GROUPS: NavGroup[] = [
             <rect x="3" y="7" width="18" height="13" rx="1" />
             <path d="M3 7l2-4h14l2 4" />
             <path d="M10 12h4" />
+          </>,
+        ),
+      },
+      {
+        tab: 'templates',
+        needs: 'queries.write',
+        group: 'API',
+        label: 'Templates',
+        path: '/templates',
+        // a page of tiles
+        icon: svg(
+          <>
+            <rect x="3" y="3" width="7" height="7" rx="1" />
+            <rect x="14" y="3" width="7" height="7" rx="1" />
+            <rect x="3" y="14" width="7" height="7" rx="1" />
+            <path d="M17.5 14v7M14 17.5h7" />
           </>,
         ),
       },

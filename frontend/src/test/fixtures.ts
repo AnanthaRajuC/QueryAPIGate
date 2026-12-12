@@ -138,6 +138,7 @@ export function baseRoutes(): Record<string, (call: { search: URLSearchParams })
     'GET /api/v1/examples': () => ({
       loaded: false,
       partial: false,
+      scenarios: [],
       connection: null,
       queries: [],
       roles: [],

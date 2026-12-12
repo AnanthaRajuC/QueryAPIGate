@@ -2175,7 +2175,7 @@
             "type": "boolean"
           },
           "partial": {
-            "description": "Some are: an interrupted load (POST again completes it).",
+            "description": "Some are: scenarios loaded on their own, or an interrupted load (POST again completes it).",
             "type": "boolean"
           },
           "queries": {
@@ -2186,6 +2186,21 @@
           },
           "roles": {
             "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "scenarios": {
+            "description": "The scenarios installed in full.",
+            "items": {
+              "enum": [
+                "examples-reporting",
+                "examples-dashboard",
+                "examples-export",
+                "examples-partner",
+                "example-executive",
+                "example-stores"
+              ],
               "type": "string"
             },
             "type": "array"
@@ -2203,6 +2218,7 @@
         "required": [
           "loaded",
           "partial",
+          "scenarios",
           "connection",
           "queries",
           "roles",
@@ -11375,7 +11391,35 @@
         ]
       },
       "post": {
+        "description": "With no body, or no `scenarios`, every scenario. An unknown scenario is `400 invalid_body`, changing nothing.",
         "operationId": "load_examples",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "scenarios": {
+                    "description": "Only these scenarios, each with what it needs (the executive role brings the two collections it spans). Left out: all of them. Loading the rest later completes them.",
+                    "items": {
+                      "enum": [
+                        "examples-reporting",
+                        "examples-dashboard",
+                        "examples-export",
+                        "examples-partner",
+                        "example-executive",
+                        "example-stores"
+                      ],
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {

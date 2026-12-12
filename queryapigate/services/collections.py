@@ -128,17 +128,17 @@ def examples_status():
     return examples.status()
 
 
-def load_examples(actor):
+def load_examples(actor, scenarios=None):
     """Install the examples (idempotent; completes an interrupted load). The example keys' secrets and the example
     workspace's members' admin tokens are in the result, shown this once. In `default` from whichever workspace it is
-    asked (examples.py), audited there too."""
+    asked (examples.py), audited there too. `scenarios`: only these (examples.scenario_names()), None for all."""
     with scope.using(db.DEFAULT_WORKSPACE):
-        return _load_examples(actor)
+        return _load_examples(actor, scenarios)
 
 
-def _load_examples(actor):
+def _load_examples(actor, scenarios):
     try:
-        added = examples.load()
+        added = examples.load(scenarios=scenarios)
     except ApiError as error:
         if error.status == 409:
             raise ApiError(error.message, 409, code='examples_conflict') from error

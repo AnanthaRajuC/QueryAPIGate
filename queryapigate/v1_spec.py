@@ -28,6 +28,9 @@ _ERRORS = {code: {'description': text, **_json(_ref('V1Error'))} for code, text 
     ('400', 'Invalid request'), ('401', 'Missing or invalid credentials'),
     ('403', 'Not an administrator (admin_only), or not one whose role may (role_forbidden)'), ('404', 'Not found'))}
 _CONFLICT = {'409': {'description': 'Already exists', **_json(_ref('V1Error'))}}
+# examples.scenario_names(), kept here so the spec needs no store import; a test holds the two equal
+EXAMPLE_SCENARIOS = ('examples-reporting', 'examples-dashboard', 'examples-export', 'examples-partner',
+                     'example-executive', 'example-stores')
 _PRECONDITION = {'412': {'description': 'Changed since read (If-Match)', **_json(_ref('V1Error'))}}
 _IF_MATCH = {'name': 'If-Match', 'in': 'header', 'required': False, 'schema': {'type': 'string'},
              'description': "The query's ETag from a previous read; the change is refused with 412 if it changed."}
@@ -1425,10 +1428,14 @@ SCHEMAS = {
     },
     'ExamplesStatus': {
         'type': 'object',
-        'required': ['loaded', 'partial', 'connection', 'queries', 'roles', 'keys', 'collections', 'workspace'],
+        'required': ['loaded', 'partial', 'scenarios', 'connection', 'queries', 'roles', 'keys', 'collections',
+                     'workspace'],
         'properties': {
             'loaded': {'type': 'boolean', 'description': 'All of them are installed, the example workspace too.'},
-            'partial': {'type': 'boolean', 'description': 'Some are: an interrupted load (POST again completes it).'},
+            'partial': {'type': 'boolean', 'description': 'Some are: scenarios loaded on their own, or an interrupted '
+                                                          'load (POST again completes it).'},
+            'scenarios': {'type': 'array', 'items': {'type': 'string', 'enum': list(EXAMPLE_SCENARIOS)},
+                          'description': 'The scenarios installed in full.'},
             'connection': _NULLABLE_STRING,
             'queries': {'type': 'array', 'items': {'type': 'string'}},
             'roles': {'type': 'array', 'items': {'type': 'string'}},
@@ -2060,7 +2067,14 @@ PATHS = {
     '/api/v1/examples': {
         'get': _op('Whether the example APIs are installed', {'200': _ok(_ref('ExamplesStatus'))}),
         'post': _op("Install the example APIs; the response carries the example keys' secrets, shown this once",
-                    {'200': _ok(_ref('ExamplesLoaded')), **_CONFLICT}),
+                    {'200': _ok(_ref('ExamplesLoaded')), **_CONFLICT},
+                    body={'type': 'object', 'properties': {'scenarios': {
+                        'type': 'array', 'items': {'type': 'string', 'enum': list(EXAMPLE_SCENARIOS)},
+                        'description': 'Only these scenarios, each with what it needs (the executive role brings '
+                                       'the two collections it spans). Left out: all of them. Loading the rest '
+                                       'later completes them.'}}},
+                    description='With no body, or no `scenarios`, every scenario. An unknown scenario is `400 '
+                                'invalid_body`, changing nothing.'),
         'delete': _op('Remove exactly what is marked as an example', {'200': _ok(_ref('ExamplesRemoved'))}),
     },
     '/api/v1/settings': {
@@ -2479,5 +2493,6 @@ PATHS = {
     },
 }
 PATHS['/api/v1/connections/{name}/descriptions/import']['post']['requestBody']['required'] = False
+PATHS['/api/v1/examples']['post']['requestBody']['required'] = False
 PATHS['/api/v1/write-requests/{id}/reject']['post']['requestBody']['required'] = False
 PATHS['/api/v1/webhooks/{name}/rotate']['post']['requestBody']['required'] = False
