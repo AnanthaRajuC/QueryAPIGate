@@ -3472,3 +3472,21 @@ their SQL in dbt. Today an API over dbt's tables is written again in QueryAPIGat
 **Who it helps:** teams on dbt, first on PostgreSQL, Redshift, DuckDB, ClickHouse and Trino; Snowflake, BigQuery and
 Databricks through the experimental JDBC connection type. **Notes:** experimental at first; a spike against dbt 1.8 to
 1.10 comes before it is accepted, and three open questions.
+
+## 112. Jinja templates in saved queries
+
+**Status: proposed in [ADR 0039](documentation/adr/0039-jinja-templates-in-saved-queries.md) (2026-12-12), not
+built.** A saved query is fixed SQL, so optional filters are written `(:p IS NULL OR col = :p)`, which often stops
+the database using an index; a sort order the caller picks takes one query per order; and shared conditions and
+per-environment schema names are copied and edited by hand.
+
+- **The rule:** a template decides which SQL its author wrote runs; a caller's value never becomes SQL text. Values go
+  in as `:name`, as today; a parameter in `{{ }}` is refused when the query is saved.
+- **Level 1, rendered when saved:** `{{ var('schema') }}` from per-workspace variables (each server's own, not
+  promoted), and macro libraries (promoted with the queries). The stored SQL is plain, so every check works as today.
+- **Level 2, conditional blocks:** `{% if %}` on whether a parameter was given, or on an enum or bool value. Every
+  variant (at most 16) is rendered and checked at publish - masking, plan checks, same columns - and a call picks one.
+- **In phases:** Level 1, then Level 2 served by Python, then variants on the data plane. Sandboxed, experimental.
+
+**Who it helps:** anyone with optional filters or caller-chosen sorting, teams with dev, staging and production
+servers, and dbt users (ADR 0038). **Notes:** Jinja2 already comes with Flask; three open questions.
