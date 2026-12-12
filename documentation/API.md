@@ -620,8 +620,8 @@ and those `workspaces`.
 | `PATCH /api/v1/collections/{name}` | Rename it: `{"name": "new"}`. Grants follow, and nobody's access narrows part-way. Into an existing collection only with `"merge": true` (409 `collection_exists` otherwise), which also finishes a rename that was interrupted. |
 | `GET /api/v1/collections/{name}/postman` | The collection as a Postman Collection v2.1 file. It holds no key. |
 | `POST /api/v1/collections/import` | A collection bundle - `{"bundle": {...}, "on_conflict": "fail", "collection": null, "dry_run": false}` - imported as `queryapigate collection import` does: checked whole, then all or nothing (409 `query_exists` on a conflict). The answer lists each query with what happens to it (`created`, `new_version`, `skipped`, `conflict`), the connections not defined here, and the keys and roles gaining access. `dry_run: true` answers that and writes nothing, reporting a conflict instead of refusing it. See [Exporting and importing a collection](#exporting-and-importing-a-collection). |
-| `GET /api/v1/examples` | Whether the [example APIs](EXAMPLES.md) are installed: `loaded`, or `partial` after an interrupted load, and what they are. A server-wide role's: the examples are the server's. |
-| `POST /api/v1/examples` | Install them, the example workspace and its members too (idempotent; completes an interrupted load). The example keys' secrets and the members' admin tokens are in the response, shown this once. 409 `examples_conflict`, changing nothing, if something that isn't an example holds one of their names. A server-wide owner's. |
+| `GET /api/v1/examples` | Whether the [example APIs](EXAMPLES.md) are installed: `loaded`, or `partial` when only some are (scenarios loaded on their own, or an interrupted load), the `scenarios` installed in full, and what they are. A server-wide role's: the examples are the server's. |
+| `POST /api/v1/examples` | Install them, the example workspace and its members too - or, with `{"scenarios": [...]}`, only those (idempotent; completes an interrupted load). The example keys' secrets and the members' admin tokens are in the response, shown this once. 409 `examples_conflict`, changing nothing, if something that isn't an example holds one of their names. A server-wide owner's. |
 | `DELETE /api/v1/examples` | Remove exactly what is marked as an example, and the example workspace unless something of yours is in it (`workspace_kept`). `keys_still_granted` names other keys granted an example collection, whose grant now reaches nothing. A server-wide owner's. |
 
 ### The response cache
@@ -948,11 +948,14 @@ with three members, ship with the package and can be loaded into a home folder a
 [Example APIs](EXAMPLES.md) for the walkthrough. Over HTTP (an administrator reads them; loading and removing take a
 server-wide owner, as they make and remove administrators):
 
-- `GET /api/v1/examples` - `{"loaded": true, "partial": false, "connection": "examples", "queries": [...],
-  "roles": [...], "keys": [...], "collections": [...], "workspace": {...}}`. `partial` means an interrupted load: some
-  of it is installed. `workspace` is the example workspace - `{"name", "workspace", "connection", "queries", "roles",
+- `GET /api/v1/examples` - `{"loaded": true, "partial": false, "scenarios": [...], "connection": "examples",
+  "queries": [...], "roles": [...], "keys": [...], "collections": [...], "workspace": {...}}`. `partial` means some of
+  it is installed - scenarios loaded on their own, or an interrupted load; `scenarios` names those installed in full. `workspace` is the example workspace - `{"name", "workspace", "connection", "queries", "roles",
   "keys", "members"}` - or `null` when it isn't there.
-- `POST /api/v1/examples` - install them. Idempotent; the response lists what was `added` (`added.workspace`: what
+- `POST /api/v1/examples` - install them, or with a body `{"scenarios": ["examples-partner"]}` only those, each with
+  what it needs: `examples-reporting`, `examples-dashboard`, `examples-export`, `examples-partner`, `example-executive`
+  (the role spanning two collections - it loads both) and `example-stores` (the example workspace). An unknown name is
+  `400 invalid_body`, changing nothing; loading the rest later completes them. Idempotent; the response lists what was `added` (`added.workspace`: what
   went into the example workspace), with the example keys' secrets (`key_secrets`) and the example members' admin
   tokens (`admin_tokens`), shown this once. `409 examples_conflict` and nothing changed if a query, role, connection,
   file, workspace or administrator that is *not* an example already holds one of their names.

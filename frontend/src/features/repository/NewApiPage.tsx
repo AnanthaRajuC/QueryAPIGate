@@ -10,12 +10,22 @@ import { NewCollectionForm, QueryForm, type QueryStarter } from './forms';
 // new API from them (the Access map's "New API on <table>"); API Designer's Save as API passes a whole starter in
 // the navigation's state - its parameters and masking don't fit a link.
 
-function Head({ title, sub, back }: { title: string; sub: string; back?: string }) {
+function Head({
+  title,
+  sub,
+  back,
+  backLabel,
+}: {
+  title: string;
+  sub: string;
+  back?: string;
+  backLabel?: string;
+}) {
   return (
     <div className="page-head">
       <div className="titles">
         <Link to={back ?? '/queries'} className="sub">
-          {back === '/designer' ? '← API Designer' : '← API Repository'}
+          {'← ' + (backLabel ?? (back === '/designer' ? 'API Designer' : 'API Repository'))}
         </Link>
         <PageTitle>{title}</PageTitle>
         <span className="sub">{sub}</span>
@@ -37,6 +47,7 @@ export function NewApiPage() {
         title="New API"
         sub="A saved query, served at GET /q/<name> with typed parameters. Save publishes it at once; Save as draft keeps it for later."
         back={starter?.back}
+        backLabel={starter?.backLabel}
       />
       <QueryForm page starter={starter} key={location.key} />
     </>

@@ -154,6 +154,7 @@ describe('workspaces in the Console', () => {
     const loaded = {
       loaded: true,
       partial: false,
+      scenarios: [],
       connection: 'examples',
       queries: ['films'],
       roles: [],

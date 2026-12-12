@@ -1,0 +1,1 @@
+--8<-- "documentation/adr/0038-dbt-import.md"

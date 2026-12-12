@@ -72,17 +72,27 @@ async function confirmChanges(name: string, body: QueryVersionInput) {
   }
 }
 
-/** What a new API starts from: the Access map's "New API on <table>" (a connection and SQL), or API Designer's Save
- * as API - its query, typed parameters and masking, and a note on what it ran against. */
+/** What a new API starts from: the Access map's "New API on <table>" (a connection and SQL), API Designer's Save
+ * as API - its query, typed parameters and masking, and a note on what it ran against - or an API template, which
+ * fills in the rest too. */
 export interface QueryStarter {
   connection: string;
   sql?: string;
   parameters?: Record<string, unknown>;
   mask?: MaskRule[];
+  name?: string;
+  description?: string;
+  tags?: string[];
+  keyset?: string[];
+  collection?: string;
+  /** Sent with the version as they are, and shown in the summary: the form has no fields for them. */
+  extra?: Pick<QueryVersionInput, 'cache_ttl' | 'rate_limit' | 'columns'>;
   /** Said beside Save, with the cautions. */
   note?: string;
-  /** Where Cancel goes back to. */
+  notes?: string[];
+  /** Where Cancel goes back to, and what to call it. */
   back?: string;
+  backLabel?: string;
 }
 
 /** New API, or (with `base`) a new version of one, pre-filled from a `starter` when there is one. `page`: laid out for
@@ -106,7 +116,7 @@ export function QueryForm({
   const prefill = base?.version;
   const isMongo0 = prefill?.query_type === 'mongo';
 
-  const [filename, setFilename] = useState(base?.query.name ?? '');
+  const [filename, setFilename] = useState(base?.query.name ?? starter?.name ?? '');
   const [author, setAuthor] = useState(prefill?.author ?? '');
   const [connection, setConnection] = useState(prefill?.connection_name ?? starter?.connection ?? '');
   const [sql, setSql] = useState(
@@ -123,11 +133,11 @@ export function QueryForm({
         )
       : (prefill?.sql ?? starter?.sql ?? ''),
   );
-  const [description, setDescription] = useState(prefill?.description ?? '');
-  const [collection, setCollection] = useState('');
-  const [tags, setTags] = useState(prefill?.tags.join(', ') ?? '');
+  const [description, setDescription] = useState(prefill?.description ?? starter?.description ?? '');
+  const [collection, setCollection] = useState(base ? '' : (starter?.collection ?? ''));
+  const [tags, setTags] = useState((prefill?.tags ?? starter?.tags ?? []).join(', '));
   const [mask, setMask] = useState<MaskRule[]>(prefill?.mask ?? starter?.mask ?? []);
-  const [keyset, setKeyset] = useState(prefill?.keyset?.join(', ') ?? '');
+  const [keyset, setKeyset] = useState((prefill?.keyset ?? starter?.keyset ?? []).join(', '));
   const [params, setParams] = useState(() => {
     const given = prefill?.parameters ?? starter?.parameters;
     return given && Object.keys(given).length ? JSON.stringify(given, null, 2) : '';
@@ -172,6 +182,7 @@ export function QueryForm({
         connection_name: connection || undefined,
         parameters: parameters as QueryVersionInput['parameters'],
         publish,
+        ...(base ? {} : starter?.extra),
       };
       if (isMongo) {
         let doc: { collection?: string; filter?: object; projection?: object; sort?: object };
@@ -477,11 +488,17 @@ export function QueryForm({
     facts.push(['Pagination', keys.length ? `Cursor on ${keys.join(', ')}` : 'None set']);
     facts.push(['Masking', rules ? `${rules} rule${rules === 1 ? '' : 's'}` : 'None of its own']);
   }
+  const extra = starter?.extra;
+  if (extra?.cache_ttl) facts.push(['Cache', `${extra.cache_ttl} s`]);
+  if (extra?.rate_limit) facts.push(['Rate limit', `${extra.rate_limit}, across every caller`]);
+  if (extra?.columns && Object.keys(extra.columns).length)
+    facts.push(['Column descriptions', String(Object.keys(extra.columns).length)]);
   const cautions: string[] = [];
   if (named)
     cautions.push(`${named.name} exists already: saving adds version ${named.latest_version + 1} to it.`);
   if (!connection) cautions.push('No default connection: every call must name one.');
   if (starter?.note) cautions.push(starter.note);
+  cautions.push(...(starter?.notes ?? []));
   return (
     <form className="newkey" noValidate onSubmit={submit(true)} aria-label="New API">
       <div className="newkey-main">

@@ -1224,6 +1224,7 @@ describe('API Repository - collections and the example APIs', () => {
     const status = {
       loaded: true,
       partial: false,
+      scenarios: [],
       connection: 'examples',
       queries: ['films'],
       roles: ['example-partner'],

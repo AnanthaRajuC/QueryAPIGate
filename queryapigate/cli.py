@@ -656,8 +656,10 @@ def _examples_status(args):
               f"roles {', '.join(state['roles'])}; connection '{state['connection']}'; workspace "
               f"'{examples.WORKSPACE}' with members {', '.join(state['workspace']['members'])}.")
     elif state['partial']:
-        print('Partly loaded (an interrupted load) - run `queryapigate examples load` to finish it, or '
-              '`queryapigate examples unload` to remove what is there.')
+        done = ', '.join(state['scenarios']) or 'none in full'
+        print(f'Partly loaded (scenarios loaded on their own, or an interrupted load; complete: {done}) - run '
+              '`queryapigate examples load` to load the rest, or `queryapigate examples unload` to remove what is '
+              'there.')
     else:
         print('Not loaded. Run `queryapigate examples load`.')
     return 0

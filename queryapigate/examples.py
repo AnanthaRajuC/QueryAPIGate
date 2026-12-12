@@ -435,8 +435,9 @@ def _workspace_status():
 @_in_default
 def status():
     """What is installed right now. ``loaded`` means all of it (the connection, every query, every role and
-    every key, and the example workspace with its own and its members); a partly installed state - an interrupted
-    load - reports ``partial`` so it is never mistaken for either extreme. ``keys`` lists example key *names* only,
+    every key, and the example workspace with its own and its members); a partly installed state - some scenarios
+    loaded on their own, or an interrupted load - reports ``partial`` so it is never mistaken for either extreme, and
+    ``scenarios`` names those installed in full. ``keys`` lists example key *names* only,
     never secrets - a key's secret is shown once, at creation, in ``load()``'s own return value (``key_secrets``),
     and is gone forever after that, the same rule every API key already has; so is a member's admin token
     (``admin_tokens``)."""
@@ -454,8 +455,22 @@ def status():
                      or workspace is not None or bool(_example_admins()))
     loaded = complete and workspace_complete
     return {'loaded': loaded, 'partial': installed_any and not loaded,
+            'scenarios': _scenarios_loaded(here, workspace_complete),
             'connection': CONNECTION if here['connection'] else None, 'queries': here['queries'],
             'roles': here['roles'], 'keys': here['keys'], 'collections': collections, 'workspace': workspace}
+
+
+def _scenarios_loaded(here, workspace_complete):
+    """The scenarios (scenario_names()) installed in full: a collection's needs the connection, its queries, its
+    role and its key; an extra role also needs the collections it spans."""
+    queries, roles, keys = set(here['queries']), set(here['roles']), set(here['keys'])
+    done = {c for c, s in SCENARIOS.items()
+            if here['connection'] and {q['name'] for q in s['queries']} <= queries
+            and s['role']['name'] in roles and s['role']['name'] in keys}
+    loaded = [c for c in SCENARIOS if c in done]
+    loaded += [r['name'] for r in EXTRA_ROLES
+               if r['name'] in roles and r['name'] in keys and set(r['collections']) <= done]
+    return loaded + ([WORKSPACE] if workspace_complete else [])
 
 
 def _conflicts_here(query_names, role_names, key_names, where=''):
@@ -609,12 +624,34 @@ def _install_workspace():
     return added, here['key_secrets'], tokens
 
 
+def scenario_names():
+    """What `load(scenarios=...)` takes, in the order the docs list them: each collection's scenario, the role
+    spanning two of them, and the example workspace."""
+    return [*SCENARIOS, *(r['name'] for r in EXTRA_ROLES), WORKSPACE]
+
+
+def _chosen(scenarios):
+    """`scenarios` (None for all of them) as what to install: the collections' scenarios, the extra roles - each
+    bringing the collections it spans, or its grant reaches nothing - and whether the example workspace is wanted."""
+    if scenarios is None:
+        return SCENARIOS, EXTRA_ROLES, True
+    unknown = sorted(set(scenarios) - set(scenario_names()))
+    if unknown:
+        raise ApiError(f"Unknown example scenario(s): {', '.join(unknown)}. Known: {', '.join(scenario_names())}.",
+                       400, code='invalid_body')
+    extra = [r for r in EXTRA_ROLES if r['name'] in scenarios]
+    wanted = set(scenarios) | {c for r in extra for c in r['collections']}
+    return {c: s for c, s in SCENARIOS.items() if c in wanted}, extra, WORKSPACE in scenarios
+
+
 @_in_default
-def load(now=None):
+def load(now=None, scenarios=None):
     """Install the examples. Idempotent (what is already there is left alone, so re-running never adds versions) and
     completes an interrupted load. Refuses, changing nothing, if something of yours holds an example's name.
-    Returns what was added: `workspace` is what was added to the example workspace; `key_secrets` and
-    `admin_tokens` are the new keys' and members' secrets, shown this once."""
+    `scenarios`: only these (scenario_names()), each with what it needs - the Console's templates load one at a
+    time; loading the rest later completes them. Returns what was added: `workspace` is what was added to the
+    example workspace; `key_secrets` and `admin_tokens` are the new keys' and members' secrets, shown this once."""
+    chosen, extra_roles, with_workspace = _chosen(scenarios)
     with store.lock:
         conflicts = _conflicts()
         if conflicts:
@@ -631,8 +668,15 @@ def load(now=None):
             except sqlite3.Error as error:  # SQLite's own error type - not an OSError, so callers would miss it
                 raise ApiError(f'Could not create the example database in {config.home()} ({error}). Is the data '
                                'folder writable by the user QueryAPIGate runs as?', 500) from None
-        added = _install(SCENARIOS, EXTRA_ROLES, KEY_NAMES)
-        workspace, workspace_secrets, tokens = _install_workspace()
+        key_names = [s['role']['name'] for s in chosen.values()] + [r['name'] for r in extra_roles]
+        added = (_install(chosen, extra_roles, key_names) if chosen or extra_roles
+                 else {'connection': False, 'queries': [], 'roles': [], 'key_secrets': {}})
+        if with_workspace:
+            workspace, workspace_secrets, tokens = _install_workspace()
+        else:
+            workspace = {'name': WORKSPACE, 'workspace': False, 'members': [], 'connection': False, 'queries': [],
+                         'roles': [], 'keys': []}
+            workspace_secrets, tokens = {}, {}
         added['key_secrets'].update(workspace_secrets)
         added['workspace'] = workspace
         added['admin_tokens'] = tokens
