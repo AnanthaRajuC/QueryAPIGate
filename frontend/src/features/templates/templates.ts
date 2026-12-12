@@ -6,12 +6,15 @@ import type { MaskRule } from '@/features/access/maskRules';
 // filters are `(:p IS NULL OR col = :p)`, as the example APIs write them (ADR 0039 would give each its own SQL).
 // Most can join related tables too: those the chosen table's foreign keys point to, so each row gains its parent's
 // columns and the row count never changes - or one picked by hand, said to be unchecked.
+// The Events ones read a table of events - a feed, a timeline, counts, each thing's latest - or set up the server's
+// own: an async job or a live query, and a webhook New webhook opens filled in once the API is saved.
 // The example scenarios (EXAMPLE_SCENARIOS) are whole setups on the sample database, loaded by the server.
 
-export type Category = 'read' | 'agents' | 'delivery';
+export type Category = 'read' | 'events' | 'agents' | 'delivery';
 
 export const CATEGORIES: { id: Category; label: string }[] = [
   { id: 'read', label: 'Read' },
+  { id: 'events', label: 'Events' },
   { id: 'agents', label: 'For agents' },
   { id: 'delivery', label: 'Delivery' },
 ];
@@ -65,7 +68,20 @@ export interface Source {
 }
 
 /** What the Use screen asks: each template asks some of these. */
-export type Ask = 'columns' | 'key' | 'filters' | 'order' | 'measure' | 'date' | 'since' | 'mask';
+export type Ask =
+  | 'columns'
+  | 'key'
+  | 'filters'
+  | 'order'
+  | 'measure'
+  | 'date'
+  | 'since'
+  | 'mask'
+  | 'sequence'
+  | 'entity'
+  | 'group'
+  | 'bucket'
+  | 'notify';
 
 export interface Choices {
   /** Related tables, in the order they were added. */
@@ -83,6 +99,23 @@ export interface Choices {
   /** Time series: the column the rows are bucketed by; Nightly export: '' for every row, or the "changed since" one. */
   date: string;
   masked: string[];
+  /** Event feed: the base's column that grows with each new event. */
+  sequence: string;
+  /** Timeline, latest per entity: the column that says whose event it is. */
+  entity: string;
+  /** Event counts, async report: '' for one total, or the column each total is for. */
+  group: string;
+  bucket: 'hour' | 'day';
+  /** Async report, live status: make a webhook once it's saved. */
+  notify: boolean;
+}
+
+/** A webhook to make once the API is saved: New webhook opens with these, only this query's events. */
+export interface WebhookStarter {
+  types: string[];
+  /** After the query's name: `orders_report-finished`. */
+  suffix: string;
+  description: string;
 }
 
 export interface Built {
@@ -97,6 +130,13 @@ export interface Built {
   extra: Pick<QueryVersionInput, 'cache_ttl' | 'rate_limit' | 'columns'>;
   /** What to do after saving, or to check: shown beside Save. */
   notes: string[];
+  webhook?: WebhookStarter;
+}
+
+/** A server setting a template's API needs on, and what it turns on. */
+export interface Need {
+  env: string;
+  what: string;
 }
 
 export interface ParamRule {
@@ -120,6 +160,10 @@ export interface Template {
   asks: Ask[];
   /** Whether related tables may be joined in. */
   joins: boolean;
+  /** What a choice is called, where the usual words don't fit this template. */
+  labels?: Partial<Record<Ask, [string, string]>>;
+  /** The server settings it needs on, for these choices. */
+  needs?: (c: Choices) => Need[];
   /** Why these choices can't make an API yet, if they can't. */
   problem?: (table: Table, c: Choices) => string | undefined;
   build: (dialect: string | undefined, table: Table, c: Choices) => Built;
@@ -181,6 +225,8 @@ export function isDate(c: Column) {
   );
 }
 export const isNumber = (c: Column) => ['int', 'float'].includes(paramType(c.type)) && !c.primary_key;
+/** A whole-number column: what an event feed can count on to grow. */
+export const isWhole = (c: Column) => paramType(c.type) === 'int';
 const PERSONAL =
   /e-?mail|phone|mobile|first_?name|last_?name|full_?name|address|street|postcode|zip|birth|ssn|passport|iban|card|^ip$|ip_?address/i;
 export const isPersonal = (c: Column) => PERSONAL.test(c.name);
@@ -308,6 +354,14 @@ const dateParam = (description: string, required = true): ParamRule => ({
 const dayOf = (dialect: string | undefined, column: string) =>
   dialect === 'sqlite' ? `date(${column})` : `CAST(${column} AS DATE)`;
 
+/** The hour a timestamp falls in, as each dialect truncates one. */
+const hourOf = (dialect: string | undefined, column: string) => {
+  if (dialect === 'sqlite') return `strftime('%Y-%m-%d %H:00', ${column})`;
+  if (dialect === 'mysql') return `DATE_ADD(DATE(${column}), INTERVAL HOUR(${column}) HOUR)`;
+  if (dialect === 'clickhouse') return `toStartOfHour(${column})`;
+  return `date_trunc('hour', ${column})`;
+};
+
 const lines = (...parts: (string | false | undefined)[]) => parts.filter(Boolean).join('\n');
 
 /** ", with film and customer" - what a description says of the joins. */
@@ -407,6 +461,8 @@ export function removeJoin(base: Table, c: Choices, alias: string): Choices {
     order: keep(c.order) ? c.order : '',
     date: keep(c.date) ? c.date : '',
     measure: measureId && !keep(measureId) ? '' : c.measure,
+    entity: keep(c.entity) ? c.entity : '',
+    group: keep(c.group) ? c.group : '',
   };
 }
 
@@ -620,6 +676,328 @@ export const TEMPLATES: Template[] = [
     },
   },
   {
+    id: 'event-feed',
+    name: 'Event feed',
+    line: 'New events after the last one a caller saw, oldest first: a poller sends the largest id it has and misses none.',
+    category: 'events',
+    chips: ['after an id', 'polling', 'joins'],
+    flow: ['Poller', 'API', 'Database'],
+    asks: ['sequence', 'filters', 'columns'],
+    joins: true,
+    labels: {
+      filters: ['Only some events', 'Each is an optional parameter: a poller of one kind of event sends it.'],
+    },
+    problem: (table, c) =>
+      c.sequence
+        ? undefined
+        : table.columns.some(isWhole)
+          ? 'Pick the column that grows with each new event.'
+          : 'This table has no whole-number column that grows with each new event, such as an id.',
+    build(dialect, table, c) {
+      const src = makeSource(dialect, table, c.joins);
+      const seq = columnOf(src, c.sequence)!;
+      const { where, params } = optionalFilters(src, c.filters);
+      const ids = src.columns
+        .filter((col) => c.columns.includes(col.id) || col.id === seq.id)
+        .map((col) => col.id);
+      return {
+        name: queryName(table, 'feed'),
+        description: `New ${table.name} rows${withJoins(src)} after a ${seq.out}, oldest first`,
+        sql: lines(
+          `SELECT ${selectList(dialect, src, ids)}`,
+          ...fromLines(dialect, src),
+          `WHERE ${[`${seq.expr} > :after`, ...where].join('\n  AND ')}`,
+          `ORDER BY ${seq.expr}`,
+        ),
+        parameters: {
+          after: {
+            type: paramType(seq.type),
+            required: false,
+            default: 0,
+            description: `Only events after this ${seq.out}: the largest one seen (leave out for the first)`,
+          },
+          ...params,
+        },
+        tags: ['events', 'feed'],
+        extra: {},
+        notes: [
+          `A poller calls it with ?after= the largest ${seq.out} it has and a page_size: a page shorter than that means it has caught up.`,
+          `A ${seq.out} given out by a transaction that commits late can land behind one already read: poll a little behind, or read the last few again.`,
+          ...joinNotes(src),
+        ],
+      };
+    },
+  },
+  {
+    id: 'event-timeline',
+    name: 'Entity timeline',
+    line: "One thing's events, newest first and paged with a cursor: an order's history, a user's activity.",
+    category: 'events',
+    chips: ['required parameter', 'keyset cursor', 'joins'],
+    flow: ['Key', 'API', 'Database'],
+    asks: ['entity', 'order', 'columns'],
+    joins: true,
+    labels: { order: ['Order', 'Newest first by when it happened, paged with a cursor.'] },
+    problem: (table, c) =>
+      !c.entity
+        ? 'Pick the column that says whose event it is.'
+        : keysetFor(makeSource(undefined, table, c.joins), c)
+          ? undefined
+          : NO_KEY,
+    build(dialect, table, c) {
+      const src = makeSource(dialect, table, c.joins);
+      const entity = columnOf(src, c.entity)!;
+      const p = paramName(entity.out);
+      const keyset = keysetFor(src, c);
+      return {
+        name: queryName(table, 'timeline'),
+        description: `The ${table.name} rows${withJoins(src)} of one ${entity.out}, ${c.descending ? 'newest' : 'oldest'} first`,
+        sql: lines(
+          `SELECT ${selectList(dialect, src, withKeyset(src, c.columns, keyset))}`,
+          ...fromLines(dialect, src),
+          `WHERE ${entity.expr} = :${p}`,
+        ),
+        parameters: {
+          [p]: {
+            type: paramType(entity.type),
+            required: true,
+            description: `The ${entity.out} whose events these are`,
+          },
+        },
+        tags: ['events', 'timeline'],
+        keyset,
+        extra: {},
+        notes: [
+          `Each call reads one ${entity.out}'s events: an index on ${entity.out} keeps it quick.`,
+          ...joinNotes(src),
+        ],
+      };
+    },
+  },
+  {
+    id: 'event-counts',
+    name: 'Event counts',
+    line: 'How many events of each kind per hour or day between two dates, shaped for a chart and cached for a minute.',
+    category: 'events',
+    chips: ['per hour or day', 'by kind', 'cache 60 s'],
+    flow: ['Key', 'API', 'Cache', 'Database'],
+    asks: ['date', 'bucket', 'group'],
+    joins: false,
+    labels: { date: ['Counted by', 'The date or timestamp each event is counted by.'] },
+    problem: (table, c) =>
+      c.date
+        ? undefined
+        : table.columns.some(isDate)
+          ? 'Pick the date column to count by.'
+          : 'This table has no date or timestamp column to count by.',
+    build(dialect, table, c) {
+      const src = makeSource(dialect, table, c.joins);
+      const date = columnOf(src, c.date)!;
+      const group = c.group ? columnOf(src, c.group) : undefined;
+      const period = (c.bucket === 'hour' ? hourOf : dayOf)(dialect, date.expr);
+      return {
+        name: queryName(table, `per_${c.bucket}`),
+        description: `${table.name} rows per ${c.bucket}${group ? ` and ${group.out}` : ''}, by ${date.out}`,
+        sql: lines(
+          `SELECT ${period} AS ${c.bucket}${group ? `, ${group.expr}` : ''}, COUNT(*) AS events`,
+          ...fromLines(dialect, src),
+          `WHERE ${date.expr} >= :date_from AND ${date.expr} < :date_to`,
+          `GROUP BY ${period}${group ? `, ${group.expr}` : ''}`,
+          `ORDER BY ${c.bucket}${group ? `, ${group.expr}` : ''}`,
+        ),
+        parameters: {
+          date_from: dateParam('First day, YYYY-MM-DD'),
+          date_to: dateParam('Day after the last, YYYY-MM-DD'),
+        },
+        tags: ['events', 'time series', 'dashboard'],
+        extra: { cache_ttl: 60 },
+        notes:
+          c.bucket === 'hour' ? ['A long range per hour is many rows: a chart may want a week at most.'] : [],
+      };
+    },
+  },
+  {
+    id: 'latest-per-entity',
+    name: 'Latest per entity',
+    line: "Each thing's newest event - where every order stands now - read from the events themselves.",
+    category: 'events',
+    chips: ['latest state', 'optional filter', 'cache 60 s'],
+    flow: ['Key', 'API', 'Cache', 'Database'],
+    asks: ['entity', 'date', 'columns'],
+    joins: false,
+    labels: { date: ['Newest by', 'The date or timestamp that says which event came last.'] },
+    problem: (table, c) =>
+      !c.entity
+        ? 'Pick the column that says whose event it is.'
+        : c.date
+          ? undefined
+          : table.columns.some(isDate)
+            ? 'Pick the date column that says which event came last.'
+            : 'This table has no date or timestamp column to tell which event came last.',
+    build(dialect, table, c) {
+      const src = makeSource(dialect, table, c.joins);
+      const entity = columnOf(src, c.entity)!;
+      const date = columnOf(src, c.date)!;
+      const p = paramName(entity.out);
+      const picked = src.columns
+        .filter((col) => c.columns.includes(col.id) || col.id === entity.id)
+        .map((col) => col.expr)
+        .join(', ');
+      const tiebreak = primaryKey(table)
+        .filter((k) => k !== date.name)
+        .map((k) => `, ${ident(dialect, k)} DESC`)
+        .join('');
+      return {
+        name: queryName(table, 'latest'),
+        description: `The newest ${table.name} row of each ${entity.out}, by ${date.out}`,
+        sql: lines(
+          `SELECT ${picked}`,
+          'FROM (',
+          `  SELECT ${picked},`,
+          `    ROW_NUMBER() OVER (PARTITION BY ${entity.expr} ORDER BY ${date.expr} DESC${tiebreak}) AS latest_rank`,
+          `  ${fromLines(dialect, src)[0]}`,
+          `  WHERE (:${p} IS NULL OR ${entity.expr} = :${p})`,
+          ') latest',
+          'WHERE latest_rank = 1',
+          `ORDER BY ${entity.expr}`,
+        ),
+        parameters: {
+          [p]: {
+            type: paramType(entity.type),
+            required: false,
+            description: `Only this ${entity.out}'s latest (leave out for every one)`,
+          },
+        },
+        tags: ['events', 'latest'],
+        extra: { cache_ttl: 60 },
+        notes: [
+          `Each run ranks every event: an index on (${entity.out}, ${date.out}) keeps it quick, and the cache shares one run a minute.`,
+        ],
+      };
+    },
+  },
+  {
+    id: 'async-report',
+    name: 'Async report',
+    line: 'A slow total over a date range, run as a background job - and its end POSTed to your system by a webhook.',
+    category: 'events',
+    chips: ['async job', 'webhook', 'experimental'],
+    flow: ['App', 'API', 'Job', 'Webhook'],
+    asks: ['date', 'group', 'measure', 'notify'],
+    joins: false,
+    labels: {
+      date: ['Over the dates of', 'The date or timestamp a call picks its range by.'],
+      notify: [
+        'Tell your system',
+        'A webhook POSTs job.finished - and where the result is - when a job ends.',
+      ],
+    },
+    needs: (c) => [
+      { env: 'QUERYAPIGATE_JOBS', what: 'Async jobs' },
+      ...(c.notify ? [{ env: 'QUERYAPIGATE_WEBHOOKS', what: 'Webhooks' }] : []),
+    ],
+    problem: (table, c) =>
+      c.date
+        ? undefined
+        : table.columns.some(isDate)
+          ? 'Pick the date column a call picks its range by.'
+          : 'This table has no date or timestamp column to pick a range by.',
+    build(dialect, table, c) {
+      const src = makeSource(dialect, table, c.joins);
+      const m = measureSql(src, c.measure);
+      const date = columnOf(src, c.date)!;
+      const group = c.group ? columnOf(src, c.group) : undefined;
+      const name = queryName(table, 'report');
+      return {
+        name,
+        description: `${m.label[0]!.toUpperCase()}${m.label.slice(1)} in ${table.name}${group ? ` per ${group.out}` : ''}, between two days`,
+        sql: lines(
+          `SELECT ${group ? `${group.expr}, ` : ''}${m.expr} AS value`,
+          ...fromLines(dialect, src),
+          `WHERE ${date.expr} >= :date_from AND ${date.expr} < :date_to`,
+          group && `GROUP BY ${group.expr}`,
+          group && 'ORDER BY value DESC',
+        ),
+        parameters: {
+          date_from: dateParam('First day, YYYY-MM-DD'),
+          date_to: dateParam('Day after the last, YYYY-MM-DD'),
+        },
+        tags: ['events', 'report', 'async'],
+        extra: {},
+        notes: [
+          'Call it with the header Prefer: respond-async: the answer is 202 and a job (Delivery, Jobs) whose result is the whole report, as CSV, JSON or Parquet.',
+          c.notify
+            ? 'After saving, New webhook opens filled in: job.finished for this API - give it your URL.'
+            : "Without a webhook, a caller polls the job's Location until it ends.",
+        ],
+        webhook: c.notify
+          ? {
+              types: ['job.finished'],
+              suffix: 'finished',
+              description: `When a ${name} job ends: its status, rows and result_url`,
+            }
+          : undefined,
+      };
+    },
+  },
+  {
+    id: 'live-status',
+    name: 'Live status',
+    line: "One row by its key, pushed to an app again whenever it changes: an order's status on screen, no polling.",
+    category: 'events',
+    chips: ['live query', 'webhook', 'experimental'],
+    flow: ['App', 'Live', 'API', 'Database'],
+    asks: ['key', 'columns', 'notify'],
+    joins: true,
+    labels: {
+      key: ['What an app subscribes to', 'The column a row is picked by: one stream per value.'],
+      notify: [
+        'Tell a backend too',
+        'A webhook POSTs live.changed - which query, never its rows - each time a result is pushed.',
+      ],
+    },
+    needs: (c) => [
+      { env: 'QUERYAPIGATE_LIVE_QUERIES', what: 'Live queries' },
+      ...(c.notify ? [{ env: 'QUERYAPIGATE_WEBHOOKS', what: 'Webhooks' }] : []),
+    ],
+    problem: (_table, c) => (c.key ? undefined : 'Pick the column an app subscribes to a row by.'),
+    build(dialect, table, c) {
+      const src = makeSource(dialect, table, c.joins);
+      const col = columnOf(src, c.key)!;
+      const p = paramName(col.out);
+      const name = queryName(table, 'live');
+      return {
+        name,
+        description: `One ${table.name} row by its ${col.out}${withJoins(src)}, kept current`,
+        sql: lines(
+          `SELECT ${selectList(dialect, src, c.columns)}`,
+          ...fromLines(dialect, src),
+          `WHERE ${col.expr} = :${p}`,
+        ),
+        parameters: {
+          [p]: { type: paramType(col.type), required: true, description: `The ${col.out} to follow` },
+        },
+        tags: ['events', 'live'],
+        extra: {},
+        notes: [
+          `An app subscribes at GET /live/${name}?${p}=… on queryapigate events (port 5002) with its key: the row first, then again each time it changes.`,
+          'Writes through QueryAPIGate say a table changed; for changes made straight in the database, add a CDC source (Data, CDC sources).',
+          ...(c.notify
+            ? ['After saving, New webhook opens filled in: live.changed for this API - give it your URL.']
+            : []),
+          ...joinNotes(src),
+        ],
+        webhook: c.notify
+          ? {
+              types: ['live.changed'],
+              suffix: 'changed',
+              description: `When ${name}'s result changes for a subscriber: fetch it again`,
+            }
+          : undefined,
+      };
+    },
+  },
+  {
     id: 'agent-tool',
     name: 'Agent tool',
     line: 'A described query an AI agent calls over MCP, with what each column means.',
@@ -710,9 +1088,32 @@ export function initialChoices(template: Template, table: Table): Choices {
       template.id === 'search' && firstDate ? firstDate : pk.length ? '' : (table.columns[0]?.name ?? ''),
     descending: template.id === 'search' && Boolean(firstDate),
     measure: '',
-    date: template.id === 'time-series' ? firstDate : '',
+    date: ['time-series', 'event-counts', 'latest-per-entity', 'async-report'].includes(template.id)
+      ? firstDate
+      : '',
     masked: table.columns.filter(isPersonal).map((c) => c.name),
+    sequence:
+      (pk.length === 1 && table.columns.find((c) => c.name === pk[0] && isWhole(c))?.name) ||
+      (table.columns.find(isWhole)?.name ?? ''),
+    entity: entityColumn(table),
+    group: table.columns.find((c) => !c.primary_key && KIND.test(c.name))?.name ?? '',
+    bucket: 'day',
+    notify: template.id === 'async-report',
+    ...(template.id === 'event-timeline' && { order: firstDate, descending: Boolean(firstDate) }),
   };
+}
+
+/** A column that says what kind of event a row is. */
+const KIND = /(^|_)(type|kind|event|action|status|category)$/i;
+
+/** The column that says whose event a row is: one that refers to another table, or one named like an id. */
+function entityColumn(table: Table) {
+  const others = table.columns.filter((c) => !c.primary_key);
+  return (
+    others.find((c) => typeof c.foreign_key?.table === 'string')?.name ??
+    others.find((c) => /(^|_)id$/i.test(c.name))?.name ??
+    ''
+  );
 }
 
 // ---- Example scenarios (queryapigate/examples.py, loaded with POST /api/v1/examples {scenarios}) ----

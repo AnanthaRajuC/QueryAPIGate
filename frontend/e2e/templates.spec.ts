@@ -9,6 +9,7 @@ async function useTemplate(
   table: string,
   name: string,
   choose?: () => Promise<void>,
+  then: 'api' | 'webhook' = 'api',
 ) {
   await openInSection(page, '/templates', 'API', /Templates/);
   await page.getByRole('link', { name: `Use template: ${template}` }).click();
@@ -20,7 +21,7 @@ async function useTemplate(
   await expect(form.getByLabel('Filename')).toHaveValue(name);
   await form.getByLabel('Author').fill('e2e');
   await form.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(page).toHaveURL(new RegExp(`/console/queries/${name}$`));
+  if (then === 'api') await expect(page).toHaveURL(new RegExp(`/console/queries/${name}$`));
 }
 
 test('a paginated list from a template pages with a cursor', async ({ page }) => {
@@ -96,4 +97,71 @@ test('a partner feed masks a joined table’s personal columns', async ({ page }
   expect(rows.length).toBe(5);
   expect(rows.every((r) => r.email.includes('***'))).toBe(true);
   expect(rows.every((r) => r.country && !r.country.includes('***'))).toBe(true);
+});
+
+test('an event feed answers what came after the largest id seen, oldest first', async ({ page }) => {
+  await useTemplate(page, 'Event feed', 'payment', 'payment_feed');
+  type Row = { payment_id: number };
+  const first = (await (await api(page, 'GET', '/q/payment_feed?page_size=5')).json()) as Row[];
+  expect(first.map((r) => r.payment_id)).toEqual([...first.map((r) => r.payment_id)].sort((a, b) => a - b));
+  expect(first).toHaveLength(5);
+  const last = first[first.length - 1]!.payment_id;
+  const next = (await (await api(page, 'GET', `/q/payment_feed?after=${last}&page_size=5`)).json()) as Row[];
+  expect(next[0]!.payment_id).toBeGreaterThan(last);
+});
+
+test('event counts per hour, by a kind, on the real dates', async ({ page }) => {
+  await useTemplate(page, 'Event counts', 'rental', 'rental_per_hour', async () => {
+    await page.getByRole('radio', { name: 'Hour' }).click();
+    await page.getByRole('combobox', { name: 'Of each kind' }).selectOption('film_id');
+  });
+  const res = await api(page, 'GET', '/q/rental_per_hour?date_from=2000-01-01&date_to=2100-01-01');
+  expect(res.status()).toBe(200);
+  const rows = (await res.json()) as { hour: string; film_id: number; events: number }[];
+  expect(rows.length).toBeGreaterThan(0);
+  expect(rows[0]!.hour).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:00$/);
+  expect(rows.every((r) => r.film_id && r.events > 0)).toBe(true);
+});
+
+test("latest per entity keeps each customer's newest rental", async ({ page }) => {
+  await useTemplate(page, 'Latest per entity', 'rental', 'rental_latest', async () => {
+    await page.getByRole('combobox', { name: 'Whose event it is' }).selectOption('customer_id');
+    await page.getByRole('combobox', { name: 'Newest by' }).selectOption('rental_date');
+  });
+  type Row = { rental_id: number; customer_id: number; rental_date: string };
+  const all = (await (await api(page, 'GET', '/q/rental_latest')).json()) as Row[];
+  const customers = all.map((r) => r.customer_id);
+  expect(new Set(customers).size).toBe(customers.length);
+  const one = all[0]!;
+  const theirs = (await (
+    await api(page, 'GET', `/q/rental_latest?customer_id=${one.customer_id}`)
+  ).json()) as Row[];
+  expect(theirs).toEqual([one]);
+});
+
+test('an async report, once saved, opens New webhook for its job.finished events', async ({ page }) => {
+  await useTemplate(
+    page,
+    'Async report',
+    'payment',
+    'payment_report',
+    async () => {
+      await page.getByRole('combobox', { name: 'Of each kind' }).selectOption('staff_id');
+      await expect(page.getByRole('complementary', { name: 'What it makes' })).toContainText(
+        'QUERYAPIGATE_JOBS',
+      );
+    },
+    'webhook',
+  );
+  const hook = page.getByRole('form', { name: 'New webhook' });
+  await expect(hook.getByLabel('Name')).toHaveValue('payment_report-finished');
+  await expect(hook.getByRole('checkbox', { name: /job\.finished/ })).toBeChecked();
+  await expect(page.locator('#newwebhook-summary')).toContainText('query payment_report');
+  // the API itself answers synchronously too
+  const res = await api(page, 'GET', '/q/payment_report?date_from=2000-01-01&date_to=2100-01-01');
+  expect(res.status()).toBe(200);
+  const rows = (await res.json()) as { staff_id: number; value: number }[];
+  expect(rows.length).toBeGreaterThan(0);
+  await hook.getByRole('link', { name: 'Cancel' }).click();
+  await expect(page).toHaveURL(/\/console\/queries\/payment_report$/);
 });

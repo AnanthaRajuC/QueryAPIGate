@@ -4524,6 +4524,26 @@ table.busiest .bar-cell {
   font-size: 12px;
   color: var(--ink-2);
 }
+.tp-bucket {
+  width: max-content;
+}
+.tp-needs {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+.tp-needs li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 8px;
+}
+.tp-off {
+  color: var(--warn);
+}
 .tp-problem {
   margin: 0;
   font-size: 12.5px;

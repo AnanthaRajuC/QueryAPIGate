@@ -11,6 +11,7 @@ import { Cautions, Section, SummaryFacts } from '@/features/access/newForm';
 import { SchemaField, useSchema } from '@/components/SchemaBrowser';
 import { SqlEditor, type SqlEditorHandle } from '@/components/SqlEditor';
 import { sqlParams } from '@/lib/sql';
+import type { WebhookPreset } from '@/features/webhooks/shared';
 
 import {
   planNote,
@@ -87,6 +88,8 @@ export interface QueryStarter {
   collection?: string;
   /** Sent with the version as they are, and shown in the summary: the form has no fields for them. */
   extra?: Pick<QueryVersionInput, 'cache_ttl' | 'rate_limit' | 'columns'>;
+  /** A webhook to make once it's saved (an Events template's): New webhook opens with these, only its events. */
+  webhook?: { types: string[]; suffix: string; description: string };
   /** Said beside Save, with the cautions. */
   note?: string;
   notes?: string[];
@@ -107,6 +110,7 @@ export function QueryForm({
   page?: boolean;
 }) {
   const navigate = useNavigate();
+  const can = useCan();
   const { closeDrawer, showError, toast } = useFeedback();
   const connections = useConnections();
   const queries = useAllQueries();
@@ -245,7 +249,18 @@ export function QueryForm({
             toast(
               `Saved ${saved.name} v${version}${publish ? '' : ' as a draft'}${planNote(saved.plan_check)}`,
             );
-            navigate(`/queries/${encodeURIComponent(saved.name)}`);
+            const path = `/queries/${encodeURIComponent(saved.name)}`;
+            const hook = base ? undefined : starter?.webhook;
+            if (hook && can('webhooks.write')) {
+              // then its webhook, filled in: only this API's events; Cancel comes back to the API
+              const webhook: WebhookPreset = {
+                name: `${saved.name.replace(/[^A-Za-z0-9_.-]+/g, '-').replace(/^[^A-Za-z0-9]+/, '')}-${hook.suffix}`,
+                types: hook.types,
+                filters: { query: saved.name },
+                description: hook.description,
+              };
+              navigate('/webhooks/new', { state: { back: path, backLabel: saved.name, webhook } });
+            } else navigate(path);
           },
           onError: (e) => reportError(showError, e),
         });
@@ -493,6 +508,7 @@ export function QueryForm({
   if (extra?.rate_limit) facts.push(['Rate limit', `${extra.rate_limit}, across every caller`]);
   if (extra?.columns && Object.keys(extra.columns).length)
     facts.push(['Column descriptions', String(Object.keys(extra.columns).length)]);
+  if (starter?.webhook) facts.push(['Then', `New webhook: ${starter.webhook.types.join(', ')}`]);
   const cautions: string[] = [];
   if (named)
     cautions.push(`${named.name} exists already: saving adds version ${named.latest_version + 1} to it.`);

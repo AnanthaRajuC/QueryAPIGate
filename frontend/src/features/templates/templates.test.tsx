@@ -44,9 +44,9 @@ const build = (id: string, dialect = 'postgres', table = ORDERS, change = {}) =>
 };
 
 describe('API templates - the SQL they build', () => {
-  it('has the eight templates, each with a unique id', () => {
-    expect(TEMPLATES).toHaveLength(8);
-    expect(new Set(TEMPLATES.map((t) => t.id)).size).toBe(8);
+  it('has the fourteen templates, each with a unique id', () => {
+    expect(TEMPLATES).toHaveLength(14);
+    expect(new Set(TEMPLATES.map((t) => t.id)).size).toBe(14);
   });
 
   it('pages a list with a keyset on the primary key, never by offset', () => {
@@ -140,7 +140,7 @@ describe('API templates - the screens', () => {
   it('lists the templates by kind and filters them', async () => {
     fakeBackend(baseRoutes());
     renderAt('/templates');
-    expect(await screen.findAllByRole('article')).toHaveLength(8);
+    expect(await screen.findAllByRole('article')).toHaveLength(14);
     await userEvent.click(screen.getByRole('tab', { name: /For agents/ }));
     expect(screen.getAllByRole('article').map((a) => a.getAttribute('aria-label'))).toEqual(['Agent tool']);
     await userEvent.click(screen.getByRole('tab', { name: /All/ }));

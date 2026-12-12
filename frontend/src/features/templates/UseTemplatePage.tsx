@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 
-import { useConnections } from '@/app/data';
+import { useCan, useConnections, useSettings } from '@/app/data';
 import { Loading } from '@/app/feedback';
 import { Section } from '@/features/access/newForm';
 import type { QueryStarter } from '@/features/repository/forms';
@@ -15,6 +15,7 @@ import {
   initialChoices,
   isDate,
   isNumber,
+  isWhole,
   joinCandidates,
   makeSource,
   manualJoin,
@@ -26,6 +27,7 @@ import {
   type Ask,
   type Choices,
   type Join,
+  type Need,
   type Source,
   type SourceColumn,
   type Table,
@@ -393,6 +395,11 @@ const SUBS: Record<Ask, [string, string]> = {
     'A column that says when a row last changed: each run can take only the newer ones.',
   ],
   mask: ['Masked for the partner', 'Shown as ***: personal data stays in the database.'],
+  sequence: ['What grows with each event', 'A whole number each new event gets more of, such as its id.'],
+  entity: ['Whose event it is', 'The column that says which thing an event is about: an order, a user.'],
+  group: ['Of each kind', 'A total for each value of this column, or one for every event together.'],
+  bucket: ['Per', 'The hour or the day each event is counted in.'],
+  notify: ['Then a webhook', 'Once the API is saved, New webhook opens filled in.'],
 };
 
 function Choose({
@@ -421,6 +428,7 @@ function Choose({
   const problem =
     template.problem?.(table, c) ?? (c.columns.length ? undefined : 'Pick at least one column.');
   const built = problem ? null : template.build(dialect, table, c);
+  const sub = (ask: Ask) => template.labels?.[ask] ?? SUBS[ask];
 
   /** A column as a select shows it: by its table when there are joins. */
   const named = (col: SourceColumn) => (joined ? `${col.alias}.${col.name}` : col.name);
@@ -482,7 +490,7 @@ function Choose({
         );
       case 'key':
         return (
-          <select aria-label="Key column" value={c.key} onChange={(e) => set({ key: e.target.value })}>
+          <select aria-label={sub(ask)[0]} value={c.key} onChange={(e) => set({ key: e.target.value })}>
             {src.columns.map((col) => (
               <option key={col.id} value={col.id}>
                 {named(col)}
@@ -532,7 +540,7 @@ function Choose({
       case 'date':
       case 'since':
         return (
-          <select aria-label={SUBS[ask][0]} value={c.date} onChange={(e) => set({ date: e.target.value })}>
+          <select aria-label={sub(ask)[0]} value={c.date} onChange={(e) => set({ date: e.target.value })}>
             <option value="">{ask === 'since' ? 'Every row, every run' : 'Pick a column'}</option>
             {src.columns.filter(isDate).map((col) => (
               <option key={col.id} value={col.id}>
@@ -540,6 +548,72 @@ function Choose({
               </option>
             ))}
           </select>
+        );
+      case 'sequence':
+        return (
+          <select
+            aria-label={sub(ask)[0]}
+            value={c.sequence}
+            onChange={(e) => set({ sequence: e.target.value })}
+          >
+            <option value="">Pick a column</option>
+            {src.columns
+              .filter((col) => col.alias === src.baseAlias && isWhole(col))
+              .map((col) => (
+                <option key={col.id} value={col.id}>
+                  {named(col)}
+                  {col.primary_key ? ' (primary key)' : ''}
+                </option>
+              ))}
+          </select>
+        );
+      case 'entity':
+        return (
+          <select aria-label={sub(ask)[0]} value={c.entity} onChange={(e) => set({ entity: e.target.value })}>
+            <option value="">Pick a column</option>
+            {src.columns.map((col) => (
+              <option key={col.id} value={col.id}>
+                {named(col)}
+              </option>
+            ))}
+          </select>
+        );
+      case 'group':
+        return (
+          <select aria-label={sub(ask)[0]} value={c.group} onChange={(e) => set({ group: e.target.value })}>
+            <option value="">Every event together</option>
+            {src.columns
+              .filter((col) => !isDate(col) && col.id !== c.date)
+              .map((col) => (
+                <option key={col.id} value={col.id}>
+                  {named(col)}
+                </option>
+              ))}
+          </select>
+        );
+      case 'bucket':
+        return (
+          <div className="seg tp-bucket" role="radiogroup" aria-label={sub(ask)[0]}>
+            {(['hour', 'day'] as const).map((b) => (
+              <button
+                key={b}
+                type="button"
+                role="radio"
+                aria-checked={c.bucket === b}
+                className={c.bucket === b ? 'on' : undefined}
+                onClick={() => set({ bucket: b })}
+              >
+                {b === 'hour' ? 'Hour' : 'Day'}
+              </button>
+            ))}
+          </div>
+        );
+      case 'notify':
+        return (
+          <label className="switch">
+            <input type="checkbox" checked={c.notify} onChange={(e) => set({ notify: e.target.checked })} />
+            Make a webhook once it’s saved
+          </label>
         );
     }
   };
@@ -558,6 +632,7 @@ function Choose({
       keyset: built.keyset,
       collection: built.collection,
       extra: built.extra,
+      webhook: built.webhook,
       notes: [`From the ${template.name} template.`, ...built.notes],
       back: `/templates/${template.id}`,
       backLabel: template.name,
@@ -566,6 +641,7 @@ function Choose({
   };
 
   const params = Object.entries(built?.parameters ?? {});
+  const needs = template.needs?.(c) ?? [];
   return (
     <div className="newkey tp-use">
       <div className="newkey-main">
@@ -587,7 +663,7 @@ function Choose({
           )}
         </WhereSection>
         {template.asks.map((ask, i) => (
-          <Section key={ask} title={`${i + 2} · ${SUBS[ask][0]}`} sub={SUBS[ask][1]}>
+          <Section key={ask} title={`${i + 2} · ${sub(ask)[0]}`} sub={sub(ask)[1]}>
             {field(ask)}
           </Section>
         ))}
@@ -661,7 +737,19 @@ function Choose({
                   <dd className="mono">{built.collection}</dd>
                 </div>
               )}
+              {built.webhook && (
+                <div>
+                  <dt>Webhook</dt>
+                  <dd className="mono">{built.webhook.types.join(', ')}</dd>
+                </div>
+              )}
             </dl>
+            {needs.length > 0 && (
+              <>
+                <h3>Needs on the server</h3>
+                <Needs needs={needs} />
+              </>
+            )}
             {built.notes.length > 0 && (
               <ul className="tp-notes">
                 {built.notes.map((n) => (
@@ -686,5 +774,28 @@ function Choose({
         </div>
       </aside>
     </div>
+  );
+}
+
+/** The server settings a template's API needs on - each said to be off when this server's settings say so. */
+function Needs({ needs }: { needs: Need[] }) {
+  const can = useCan();
+  const settings = useSettings();
+  const rows = can('settings.read') ? (settings.data ?? []).flatMap((section) => section.rows) : [];
+  return (
+    <ul className="tp-needs">
+      {needs.map((n) => {
+        const off = rows.find((r) => r.env === n.env)?.value === 'off';
+        return (
+          <li key={n.env}>
+            <span className="mono">{n.env}</span>{' '}
+            <span className={off ? 'tp-off' : 'dim'}>
+              {n.what}
+              {off ? ': off on this server' : ''}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
