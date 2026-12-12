@@ -75,6 +75,13 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   needs (`example-executive` brings the two collections it spans) - and `GET /api/v1/examples` names the `scenarios`
   installed in full. The Templates screen's **Example scenarios** tab loads them one by one; loading the rest later
   completes them. Without a body it loads them all, as before.
+- **Templates join related tables:** a paginated list, lookup, search, partner feed, agent tool or nightly export
+  can add the tables its table's foreign keys point to - up to four tables, chained (payment, its staff, their
+  store) - so each row gains its parent's columns without repeating: a key that is never null joins, a nullable one
+  left-joins (**Keep rows with no match** changes it). Their columns are grouped by table, one named like another gets
+  its table's name in front (`film_film_id`), a search may filter on them, and a partner feed masks their personal
+  columns by table (`customer.email`), traced through the join. A table the database declares no key to can be joined
+  by hand - one column equals another - and the screen says when such a join may repeat rows.
 
 ### Changed
 

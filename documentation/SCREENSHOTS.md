@@ -127,9 +127,9 @@ SQL editor, the demo video and the architecture.
 </td>
 <td width="50%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-template-search.png">
-<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-template-search.png" alt="Using the Search with optional filters template: numbered sections for the connection and table (examples, rental), the columns a caller may filter on, the columns it answers and its order; beside them, the SQL they make - each filter written (:film_id IS NULL OR film_id = :film_id) - its optional typed parameters, the cursor it pages by, and Open in New API">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-template-search.png" alt="Using the Search with optional filters template: numbered sections for the connection and table (examples, rental) with film joined to it by its foreign key, the columns a caller may filter on - grouped by table, film's category among them - the columns it answers and its order; beside them, the SQL they make, a JOIN and each filter written (:category IS NULL OR film.category = :category), its optional typed parameters, the cursor it pages by, and Open in New API">
 </a>
-<br><sub>A template, used: pick the table and a few choices, see the SQL and parameters, and New API opens filled in</sub>
+<br><sub>A template, used: pick the table, join its related ones, make a few choices, see the SQL and parameters - and New API opens filled in</sub>
 </td>
 </tr>
 </table>

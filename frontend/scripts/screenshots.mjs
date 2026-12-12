@@ -399,6 +399,14 @@ await shot('api-catalog', 860);
 await go('/templates', '.tp-card');
 await shot('api-templates', 900);
 await go('/templates/search?connection=examples&table=rental', '.tp-sql');
+await page
+  .getByRole('combobox', { name: 'Add a related table' })
+  .selectOption({ label: 'film · by rental.film_id' });
+await page
+  .getByRole('group', { name: 'Filters' })
+  .getByRole('checkbox', { name: 'rental.customer_id' })
+  .uncheck();
+await page.getByRole('group', { name: 'Filters' }).getByRole('checkbox', { name: 'film.category' }).check();
 await shot('api-template-search', 900);
 
 await go('/designer', '.cm-content');
