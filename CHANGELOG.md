@@ -82,6 +82,15 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   its table's name in front (`film_film_id`), a search may filter on them, and a partner feed masks their personal
   columns by table (`customer.email`), traced through the join. A table the database declares no key to can be joined
   by hand - one column equals another - and the screen says when such a join may repeat rows.
+- **Events templates** (Console, API, Templates): six more, a kind of their own. Four read a table of events - an
+  **event feed** (what came after the largest id a poller has, oldest first, with an optional filter), an **entity
+  timeline** (one order's or user's events, newest first, paged by cursor), **event counts** (per hour or day and per
+  kind between two dates, cached a minute; each dialect truncates an hour its own way) and the
+  **latest per entity** (each one's newest event, by `ROW_NUMBER()`). Two set up the server's own: an **async report**
+  (a total over a date range, called with `Prefer: respond-async`) and **live status** (one row an app subscribes to
+  at `/live/<name>`). Either can make a webhook: once the API is saved, New webhook opens filled in with its
+  `job.finished` or `live.changed` events, only this API's. The screen says which settings they need -
+  `QUERYAPIGATE_JOBS`, `QUERYAPIGATE_LIVE_QUERIES`, `QUERYAPIGATE_WEBHOOKS` - and which are off on this server.
 
 ### Changed
 

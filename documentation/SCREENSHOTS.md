@@ -121,9 +121,9 @@ SQL editor, the demo video and the architecture.
 <tr>
 <td width="50%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-templates.png">
-<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-templates.png" alt="API templates: a grid of eight cards - paginated list, lookup by id, search with optional filters, KPI tile, time series, partner feed, agent tool and nightly export - each with the path a call takes on top (a key, the API, a cache, the database), a line on what it is, its features as chips and a Use template button; above them, tabs for Templates, Example scenarios and Recent, a filter box, and segments for All, Read, For agents and Delivery">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-templates.png" alt="API templates, the Events kind of fourteen: six cards - event feed, entity timeline, event counts, latest per entity, async report and live status - each with the path a call takes on top (a poller or an app, the API, a cache, a job, a webhook, the database), a line on what it is, its features as chips and a Use template button; above them, tabs for Templates, Example scenarios and Recent, a filter box, and segments for All, Read, Events, For agents and Delivery">
 </a>
-<br><sub>API templates: common shapes of an API, each built from a table of yours - or a whole example scenario, loaded on its own</sub>
+<br><sub>API templates: common shapes of an API, each built from a table of yours - events among them, with an async job or a live query - or a whole example scenario, loaded on its own</sub>
 </td>
 <td width="50%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-template-search.png">
