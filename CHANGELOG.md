@@ -88,6 +88,9 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 - API Repository's examples line, when only some are loaded, says how many scenarios are in and offers **Load the
   rest** (it said "an interrupted load" and **Finish loading**); `queryapigate examples status` names the complete
   scenarios.
+- A query's **SQL** tab lists its sections down the left, as Metrics and Access do: Parameters, Result columns,
+  Query, Query plan (SQL queries) and Query flow, one shown at a time, opening on Parameters. The experimental ones say
+  so under their name, and Parameters and Result columns carry their count.
 
 - **CI:** the upgrade fixtures from 0.59.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.59.0.

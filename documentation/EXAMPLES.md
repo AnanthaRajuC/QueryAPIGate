@@ -201,7 +201,7 @@ history and audit entries still name it - but a later `load` brings the examples
   `staff` → `store`), built from real SQL parsing, not a text-search guess.
 - **Table-scoped autocomplete**: in the API Designer against the `examples` connection, type `r.` or `f.` after
   `FROM rental r JOIN film f ON f.film_id = r.film_id` - a popup of that table's real columns.
-- **Real SQL pretty-printing**: the SQL tab of any of these queries shows a real, `sqlglot`-formatted rendering,
-  not just a plain reflow.
+- **Real SQL pretty-printing**: the SQL tab of any of these queries (its Query section) shows a real,
+  `sqlglot`-formatted rendering, not just a plain reflow.
 - **Your own**: copy one of these queries into a new saved query pointed at your own connection - the SQL, parameter
   rules and `cache_ttl` carry over unchanged.

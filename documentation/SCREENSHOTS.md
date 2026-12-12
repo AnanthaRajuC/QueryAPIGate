@@ -155,7 +155,7 @@ SQL editor, the demo video and the architecture.
 <tr>
 <td width="33%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/saved-query-columns.png">
-<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/saved-query-columns.png" alt="A saved query's SQL tab, its Result columns section: each column with its type, the database's own name for it, whether it may be null and its description - SQLite expressions left unknown - and a Describe again button">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/saved-query-columns.png" alt="A saved query's SQL tab, its sections down the left - Parameters, Result columns, Query, Query plan, Query flow - and Result columns open: each column with its type, the database's own name for it, whether it may be null and its description - SQLite expressions left unknown - and a Describe again button">
 </a>
 <br><sub>Typed result columns: each column's type, known before the query runs - what <code>/openapi.json</code> and MCP tell callers (experimental)</sub>
 </td>

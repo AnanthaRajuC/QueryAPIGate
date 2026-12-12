@@ -380,15 +380,12 @@ await page.waitForSelector('#limits-save');
 await wait(500);
 await shot('query-limits', 900);
 
-// A query's result columns and their types (ADR 0034), on its SQL tab: what /openapi.json and MCP tell callers
+// A query's result columns and their types (ADR 0034), a section down the left of its SQL tab: what
+// /openapi.json and MCP tell callers
 await go('/queries/example_film_lookup', '.subtabs');
 await page.locator('[data-subtab="sql"]').click();
+await page.locator('#sql-tab-columns').click();
 await page.waitForSelector('#result-columns table');
-// from the Parameters heading just above, so the section's own heading and table are both in view
-await page
-  .locator('.sub-h', { hasText: 'Parameters' })
-  .first()
-  .evaluate((el) => el.scrollIntoView({ block: 'start' }));
 await wait(500);
 await shot('saved-query-columns', 900);
 
