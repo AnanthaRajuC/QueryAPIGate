@@ -61,6 +61,19 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ## [Unreleased]
 
+## [0.59.0] - 2026-12-12
+
+Workspaces graduate: from this release they're stable, under the compatibility promise - after a third review of their
+boundary, their limits written down, and a staged run of two teams against a real Keycloak; CI now holds the
+workspace claims against Keycloak too. The Console gains a live Home, a query's Metrics tab with percentiles and
+callers, every API's metrics side by side, an Integrations page, and the API Designer's Save as API; every instance's
+cache server is named, with an alert when instances sharing a store point at different ones. Two changes may need
+action. A password in a connection's URL or options (a JDBC URL, a MongoDB URI, an option such as `trustStorePassword`)
+is now hidden; audit entries written before still hold it, so change it if you have one. And creating a query in a
+collection that keys or roles are granted needs `access.write`, as moving one there already did. The metadata store
+moves to schema 25 when it first starts (24: latency and caller rollups for the Metrics tab; 25: each instance's cache
+server); an older release refuses an upgraded store, as with every schema change.
+
 ### Added
 
 - **Home, live.** A sentence under the title says how the server is doing: the most pressing alert and how many calls
@@ -4702,7 +4715,8 @@ First public release, restructured from the original single-file application.
 - JSON column order is preserved; Decimal, date and driver-specific number types serialise correctly.
 - Concurrent saves can no longer lose a version.
 
-[Unreleased]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.58.0...HEAD
+[Unreleased]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.59.0...HEAD
+[0.59.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.58.0...v0.59.0
 [0.58.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.57.0...v0.58.0
 [0.57.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.56.0...v0.57.0
 [0.56.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.55.0...v0.56.0
