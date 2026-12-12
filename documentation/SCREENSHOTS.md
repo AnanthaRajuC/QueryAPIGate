@@ -137,6 +137,17 @@ SQL editor, the demo video and the architecture.
 <table>
 <tr>
 <td width="50%">
+<a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-designer-build.png">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-designer-build.png" alt="The API Designer in Build: rows for From (rental, with film joined by its foreign key), Show (Totals, grouped by film.category: a count of rows and the sum of rental.amount), Filters (film.rating, which the caller may give), Order (count, largest first) and Limit; under them, the SQL it writes - SELECT film.category, COUNT(*) AS count, SUM(rental.amount) AS sum_amount ... WHERE (:rating IS NULL OR film.rating = :rating) GROUP BY film.category ORDER BY count DESC - with Edit as SQL, and the :rating parameter below">
+</a>
+<br><sub>API Designer, Build: a query from choices instead of SQL - joins, totals, filters a caller gives, order and limit - run and saved as any other</sub>
+</td>
+</tr>
+</table>
+
+<table>
+<tr>
+<td width="50%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/collections-move.png">
 <img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/collections-move.png" alt="The Move to a collection drawer: choosing a collection previews which API keys will gain access to the query and which will lose it, and which roles will include it">
 </a>

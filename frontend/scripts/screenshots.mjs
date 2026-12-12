@@ -409,6 +409,27 @@ await page
 await page.getByRole('group', { name: 'Filters' }).getByRole('checkbox', { name: 'film.category' }).check();
 await shot('api-template-search', 900);
 
+// API Designer, Build: the same choices as the templates, for any query - here totals per category over a join,
+// a filter the caller may give, ordered by a total - and the SQL it writes
+await go('/designer', '.cm-content');
+await pickConnection('examples');
+await page.getByRole('radio', { name: 'Build' }).click();
+const build = page.getByRole('group', { name: 'Build the query' });
+await build.getByRole('combobox', { name: 'Table', exact: true }).selectOption('rental');
+await build
+  .getByRole('combobox', { name: 'Add a related table' })
+  .selectOption({ label: 'film · by rental.film_id' });
+await build.getByRole('radio', { name: 'Totals' }).click();
+await build.getByRole('group', { name: 'Group by' }).getByRole('checkbox', { name: 'film.category' }).check();
+await build.getByRole('button', { name: '+ Add a total' }).click();
+await build.getByRole('combobox', { name: 'Total 2: what' }).selectOption('sum');
+await build.getByRole('combobox', { name: 'Add a filter' }).selectOption({ label: 'film.rating' });
+await build.getByRole('combobox', { name: 'Filter 1: value' }).selectOption('optional');
+await build.getByRole('combobox', { name: 'Add a sort' }).selectOption({ label: 'count' });
+await build.getByRole('combobox', { name: 'Sort 1: direction' }).selectOption('desc');
+await blur();
+await shot('api-designer-build', 1320);
+
 await go('/designer', '.cm-content');
 await pickConnection('examples');
 await page.locator('.cm-content').first().click();

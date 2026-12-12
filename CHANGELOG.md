@@ -91,6 +91,14 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   at `/live/<name>`). Either can make a webhook: once the API is saved, New webhook opens filled in with its
   `job.finished` or `live.changed` events, only this API's. The screen says which settings they need -
   `QUERYAPIGATE_JOBS`, `QUERYAPIGATE_LIVE_QUERIES`, `QUERYAPIGATE_WEBHOOKS` - and which are off on this server.
+- **Build a query without SQL** (Console, API Designer): **Build**, beside SQL, puts a query together from choices
+  as the templates do - a table and the tables its foreign keys reach (or one joined by hand), its columns or its
+  totals (count, count distinct, sum, average, lowest, highest, grouped by any columns), filters (is, is not, more or
+  less than, contains, starts with, is empty), an order and a limit. A filter's value is one the caller must give,
+  one they may give (left out, it filters nothing), or a fixed one, quoted as the column's type and the dialect
+  want. It shows the SQL it writes and runs it as any other; **Edit as SQL** goes on in the editor, and Build asks
+  before replacing SQL written by hand. **Save as API** keeps each parameter as Build made it: typed, required or
+  optional, and described.
 
 ### Changed
 
