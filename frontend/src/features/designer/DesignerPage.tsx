@@ -5,7 +5,7 @@ import { useLocation, useNavigate } from 'react-router';
 import { api, timedFetch, unwrap } from '@/api/client';
 import { getApiKey } from '@/auth/apiKey';
 import { useConnections, type Connection } from '@/app/data';
-import { useFeedback } from '@/app/feedback';
+import { Loading, useFeedback } from '@/app/feedback';
 import { pageZoom } from '@/app/prefs';
 import { readResult, Results, type ResultData } from '@/components/Results';
 import { SchemaField, useSchema } from '@/components/SchemaBrowser';
@@ -13,6 +13,7 @@ import { SqlEditor, type SqlEditorHandle } from '@/components/SqlEditor';
 import { MaskRulesField } from '@/features/access/MaskRules';
 import { maskPayload } from '@/features/access/maskRules';
 import type { QueryStarter } from '@/features/repository/forms';
+import { tableLabel, type ParamRule, type Table } from '@/features/templates/templates';
 import { shQuote, sqlParams } from '@/lib/sql';
 
 import {
@@ -32,13 +33,16 @@ import {
 } from './state';
 import { PageTitle } from '@/components/PageTitle';
 
+import { buildQuery, newBuilder, type BuilderState } from './builder';
 import { ConnectionPicker } from './ConnectionPicker';
 import { ParamRow } from './ParamRow';
+import { QueryBuilder } from './QueryBuilder';
 
 // API Designer: ad-hoc SQL (or a Mongo find()) against any connection. One searchable connection picker (and the
 // database, where its type can switch), the editor with a row for its :name parameters under it, the sidebar (Recent
 // Queries, Settings, Schema) behind a draggable splitter, Explain, and the results - their format picked in their
 // bar. Save as API opens the New API screen filled in from here: one form for a new API, wherever it starts.
+// Build, beside SQL, puts a query together from choices instead (QueryBuilder): the SQL it writes is run the same.
 
 const DB_SWITCHABLE_TYPES = ['mysql', 'postgres', 'clickhouse', 'mongo', 'trino'];
 const SIDE_TAB_KEY = 'queryapigate-ui-run-side-tab';
@@ -138,6 +142,31 @@ export function DesignerPage() {
     [schema.data],
   );
 
+  // ---- Build: the query from choices ----
+  const tables = (schema.data?.tables ?? []) as Table[];
+  const building = state.mode === 'build' && !isMongo;
+  const built = building && state.builder ? buildQuery(conn?.db, tables, state.builder) : null;
+  /** The builder's choices, and the SQL and parameter types they make. */
+  function applyBuilder(builder: BuilderState) {
+    const next = buildQuery(conn?.db, tables, builder);
+    if (next.problem) {
+      set({ builder });
+      return;
+    }
+    const types = Object.fromEntries(Object.entries(next.parameters).map(([n, rule]) => [n, rule.type]));
+    set({ builder, sql: next.sql, builtSql: next.sql, paramTypes: { ...state.paramTypes, ...types } });
+  }
+  function toBuild() {
+    const keep = state.builder && tables.some((t) => tableLabel(t) === state.builder!.table);
+    const builder = keep ? state.builder : tables[0] ? newBuilder(tables[0]) : null;
+    const next = builder ? buildQuery(conn?.db, tables, builder) : null;
+    const edited = state.sql.trim() !== '' && state.sql !== state.builtSql && state.sql !== next?.sql;
+    if (edited && !window.confirm('Build writes its own SQL in place of what is in the editor. Replace it?'))
+      return;
+    set({ mode: 'build' });
+    if (builder) applyBuilder(builder);
+  }
+
   // ---- running ----
   const [result, setResult] = useState<ResultData | null>(null);
   const [running, setRunning] = useState<false | 'run' | 'explain'>(false);
@@ -162,6 +191,10 @@ export function DesignerPage() {
       return;
     }
     const mongo = targetConn.db === 'mongo';
+    if (building && !opts.sql && built?.problem) {
+      showError(built.problem);
+      return;
+    }
     const text = opts.sql ?? state.sql;
     const format = opts.format ?? state.format;
     if (opts.explain && mongo) {
@@ -181,6 +214,11 @@ export function DesignerPage() {
       });
       return;
     }
+    // Build's optional parameters left empty are bound as NULL - filtering nothing, as the saved API does
+    if (building && !opts.sql && built)
+      for (const [name, rule] of Object.entries(built.parameters))
+        if (rule.required === false && (params[name] === undefined || params[name] === ''))
+          params[name] = null;
     const page = opts.page ?? 1;
     const pageSize = opts.pageSize ?? (state.pageSize || 10);
     const qs = `format=${encodeURIComponent(format)}&page=${page}&page_size=${pageSize}${state.timeout ? '&timeout=' + encodeURIComponent(state.timeout) : ''}`;
@@ -277,7 +315,7 @@ export function DesignerPage() {
       c.db === 'mongo'
         ? JSON.stringify({ collection: preview.table, filter: {} }, null, 2)
         : 'SELECT * FROM ' + preview.table;
-    setState((s) => ({ ...s, connection: c.name, database: '', sql, page: 1 }));
+    setState((s) => ({ ...s, connection: c.name, database: '', sql, page: 1, mode: 'sql' }));
     void run({ sql, connection: c.name });
     navigate(location.pathname, { replace: true, state: null });
   }, [preview, location.key, location.pathname, byName, run, navigate]);
@@ -285,6 +323,7 @@ export function DesignerPage() {
   function selectFromHistory(entry: HistoryEntry) {
     set({
       sql: entry.sql,
+      mode: 'sql',
       format: entry.format || state.format,
       ...(byName[entry.connection] ? { connection: entry.connection, database: '' } : {}),
     });
@@ -315,14 +354,22 @@ export function DesignerPage() {
       showError('Pick a connection first. Add one in Data, Connections.');
       return;
     }
+    if (built?.problem) {
+      showError(built.problem);
+      return;
+    }
     if (!state.sql.trim()) {
       showError('Write a query first.', { errors: { sql: 'This field is required' } });
       return;
     }
+    // built: each parameter as Build made it - required or optional, described; else typed as run
+    const parameters: Record<string, ParamRule | { type: string }> = built
+      ? built.parameters
+      : parameterSpec(refs, parseParams(state.params) ?? {}, state.paramTypes);
     const starter: QueryStarter = {
       connection,
       sql: state.sql,
-      parameters: parameterSpec(refs, parseParams(state.params) ?? {}, state.paramTypes),
+      parameters,
       mask: isMongo ? [] : state.mask.filter((m) => m.column.trim()),
       back: '/designer',
       ...(databaseOverride
@@ -390,6 +437,32 @@ export function DesignerPage() {
                 )}
               </select>
             )}
+            <div className="seg run-mode" role="radiogroup" aria-label="How to write the query">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={!building}
+                className={!building ? 'on' : undefined}
+                onClick={() => set({ mode: 'sql' })}
+              >
+                SQL
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={building}
+                className={building ? 'on' : undefined}
+                disabled={isMongo}
+                title={
+                  isMongo
+                    ? 'Build writes SQL: a MongoDB query is written by hand'
+                    : 'Put the query together from choices'
+                }
+                onClick={toBuild}
+              >
+                Build
+              </button>
+            </div>
             <span className="spacer" />
             <span className="hint hide-sm">
               <kbd>Ctrl</kbd> <kbd>Enter</kbd>
@@ -425,25 +498,65 @@ export function DesignerPage() {
               Run
             </button>
           </div>
-          <div className="run-editor" ref={editorBox}>
-            <SqlEditor
-              handle={editor}
-              id="run-sql"
-              boxed={false}
-              value={state.sql}
-              onChange={(sql) => set({ sql })}
-              dialect={conn?.db}
-              schema={completion}
-              label={isMongo ? 'Mongo find query (JSON)' : 'SQL'}
-              placeholder={
-                isMongo
-                  ? '{"collection": "orders", "filter": {"status": ":status"}}'
-                  : 'SELECT * FROM t WHERE id = :id'
-              }
-              onRun={() => void run()}
-              onDoubleClick={onDoubleClick}
-            />
-          </div>
+          {building ? (
+            <div className="run-build">
+              {schema.isPending ? (
+                <Loading text="Reading its tables…" />
+              ) : !tables.length ? (
+                <p className="hint">This connection has no tables to build on.</p>
+              ) : (
+                <QueryBuilder
+                  tables={tables}
+                  dialect={conn?.db}
+                  value={state.builder ?? newBuilder(tables[0]!)}
+                  onChange={applyBuilder}
+                />
+              )}
+              <div className="qb-sql">
+                <div className="qb-sql-bar">
+                  <span className="lbl">SQL</span>
+                  <span className="spacer" />
+                  <button
+                    type="button"
+                    className="btn sm ghost"
+                    title="Go on in the editor, with this SQL"
+                    onClick={() => set({ mode: 'sql' })}
+                  >
+                    Edit as SQL
+                  </button>
+                </div>
+                {built?.problem ? (
+                  <p className="tp-problem" role="status">
+                    {built.problem}
+                  </p>
+                ) : (
+                  <pre className="tp-sql" aria-label="SQL">
+                    {state.sql}
+                  </pre>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="run-editor" ref={editorBox}>
+              <SqlEditor
+                handle={editor}
+                id="run-sql"
+                boxed={false}
+                value={state.sql}
+                onChange={(sql) => set({ sql })}
+                dialect={conn?.db}
+                schema={completion}
+                label={isMongo ? 'Mongo find query (JSON)' : 'SQL'}
+                placeholder={
+                  isMongo
+                    ? '{"collection": "orders", "filter": {"status": ":status"}}'
+                    : 'SELECT * FROM t WHERE id = :id'
+                }
+                onRun={() => void run()}
+                onDoubleClick={onDoubleClick}
+              />
+            </div>
+          )}
           <ParamRow
             names={refs}
             json={state.params}

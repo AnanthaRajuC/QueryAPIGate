@@ -75,12 +75,39 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   needs (`example-executive` brings the two collections it spans) - and `GET /api/v1/examples` names the `scenarios`
   installed in full. The Templates screen's **Example scenarios** tab loads them one by one; loading the rest later
   completes them. Without a body it loads them all, as before.
+- **Templates join related tables:** a paginated list, lookup, search, partner feed, agent tool or nightly export
+  can add the tables its table's foreign keys point to - up to four tables, chained (payment, its staff, their
+  store) - so each row gains its parent's columns without repeating: a key that is never null joins, a nullable one
+  left-joins (**Keep rows with no match** changes it). Their columns are grouped by table, one named like another gets
+  its table's name in front (`film_film_id`), a search may filter on them, and a partner feed masks their personal
+  columns by table (`customer.email`), traced through the join. A table the database declares no key to can be joined
+  by hand - one column equals another - and the screen says when such a join may repeat rows.
+- **Events templates** (Console, API, Templates): six more, a kind of their own. Four read a table of events - an
+  **event feed** (what came after the largest id a poller has, oldest first, with an optional filter), an **entity
+  timeline** (one order's or user's events, newest first, paged by cursor), **event counts** (per hour or day and per
+  kind between two dates, cached a minute; each dialect truncates an hour its own way) and the
+  **latest per entity** (each one's newest event, by `ROW_NUMBER()`). Two set up the server's own: an **async report**
+  (a total over a date range, called with `Prefer: respond-async`) and **live status** (one row an app subscribes to
+  at `/live/<name>`). Either can make a webhook: once the API is saved, New webhook opens filled in with its
+  `job.finished` or `live.changed` events, only this API's. The screen says which settings they need -
+  `QUERYAPIGATE_JOBS`, `QUERYAPIGATE_LIVE_QUERIES`, `QUERYAPIGATE_WEBHOOKS` - and which are off on this server.
+- **Build a query without SQL** (Console, API Designer): **Build**, beside SQL, puts a query together from choices
+  as the templates do - a table and the tables its foreign keys reach (or one joined by hand), its columns or its
+  totals (count, count distinct, sum, average, lowest, highest, grouped by any columns), filters (is, is not, more or
+  less than, contains, starts with, is empty), an order and a limit. A filter's value is one the caller must give,
+  one they may give (left out, it filters nothing), or a fixed one, quoted as the column's type and the dialect
+  want. It shows the SQL it writes and runs it as any other; **Edit as SQL** goes on in the editor, and Build asks
+  before replacing SQL written by hand. **Save as API** keeps each parameter as Build made it: typed, required or
+  optional, and described.
 
 ### Changed
 
 - API Repository's examples line, when only some are loaded, says how many scenarios are in and offers **Load the
   rest** (it said "an interrupted load" and **Finish loading**); `queryapigate examples status` names the complete
   scenarios.
+- A query's **SQL** tab lists its sections down the left, as Metrics and Access do: Parameters, Result columns,
+  Query, Query plan (SQL queries) and Query flow, one shown at a time, opening on Parameters. The experimental ones say
+  so under their name, and Parameters and Result columns carry their count.
 
 - **CI:** the upgrade fixtures from 0.59.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.59.0.

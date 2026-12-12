@@ -380,26 +380,55 @@ await page.waitForSelector('#limits-save');
 await wait(500);
 await shot('query-limits', 900);
 
-// A query's result columns and their types (ADR 0034), on its SQL tab: what /openapi.json and MCP tell callers
+// A query's result columns and their types (ADR 0034), a section down the left of its SQL tab: what
+// /openapi.json and MCP tell callers
 await go('/queries/example_film_lookup', '.subtabs');
 await page.locator('[data-subtab="sql"]').click();
+await page.locator('#sql-tab-columns').click();
 await page.waitForSelector('#result-columns table');
-// from the Parameters heading just above, so the section's own heading and table are both in view
-await page
-  .locator('.sub-h', { hasText: 'Parameters' })
-  .first()
-  .evaluate((el) => el.scrollIntoView({ block: 'start' }));
 await wait(500);
 await shot('saved-query-columns', 900);
 
 await go('/catalog', '.cat-table tbody tr'); // API Catalog: every saved query as a row
 await shot('api-catalog', 860);
 
-// API templates: the gallery, then one built from a table - its choices beside the SQL and parameters they make
+// API templates: the gallery - its Events kind - then one built from a table, its choices beside the SQL and
+// parameters they make
 await go('/templates', '.tp-card');
+await page.getByRole('tab', { name: /Events/ }).click();
+await wait(400);
 await shot('api-templates', 900);
 await go('/templates/search?connection=examples&table=rental', '.tp-sql');
+await page
+  .getByRole('combobox', { name: 'Add a related table' })
+  .selectOption({ label: 'film · by rental.film_id' });
+await page
+  .getByRole('group', { name: 'Filters' })
+  .getByRole('checkbox', { name: 'rental.customer_id' })
+  .uncheck();
+await page.getByRole('group', { name: 'Filters' }).getByRole('checkbox', { name: 'film.category' }).check();
 await shot('api-template-search', 900);
+
+// API Designer, Build: the same choices as the templates, for any query - here totals per category over a join,
+// a filter the caller may give, ordered by a total - and the SQL it writes
+await go('/designer', '.cm-content');
+await pickConnection('examples');
+await page.getByRole('radio', { name: 'Build' }).click();
+const build = page.getByRole('group', { name: 'Build the query' });
+await build.getByRole('combobox', { name: 'Table', exact: true }).selectOption('rental');
+await build
+  .getByRole('combobox', { name: 'Add a related table' })
+  .selectOption({ label: 'film · by rental.film_id' });
+await build.getByRole('radio', { name: 'Totals' }).click();
+await build.getByRole('group', { name: 'Group by' }).getByRole('checkbox', { name: 'film.category' }).check();
+await build.getByRole('button', { name: '+ Add a total' }).click();
+await build.getByRole('combobox', { name: 'Total 2: what' }).selectOption('sum');
+await build.getByRole('combobox', { name: 'Add a filter' }).selectOption({ label: 'film.rating' });
+await build.getByRole('combobox', { name: 'Filter 1: value' }).selectOption('optional');
+await build.getByRole('combobox', { name: 'Add a sort' }).selectOption({ label: 'count' });
+await build.getByRole('combobox', { name: 'Sort 1: direction' }).selectOption('desc');
+await blur();
+await shot('api-designer-build', 1320);
 
 await go('/designer', '.cm-content');
 await pickConnection('examples');

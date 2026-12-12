@@ -121,15 +121,26 @@ SQL editor, the demo video and the architecture.
 <tr>
 <td width="50%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-templates.png">
-<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-templates.png" alt="API templates: a grid of eight cards - paginated list, lookup by id, search with optional filters, KPI tile, time series, partner feed, agent tool and nightly export - each with the path a call takes on top (a key, the API, a cache, the database), a line on what it is, its features as chips and a Use template button; above them, tabs for Templates, Example scenarios and Recent, a filter box, and segments for All, Read, For agents and Delivery">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-templates.png" alt="API templates, the Events kind of fourteen: six cards - event feed, entity timeline, event counts, latest per entity, async report and live status - each with the path a call takes on top (a poller or an app, the API, a cache, a job, a webhook, the database), a line on what it is, its features as chips and a Use template button; above them, tabs for Templates, Example scenarios and Recent, a filter box, and segments for All, Read, Events, For agents and Delivery">
 </a>
-<br><sub>API templates: common shapes of an API, each built from a table of yours - or a whole example scenario, loaded on its own</sub>
+<br><sub>API templates: common shapes of an API, each built from a table of yours - events among them, with an async job or a live query - or a whole example scenario, loaded on its own</sub>
 </td>
 <td width="50%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-template-search.png">
-<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-template-search.png" alt="Using the Search with optional filters template: numbered sections for the connection and table (examples, rental), the columns a caller may filter on, the columns it answers and its order; beside them, the SQL they make - each filter written (:film_id IS NULL OR film_id = :film_id) - its optional typed parameters, the cursor it pages by, and Open in New API">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-template-search.png" alt="Using the Search with optional filters template: numbered sections for the connection and table (examples, rental) with film joined to it by its foreign key, the columns a caller may filter on - grouped by table, film's category among them - the columns it answers and its order; beside them, the SQL they make, a JOIN and each filter written (:category IS NULL OR film.category = :category), its optional typed parameters, the cursor it pages by, and Open in New API">
 </a>
-<br><sub>A template, used: pick the table and a few choices, see the SQL and parameters, and New API opens filled in</sub>
+<br><sub>A template, used: pick the table, join its related ones, make a few choices, see the SQL and parameters - and New API opens filled in</sub>
+</td>
+</tr>
+</table>
+
+<table>
+<tr>
+<td width="50%">
+<a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-designer-build.png">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-designer-build.png" alt="The API Designer in Build: rows for From (rental, with film joined by its foreign key), Show (Totals, grouped by film.category: a count of rows and the sum of rental.amount), Filters (film.rating, which the caller may give), Order (count, largest first) and Limit; under them, the SQL it writes - SELECT film.category, COUNT(*) AS count, SUM(rental.amount) AS sum_amount ... WHERE (:rating IS NULL OR film.rating = :rating) GROUP BY film.category ORDER BY count DESC - with Edit as SQL, and the :rating parameter below">
+</a>
+<br><sub>API Designer, Build: a query from choices instead of SQL - joins, totals, filters a caller gives, order and limit - run and saved as any other</sub>
 </td>
 </tr>
 </table>
@@ -155,7 +166,7 @@ SQL editor, the demo video and the architecture.
 <tr>
 <td width="33%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/saved-query-columns.png">
-<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/saved-query-columns.png" alt="A saved query's SQL tab, its Result columns section: each column with its type, the database's own name for it, whether it may be null and its description - SQLite expressions left unknown - and a Describe again button">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/saved-query-columns.png" alt="A saved query's SQL tab, its sections down the left - Parameters, Result columns, Query, Query plan, Query flow - and Result columns open: each column with its type, the database's own name for it, whether it may be null and its description - SQLite expressions left unknown - and a Describe again button">
 </a>
 <br><sub>Typed result columns: each column's type, known before the query runs - what <code>/openapi.json</code> and MCP tell callers (experimental)</sub>
 </td>

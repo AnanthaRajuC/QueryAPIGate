@@ -247,25 +247,75 @@ export function RunTab({ query, v }: { query: Query; v: QueryVersion }) {
 
 // ---- SQL ----
 
+/** The SQL tab's sections, in tabs down the left (SideTabs) as Metrics and Access have. */
+type SqlPart = 'parameters' | 'columns' | 'query' | 'plan' | 'flow';
+
+const SQL_PARTS: { id: SqlPart; label: string; tag?: string }[] = [
+  { id: 'parameters', label: 'Parameters' },
+  { id: 'columns', label: 'Result columns', tag: 'experimental' },
+  { id: 'query', label: 'Query' },
+  { id: 'plan', label: 'Query plan', tag: 'experimental' },
+  { id: 'flow', label: 'Query flow' },
+];
+
+/** The icons of the SQL tab's sections: plain geometry, stroked by .vtab-icon. */
+function SqlIcon({ id }: { id: SqlPart }) {
+  const d = {
+    parameters: 'M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4',
+    columns: 'M3 4h18v16H3zM9 4v16M15 4v16M3 9h18',
+    query: 'M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 4l-3 16',
+    plan: 'M4 5h7v4H4zM13 15h7v4h-7zM7.5 9v3a2 2 0 0 0 2 2h4M4 15h5v4H4z',
+    flow: 'M3 5h6v4H3zM15 15h6v4h-6zM9 7h3a2 2 0 0 1 2 2v6a2 2 0 0 0 2 2',
+  }[id];
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d={d} />
+    </svg>
+  );
+}
+
+/** A version's SQL, in sections down the left: its parameters, its result columns, the query itself, its plan (SQL
+ * queries only) and the tables it reads. It opens on Parameters. */
 export function SqlTab({ query, v }: { query: Query; v: QueryVersion }) {
-  const { toast } = useFeedback();
-  const connections = useConnections();
-  const dialect = connections.data?.find((c) => c.name === v.connection_name)?.db;
-  const [raw, setRaw] = useState(false);
-  const source = v.query_type === 'mongo' ? JSON.stringify(v.mongo, null, 2) : (v.sql ?? '');
-  const needsFormat = v.query_type === 'sql' && !source.includes('\n');
-  const flow = useQueryFlow(query.name, v.version, v.query_type === 'sql');
-  let shown = source;
-  if (needsFormat) {
-    shown =
-      dialect && PARSEABLE_DIALECTS.includes(dialect) && flow.data?.formatted
-        ? flow.data.formatted
-        : formatSql(source);
-  }
+  const parts = SQL_PARTS.filter((p) => p.id !== 'plan' || v.query_type === 'sql');
+  const [asked, setShown] = useState<SqlPart>('parameters');
+  const shown = parts.some((p) => p.id === asked) ? asked : 'parameters';
+  const counts: Partial<Record<SqlPart, number>> = {
+    parameters: Object.keys(v.parameters).length,
+    ...(v.result_columns && !v.result_columns.error ? { columns: v.result_columns.columns.length } : {}),
+  };
+  return (
+    <div className="vtabbed sql-tabbed">
+      <SideTabs
+        label="SQL sections"
+        prefix="sql"
+        tabs={parts.map((x) => ({ ...x, icon: <SqlIcon id={x.id} />, count: counts[x.id] }))}
+        active={shown}
+        onSelect={setShown}
+      />
+      <section
+        className="access-panel"
+        id={`sql-${shown}`}
+        role="tabpanel"
+        aria-labelledby={`sql-tab-${shown}`}
+      >
+        {shown === 'parameters' && <Parameters v={v} />}
+        {shown === 'columns' && <ResultColumns query={query} v={v} />}
+        {shown === 'query' && <QuerySource query={query} v={v} />}
+        {shown === 'plan' && <PlanCheck key={v.version} query={query} v={v} />}
+        {shown === 'flow' && <FlowPanel query={query} v={v} reach={null} />}
+      </section>
+    </div>
+  );
+}
+
+function Parameters({ v }: { v: QueryVersion }) {
   const keys = Object.keys(v.parameters);
   return (
     <>
-      <p className="sub-h">Parameters</p>
+      <h4 className="access-h">
+        Parameters <span className="count">{keys.length}</span>
+      </h4>
       {!keys.length ? (
         <div className="hint">This version declares no query_parameters.</div>
       ) : (
@@ -296,10 +346,29 @@ export function SqlTab({ query, v }: { query: Query; v: QueryVersion }) {
           </table>
         </div>
       )}
-      <ResultColumns query={query} v={v} />
-      <p className="sub-h" style={{ marginTop: 14 }}>
-        Query
-      </p>
+    </>
+  );
+}
+
+/** The query itself - formatted when it was saved on one line - with Copy SQL and the version's raw file. */
+function QuerySource({ query, v }: { query: Query; v: QueryVersion }) {
+  const { toast } = useFeedback();
+  const connections = useConnections();
+  const dialect = connections.data?.find((c) => c.name === v.connection_name)?.db;
+  const [raw, setRaw] = useState(false);
+  const source = v.query_type === 'mongo' ? JSON.stringify(v.mongo, null, 2) : (v.sql ?? '');
+  const needsFormat = v.query_type === 'sql' && !source.includes('\n');
+  const flow = useQueryFlow(query.name, v.version, v.query_type === 'sql');
+  let shown = source;
+  if (needsFormat) {
+    shown =
+      dialect && PARSEABLE_DIALECTS.includes(dialect) && flow.data?.formatted
+        ? flow.data.formatted
+        : formatSql(source);
+  }
+  return (
+    <>
+      <h4 className="access-h">Query</h4>
       {needsFormat && flow.isPending && dialect && PARSEABLE_DIALECTS.includes(dialect) ? (
         <Loading />
       ) : (
@@ -316,8 +385,6 @@ export function SqlTab({ query, v }: { query: Query; v: QueryVersion }) {
       <pre className="code" hidden={!raw}>
         {JSON.stringify(v, null, 2)}
       </pre>
-      {v.query_type === 'sql' ? <PlanCheck key={v.version} query={query} v={v} /> : null}
-      <FlowPanel query={query} v={v} reach={null} />
     </>
   );
 }
@@ -353,10 +420,10 @@ function PlanCheck({ query, v }: { query: Query; v: QueryVersion }) {
     );
   const values = Object.entries(check?.values ?? {});
   return (
-    <section id="plan-check">
-      <p className="sub-h" style={{ marginTop: 14 }}>
+    <div id="plan-check" className="access-panel">
+      <h4 className="access-h">
         Query plan <span className="tag-chip">experimental</span>
-      </p>
+      </h4>
       <div className="toolbar" style={{ margin: 0 }}>
         <button
           type="button"
@@ -420,7 +487,7 @@ function PlanCheck({ query, v }: { query: Query; v: QueryVersion }) {
           </pre>
         </>
       ) : null}
-    </section>
+    </div>
   );
 }
 
@@ -453,10 +520,10 @@ function ResultColumns({ query, v }: { query: Query; v: QueryVersion }) {
     </button>
   );
   return (
-    <section id="result-columns">
-      <p className="sub-h" style={{ marginTop: 14 }}>
+    <div id="result-columns" className="access-panel">
+      <h4 className="access-h">
         Result columns <span className="tag-chip">experimental</span>
-      </p>
+      </h4>
       {!record ? (
         <div className="hint">Not described yet - it will be at its next run. {button}</div>
       ) : record.error ? (
@@ -501,7 +568,7 @@ function ResultColumns({ query, v }: { query: Query; v: QueryVersion }) {
           </div>
         </>
       )}
-    </section>
+    </div>
   );
 }
 
@@ -1018,7 +1085,7 @@ export function AccessTab({
               <ReachSummary query={query} reach={reach} />
             </>
           )}
-          {shown === 'flow' && <FlowPanel query={query} v={v} reach={reach} titled="access" />}
+          {shown === 'flow' && <FlowPanel query={query} v={v} reach={reach} />}
         </section>
       </div>
     </>
@@ -1097,18 +1164,7 @@ const FLOW_MAX_PER_COL = 10;
 /** "Query flow": the tables (and joins) the SQL touches, flowing into the query and - on the Access tab - out to
  * the keys and roles that can call it. Nodes are HTML; only the connecting lines are SVG, drawn from the nodes'
  * measured positions (ui.py renderFlowDiagram). */
-function FlowPanel({
-  query,
-  v,
-  reach,
-  titled = 'sub',
-}: {
-  query: Query;
-  v: QueryVersion;
-  reach: Reach | null;
-  /** Its heading: a sub-heading under the SQL, or one as Access's tabs have. */
-  titled?: 'sub' | 'access';
-}) {
+function FlowPanel({ query, v, reach }: { query: Query; v: QueryVersion; reach: Reach | null }) {
   const flow = useQueryFlow(query.name, v.version, v.query_type === 'sql');
   const note = (
     <span className="hint" style={{ marginLeft: 8, fontWeight: 400 }}>
@@ -1117,14 +1173,7 @@ function FlowPanel({
   );
   return (
     <>
-      {titled === 'access' ? (
-        <h4 className="access-h">Query flow {note}</h4>
-      ) : (
-        <p className="sub-h" style={{ marginTop: 14 }}>
-          Query flow
-          {note}
-        </p>
-      )}
+      <h4 className="access-h">Query flow {note}</h4>
       <div className="access-box">
         {v.query_type !== 'sql' ? (
           <div className="hint">SQL analysis isn&apos;t available for this query</div>

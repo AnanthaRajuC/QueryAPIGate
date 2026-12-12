@@ -12,6 +12,14 @@ export const EVENT_TYPES: [string, string][] = [
   ['live.changed', "a live query's result changed (never its rows)"],
 ];
 
+/** What New webhook opens filled in with, from the location state - an Events template's API, once saved. */
+export interface WebhookPreset {
+  name: string;
+  types: string[];
+  filters: Record<string, string>;
+  description: string;
+}
+
 export function useWebhooks() {
   const gate = useGate('webhooks.read', 'webhooks');
   return useQuery({

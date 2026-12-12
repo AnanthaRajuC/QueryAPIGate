@@ -572,6 +572,7 @@
   .access-scope a { flex: none; white-space: nowrap; }
   .access-h { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; font-weight: 600; color: var(--ink); }
   .access-h .count { padding: 0 7px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); font: 600 11px/18px var(--mono); }
+  .access-h .tag-chip { padding: 1px 6px; border-radius: 4px; background: var(--surface-2); color: var(--ink-3); font-size: 11px; font-weight: 500; }
   /* the Connect tab: curl, CLI or MCP, by a small switcher */
   .connect-tab { display: flex; flex-direction: column; gap: 14px; }
   .connect-tab > .seg { align-self: flex-start; }
@@ -687,10 +688,11 @@
   @keyframes live-pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
   .metrics-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; margin-bottom: 16px; }
   .chart-card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; display: flex; flex-direction: column; gap: 14px; }
-  /* tabs listed down the left, the one picked beside them (SideTabs): a query's Metrics and Access tabs */
+  /* tabs listed down the left, the one picked beside them (SideTabs): a query's SQL, Metrics and Access tabs */
   .vtabbed { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 28px; align-items: start; }
+  .vtabbed.sql-tabbed { grid-template-columns: 188px minmax(0, 1fr); } /* room for Result columns and its count */
   .vtabs { position: sticky; top: 12px; display: flex; flex-direction: column; gap: 2px; }
-  .vtabs button { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent;
+  .vtabs button { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 3px 10px; border: 0; border-radius: 7px; background: transparent;
     color: var(--ink-2); font: 500 13px var(--sans); text-align: left; cursor: pointer; }
   .vtabs button:hover { background: var(--surface-2); color: var(--ink); }
   .vtabs button.on { background: var(--accent-soft); color: var(--accent); }
@@ -698,10 +700,12 @@
   .vtab-icon { display: inline-flex; flex: none; width: 15px; height: 15px; }
   .vtab-icon svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   .vtab-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .vtab-tag { display: block; color: var(--ink-3); font-size: 11px; line-height: 1.3; }
+  .vtabs button.on .vtab-tag { color: inherit; opacity: 0.75; }
   .vtabs .count { padding: 0 7px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); font: 600 11px/18px var(--mono); }
   .vtabs button.on .count { background: color-mix(in oklab, var(--accent) 18%, transparent); color: var(--accent); }
   @media (max-width: 900px) {
-    .vtabbed { grid-template-columns: 1fr; }
+    .vtabbed, .vtabbed.sql-tabbed { grid-template-columns: 1fr; }
     .vtabs { position: static; flex-direction: row; flex-wrap: wrap; }
   }
   /* a query's Metrics tab (metrics.tsx) */

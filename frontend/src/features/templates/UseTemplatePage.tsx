@@ -1,24 +1,31 @@
 import { useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 
-import { useConnections } from '@/app/data';
+import { useCan, useConnections, useSettings } from '@/app/data';
 import { Loading } from '@/app/feedback';
 import { Section } from '@/features/access/newForm';
 import type { QueryStarter } from '@/features/repository/forms';
 import { PageTitle } from '@/components/PageTitle';
 import { useSchema } from '@/components/SchemaBrowser';
 
+import { ColumnBoxes, Joins } from './sourceFields';
 import { MiniFlow } from './TemplatesPage';
 import {
+  addJoin,
   initialChoices,
   isDate,
   isNumber,
+  isWhole,
+  makeSource,
   primaryKey,
   rememberTemplate,
+  removeJoin,
   tableLabel,
   templateById,
   type Ask,
   type Choices,
+  type Need,
+  type SourceColumn,
   type Table,
   type Template,
 } from './templates';
@@ -104,8 +111,8 @@ function Builder({
   const label = tableLabel;
   const table = tables.find((t) => label(t) === asked) ?? tables[0];
 
-  const where = (
-    <Section title="1 · Where it reads" sub="The connection and table the API runs on.">
+  const top = (
+    <>
       <div className="grid2">
         <div className="field">
           <label htmlFor="tp-connection">Connection</label>
@@ -146,7 +153,7 @@ function Builder({
       ) : !tables.length ? (
         <p className="hint">This connection has no tables to read.</p>
       ) : null}
-    </Section>
+    </>
   );
   return table ? (
     <Choose
@@ -155,12 +162,30 @@ function Builder({
       connection={connection}
       dialect={dialect}
       table={table}
-      where={where}
+      tables={tables}
+      top={top}
     />
   ) : (
     <div className="newkey tp-use">
-      <div className="newkey-main">{where}</div>
+      <div className="newkey-main">
+        <WhereSection template={template}>{top}</WhereSection>
+      </div>
     </div>
+  );
+}
+
+function WhereSection({ template, children }: { template: Template; children: ReactNode }) {
+  return (
+    <Section
+      title="1 · Where it reads"
+      sub={
+        template.joins
+          ? 'The connection and table the API runs on, and the tables related to it.'
+          : 'The connection and table the API runs on.'
+      }
+    >
+      {children}
+    </Section>
   );
 }
 
@@ -176,6 +201,11 @@ const SUBS: Record<Ask, [string, string]> = {
     'A column that says when a row last changed: each run can take only the newer ones.',
   ],
   mask: ['Masked for the partner', 'Shown as ***: personal data stays in the database.'],
+  sequence: ['What grows with each event', 'A whole number each new event gets more of, such as its id.'],
+  entity: ['Whose event it is', 'The column that says which thing an event is about: an order, a user.'],
+  group: ['Of each kind', 'A total for each value of this column, or one for every event together.'],
+  bucket: ['Per', 'The hour or the day each event is counted in.'],
+  notify: ['Then a webhook', 'Once the API is saved, New webhook opens filled in.'],
 };
 
 function Choose({
@@ -183,45 +213,35 @@ function Choose({
   connection,
   dialect,
   table,
-  where,
+  tables,
+  top,
 }: {
   template: Template;
   connection: string;
   dialect: string | undefined;
   table: Table;
-  where: ReactNode;
+  tables: Table[];
+  top: ReactNode;
 }) {
   const navigate = useNavigate();
   const [c, setC] = useState<Choices>(() => initialChoices(template, table));
   const set = (next: Partial<Choices>) => setC((prev) => ({ ...prev, ...next }));
-  const toggle = (list: string[], name: string) =>
-    list.includes(name) ? list.filter((n) => n !== name) : [...list, name];
   const pk = primaryKey(table);
+  const src = makeSource(dialect, table, c.joins);
+  const joined = c.joins.length > 0;
   const problem =
     template.problem?.(table, c) ?? (c.columns.length ? undefined : 'Pick at least one column.');
   const built = problem ? null : template.build(dialect, table, c);
+  const sub = (ask: Ask) => template.labels?.[ask] ?? SUBS[ask];
 
+  /** A column as a select shows it: by its table when there are joins. */
+  const named = (col: SourceColumn) => (joined ? `${col.alias}.${col.name}` : col.name);
   const columnBoxes = (
     name: string,
     picked: string[],
     onPick: (next: string[]) => void,
-    from = table.columns,
-  ) => (
-    <fieldset className="tp-columns" aria-label={name}>
-      {from.map((col) => (
-        <label key={col.name}>
-          <input
-            type="checkbox"
-            checked={picked.includes(col.name)}
-            onChange={() => onPick(toggle(picked, col.name))}
-          />
-          <span className="mono">{col.name}</span>
-          <span className="dim">{col.type ?? ''}</span>
-          {col.primary_key && <span className="tag">key</span>}
-        </label>
-      ))}
-    </fieldset>
-  );
+    from = src.columns,
+  ) => <ColumnBoxes name={name} src={src} picked={picked} onPick={onPick} from={from} />;
 
   const field = (ask: Ask): ReactNode => {
     switch (ask) {
@@ -234,15 +254,15 @@ function Choose({
           'Masked columns',
           c.masked,
           (masked) => set({ masked }),
-          table.columns.filter((col) => c.columns.includes(col.name)),
+          src.columns.filter((col) => c.columns.includes(col.id)),
         );
       case 'key':
         return (
-          <select aria-label="Key column" value={c.key} onChange={(e) => set({ key: e.target.value })}>
-            {table.columns.map((col) => (
-              <option key={col.name} value={col.name}>
-                {col.name}
-                {col.primary_key ? ' (primary key)' : ''}
+          <select aria-label={sub(ask)[0]} value={c.key} onChange={(e) => set({ key: e.target.value })}>
+            {src.columns.map((col) => (
+              <option key={col.id} value={col.id}>
+                {named(col)}
+                {col.primary_key && col.alias === src.baseAlias ? ' (primary key)' : ''}
               </option>
             ))}
           </select>
@@ -252,11 +272,11 @@ function Choose({
           <div className="grid2">
             <select aria-label="Order by" value={c.order} onChange={(e) => set({ order: e.target.value })}>
               {pk.length > 0 && <option value="">{`Primary key (${pk.join(', ')})`}</option>}
-              {table.columns
-                .filter((col) => !(pk.length === 1 && col.primary_key))
+              {src.columns
+                .filter((col) => !(pk.length === 1 && col.primary_key && col.alias === src.baseAlias))
                 .map((col) => (
-                  <option key={col.name} value={col.name}>
-                    {col.name}
+                  <option key={col.id} value={col.id}>
+                    {named(col)}
                   </option>
                 ))}
             </select>
@@ -275,12 +295,12 @@ function Choose({
         return (
           <select aria-label="Measure" value={c.measure} onChange={(e) => set({ measure: e.target.value })}>
             <option value="">Count of rows</option>
-            {table.columns.filter(isNumber).flatMap((col) => [
-              <option key={'sum' + col.name} value={`sum:${col.name}`}>
-                Total of {col.name}
+            {src.columns.filter(isNumber).flatMap((col) => [
+              <option key={'sum' + col.id} value={`sum:${col.id}`}>
+                Total of {named(col)}
               </option>,
-              <option key={'avg' + col.name} value={`avg:${col.name}`}>
-                Average of {col.name}
+              <option key={'avg' + col.id} value={`avg:${col.id}`}>
+                Average of {named(col)}
               </option>,
             ])}
           </select>
@@ -288,14 +308,80 @@ function Choose({
       case 'date':
       case 'since':
         return (
-          <select aria-label={SUBS[ask][0]} value={c.date} onChange={(e) => set({ date: e.target.value })}>
+          <select aria-label={sub(ask)[0]} value={c.date} onChange={(e) => set({ date: e.target.value })}>
             <option value="">{ask === 'since' ? 'Every row, every run' : 'Pick a column'}</option>
-            {table.columns.filter(isDate).map((col) => (
-              <option key={col.name} value={col.name}>
-                {col.name}
+            {src.columns.filter(isDate).map((col) => (
+              <option key={col.id} value={col.id}>
+                {named(col)}
               </option>
             ))}
           </select>
+        );
+      case 'sequence':
+        return (
+          <select
+            aria-label={sub(ask)[0]}
+            value={c.sequence}
+            onChange={(e) => set({ sequence: e.target.value })}
+          >
+            <option value="">Pick a column</option>
+            {src.columns
+              .filter((col) => col.alias === src.baseAlias && isWhole(col))
+              .map((col) => (
+                <option key={col.id} value={col.id}>
+                  {named(col)}
+                  {col.primary_key ? ' (primary key)' : ''}
+                </option>
+              ))}
+          </select>
+        );
+      case 'entity':
+        return (
+          <select aria-label={sub(ask)[0]} value={c.entity} onChange={(e) => set({ entity: e.target.value })}>
+            <option value="">Pick a column</option>
+            {src.columns.map((col) => (
+              <option key={col.id} value={col.id}>
+                {named(col)}
+              </option>
+            ))}
+          </select>
+        );
+      case 'group':
+        return (
+          <select aria-label={sub(ask)[0]} value={c.group} onChange={(e) => set({ group: e.target.value })}>
+            <option value="">Every event together</option>
+            {src.columns
+              .filter((col) => !isDate(col) && col.id !== c.date)
+              .map((col) => (
+                <option key={col.id} value={col.id}>
+                  {named(col)}
+                </option>
+              ))}
+          </select>
+        );
+      case 'bucket':
+        return (
+          <div className="seg tp-bucket" role="radiogroup" aria-label={sub(ask)[0]}>
+            {(['hour', 'day'] as const).map((b) => (
+              <button
+                key={b}
+                type="button"
+                role="radio"
+                aria-checked={c.bucket === b}
+                className={c.bucket === b ? 'on' : undefined}
+                onClick={() => set({ bucket: b })}
+              >
+                {b === 'hour' ? 'Hour' : 'Day'}
+              </button>
+            ))}
+          </div>
+        );
+      case 'notify':
+        return (
+          <label className="switch">
+            <input type="checkbox" checked={c.notify} onChange={(e) => set({ notify: e.target.checked })} />
+            Make a webhook once it’s saved
+          </label>
         );
     }
   };
@@ -314,6 +400,7 @@ function Choose({
       keyset: built.keyset,
       collection: built.collection,
       extra: built.extra,
+      webhook: built.webhook,
       notes: [`From the ${template.name} template.`, ...built.notes],
       back: `/templates/${template.id}`,
       backLabel: template.name,
@@ -322,12 +409,29 @@ function Choose({
   };
 
   const params = Object.entries(built?.parameters ?? {});
+  const needs = template.needs?.(c) ?? [];
   return (
     <div className="newkey tp-use">
       <div className="newkey-main">
-        {where}
+        <WhereSection template={template}>
+          {top}
+          {template.joins && (
+            <Joins
+              src={src}
+              tables={tables}
+              onAdd={(join) => setC((prev) => addJoin(table, prev, join))}
+              onRemove={(alias) => setC((prev) => removeJoin(table, prev, alias))}
+              onLeft={(alias, left) =>
+                setC((prev) => ({
+                  ...prev,
+                  joins: prev.joins.map((j) => (j.alias === alias ? { ...j, left } : j)),
+                }))
+              }
+            />
+          )}
+        </WhereSection>
         {template.asks.map((ask, i) => (
-          <Section key={ask} title={`${i + 2} · ${SUBS[ask][0]}`} sub={SUBS[ask][1]}>
+          <Section key={ask} title={`${i + 2} · ${sub(ask)[0]}`} sub={sub(ask)[1]}>
             {field(ask)}
           </Section>
         ))}
@@ -389,13 +493,31 @@ function Choose({
                   <dd className="mono">{built.mask.map((m) => m.column).join(', ')}</dd>
                 </div>
               ) : null}
+              {c.joins.length > 0 && (
+                <div>
+                  <dt>Joins</dt>
+                  <dd className="mono">{c.joins.map((j) => j.table.name).join(', ')}</dd>
+                </div>
+              )}
               {built.collection && (
                 <div>
                   <dt>Collection</dt>
                   <dd className="mono">{built.collection}</dd>
                 </div>
               )}
+              {built.webhook && (
+                <div>
+                  <dt>Webhook</dt>
+                  <dd className="mono">{built.webhook.types.join(', ')}</dd>
+                </div>
+              )}
             </dl>
+            {needs.length > 0 && (
+              <>
+                <h3>Needs on the server</h3>
+                <Needs needs={needs} />
+              </>
+            )}
             {built.notes.length > 0 && (
               <ul className="tp-notes">
                 {built.notes.map((n) => (
@@ -420,5 +542,28 @@ function Choose({
         </div>
       </aside>
     </div>
+  );
+}
+
+/** The server settings a template's API needs on - each said to be off when this server's settings say so. */
+function Needs({ needs }: { needs: Need[] }) {
+  const can = useCan();
+  const settings = useSettings();
+  const rows = can('settings.read') ? (settings.data ?? []).flatMap((section) => section.rows) : [];
+  return (
+    <ul className="tp-needs">
+      {needs.map((n) => {
+        const off = rows.find((r) => r.env === n.env)?.value === 'off';
+        return (
+          <li key={n.env}>
+            <span className="mono">{n.env}</span>{' '}
+            <span className={off ? 'tp-off' : 'dim'}>
+              {n.what}
+              {off ? ': off on this server' : ''}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
   );
 }

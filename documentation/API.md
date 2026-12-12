@@ -3145,8 +3145,8 @@ curl -X POST -H "X-API-Key: $KEY" "http://localhost:8000/api/v1/queries/orders_b
 - **Nothing is run.** `EXPLAIN` plans the statement and returns; it doesn't read the rows. It runs read-only, within
   the server's query timeout and at most 10 seconds.
 - **A finding is a warning.** A check never stops a query being saved, published or called. It's the Console's
-  **Check plan** on a version's SQL tab, this route, or `queryapigate check-plans` for every published query at once
-  (`--json` for a script, `--fail-on-findings` to make it a CI gate).
+  **Check plan** under Query plan on a version's SQL tab, this route, or `queryapigate check-plans` for every
+  published query at once (`--json` for a script, `--fail-on-findings` to make it a CI gate).
 - **Publishing checks it too.** The answer that publishes a version - `POST /api/v1/queries` or `.../versions` with
   `"publish": true`, or `POST .../publish` - carries its check as `plan_check`, the same object, and the server logs a
   warning when it has findings. A collection import (`POST /api/v1/collections/import`, and `queryapigate collection

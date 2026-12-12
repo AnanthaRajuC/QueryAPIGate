@@ -4303,6 +4303,88 @@ table.busiest .bar-cell {
   height: 300px;
   min-height: 140px;
 }
+/* API Designer, Build (QueryBuilder): a row per part of the query, then the SQL it writes */
+.run-build {
+  display: flex;
+  flex-direction: column;
+}
+.qb {
+  display: flex;
+  flex-direction: column;
+}
+.qb-row {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 12px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.qb-title {
+  padding-top: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.qb-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+.qb-body > select,
+.qb-body .tp-addjoin select {
+  width: auto;
+  max-width: 100%;
+}
+.qb-body .tp-joins,
+.qb-body .tp-columns,
+.qb-body .tp-grouped {
+  align-self: stretch;
+}
+.qb-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.qb-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.qb-item select,
+.qb-item input {
+  width: auto;
+  height: 28px;
+  font-size: 12.5px;
+}
+.qb-item input {
+  width: 160px;
+}
+.qb-limit {
+  width: 120px;
+}
+.qb-sql {
+  padding: 10px 12px;
+  background: var(--surface);
+}
+.qb-sql-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.qb-sql-bar .lbl {
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+.qb-sql .tp-sql {
+  margin: 0;
+}
 .run-params {
   display: flex;
   flex-direction: column;
@@ -4461,7 +4543,7 @@ table.busiest .bar-cell {
 }
 .tp-columns {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
   gap: 4px 12px;
   margin: 0;
   padding: 0;
@@ -4524,6 +4606,26 @@ table.busiest .bar-cell {
   font-size: 12px;
   color: var(--ink-2);
 }
+.tp-bucket {
+  width: max-content;
+}
+.tp-needs {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+.tp-needs li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 8px;
+}
+.tp-off {
+  color: var(--warn);
+}
 .tp-problem {
   margin: 0;
   font-size: 12.5px;
@@ -4533,4 +4635,92 @@ table.busiest .bar-cell {
   .tp-use {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+/* the tables joined to a template's source, and the form that joins one by hand */
+.tp-joins {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--line);
+}
+.tp-joins ul {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tp-joins li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-2);
+  font-size: 12.5px;
+}
+.tp-joins li .switch {
+  margin-left: auto;
+  font-weight: 400;
+}
+.tp-addjoin {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+.tp-addjoin select {
+  max-width: 360px;
+}
+.tp-manual {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+}
+.tp-manual-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+}
+.tp-manual-row .spacer {
+  flex: 1;
+}
+.tp-grouped {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.tp-group-head {
+  margin-bottom: 4px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+.tp-manual-row select {
+  flex: 1 1 150px;
+  width: auto;
+  min-width: 0;
+}
+.tp-manual-row > span {
+  flex: none;
+  color: var(--ink-2);
+}
+.tp-columns input {
+  flex: none;
+}
+.tp-columns .mono {
+  white-space: nowrap;
 }
