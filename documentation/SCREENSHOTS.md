@@ -110,9 +110,9 @@ SQL editor, the demo video and the architecture.
 </td>
 <td width="50%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-catalog.png">
-<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-catalog.png" alt="API Catalog: every saved query as a row of one wide table - identifier, status, description, tags, collection and who it is granted to, and more columns to the right - with a search box, a Columns chooser, Download CSV and Download JSON, and a summary row under the columns">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-catalog.png" alt="API Catalog: every saved query as a row of one wide table - identifier, an eye under Details that opens its flow in a popup, status, description, tags, collection and who it is granted to, and more columns to the right - with a search box, a Columns chooser, Download CSV and Download JSON, and a summary row under the columns">
 </a>
-<br><sub>API Catalog: every API in one searchable table, with the columns you choose and a CSV or JSON of what is shown</sub>
+<br><sub>API Catalog: every API in one searchable table, with the columns you choose, each one's flow a click away, and a CSV or JSON of what is shown</sub>
 </td>
 </tr>
 </table>
