@@ -2909,8 +2909,8 @@ fine for SDKs, agent frameworks and many clients, but not every hosted connector
 **Status: shipped (experimental, in 0.18).** `descriptions.py`: per table, column and connection (notes), written in
 the Console's schema browser or imported from database comments (PostgreSQL, MySQL, ClickHouse, DuckDB - integration
 tested on each); served with the schema, in `list_tables`, saved-query tool output schemas and a data dictionary MCP
-resource, only for reachable tables and marking masked columns; guide 47. Open: dbt docs import, example questions,
-approved joins as structured data rather than notes text.
+resource, only for reachable tables and marking masked columns; guide 47. Open: dbt docs import (proposed in ADR
+0038, #111), example questions, approved joins as structured data rather than notes text.
 
 **Impact:** an agent writing SQL sees table and column names and types - `orders.amt`, `cust_tier` - but not what
 they mean. Accuracy on ad-hoc questions depends on knowing that `amt` is net revenue in EUR excluding refunds, which
@@ -3453,3 +3453,22 @@ the same server as a few large analytics results, which can evict them, and give
 **Who it helps:** deployments whose cached queries differ in size and heat, and teams that run their own Valkey,
 Dragonfly or Redis. **Notes:** experimental at first; the ADR lists what to measure before it is accepted, and three
 open questions.
+
+## 111. Import a dbt project
+
+**Status: proposed in [ADR 0038](documentation/adr/0038-dbt-import.md) (2026-12-12), not built.** Many data teams keep
+their SQL in dbt. Today an API over dbt's tables is written again in QueryAPIGate, away from the dbt project, without
+`ref()`, and dbt's descriptions are copied by hand.
+
+- **`queryapigate import-dbt CONNECTION target/manifest.json`** reads the manifest `dbt compile` writes (dbt Core or
+  dbt Cloud) and writes a configuration file; `config diff` and `config apply` then save it, as with the Spring import.
+- **Analyses tagged `queryapigate` become saved queries:** the compiled SQL with its `:name` parameters, typed from
+  `meta.queryapigate`; description, typed result columns and masking from the analysis and its columns' `meta`.
+- **dbt's model and source docs become descriptions** for agents, closing #86's open "dbt docs import".
+- **Checks:** the manifest's adapter must fit the connection, and the relations it depends on must be in the
+  connection's catalogue (a manifest compiled for a developer's schema is caught here).
+- **`DELETE /api/v1/cache/entries?query=NAME`,** so a dbt job can clear the queries over what it rebuilt.
+
+**Who it helps:** teams on dbt, first on PostgreSQL, Redshift, DuckDB, ClickHouse and Trino; Snowflake, BigQuery and
+Databricks through the experimental JDBC connection type. **Notes:** experimental at first; a spike against dbt 1.8 to
+1.10 comes before it is accepted, and three open questions.

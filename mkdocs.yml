@@ -84,6 +84,7 @@ nav:
       - 0035 Async jobs and webhooks: documentation/adr/0035-async-jobs-and-webhooks.md
       - 0036 Cached queries on the data plane, and query shares: documentation/adr/0036-dataplane-response-cache-and-pool-shares.md
       - 0037 A cache server per query: documentation/adr/0037-cache-server-per-query.md
+      - 0038 Import a dbt project: documentation/adr/0038-dbt-import.md
   - Contributing: CONTRIBUTING.md
   - Code of conduct: CODE_OF_CONDUCT.md
   - Changelog: CHANGELOG.md

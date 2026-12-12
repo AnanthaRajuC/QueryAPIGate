@@ -46,6 +46,7 @@ one it supersedes.
 | [0035](0035-async-jobs-and-webhooks.md) | Async jobs and outbound webhooks: a long query answered later, and events pushed to a URL | Proposed |
 | [0036](0036-dataplane-response-cache-and-pool-shares.md) | The data plane serves cached queries from Python's cache in Redis, and each query gets a share of the pool and the threads | Accepted |
 | [0037](0037-cache-server-per-query.md) | Named cache servers, and a saved query chooses which one holds its cached responses | Proposed |
+| [0038](0038-dbt-import.md) | Import a dbt project: its analyses become saved queries, its docs become descriptions | Proposed |
 
 Statuses: **Proposed** (under discussion) → **Accepted** (in effect) → optionally **Superseded by NNNN** or
 **Deprecated**.
