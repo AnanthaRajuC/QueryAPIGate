@@ -197,9 +197,12 @@ documentation. #99 workspaces only if asked for.
     a Spring Data repository importer, experimental; MySQL keeps every `%` in a query's SQL. (0.57.0, 2026-12-06.)
 46. **0.58: The data plane graduates** - the Rust data plane in front of `/q/` is stable, under the compatibility
     promise, with its limits written down (ADR 0030). (0.58.0, 2026-12-06.)
-47. **1.0.0-rc1:** freeze; invite external users to upgrade real stores and report back. AWS against AWS graduates
+47. **0.59: Workspaces graduate** - workspaces are stable, under the compatibility promise, after a third boundary
+    review, their limits written down and a staged two-team run (ADR 0023); a live Home, per-API metrics, Integrations,
+    and the API Designer's Save as API in the Console. (0.59.0, 2026-12-12.)
+48. **1.0.0-rc1:** freeze; invite external users to upgrade real stores and report back. AWS against AWS graduates
     `aws_secrets` whenever an account to test it in exists - it doesn't hold up the freeze.
-48. **1.0.0.**
+49. **1.0.0.**
 
 ## 1. Per-key API permissions
 
@@ -3347,7 +3350,7 @@ a string.
 
 ## 107. What a production API needs, without building it
 
-**Status: built (2026-12-01, `feat/api-production-gaps`), unreleased.** Checked against common API practice - the
+**Status: built (2026-12-01, `feat/api-production-gaps`), shipped in 0.54.0.** Checked against common API practice - the
 OWASP API Security Top 10, REST design guides, what running an API in production takes - QueryAPIGate covered most of
 it already. Five gaps were left, each something a team would otherwise put in front of it:
 
@@ -3374,7 +3377,7 @@ them); outbound webhooks and async jobs (202, then poll) - an ADR first: ADR 003
 ## 108. Async jobs and outbound webhooks
 
 **Status: built, experimental, in [ADR 0035](documentation/adr/0035-async-jobs-and-webhooks.md) - Accepted
-2026-12-05, both phases; unreleased.** The last gap of
+2026-12-05, both phases; shipped in 0.57.0.** The last gap of
 #107's check against common API practice, and the use case parked on 2026-11-10 - a call starts work in the backend,
 and the result reaches the user's app when it's ready.
 
