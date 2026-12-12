@@ -120,6 +120,23 @@ SQL editor, the demo video and the architecture.
 <table>
 <tr>
 <td width="50%">
+<a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-templates.png">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-templates.png" alt="API templates: a grid of eight cards - paginated list, lookup by id, search with optional filters, KPI tile, time series, partner feed, agent tool and nightly export - each with the path a call takes on top (a key, the API, a cache, the database), a line on what it is, its features as chips and a Use template button; above them, tabs for Templates, Example scenarios and Recent, a filter box, and segments for All, Read, For agents and Delivery">
+</a>
+<br><sub>API templates: common shapes of an API, each built from a table of yours - or a whole example scenario, loaded on its own</sub>
+</td>
+<td width="50%">
+<a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-template-search.png">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-template-search.png" alt="Using the Search with optional filters template: numbered sections for the connection and table (examples, rental), the columns a caller may filter on, the columns it answers and its order; beside them, the SQL they make - each filter written (:film_id IS NULL OR film_id = :film_id) - its optional typed parameters, the cursor it pages by, and Open in New API">
+</a>
+<br><sub>A template, used: pick the table and a few choices, see the SQL and parameters, and New API opens filled in</sub>
+</td>
+</tr>
+</table>
+
+<table>
+<tr>
+<td width="50%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/collections-move.png">
 <img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/collections-move.png" alt="The Move to a collection drawer: choosing a collection previews which API keys will gain access to the query and which will lose it, and which roles will include it">
 </a>

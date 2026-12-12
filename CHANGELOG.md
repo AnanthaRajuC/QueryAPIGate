@@ -61,7 +61,26 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ## [Unreleased]
 
+### Added
+
+- **API templates** (Console, API, Templates): eight common shapes of an API - a paginated list (a keyset cursor on
+  the primary key), a lookup by id, a search with optional filters, a KPI tile (cached a minute), a time series
+  (totals per day between two dates, cached five minutes), a partner feed (personal columns masked, 60 runs a minute,
+  a collection of its own), an agent tool (described for MCP, with the columns' descriptions from the schema) and a
+  nightly export. Pick a connection, a table and a few choices, see the SQL and parameters they make, and New API opens
+  filled in to review and save - nothing is saved before that. Templates used last are under Recent, on that
+  browser. API Repository gains **From a template**. New API keeps a template's cache, rate limit and column
+  descriptions, and says what to do after saving.
+- **Load one example scenario at a time:** `POST /api/v1/examples` takes `{"scenarios": [...]}` - each with what it
+  needs (`example-executive` brings the two collections it spans) - and `GET /api/v1/examples` names the `scenarios`
+  installed in full. The Templates screen's **Example scenarios** tab loads them one by one; loading the rest later
+  completes them. Without a body it loads them all, as before.
+
 ### Changed
+
+- API Repository's examples line, when only some are loaded, says how many scenarios are in and offers **Load the
+  rest** (it said "an interrupted load" and **Finish loading**); `queryapigate examples status` names the complete
+  scenarios.
 
 - **CI:** the upgrade fixtures from 0.59.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.59.0.

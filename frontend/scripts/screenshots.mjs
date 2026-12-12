@@ -395,6 +395,12 @@ await shot('saved-query-columns', 900);
 await go('/catalog', '.cat-table tbody tr'); // API Catalog: every saved query as a row
 await shot('api-catalog', 860);
 
+// API templates: the gallery, then one built from a table - its choices beside the SQL and parameters they make
+await go('/templates', '.tp-card');
+await shot('api-templates', 900);
+await go('/templates/search?connection=examples&table=rental', '.tp-sql');
+await shot('api-template-search', 900);
+
 await go('/designer', '.cm-content');
 await pickConnection('examples');
 await page.locator('.cm-content').first().click();
