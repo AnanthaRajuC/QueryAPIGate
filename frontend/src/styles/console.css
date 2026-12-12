@@ -4303,6 +4303,88 @@ table.busiest .bar-cell {
   height: 300px;
   min-height: 140px;
 }
+/* API Designer, Build (QueryBuilder): a row per part of the query, then the SQL it writes */
+.run-build {
+  display: flex;
+  flex-direction: column;
+}
+.qb {
+  display: flex;
+  flex-direction: column;
+}
+.qb-row {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 12px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.qb-title {
+  padding-top: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.qb-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+.qb-body > select,
+.qb-body .tp-addjoin select {
+  width: auto;
+  max-width: 100%;
+}
+.qb-body .tp-joins,
+.qb-body .tp-columns,
+.qb-body .tp-grouped {
+  align-self: stretch;
+}
+.qb-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.qb-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.qb-item select,
+.qb-item input {
+  width: auto;
+  height: 28px;
+  font-size: 12.5px;
+}
+.qb-item input {
+  width: 160px;
+}
+.qb-limit {
+  width: 120px;
+}
+.qb-sql {
+  padding: 10px 12px;
+  background: var(--surface);
+}
+.qb-sql-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.qb-sql-bar .lbl {
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+.qb-sql .tp-sql {
+  margin: 0;
+}
 .run-params {
   display: flex;
   flex-direction: column;

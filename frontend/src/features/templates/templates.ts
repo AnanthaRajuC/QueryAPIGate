@@ -278,7 +278,7 @@ export function makeSource(dialect: string | undefined, base: Table, joins: Join
 export const columnOf = (src: Source, id: string) => src.columns.find((c) => c.id === id);
 
 /** FROM and each JOIN, a line each. */
-function fromLines(dialect: string | undefined, src: Source) {
+export function fromLines(dialect: string | undefined, src: Source) {
   const aliased = (table: Table, alias: string) =>
     tableRef(dialect, table) + (!src.joins.length || alias === table.name ? '' : ` ${ident(dialect, alias)}`);
   return [
@@ -290,7 +290,7 @@ function fromLines(dialect: string | undefined, src: Source) {
   ];
 }
 
-function selectList(dialect: string | undefined, src: Source, ids: string[]) {
+export function selectList(dialect: string | undefined, src: Source, ids: string[]) {
   const picked = src.columns.filter((c) => ids.includes(c.id));
   if (!src.joins.length && picked.length === src.base.columns.length) return '*';
   return picked.map((c) => (c.out === c.name ? c.expr : `${c.expr} AS ${ident(dialect, c.out)}`)).join(', ');
@@ -362,7 +362,7 @@ const hourOf = (dialect: string | undefined, column: string) => {
   return `date_trunc('hour', ${column})`;
 };
 
-const lines = (...parts: (string | false | undefined)[]) => parts.filter(Boolean).join('\n');
+export const lines = (...parts: (string | false | undefined)[]) => parts.filter(Boolean).join('\n');
 
 /** ", with film and customer" - what a description says of the joins. */
 const withJoins = (src: Source) =>

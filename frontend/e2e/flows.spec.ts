@@ -169,6 +169,53 @@ test('API Designer to a published API: run, save as API, draft, publish, call it
   await api(page, 'DELETE', '/api/v1/queries/e2e_film_title');
 });
 
+test('API Designer Build: totals over a join, an optional filter, run and saved as an API', async ({
+  page,
+}) => {
+  await openInSection(page, '/designer', 'API', /API Designer/);
+  await expect(page.getByRole('button', { name: 'Connection: examples' })).toBeVisible();
+  await page.getByRole('radio', { name: 'Build' }).click();
+  const build = page.getByRole('group', { name: 'Build the query' });
+  await build.getByRole('combobox', { name: 'Table', exact: true }).selectOption('rental');
+  await build
+    .getByRole('combobox', { name: 'Add a related table' })
+    .selectOption({ label: 'film · by rental.film_id' });
+  await build.getByRole('radio', { name: 'Totals' }).click();
+  await build
+    .getByRole('group', { name: 'Group by' })
+    .getByRole('checkbox', { name: 'film.category' })
+    .check();
+  await build.getByRole('button', { name: '+ Add a total' }).click();
+  await build.getByRole('combobox', { name: 'Total 2: what' }).selectOption('sum');
+  await build.getByRole('combobox', { name: 'Add a filter' }).selectOption({ label: 'film.rating' });
+  await build.getByRole('combobox', { name: 'Filter 1: value' }).selectOption('optional');
+  await build.getByRole('combobox', { name: 'Add a sort' }).selectOption({ label: 'count' });
+  await build.getByRole('combobox', { name: 'Sort 1: direction' }).selectOption('desc');
+  await expect(page.getByLabel('SQL')).toContainText('SUM(rental.amount) AS sum_amount');
+  // left empty, the optional rating filters nothing
+  await page.getByRole('button', { name: 'Run', exact: true }).click();
+  await expect(page.locator('.resbar').first()).toContainText('200 OK');
+  await expect(page.locator('#run-results-panel')).toContainText('sum_amount');
+  await page.getByRole('button', { name: 'Save as API' }).click();
+  const form = page.getByRole('form', { name: 'New API' });
+  await expect(form.getByLabel('query_parameters')).toHaveValue(/"required": false/);
+  await form.getByLabel('Filename').fill('e2e_rentals_by_category');
+  await form.getByLabel('Author').fill('e2e');
+  await form.getByLabel('Description').fill('Rentals and takings per category');
+  await form.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page).toHaveURL(/\/console\/queries\/e2e_rentals_by_category$/);
+  type Row = { category: string; count: number; sum_amount: number };
+  const all = (await (await api(page, 'GET', '/q/e2e_rentals_by_category')).json()) as Row[];
+  const pg = (await (await api(page, 'GET', '/q/e2e_rentals_by_category?rating=PG')).json()) as Row[];
+  expect(all.length).toBeGreaterThan(1);
+  expect(all.map((r) => r.count)).toEqual([...all.map((r) => r.count)].sort((a, b) => b - a));
+  const total = (rows: Row[]) => rows.reduce((n, r) => n + r.count, 0);
+  expect(total(pg)).toBeGreaterThan(0);
+  expect(total(pg)).toBeLessThan(total(all));
+  page.on('dialog', (dialog) => dialog.accept());
+  await api(page, 'DELETE', '/api/v1/queries/e2e_rentals_by_category');
+});
+
 test('Home updates live when a query runs elsewhere', async ({ page }) => {
   await open(page, '/', 'Home');
   await expect(page.locator('#home-requests-panel')).toBeVisible();
