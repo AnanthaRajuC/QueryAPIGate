@@ -260,6 +260,7 @@ describe('API Repository - detail and publishing', () => {
       ),
     ).toBeInTheDocument();
     await userEvent.click(await screen.findByRole('tab', { name: 'SQL' }));
+    await userEvent.click(screen.getByRole('tab', { name: /^Query plan/ }));
     const section = await waitFor(() => {
       const el = document.getElementById('plan-check');
       expect(el).not.toBeNull();
@@ -584,6 +585,37 @@ describe('API Repository - detail and publishing', () => {
     expect(within(detail()).getByRole('heading', { name: /^Query flow/ })).toBeInTheDocument();
   });
 
+  it("lists the SQL tab's sections down the left, opening on Parameters", async () => {
+    fakeBackend(baseRoutes());
+    renderAt('/queries/films');
+    await userEvent.click(within(await loadedDetail()).getByRole('tab', { name: 'SQL' }));
+    const list = within(detail()).getByRole('tablist', { name: 'SQL sections' });
+    expect(list).toHaveAttribute('aria-orientation', 'vertical');
+    expect(
+      within(list)
+        .getAllByRole('tab')
+        .map((t) => t.textContent),
+    ).toEqual([
+      'Parameters 1',
+      'Result columns experimental',
+      'Query',
+      'Query plan experimental',
+      'Query flow',
+    ]);
+    expect(within(list).getByRole('tab', { name: 'Parameters 1' })).toHaveAttribute('aria-selected', 'true');
+    const panel = within(detail()).getByRole('tabpanel');
+    expect(within(panel).getByRole('heading', { name: 'Parameters 1' })).toBeInTheDocument();
+    expect(within(panel).getByText('film_id')).toBeInTheDocument();
+    // one at a time
+    await userEvent.click(within(list).getByRole('tab', { name: 'Query' }));
+    expect(within(detail()).getAllByRole('tabpanel')).toHaveLength(1);
+    expect(within(detail()).getByRole('heading', { name: 'Query' })).toBeInTheDocument();
+    expect(within(detail()).getByRole('button', { name: 'Copy SQL' })).toBeInTheDocument();
+    expect(within(detail()).queryByText('film_id')).toBeNull();
+    await userEvent.click(within(list).getByRole('tab', { name: 'Query flow' }));
+    expect(within(detail()).getByRole('heading', { name: /^Query flow/ })).toBeInTheDocument();
+  });
+
   it('has ten tabs, in order', async () => {
     fakeBackend(baseRoutes());
     renderAt('/queries/films');
@@ -758,6 +790,7 @@ describe('API Repository - detail and publishing', () => {
     });
     renderAt('/queries/films');
     await userEvent.click(await screen.findByRole('tab', { name: 'SQL' }));
+    await userEvent.click(screen.getByRole('tab', { name: /^Result columns/ }));
     const section = await waitFor(() => {
       const el = document.getElementById('result-columns');
       expect(el).not.toBeNull();
@@ -807,6 +840,7 @@ describe('API Repository - detail and publishing', () => {
     });
     renderAt('/queries/films');
     await userEvent.click(await screen.findByRole('tab', { name: 'SQL' }));
+    await userEvent.click(screen.getByRole('tab', { name: /^Query plan/ }));
     const section = await waitFor(() => {
       const el = document.getElementById('plan-check');
       expect(el).not.toBeNull();
