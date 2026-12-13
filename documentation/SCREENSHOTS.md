@@ -33,10 +33,10 @@ SQL editor, the demo video and the architecture.
 <p align="center">
   <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/mcp.png">
     <img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/mcp.png"
-         alt="The MCP server screen: your saved queries listed as tools an AI agent can call over MCP, each marked read-only with its parameters and description and a 30-day MCP-activity column; above the list, the connect-a-client config snippet with the MCP server URL and X-API-Key header, and a reachability check" width="820">
+         alt="The MCP server screen on its Tools tab: above the tabs, a strip with the URL clients connect to, the process checked and running with its version, how agents sign in, the row cap and writes; below, a See as choice and your saved queries listed as tools an AI agent can call over MCP, each with its kind, read-only, its parameters (required ones starred), description and a 30-day MCP-activity column - one opened to its typed arguments and result columns, with Open in API Repository" width="820">
   </a>
   <br>
-  <sub>MCP server: your saved queries as governed tools for AI agents - read-only by default, with the connect snippet and a reachability check, the same identity, masking and audit as every other caller.</sub>
+  <sub>MCP server: your saved queries as governed tools for AI agents - seen as any key or role would see them, each opened to what an agent is told, with the same identity, masking and audit as every other caller.</sub>
 </p>
 
 <p align="center">

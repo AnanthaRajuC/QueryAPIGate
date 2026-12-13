@@ -504,8 +504,13 @@ await go('/security-posture', '#posture-score'); // what could be safer, with wh
 await shot('security-posture', 1100);
 await go('/caching', 'h1');
 await shot('caching', 760);
-await go('/mcp?tab=tools', '#mcp-tools table tbody tr'); // the Tools tab
-await shot('mcp', 1240);
+// MCP server: the Overview - the strip, agents' calls (the MCP process stopped above, so it isn't checked) - then the
+// Tools tab with one tool opened to its arguments and result
+await go('/mcp', '.mcp-overview .stat-tiles');
+await shot('mcp-overview', 1300);
+await go('/mcp?tab=tools', '#mcp-tools table tbody tr');
+await page.getByRole('button', { name: /example_film_lookup/ }).click();
+await shot('mcp', 1000);
 // Metrics: every API's runs over the last 24 hours - the APIs tab's table, the seeded traffic spread across them - and
 // the Live tab, this process's counters since it started (what /metrics serves to Prometheus)
 await go('/metrics?section=apis', '#metrics-apis tbody tr');

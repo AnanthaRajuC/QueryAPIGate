@@ -106,9 +106,31 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   would leave none can't be picked. The filters set show as chips under the toolbar, each removable, and are kept in
   the page's URL (`/console/catalog?status=Draft&tag=finance`), so a filtered catalog can be shared or bookmarked.
   The count, the summary row and the CSV and JSON downloads follow what is shown.
+- **The tools one key or role is listed over MCP**: `GET /api/v1/api-keys/{name}/mcp-tools` and
+  `GET /api/v1/roles/{name}/mcp-tools` return what `tools/list` gives an agent using that key, or signed in with that
+  role - the same listing the MCP server makes, by its grants (`access.read`, as reading the key or role is). And
+  `GET /api/v1/mcp/server` (`observe`): how the MCP server is set up - its port and public URL, whether agents may sign
+  in with OAuth (its issuer, scope, role and claims), the row cap on a result and whether tools can write. Never a
+  secret.
+- `GET /api/v1/mcp/tools` (and the per-key and per-role lists) say more of each tool: `query`, the saved query it runs
+  (null for a built-in one); `parameters`, each argument with its type, whether it is required and its description;
+  `columns`, its result's columns and their types when known; and `destructive` and `approval` for a write. `params`
+  stays. `GET /api/v1/mcp/status` adds `version`: what `queryapigate mcp` names on its `/health` - null when nothing
+  answers, or what answers isn't it.
 
 ### Changed
 
+- The Console's **MCP server** screen is rebuilt. Above its tabs, a strip: the URL clients connect to (with
+  **Copy**), the process - **Check now** asks its `/health`, and says *Running, v...* (and when that differs from the
+  Console's server), *Something else answers*, or *Not reachable* - how agents sign in, how many rows a result holds,
+  whether tools can write, and **Settings →**. The Reachability tab is gone into it (`?tab=reachability` opens the
+  Overview). **Overview** counts agents' calls over 24 hours, 7 or 30 days as tiles - calls, failed or refused, rows
+  read, masked results, ad-hoc SQL, write requests - and says why calls failed, by error code. **Tools** has **See
+  as**: any caller, or an agent using one API key or signed in with one role (`?as=key:<name>`); each tool opens to
+  its typed arguments, its result's columns and **Open in API Repository**, and its kind says whether it writes.
+  **Connect a client** is four steps - run it, give the agent an identity (a key, or OAuth sign-in when it is set up,
+  naming the issuer, scope and role), add it to a client, check it - with snippets for Claude Code, an mcpServers
+  file, VS Code and curl. The URL now ends in `/mcp/`: `/mcp` answers with a redirect a client may not follow.
 - API Repository's examples line, when only some are loaded, says how many scenarios are in and offers **Load the
   rest** (it said "an interrupted load" and **Finish loading**); `queryapigate examples status` names the complete
   scenarios.

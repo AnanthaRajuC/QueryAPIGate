@@ -288,11 +288,14 @@ answer. The first text block stays pure JSON. A caller-supplied `page_size` smal
 The OAuth settings are under [Sign-in for AI clients](#sign-in-for-ai-clients-oauth).
 
 These show up as a read-only "MCP server" section on the Console's Settings screen (BACKLOG #54) - the effective
-value and whether it's the default, same as every other setting there. The Console also has a dedicated **MCP**
-screen (in the sidebar) for the operational view, in three tabs: **Connect a client** shows the URL and header a
-client needs, **Reachability → Check now** tries a TCP connection to that port on `127.0.0.1` (only when asked -
-`GET /api/v1/mcp/status`), and **Tools** lists what `tools/list` returns in the current workspace
-(`GET /api/v1/mcp/tools`). Both are worked out by the
-REST server: the check only says whether *something* listens on that port on the same host, and the settings shown
-are the REST server's - an MCP process started with different variables isn't reflected. See
+value and whether it's the default, same as every other setting there. The Console also has a dedicated **MCP
+server** screen (in the sidebar) for the operational view. Above its tabs, a strip: the URL clients connect to, how
+agents sign in, the row cap and whether tools can write (`GET /api/v1/mcp/server`), and **Check now**, which connects to
+the MCP port on `127.0.0.1` and asks its `/health` for the version (only when asked - `GET /api/v1/mcp/status`). Then
+three tabs: **Overview** (agents' calls over 24 hours, 7 or 30 days, why calls failed, the tools by collection),
+**Tools** (what `tools/list` returns in the current workspace, `GET /api/v1/mcp/tools` - or, with **See as**, to one
+key or role, `GET /api/v1/api-keys/<name>/mcp-tools` and `/roles/<name>/mcp-tools` - each opening to its typed
+arguments and result columns) and **Connect a client** (snippets for Claude Code, an mcpServers file, VS Code and
+curl). All are worked out by the REST server: the check only reaches the same host, and the settings shown are the
+REST server's - an MCP process started with different variables isn't reflected. See
 [Check the MCP server from the Console](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/how-to/27-check-the-mcp-server-from-the-console.md).
