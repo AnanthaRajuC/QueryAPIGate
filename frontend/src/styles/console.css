@@ -6110,3 +6110,217 @@ table.busiest .bar-cell {
 .qf-summary {
   margin-top: 6px;
 }
+
+/* Agents (AgentsPage.tsx, AgentDetail.tsx): the totals as tiles; each row with who it signs in as - a warning badge
+   for a shared or full-rights credential - its calls against the busiest, and its failures as one bar split by kind
+   (refused by its grant, called wrong, stopped by a limit, failed); an agent opened below its row, in side tabs. */
+.agents-tiles {
+  margin: 0 0 14px;
+}
+.agent-badge {
+  display: inline-block;
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.agent-badge[data-kind='shared'],
+.agent-badge[data-kind='open'],
+.agent-badge[data-kind='admin'] {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+.agent-calls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.agent-track {
+  display: inline-block;
+  width: 64px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.agent-track > span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--accent);
+}
+.agent-track.adhoc > span {
+  background: var(--ink-3);
+}
+.agent-fail {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+}
+.agent-split {
+  display: inline-flex;
+  width: 64px;
+  height: 6px;
+  margin-left: 8px;
+  overflow: hidden;
+  border-radius: 3px;
+  gap: 1px;
+}
+.agent-seg {
+  display: inline-block;
+  min-width: 3px;
+  height: 6px;
+}
+.agent-seg.grant {
+  background: var(--warn);
+}
+.agent-seg.call {
+  background: var(--ink-3);
+}
+.agent-seg.limit {
+  background: light-dark(oklch(0.55 0.12 260), oklch(0.75 0.1 260));
+}
+.agent-seg.failed {
+  background: var(--danger);
+}
+.agent-legend {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.agent-legend .agent-seg {
+  width: 10px;
+  border-radius: 2px;
+  vertical-align: middle;
+}
+.agents-table tr.agent-open td {
+  border-bottom-color: transparent;
+}
+tr.agent-detail-row > td {
+  padding: 6px 18px 18px;
+  background: var(--surface-2);
+}
+.agent-detail .vtabbed {
+  grid-template-columns: 176px minmax(0, 1fr);
+}
+.agent-panel {
+  min-width: 0;
+  padding-top: 4px;
+}
+.agent-who {
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 13px;
+}
+.agent-who.warn {
+  border-color: var(--warn);
+}
+.agent-who p {
+  margin: 6px 0 0;
+  color: var(--ink-2);
+}
+.agent-who a,
+.agent-panel p a {
+  color: var(--ink-2);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.agent-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px 24px;
+  margin: 0 0 16px;
+}
+.agent-facts dt {
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+.agent-facts dd {
+  margin: 2px 0 0;
+  font-size: 13px;
+  color: var(--ink);
+}
+.agent-h {
+  margin: 0 0 8px;
+  font: 600 12.5px var(--sans);
+  color: var(--ink);
+}
+.agent-activity {
+  margin: 0;
+}
+.agent-activity svg {
+  display: block;
+  width: 100%;
+  height: 90px;
+}
+.agent-activity-base {
+  stroke: var(--line-strong, var(--line));
+}
+.agent-bar {
+  fill: var(--accent);
+}
+.agent-bar.failed {
+  fill: var(--danger);
+}
+.agent-activity figcaption {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 4px;
+  font: 11.5px var(--mono);
+  color: var(--ink-3);
+}
+.agent-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12.5px;
+}
+.agent-tools li {
+  display: grid;
+  grid-template-columns: minmax(0, 16rem) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+.agent-tools .agent-track {
+  width: 100%;
+  height: 8px;
+}
+.tag.agent-kind.grant {
+  border-color: var(--warn);
+  background: transparent;
+  color: var(--warn);
+}
+.tag.agent-kind.limit {
+  border-color: light-dark(oklch(0.55 0.12 260), oklch(0.75 0.1 260));
+  background: transparent;
+  color: light-dark(oklch(0.55 0.12 260), oklch(0.75 0.1 260));
+}
+.tag.agent-kind.failed {
+  border-color: var(--danger);
+  background: transparent;
+  color: var(--danger);
+}
+table.agent-refusals td,
+table.agent-calls td {
+  vertical-align: top;
+  font-size: 12.5px;
+}
+.agent-writes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  margin: 0 0 10px;
+  padding: 0;
+  list-style: none;
+}

@@ -24,7 +24,7 @@ export function useMcpServer() {
   });
 }
 
-export function useMcpTools(as: SeeAs = '') {
+export function useMcpTools(as: SeeAs = '', enabled = true) {
   const who = seeAsParts(as);
   return useQuery({
     queryKey: ['mcp', 'tools', as],
@@ -39,6 +39,7 @@ export function useMcpTools(as: SeeAs = '') {
         ).items;
       return unwrap(await api.GET('/api/v1/mcp/tools')).items;
     },
+    enabled,
     retry: false,
   });
 }
