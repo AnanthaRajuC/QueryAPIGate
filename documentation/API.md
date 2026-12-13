@@ -277,6 +277,35 @@ query that declares a **`keyset`** pages with a cursor instead:
   in costs what the first page does (offset page 9,000: 41 ms). A date, timestamp or decimal keyset is served by
   Python.
 
+### A parent row and its children in one call
+
+A form that captures a record and the rows that point at it - a person and their contacts, an order and its lines -
+can be one saved query. On PostgreSQL, a writable CTE inserts the parent and hands its new id to the children's
+`INSERT`:
+
+~~~json
+{
+    "name": "register_person",
+    "sql": "WITH p AS (INSERT INTO person (full_name) VALUES (:full_name) RETURNING id) INSERT INTO person_contact (person_id, kind, value) SELECT p.id, c.kind, c.value FROM p, unnest(ARRAY[:kinds], ARRAY[:vals]) AS c(kind, value) RETURNING person_id, kind, value",
+    "parameters": {"full_name": {"type": "str", "required": true},
+                   "kinds": {"type": "list", "items": "str"}, "vals": {"type": "list", "items": "str"}},
+    "connection_name": "crm", "description": "Register a person and their contacts", "publish": true
+}
+~~~
+
+`POST /q/register_person` with `{"params": {"full_name": "Asha Rao", "kinds": ["email", "phone"], "vals":
+["asha@example.com", "+91 98450 00000"]}}` writes the person and both contacts.
+
+- **One statement, so all of it or none:** a contact the database refuses (a `CHECK`, a foreign key) leaves no
+  person behind.
+- The children can come as two [list parameters](#parameter-rules) side by side, as here; as fixed fields
+  (`VALUES ('email', :email), ('phone', :phone)`); or as one JSON text, `json_to_recordset(CAST(:contacts AS json))`
+  - though its contents aren't checked by parameter rules, only by the database.
+- The answer is a page of the rows `RETURNING` gives (the page size), however many were written.
+- MySQL, MariaDB and SQLite don't allow an `INSERT` inside a `WITH`. On a database with stored procedures, a saved
+  `CALL register_person(:full_name, ...)` does the same in one call.
+- Send an [`Idempotency-Key`](#retrying-a-write-idempotency-key) with it, so a form submitted twice registers once.
+
 ### Retrying a write: `Idempotency-Key`
 
 A client whose write timed out, or whose connection dropped, doesn't know whether it ran. Sent with an
