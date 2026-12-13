@@ -428,9 +428,9 @@ export const CATALOG: Category[] = [
     ],
   },
   {
-    id: 'security',
-    title: 'Sign-in and secrets',
-    line: 'Your identity provider (Keycloak, Okta, Auth0, Entra ID, Cognito, Firebase) and your secret store.',
+    id: 'sign-in',
+    title: 'Sign-in',
+    line: 'Your identity provider (Keycloak, Okta, Auth0, Entra ID, Cognito, Firebase): people sign in to the Console with it, and hosted AI agents to the MCP server.',
     sections: [
       {
         title: 'Sign-in',
@@ -558,8 +558,15 @@ export const CATALOG: Category[] = [
           },
         ],
       },
+    ],
+  },
+  {
+    id: 'secrets',
+    title: 'Secrets',
+    line: "Your secret store: a connection's password named by reference and read when it opens - never written anywhere - and short-lived database logins.",
+    sections: [
       {
-        title: 'Secrets',
+        title: 'Secret stores',
         items: [
           {
             id: 'vault',
