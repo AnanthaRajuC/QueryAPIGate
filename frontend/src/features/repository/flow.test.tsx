@@ -249,6 +249,84 @@ describe('a query’s Flow tab', () => {
     expect(document.querySelector('.fg-canvas.grid')).toBeNull();
   });
 
+  it('lists what other screens show of a box picked: the first two lists open, the rest folded', async () => {
+    fakeBackend(routes());
+    renderAt('/queries/films');
+    const flow = await openFlow();
+    // a titled list in the Inspector, and its rows as "name: value"
+    const facts = (title: string) => {
+      const details = inspector().getByText(title, { selector: 'summary', exact: false }).closest('details')!;
+      const rows = [...details.querySelectorAll('.fg-rows > div')].map(
+        (div) => `${div.querySelector('dt')!.textContent}: ${div.querySelector('dd')!.textContent}`,
+      );
+      return { open: details.open, rows, details };
+    };
+
+    // an API key: itself and its limits open, what it reaches and its use folded
+    await userEvent.click(lane(flow, 'Who calls').getByRole('button', { name: /partner/ }));
+    expect(facts('Key').open).toBe(true);
+    expect(facts('Key').rows).toContain('Reaches this API: collection catalog');
+    expect(facts('Limits').open).toBe(true);
+    expect(facts('Limits').rows).toContain('Rate limit: 60/minute');
+    const reach = facts('Reach');
+    expect(reach.open).toBe(false);
+    expect(reach.rows).toContain('Collections: catalog');
+    await userEvent.click(within(reach.details).getByText('Reach', { exact: false }));
+    expect(facts('Reach').open).toBe(true);
+
+    // the endpoint, as Connect describes it
+    await userEvent.click(lane(flow, 'Ways in').getByRole('button', { name: /\/q\/films/ }));
+    expect(facts('Endpoint').rows).toEqual(
+      expect.arrayContaining(['Method: GET', 'X-Cache: HIT or MISS', 'Paging: ?page= and ?page_size=']),
+    );
+    expect(facts('Parameters').rows).toEqual(['film_id: integer · required']);
+
+    // each caller's rate limit, and the query's own
+    await userEvent.click(lane(flow, 'What applies').getByRole('button', { name: /Rate limits/ }));
+    expect(facts('This query, every caller').rows).toEqual(['Limits: none']);
+    expect(facts('Per caller').rows).toEqual(['partner (key): 60/minute', 'analyst (role): none']);
+
+    // the API's own settings
+    await userEvent.click(lane(flow, 'The API').getByRole('button', { name: /films/ }));
+    expect(facts('Saved query').rows).toContain('Collection: catalog');
+    expect(facts('Settings').rows).toEqual(
+      expect.arrayContaining(['Cache: 60 s', 'MCP tool: yes', 'Masking: 1 rule']),
+    );
+
+    // the export, as Exports shows it
+    await userEvent.click(lane(flow, 'Ways in').getByRole('button', { name: /nightly-films/ }));
+    expect(facts('Export').rows).toEqual(
+      expect.arrayContaining(['Destination: archive', 'Path: films/{date}.csv', 'Format: csv']),
+    );
+  });
+
+  it("counts a query's own limits as a rate limit, though no caller has one", async () => {
+    fakeBackend({
+      ...routes(),
+      'GET /api/v1/queries/films': () =>
+        jsonResponse(
+          {
+            ...PUBLISHED,
+            versions: [{ ...PUBLISHED.versions[0]!, rate_limit: '100/minute', max_concurrent: 2 }],
+          },
+          200,
+          { ETag: '"e1"' },
+        ),
+      'GET /api/v1/api-keys': () => ({
+        items: [apiKey('partner', { connections: [], collections: ['catalog'] })],
+      }),
+    });
+    renderAt('/queries/films');
+    const flow = await openFlow();
+    const rate = lane(flow, 'What applies').getByRole('button', { name: /Rate limits/ });
+    expect(rate).toHaveTextContent('The query');
+    await userEvent.click(rate);
+    const own = inspector()
+      .getByText('This query, every caller', { selector: 'summary', exact: false })
+      .closest('details')!;
+    expect(own).toHaveTextContent('Limits100/minute, 2 at once');
+  });
+
   it('hides the Inspector to a rail and folds the minimap, each kept on this browser', async () => {
     localStorage.removeItem('queryapigate-ui-flow-inspector-hidden');
     localStorage.removeItem('queryapigate-ui-flow-minimap-hidden');

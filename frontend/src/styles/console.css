@@ -5622,3 +5622,34 @@ table.busiest .bar-cell {
 #caller-limits td:first-child {
   white-space: nowrap;
 }
+/* the Inspector's facts about the box picked (flowFacts.ts): titled lists, folded after the first two */
+.fg-facts > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  list-style: none;
+}
+.fg-facts > summary::-webkit-details-marker {
+  display: none;
+}
+.fg-facts > summary::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 0.15s;
+}
+.fg-facts[open] > summary::before {
+  transform: rotate(45deg);
+}
+.fg-facts:not([open]) > summary {
+  margin-bottom: 0;
+}
+.fg-facts-n {
+  margin-left: auto;
+  font-family: var(--mono);
+  letter-spacing: 0;
+}

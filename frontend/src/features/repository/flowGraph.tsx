@@ -17,8 +17,9 @@ import { PASS_THROUGH } from './traffic';
 // The Flow tab's canvas: its lanes left to right on a board that zooms - every box the same size, a coloured rail for
 // its lane, the lines between them drawn from the layout (curves, dashed where a line is a copy or leads from
 // something that's off, a word on a few: "off", the cache's time, the database's kind), and the live runs over them
-// (LiveLines). A click on a box selects it: the Inspector beside the board says what it is, its numbers, what it
-// joins, and links to the screen that changes it. With nothing selected, the Inspector holds the tab's overview.
+// (LiveLines). A click on a box selects it: the Inspector beside the board says what it is, its numbers, the settings
+// and figures other screens show of it (its facts: limits, grants, the endpoint, the connection...), what it joins,
+// and links to the screen that changes it. With nothing selected, the Inspector holds the tab's overview.
 
 /** The board's measures, in its own pixels (before zoom). */
 const W = 200;
@@ -764,6 +765,22 @@ function Inspected({
           ))}
         </dl>
       </div>
+      {/* the first two open; the rest folded under their titles, a click away */}
+      {(node.facts ?? []).map((f, i) => (
+        <details key={`${node.id}:${f.title}`} className="fg-facts" open={i < 2}>
+          <summary className="fg-h">
+            {f.title} <span className="fg-facts-n">{f.rows.length}</span>
+          </summary>
+          <dl className="fg-rows">
+            {f.rows.map(([k, v]) => (
+              <div key={k}>
+                <dt>{k}</dt>
+                <dd>{v}</dd>
+              </div>
+            ))}
+          </dl>
+        </details>
+      ))}
       {near.length ? (
         <div>
           <h4 className="fg-h">Joined to</h4>
