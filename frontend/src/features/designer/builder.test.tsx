@@ -209,14 +209,16 @@ describe('Build - the screen', () => {
     const build = await screen.findByRole('group', { name: 'Build the query' });
     expect(screen.getByLabelText('SQL')).toHaveTextContent('SELECT * FROM film');
     // only some columns; one filter a caller must give, one they may
-    const columns = within(build).getByRole('group', { name: 'Columns' });
-    await userEvent.click(within(columns).getByRole('checkbox', { name: 'active' }));
+    // the table's columns come from its schema: wait for them, as for each part that renders after a change
+    const columns = await within(build).findByRole('group', { name: 'Columns' });
+    await userEvent.click(await within(columns).findByRole('checkbox', { name: 'active' }));
     await userEvent.click(within(columns).getByRole('checkbox', { name: 'rental_rate' }));
     await userEvent.selectOptions(within(build).getByLabelText('Add a filter'), 'rating');
     await userEvent.selectOptions(within(build).getByLabelText('Add a filter'), 'length');
     await userEvent.selectOptions(within(build).getByLabelText('Filter 2: comparison'), '>=');
     await userEvent.selectOptions(within(build).getByLabelText('Filter 2: value'), 'optional');
     await userEvent.selectOptions(within(build).getByLabelText('Add a sort'), 'title');
+    await waitFor(() => expect(screen.getByLabelText('SQL').textContent).toContain('ORDER BY title'));
     expect(screen.getByLabelText('SQL').textContent).toBe(
       [
         'SELECT film_id, title, rating, length',
@@ -227,8 +229,8 @@ describe('Build - the screen', () => {
       ].join('\n'),
     );
     // the parameter row has them, typed
-    expect(screen.getByLabelText('Type of :length_min')).toHaveValue('int');
-    await userEvent.type(screen.getByLabelText(':rating'), 'PG');
+    expect(await screen.findByLabelText('Type of :length_min')).toHaveValue('int');
+    await userEvent.type(await screen.findByLabelText(':rating'), 'PG');
     await userEvent.click(screen.getByRole('button', { name: 'Run' }));
     expect(await screen.findByText('PG')).toBeInTheDocument();
     // the optional one left empty is bound as NULL - filtering nothing
@@ -237,7 +239,7 @@ describe('Build - the screen', () => {
       params: { rating: 'PG', length_min: null },
     });
 
-    await userEvent.click(screen.getByRole('button', { name: 'Save as API' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Save as API' }));
     const form = await screen.findByRole('form', { name: 'New API' });
     expect(
       JSON.parse((within(form).getByLabelText('query_parameters') as HTMLTextAreaElement).value),

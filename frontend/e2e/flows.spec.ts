@@ -212,7 +212,8 @@ test('API Designer Build: totals over a join, an optional filter, run and saved 
   const total = (rows: Row[]) => rows.reduce((n, r) => n + r.count, 0);
   expect(total(pg)).toBeGreaterThan(0);
   expect(total(pg)).toBeLessThan(total(all));
-  page.on('dialog', (dialog) => dialog.accept());
+  // off its page first: the page still reads its metrics, and would get 404s once it's gone
+  await openInSection(page, '/designer', 'API', /API Designer/);
   await api(page, 'DELETE', '/api/v1/queries/e2e_rentals_by_category');
 });
 
@@ -302,6 +303,29 @@ test('a collection: rename it and its grants follow', async ({ page }) => {
   const role = await (await api(page, 'GET', '/api/v1/roles/example-dashboard')).json();
   expect(role.collections).toEqual(['e2e-dashboard']);
   await api(page, 'PATCH', '/api/v1/collections/e2e-dashboard', { name: 'examples-dashboard' });
+});
+
+test('a collection: create it from a query, granted to a key at once', async ({ page }) => {
+  const before = await (await api(page, 'GET', '/api/v1/api-keys/example-partner')).json();
+  try {
+    await openInSection(page, '/queries/new/collection', 'API', /API Repository/);
+    const form = page.getByRole('form', { name: 'New collection' });
+    await form.getByLabel('Name').fill('e2e-ops');
+    await form.getByRole('searchbox', { name: 'Filter queries' }).fill('overdue');
+    await form.getByRole('checkbox', { name: 'example_kpi_overdue', exact: true }).check();
+    await form.getByRole('checkbox', { name: 'Grant key example-partner' }).check();
+    await expect(page.locator('#newcollection-summary')).toContainText('key example-partner');
+    await form.getByRole('button', { name: 'Create collection' }).click();
+    await expect(page.getByText('Created e2e-ops with 1 query, granted to 1 key or role')).toBeVisible();
+    await expect(page).toHaveURL(/\/queries\/example_kpi_overdue$/);
+    const key = await (await api(page, 'GET', '/api/v1/api-keys/example-partner')).json();
+    expect([...key.collections].sort()).toEqual([...before.collections, 'e2e-ops'].sort());
+    const query = await (await api(page, 'GET', '/api/v1/queries/example_kpi_overdue')).json();
+    expect(query.collection).toBe('e2e-ops');
+  } finally {
+    await api(page, 'PATCH', '/api/v1/queries/example_kpi_overdue', { collection: 'examples-dashboard' });
+    await api(page, 'PATCH', '/api/v1/api-keys/example-partner', { collections: before.collections });
+  }
 });
 
 test('a collection: import a bundle - the preview, then the queries', async ({ page }) => {

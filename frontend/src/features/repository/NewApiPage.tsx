@@ -2,7 +2,8 @@ import { Link, useLocation, useSearchParams } from 'react-router';
 
 import { PageTitle } from '@/components/PageTitle';
 
-import { NewCollectionForm, QueryForm, type QueryStarter } from './forms';
+import { QueryForm, type QueryStarter } from './forms';
+import { NewCollectionForm } from './NewCollection';
 
 // New API and New collection, as screens of their own (/queries/new/api, /queries/new/collection) - like New API key
 // and New role: the drawer had outgrown its width. Under /queries, so the API Repository's tab stays lit, and two
@@ -61,7 +62,7 @@ export function NewCollectionPage() {
         title="New collection"
         sub="A group of saved queries: grant a key the collection, and it can call every query in it."
       />
-      <NewCollectionForm page />
+      <NewCollectionForm />
     </>
   );
 }

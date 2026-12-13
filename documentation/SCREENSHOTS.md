@@ -104,9 +104,9 @@ SQL editor, the demo video and the architecture.
 <tr>
 <td width="50%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/saved-query-flow.png">
-<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/saved-query-flow.png" alt="A saved query's Flow tab in full view: a card per lane, left to right - its roles, with a dashed line to each key made from them and a solid one to signed-in users; who calls it (API keys, signed-in users, an agent, administrators), each with its runs in the last 24 hours; its REST endpoint and MCP tool with theirs; what applies on the way, green when on and dashed when off (authentication, rate limits, IP allow-list, masking); the API itself with its runs and p95; its response cache, with its hit share; the database it reads, and the tables, each joined to the database it's in; and, as runs come in, dots travelling the lines from caller to database, a red one for a run that failed">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/saved-query-flow.png" alt="A saved query's Flow tab in full view, the query's name and tabs in the top bar: a board of same-size boxes on a dotted grid, each lane's colour down its boxes' edge, left to right - its roles, with a dashed line to each key made from them and a solid one to signed-in users; who calls it (API keys, signed-in users, an agent, administrators), each with its runs in the last 24 hours; its REST endpoint and MCP tool with theirs; what applies on the way, dashed and labelled off when it isn't applied (authentication, rate limits, IP allow-list, masking); the API itself with its runs and p95; its response cache with its hit share, the line into it labelled with its TTL; the database it reads, the line into it labelled with its dialect; and its tables. Curved lines join the lanes, with dots travelling them as runs come in. Zoom, Fit, Grid, Live and exit full view buttons sit at the board's bottom right, and a minimap of the whole flow, the part in view framed, at its bottom left; beside it, the Inspector, which can be hidden to a rail, shows the rate limits box picked: applied to this API, its limits, the boxes it is joined to and Open in API Keys">
 </a>
-<br><sub>A query's Flow, in full view: everything the API touches, from the roles and keys that can call it to the tables it reads - with the last 24 hours on every box, and its runs live along the lines</sub>
+<br><sub>A query's Flow, in full view: everything the API touches, from the roles and keys that can call it to the tables it reads - the last 24 hours on every box, its runs live along the lines, and the box picked in the Inspector</sub>
 </td>
 <td width="50%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-catalog.png">
@@ -147,13 +147,19 @@ SQL editor, the demo video and the architecture.
 
 <table>
 <tr>
-<td width="50%">
+<td width="33%">
+<a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/new-collection.png">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/new-collection.png" alt="The New collection screen: a name, with the collections that exist as chips to add to instead; its queries picked from a table - each with its description, connection, the collection it is in now and whether it is published - with a search box, All, In no collection and Chosen filters and a box to choose all shown; Who can call it, listing the API keys and roles to grant it, one key and one role ticked; who gains or loses access from the move; and a summary beside them of the name, queries, connections, the collections they leave and who it is granted to">
+</a>
+<br><sub>New collection: pick its queries from a searchable table and grant it to keys and roles in the same step</sub>
+</td>
+<td width="33%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/collections-move.png">
 <img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/collections-move.png" alt="The Move to a collection drawer: choosing a collection previews which API keys will gain access to the query and which will lose it, and which roles will include it">
 </a>
 <br><sub>Collections: grant a key a whole group of queries - and see exactly which keys gain or lose access before a query moves</sub>
 </td>
-<td width="50%">
+<td width="33%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/caching.png">
 <img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/caching.png" alt="Caching screen: response cache backend, entry count, hit rate, hits and misses, and the list of saved queries with a cache_ttl set, each with a 30-day activity sparkline">
 </a>

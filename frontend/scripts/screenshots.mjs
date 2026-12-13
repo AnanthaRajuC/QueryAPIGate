@@ -358,10 +358,12 @@ await page.locator('[data-subtab="flow"]').click(); // everything the API touche
 await page.waitForSelector('section[aria-label="Tables"] .flow-node');
 // the cache's hit share and the database's queries a second, live: two reads of /metrics, 5 s apart
 await page.waitForSelector('section[aria-label="Cache"] .flow-node:has-text("hits")', { timeout: 20_000 });
-// in full view: the sidebar, the list and the query's head out of the way, so every lane has room
-await page.getByRole('button', { name: 'Full view' }).click();
+// it opens in full view: the sidebar, the list and the query's head out of the way, the board filling the rest - wide
+// enough for every lane at 90%, with its rate limits picked so the Inspector shows them
+await page.setViewportSize({ width: 2340, height: 1240 });
 await wait(900);
-await shot('saved-query-flow', 1000);
+await page.locator('.flow-node[data-id="rate"]').click();
+await shot('saved-query-flow', 1240, 2340);
 await page.keyboard.press('Escape');
 await wait(400);
 await stopTraffic();
@@ -379,6 +381,20 @@ await page.locator('[data-subtab="limits"]').click(); // its own limits for ever
 await page.waitForSelector('#limits-save');
 await wait(500);
 await shot('query-limits', 900);
+
+// New collection: a name, its first queries picked from a table, and a key granted it at once - not created
+await go('/queries/new/collection', '#nc-name');
+await page.fill('#nc-name', 'store-ops');
+await page.getByRole('checkbox', { name: 'example_kpi_overdue', exact: true }).check();
+await page.getByRole('checkbox', { name: 'example_recent_rentals', exact: true }).check();
+await page.getByRole('checkbox', { name: 'Grant key example-dashboard' }).check();
+await page.getByRole('checkbox', { name: 'Grant role example-dashboard' }).check();
+await page.evaluate(() => {
+  document.querySelector('.nc-table')?.scrollTo(0, 0);
+  document.querySelector('.page-head')?.scrollIntoView({ block: 'start' });
+});
+await wait(600);
+await shot('new-collection', 1240);
 
 // A query's result columns and their types (ADR 0034), a section down the left of its SQL tab: what
 // /openapi.json and MCP tell callers

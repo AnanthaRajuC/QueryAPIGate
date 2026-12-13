@@ -1,4 +1,5 @@
 import { useState, type ReactElement } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate, useLocation } from 'react-router';
 
 import { ApiError } from '@/api/client';
@@ -6,6 +7,7 @@ import { useApiKeys, useCan, useRoles } from '@/app/data';
 import { Empty, Loading, useFeedback } from '@/app/feedback';
 import { useWorkspaceInUse } from '@/app/workspaceHooks';
 import { DEFAULT_WORKSPACE } from '@/auth/workspace';
+import { useFlowFull } from '@/lib/flowFull';
 
 import {
   planNote,
@@ -104,6 +106,7 @@ export function QueryDetail({ name }: { name: string | undefined }) {
 }
 
 function Detail({ query, etag }: { query: Query; etag: string | null }) {
+  const full = useFlowFull();
   const latest = query.versions[query.versions.length - 1]!;
   // Home's request rows open a query on its History tab, at the version that ran
   const opened = useLocation().state as { tab?: string; version?: number } | null;
@@ -150,6 +153,21 @@ function Detail({ query, etag }: { query: Query; etag: string | null }) {
       {count !== undefined ? <span className="count">{count ? String(count) : ''}</span> : null}
     </button>
   );
+
+  // in full view the tabs move up into the header, after the query's name, so the tab below has the screen
+  const slot = full ? document.getElementById('header-tabs') : null;
+  const inHeader = (tabs: ReactElement) =>
+    slot
+      ? createPortal(
+          <div className="top-tabs">
+            <span className="top-tabs-name" title={query.name}>
+              {query.name}
+            </span>
+            {tabs}
+          </div>,
+          slot,
+        )
+      : tabs;
 
   return (
     <div id="query-detail" className="panel detail">
@@ -252,18 +270,20 @@ function Detail({ query, etag }: { query: Query; etag: string | null }) {
           ) : null}
         </dl>
         <StatStrip stats={stats.data} />
-        <div className="subtabs" role="tablist" aria-label={query.name}>
-          {tabButton('run', 'Run')}
-          {tabButton('sql', 'SQL')}
-          {tabButton('history', 'History', runs.length)}
-          {tabButton('metrics', 'Metrics')}
-          {tabButton('access', 'Access')}
-          {tabButton('flow', 'Flow')}
-          {tabButton('cache', 'Cache')}
-          {tabButton('limits', 'Limits')}
-          {tabButton('lifecycle', 'Lifecycle')}
-          {tabButton('connect', 'Connect')}
-        </div>
+        {inHeader(
+          <div className="subtabs" role="tablist" aria-label={query.name}>
+            {tabButton('run', 'Run')}
+            {tabButton('sql', 'SQL')}
+            {tabButton('history', 'History', runs.length)}
+            {tabButton('metrics', 'Metrics')}
+            {tabButton('access', 'Access')}
+            {tabButton('flow', 'Flow')}
+            {tabButton('cache', 'Cache')}
+            {tabButton('limits', 'Limits')}
+            {tabButton('lifecycle', 'Lifecycle')}
+            {tabButton('connect', 'Connect')}
+          </div>,
+        )}
       </div>
       <div className="d-body">
         {tab === 'run' && <RunTab query={query} v={v} />}

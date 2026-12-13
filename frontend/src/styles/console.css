@@ -2703,6 +2703,46 @@ table.cat-table td.cat-details-col {
 .flow-popup-version {
   margin: 0 0 8px;
 }
+/* a query's Run tab: the result's views as tabs down the left (SideTabs), its actions listed under them */
+.res-tabbed {
+  padding: 12px;
+  gap: 20px;
+}
+.res-side {
+  position: sticky;
+  top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.res-side .vtabs {
+  position: static;
+}
+.res-actions {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.res-view {
+  min-width: 0;
+}
+.res-view .table-wrap,
+.res-view .res-pre {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.res-headers {
+  overflow: auto;
+}
+.res-headers td {
+  font-size: 11.5px;
+  padding: 5px 10px;
+}
+.res-headers td:first-child {
+  white-space: nowrap;
+}
+.res-headers td:last-child {
+  overflow-wrap: anywhere;
+}
 .cat-desc {
   display: inline-block;
   max-width: 360px;
@@ -2838,249 +2878,730 @@ body.flow-full #queries-panel,
 body.flow-full #query-detail .d-head > :not(.subtabs) {
   display: none;
 }
+/* ...the query's tabs moved up into the header (QueryDetail.tsx), after its name: the breadcrumbs make way, the
+   search box moves right */
+#header-tabs {
+  display: flex;
+  align-self: stretch;
+  min-width: 0;
+}
+#header-tabs:empty {
+  display: none;
+}
+body.flow-full #query-detail .d-head,
+body.flow-full header.top .crumbs {
+  display: none;
+}
+body.flow-full .search-wrap {
+  justify-content: flex-end;
+}
+body.flow-full #global-search {
+  max-width: 300px;
+}
+.top-tabs {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  height: 100%;
+}
+.top-tabs-name {
+  max-width: 220px;
+  padding-right: 12px;
+  border-right: 1px solid var(--line);
+  overflow: hidden;
+  font: 600 12.5px var(--mono);
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.top-tabs .subtabs {
+  flex-wrap: nowrap;
+  align-self: stretch;
+  margin: 0;
+  padding: 0;
+  border-bottom: 0;
+}
+.top-tabs .subtabs button {
+  padding: 0 8px;
+  white-space: nowrap;
+}
+.top-tabs .subtabs button.on::after {
+  bottom: 0;
+}
 body.flow-full .split {
   grid-template-columns: minmax(0, 1fr);
 }
 body.flow-full main {
   padding-top: 14px;
-}
-body.flow-full .flow-lane {
-  max-width: 300px;
+  padding-bottom: 14px;
 }
 
-.flow-scroll {
-  overflow-x: auto;
-  padding: 4px 0 8px;
+/* The Flow tab's board (flowGraph.tsx): lanes on a canvas that zooms, the Inspector beside it. Each lane's colour is
+   --lane, set by its .fg-c-* class. */
+.fg-c-roles {
+  --lane: light-dark(oklch(0.55 0.17 295), oklch(0.74 0.14 295));
 }
-/* Lanes are cards side by side, all as tall as the tallest; one arrow between two lanes, and a line per link where a
-   lane draws its own (a role to its keys, a database to its tables). */
-.flow-canvas {
+.fg-c-callers {
+  --lane: light-dark(oklch(0.55 0.15 255), oklch(0.72 0.13 255));
+}
+.fg-c-ways {
+  --lane: light-dark(oklch(0.62 0.14 85), oklch(0.84 0.14 92));
+}
+.fg-c-applies {
+  --lane: light-dark(oklch(0.58 0.17 15), oklch(0.74 0.15 15));
+}
+.fg-c-api {
+  --lane: var(--accent);
+}
+.fg-c-cache {
+  --lane: light-dark(oklch(0.62 0.15 55), oklch(0.78 0.14 55));
+}
+.fg-c-db {
+  --lane: light-dark(oklch(0.56 0.12 230), oklch(0.76 0.11 230));
+}
+.fg-c-tables {
+  --lane: light-dark(oklch(0.58 0.15 130), oklch(0.82 0.16 130));
+}
+.fg {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 280px;
+  gap: 14px;
+  align-items: start;
+}
+.fg-main {
   position: relative;
-  display: flex;
-  align-items: stretch;
-  gap: 20px;
-  min-width: min-content; /* the lanes share the width down to their least, then it scrolls */
-  padding: 4px 2px;
+  min-width: 0;
+}
+.fg-canvas {
+  min-height: 280px;
+  max-height: calc(72vh / var(--zoom, 1));
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background-color: var(--bg);
+}
+.fg-canvas.grid {
+  background-image: radial-gradient(var(--line-strong) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+body.flow-full .fg-canvas {
+  max-height: none; /* its height is the screen's rest, set by flowGraph.tsx */
+}
+.fg-sizer {
+  position: relative;
+}
+.fg-world {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
 }
 .flow-lines {
   position: absolute;
-  inset: 0;
-  z-index: 1;
+  top: 0;
+  left: 0;
+  overflow: visible;
   pointer-events: none;
 }
-.flow-lines path {
-  fill: none;
-  stroke: var(--line-strong);
-  stroke-width: 1.5;
-}
-.flow-lines path.arrow {
-  stroke: var(--ink-3);
-}
-.flow-lines marker path {
-  fill: var(--ink-3);
-  stroke: none;
-}
-.flow-lines path.copy,
-.flow-legend path.copy {
-  stroke-dasharray: 4 3;
-}
-.flow-legend {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 20px;
-  margin: 12px 0 0;
-  font-size: 12.5px;
-}
-.flow-legend span {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-}
+.flow-lines path,
 .flow-legend path {
   fill: none;
   stroke: var(--line-strong);
   stroke-width: 1.5;
 }
-.flow-key {
-  width: 11px;
-  height: 11px;
-  border: 1.5px solid var(--line-strong);
-  border-radius: 3px;
+.flow-lines path.copy,
+.flow-legend path.copy {
+  stroke: light-dark(oklch(0.55 0.17 295), oklch(0.74 0.14 295));
+  stroke-dasharray: 5 4;
 }
-.flow-key.on {
-  border-color: var(--accent);
-  background: var(--accent);
+.flow-lines path.off {
+  stroke-dasharray: 4 4;
+  opacity: 0.6;
 }
-.flow-lane {
-  position: relative;
+.flow-legend path.live {
+  stroke: color-mix(in oklab, var(--accent) 55%, transparent);
+  stroke-width: 3;
+}
+.fg-world .live-lines {
+  z-index: 1;
+}
+.fg-lane {
+  position: absolute;
+  top: 0;
+}
+.fg-lane h3 {
+  position: absolute;
+  top: 10px;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  font: 600 12.5px var(--sans);
+  color: var(--ink);
+  white-space: nowrap;
+}
+.fg-lane h3 svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: var(--ink-3);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.fg-swatch {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--lane);
+}
+.flow-count {
+  font-weight: 400;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+.fg-group {
+  position: absolute;
+  left: 0;
+  right: 0;
+}
+.fg-group h4 {
+  margin: 0;
+  height: 22px;
+  font: 600 10px var(--sans);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+/* a box: the same size everywhere, its lane's colour down its left edge */
+.flow-node {
+  position: absolute;
+  left: 0;
+  z-index: 2;
   display: flex;
   flex-direction: column;
-  flex: 1 1 0;
-  gap: 8px;
-  min-width: 140px;
-  max-width: 250px;
-  /* sized by the row, never by a long name inside it - and its boxes lay out by its width (below) */
-  container: flow-lane / inline-size;
-  padding: 10px;
+  width: 200px;
+  height: 94px;
+  padding: 9px 10px 0 13px;
+  overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: 8px;
   background: var(--surface);
-}
-.flow-lane.self {
-  border-color: color-mix(in oklab, var(--accent) 45%, var(--line));
-  background: color-mix(in oklab, var(--accent) 5%, var(--surface));
-}
-.flow-lane h3 {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0 7px;
-  margin: 2px 2px 4px;
-  font: 600 13px var(--sans);
   color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.08);
+  transition:
+    border-color 0.12s,
+    box-shadow 0.12s;
 }
-.flow-lane h3 svg,
-.flow-icon svg {
+.flow-node:hover {
+  border-color: var(--line-strong);
+}
+.flow-node:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.flow-node.selected {
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 3px var(--accent-soft),
+    0 10px 28px rgb(0 0 0 / 0.18);
+}
+.flow-node.muted {
+  border-style: dashed;
+  background: transparent;
+  opacity: 0.62;
+}
+.flow-node.warn {
+  border-color: color-mix(in oklab, var(--warn) 60%, var(--line));
+}
+.flow-node.self {
+  border-color: color-mix(in oklab, var(--accent) 50%, var(--line));
+  background: color-mix(in oklab, var(--accent) 6%, var(--surface));
+}
+.fg-rail {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 3px;
+  background: var(--lane);
+}
+.flow-node.muted .fg-rail {
+  background: var(--line-strong);
+}
+.fg-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.flow-icon {
+  display: inline-flex;
   flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  background: color-mix(in oklab, var(--lane) 16%, transparent);
+  color: var(--lane);
+}
+.flow-icon svg {
   width: 15px;
   height: 15px;
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.7;
+  stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.flow-lane h3 svg {
+.flow-node.muted .flow-icon {
+  background: var(--surface-2);
   color: var(--ink-3);
 }
-.flow-lane.self h3 svg {
-  color: var(--accent);
-}
-.flow-count {
-  white-space: nowrap; /* "2 of 5 on" moves to a line of its own, whole */
-  font-weight: 400;
-  color: var(--ink-3);
-}
-.flow-group {
+.fg-names {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  min-width: 0;
 }
-.flow-group + .flow-group {
-  margin-top: 6px;
+.flow-title {
+  overflow: hidden;
+  font: 600 12px var(--mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.flow-group h4 {
-  margin: 0 2px -2px;
-  font: 500 10.5px var(--sans);
-  letter-spacing: 0.04em;
+.flow-kicker {
+  overflow: hidden;
+  font-size: 11px;
+  color: var(--ink-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fg-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-top: 7px;
+  padding-top: 5px;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+.fg-foot > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.flow-detail {
+  font-size: 11px;
+  color: var(--ink-2);
+}
+.fg-foot .flow-stat {
+  margin: 0;
+  font-size: 11px;
+}
+.fg-foot:empty {
+  display: none;
+}
+.fg-edge-label {
+  position: absolute;
+  z-index: 1;
+  padding: 1px 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--ink-2);
+  font: 600 9.5px var(--mono);
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.fg-edge-label.off {
+  color: var(--ink-3);
+  border-style: dashed;
+}
+/* zoom, fit and grid, over the board's bottom right */
+.fg-tools {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+}
+.fg-tools button {
+  height: 26px;
+  min-width: 26px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  cursor: pointer;
+}
+.fg-tools button:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+.fg-tools button[aria-pressed='true'] {
+  background: var(--surface-3);
+  color: var(--ink);
+}
+.fg-zoom {
+  width: 42px;
+  font: 12px var(--mono);
+  text-align: center;
+  color: var(--ink);
+}
+.fg-sep {
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  background: var(--line);
+}
+/* the minimap, over the board's bottom left */
+.fg-mini {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  z-index: 3;
+  padding: 6px 8px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.fg-mini.hidden {
+  padding-bottom: 6px;
+}
+.fg-mini-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 6px;
+  font: 600 10px var(--sans);
+  letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--ink-3);
 }
-.flow-node {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  min-width: 0; /* a long one-line detail ends in "…", never widens the box */
-  padding: 8px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface-2);
-  color: var(--ink);
-  text-decoration: none;
+.fg-mini.hidden .fg-mini-head {
+  margin-bottom: 0;
 }
-a.flow-node:hover,
-a.flow-node:focus-visible {
-  border-color: var(--line-strong);
-  background: color-mix(in oklab, var(--ink) 4%, var(--surface-2));
-}
-.flow-icon {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: var(--surface);
-  color: var(--ink-2);
-}
-/* What applies: on - a tinted tile; off - a dashed one */
-.flow-node.on .flow-icon {
-  border-color: color-mix(in oklab, var(--accent) 35%, transparent);
-  background: color-mix(in oklab, var(--accent) 16%, var(--surface));
-  color: var(--accent);
-}
-.flow-node.muted .flow-icon {
-  border-style: dashed;
-  border-color: var(--line-strong);
-  background: transparent;
-  color: var(--ink-3);
-}
-.flow-node.warn .flow-icon {
-  border-color: color-mix(in oklab, var(--warn) 45%, transparent);
-  color: var(--warn);
-}
-.flow-text {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-  max-width: 100%;
-}
-.flow-node.muted {
-  color: var(--ink-3);
-}
-.flow-kicker {
-  font-size: 11.5px;
-  color: var(--ink-3);
-}
-/* a long name breaks after _ . / - (FlowBox marks them), mid-word only when one part can't fit */
-.flow-title {
-  font: 600 12px var(--mono);
-  overflow-wrap: anywhere;
-}
-/* the API itself: a big tile over its text */
-.flow-node.self {
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px;
-  border-color: color-mix(in oklab, var(--accent) 55%, var(--line));
-  background: color-mix(in oklab, var(--accent) 8%, var(--surface));
-}
-.flow-node.self .flow-icon {
-  width: 36px;
-  height: 36px;
-  border: 0;
-  border-radius: 10px;
-  background: var(--accent);
-  color: var(--surface);
-}
-.flow-node.self .flow-icon svg {
+.fg-mini-head button {
   width: 20px;
   height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-2);
+  font: 14px var(--mono);
+  line-height: 1;
+  cursor: pointer;
 }
-.flow-node.muted .flow-title {
-  font-family: var(--sans);
+.fg-mini-head button:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+.fg-mini svg {
+  display: block;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg);
+  cursor: pointer;
+  touch-action: none;
+}
+.fg-mini rect {
+  fill: var(--lane);
+}
+.fg-mini rect.muted {
+  fill: var(--line-strong);
+}
+.fg-mini rect.picked {
+  stroke: var(--ink);
+  stroke-width: 8;
+}
+.fg-mini rect.fg-mini-view {
+  fill: color-mix(in oklab, var(--accent) 10%, transparent);
+  stroke: var(--accent);
+  stroke-width: 6;
+  vector-effect: non-scaling-stroke;
+}
+/* the Inspector */
+.fg-inspector {
+  position: sticky;
+  top: 12px;
+  max-height: calc(72vh / var(--zoom, 1));
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.fg-inspector-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 10px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.fg.inspector-hidden {
+  grid-template-columns: minmax(0, 1fr) 40px;
+}
+.fg-inspector.hidden {
+  overflow: hidden;
+}
+.fg-rail-open {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 100%;
+  min-height: 160px;
+  padding: 10px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font: 600 12.5px var(--sans);
+  cursor: pointer;
+}
+.fg-rail-open:hover {
+  color: var(--ink);
+  background: var(--surface-2);
+}
+.fg-rail-open svg,
+.fg-hide svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.fg-rail-label {
+  writing-mode: vertical-rl;
+}
+.fg-rail-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.fg-inspector-head .fg-hide {
+  margin-right: -4px;
+}
+.fg-inspector-head .fg-tag + .fg-hide {
+  margin-left: 4px;
+}
+.fg-inspector-head h3 {
+  margin: 0;
+  font-size: 13.5px;
+}
+.fg-tag {
+  margin-left: auto;
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface-2);
+  font: 11px var(--mono);
+  color: var(--ink-2);
+}
+.fg-inspector-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px;
+}
+.fg-picked {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.fg-picked .flow-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+}
+.fg-picked-name {
+  font: 600 13px var(--mono);
+  word-break: break-all;
+}
+.fg-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface-2);
+  font-size: 12.5px;
   font-weight: 500;
 }
-.flow-detail {
-  overflow: hidden;
-  font-size: 11.5px;
+.fg-state i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.fg-state.off i {
+  background: transparent;
+  border: 1.5px dashed var(--ink-3);
+}
+.fg-desc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
   color: var(--ink-2);
+}
+.fg-h {
+  margin: 0 0 8px;
+  font: 600 10.5px var(--sans);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.fg-rows {
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+.fg-rows > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+.fg-rows > div:last-child {
+  border-bottom: 0;
+}
+.fg-rows dt {
+  flex: none;
+  color: var(--ink-3);
+}
+.fg-rows dd {
+  margin: 0;
+  font-family: var(--mono);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.fg-near {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.fg-near button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px 8px 3px 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--surface-2);
+  color: var(--ink);
+  font: 11px var(--mono);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+}
+.fg-near-name {
+  overflow: hidden;
   text-overflow: ellipsis;
 }
-/* a narrow lane: the tile over the text, so the name has the box's whole width */
-@container flow-lane (max-width: 189px) {
-  .flow-node:not(.self) {
-    flex-direction: column;
-    gap: 6px;
+.fg-near-lane {
+  flex: none;
+  font-family: var(--sans);
+  color: var(--ink-3);
+}
+.fg-near button:hover {
+  border-color: var(--line-strong);
+}
+.fg-open {
+  justify-content: center;
+  border-color: color-mix(in oklab, var(--accent) 45%, var(--line));
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.flow-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.flow-legend li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.flow-legend svg,
+.flow-legend .flow-key {
+  flex: none;
+}
+.flow-key {
+  display: inline-block;
+  width: 26px;
+  height: 14px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 3px;
+}
+.flow-key.on {
+  border: 1px solid color-mix(in oklab, var(--accent) 50%, var(--line));
+  background: var(--accent-soft);
+}
+.live-toggle {
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  cursor: pointer;
+}
+.live-toggle.paused .live-dot {
+  background: var(--ink-3);
+  animation: none;
+}
+@media (max-width: 1100px) {
+  .fg,
+  .fg.inspector-hidden {
+    grid-template-columns: minmax(0, 1fr);
   }
-  .flow-node:not(.self) .flow-icon {
-    width: 24px;
-    height: 24px;
+  .fg-rail-open {
+    flex-direction: row;
+    justify-content: center;
+    min-height: 0;
+  }
+  .fg-rail-label {
+    writing-mode: horizontal-tb;
+  }
+  .fg-inspector {
+    position: static;
+    max-height: none;
   }
 }
 
@@ -3805,12 +4326,31 @@ a.hf-box:hover {
   left: 0;
   pointer-events: none;
 }
+/* full view: Live and leaving full view at the end of the board's toolbar, what the numbers leave out under them in
+   the Inspector */
+.fg-tools .live-label {
+  height: 26px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+}
+.fg-tools .flow-full-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+.fg-notes {
+  margin: 8px 0 0;
+}
+.fg-notes .flow-note {
+  font-size: 11.5px;
+  line-height: 1.45;
+}
 .flow-bar .live-label {
   align-self: flex-start;
   margin: 2px 10px 0 auto;
-}
-.flow-canvas .live-lines {
-  z-index: 1; /* over the lanes, as their own lines are */
 }
 .live-line path {
   fill: none;
@@ -4764,5 +5304,119 @@ table.busiest .bar-cell {
   flex: none;
 }
 .tp-columns .mono {
+  white-space: nowrap;
+}
+
+/* New collection (NewCollection.tsx): existing names to add to, the queries table, and the keys and roles to grant */
+.nc-bad {
+  color: var(--danger);
+}
+.nc-warn {
+  color: var(--warn);
+}
+.nc-existing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.nc-chip {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font: 11.5px var(--mono);
+  cursor: pointer;
+}
+.nc-chip:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+.nc-chip.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.nc-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.nc-toolbar .grant-filter {
+  flex: 1 1 260px;
+  max-width: 420px;
+  margin: 0;
+}
+.nc-table {
+  max-height: 460px;
+  overflow: auto;
+}
+.nc-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.nc-table td {
+  vertical-align: top;
+}
+.nc-table td:nth-child(n + 3) {
+  white-space: nowrap;
+}
+.nc-table .nc-pick {
+  width: 34px;
+}
+.nc-table tr.on td {
+  background: var(--accent-soft);
+}
+.nc-query {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  cursor: pointer;
+}
+.nc-desc {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 12px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.nc-grants {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 18px;
+}
+.nc-grants h3 {
+  margin: 0 0 8px;
+  font: 600 12px var(--sans);
+  color: var(--ink-3);
+}
+.nc-grant-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 320px;
+  overflow: auto;
+}
+.nc-grant {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+}
+.nc-grant input {
+  flex: none;
+}
+.nc-grant .mono {
+  flex: none;
+  white-space: nowrap;
+}
+.nc-grant .hint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }

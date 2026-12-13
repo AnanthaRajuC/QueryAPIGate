@@ -111,6 +111,35 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 - API Catalog has a **Details** column beside the identifier: its eye opens that API's Flow tab in a popup - who
   calls it, what applies, its cache, database and tables, at the version that is served - with **Open in API
   Repository** to go on there. The CSV and JSON downloads leave it out.
+- A query's **Run** tab lays out a run's result as the SQL tab does: **Rows**, **Headers** and **Chart** (when a
+  column is numeric) are tabs down the left, one shown at a time, Rows and Headers with their count; **Copy**,
+  **Download** and **Copy as TSV** are listed under them. They were a row of buttons above the rows. The API
+  Designer's results are unchanged.
+- **New collection** (Console, API Repository) is rebuilt. Its queries are picked from a table - each with its
+  description, connection, the collection it is in now and whether it is published - searched by name, description,
+  tag, connection or collection, filtered to All, In no collection or Chosen, with a box to choose every query shown.
+  The collections that exist are listed under the name, to add to one instead (the button then says **Add to
+  collection**). A new **Who can call it** section grants the collection to API keys and roles in the same step, for
+  a caller with `access.write`: the queries move first, which makes the collection, then each key or role picked
+  gains it, keeping what it had. The summary adds the queries' connections and who it is granted to, and says when
+  a chosen query is a draft or no one is granted it yet.
+- A query's **Flow** tab (and the API Catalog's flow popup) is a board: every box the same size, its lane's colour
+  down its edge, on a canvas that zooms (**−**, **+**, **Fit**, with a dotted **Grid** to switch off) and scrolls when
+  the lanes are wider than the page. Lines curve between the lanes and name what they carry where it helps (`sqlite`,
+  `60 s`, `off` from a policy that isn't on). A box is now picked rather than followed: the **Inspector** beside the
+  board shows what it is, whether a policy is applied to this API or available but off, what it is joined to (each
+  one a click away), and **Open in API Keys →** (or Roles, Caching, Connections...) to change it there. With nothing
+  picked, it shows the last 24 hours and how to read the board. **Live** is a switch: paused, the lines keep their
+  numbers without the dots. Policies are shown on or off, not switched here - they are changed where they live.
+  The tab opens in full view, the sidebar collapsed (Esc or its button leaves it). There, the query's tabs move up
+  into the top bar after its name - the breadcrumbs make way and the search box moves right, in the Metrics tab's
+  full view too - and the line of numbers over the board goes: they are in the Inspector, with what they leave out,
+  and **Live** and leaving full view are at the end of the board's toolbar. The board takes the rest of
+  the screen: the flow is fitted to it both ways and centred, a wide one spreading its boxes down the height it
+  would otherwise leave empty. The Inspector can be hidden to a rail, giving the board its width (a dot on the rail
+  says a box is picked), and a **minimap** at the board's bottom left shows the whole flow, each box in its lane's
+  colour and the part in view framed - a click or a drag on it moves the view. Both can be folded, and stay as they
+  were left on that browser.
 
 - **CI:** the upgrade fixtures from 0.59.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.59.0.

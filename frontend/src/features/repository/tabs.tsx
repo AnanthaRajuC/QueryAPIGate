@@ -232,6 +232,7 @@ export function RunTab({ query, v }: { query: Query; v: QueryVersion }) {
           result={result}
           running={running}
           filename={query.name}
+          layout="side"
           onPage={(n) => void run(n)}
           onPageSize={(n) => {
             setSize(n);
