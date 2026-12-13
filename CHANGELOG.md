@@ -111,6 +111,10 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 - API Catalog has a **Details** column beside the identifier: its eye opens that API's Flow tab in a popup - who
   calls it, what applies, its cache, database and tables, at the version that is served - with **Open in API
   Repository** to go on there. The CSV and JSON downloads leave it out.
+- A query's **Run** tab lays out a run's result as the SQL tab does: **Rows**, **Headers** and **Chart** (when a
+  column is numeric) are tabs down the left, one shown at a time, Rows and Headers with their count; **Copy**,
+  **Download** and **Copy as TSV** are listed under them. They were a row of buttons above the rows. The API
+  Designer's results are unchanged.
 
 - **CI:** the upgrade fixtures from 0.59.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.59.0.
