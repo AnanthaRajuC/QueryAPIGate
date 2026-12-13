@@ -517,7 +517,14 @@ await go('/metrics?section=apis', '#metrics-apis tbody tr');
 await shot('metrics');
 await go('/metrics?section=live', '.stat-tiles');
 await shot('metrics-live');
+// Audit log: the hash chain strip, the tiles, entries by day - one change opened to its fields before and after
 await go('/audit-log', 'table.grid tbody tr');
+const changed = page
+  .locator('tr[data-seq]', { has: page.locator('.tag.act', { hasText: /^(update|set)_/ }) })
+  .first()
+  .locator('.audit-toggle');
+if (await changed.count()) await changed.click();
+await wait(400);
 await shot('audit-log', 1000);
 
 // The how-to guides' own shots (guide-NN-*.png, in how-to/NN-*.md): the forms, tabs and screens the tour above

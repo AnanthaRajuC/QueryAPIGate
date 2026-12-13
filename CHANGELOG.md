@@ -133,6 +133,14 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   **Connect a client** is four steps - run it, give the agent an identity (a key, or OAuth sign-in when it is set up,
   naming the issuer, scope and role), add it to a client, check it - with snippets for Claude Code, an mcpServers
   file, VS Code and curl. The URL now ends in `/mcp/`: `/mcp` answers with a redirect a client may not follow.
+- The Console's **Audit log** screen is rebuilt. Entries are grouped by day, over the last 24 hours, 7 or 30 days or
+  all of it, narrowed by area (connections, saved queries, keys and roles, administrators and sign-in, workspaces,
+  delivery, agent writes, server), action, person, how they signed in, one target, and text - all kept in the URL
+  (`?q=` still opens it filtered). Tiles: changes, the people who made them, those made with the shared admin key or
+  on an open server, removals, refused sign-ins. Each row says how its actor signed in, links to its target while it
+  exists, and opens to every field before and after, its place in the hash chain, and **Everything on** its target or
+  **by** its actor. For a server-wide role, a line says whether the hash chain is intact and where the log is
+  streamed. **Load older entries** reads past the first page; **Export JSON** and **Export CSV** write what is shown.
 - The Console's **Approvals** screen is rebuilt. Tabs by status, each with its count (`?status=`, Waiting by
   default), narrowed to one agent or tool (`?agent=`, `?query=`, from the Agents screen's **Writes asked**), a filter
   and sortable columns; tiles for what needs a person now - writes waiting and the oldest's wait, those expiring

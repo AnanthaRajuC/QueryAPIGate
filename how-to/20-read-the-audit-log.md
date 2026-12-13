@@ -10,10 +10,16 @@ runs - those are the [run history](../documentation/API.md#run-history).
 
 ## Read it
 
-In the Console: **Observability → Audit log** - newest first, with an action filter and a search box over actor,
-target and time. **Export** downloads what's shown as JSON.
+In the Console: **Observability → Audit log** - newest first, grouped by day. Narrow it to the last 24 hours, 7 or
+30 days, to an area (connections, saved queries, keys and roles, administrators and sign-in, ...), an action, a
+person, how they signed in, or text over actor, target and time - all kept in the URL, so a filtered view can be
+shared. Tiles count what to look at first: changes made with the shared admin key or on an open server (no one person
+named), removals, and refused sign-ins. Each row says how its actor signed in and links to its target while it still
+exists; it opens to every field before and after, its place in the hash chain, and **Everything on** its target or
+**by** its actor. For a server-wide role, a line above says whether the hash chain is intact (as `queryapigate audit
+verify` checks it) and where the log is streamed. **Export JSON** and **Export CSV** download what's shown.
 
-[![The Audit log: newest first, each row with its time, actor, action and target, an action filter and a search box above](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/audit-log.png)](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/audit-log.png)
+[![The Audit log: a line saying the hash chain is intact, tiles for changes, the people who made them, changes with the shared admin key, removals and refused sign-ins, filters for window, area, action, sign-in and person, and entries grouped by day - each with its time, who and how they signed in, the action, the target and the change, one opened to its fields before and after beside its place in the hash chain](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/audit-log.png)](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/audit-log.png)
 
 *Observability → Audit log.*
 
