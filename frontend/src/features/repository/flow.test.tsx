@@ -111,7 +111,7 @@ const routes = () => ({
 });
 
 const openFlow = async () => {
-  await userEvent.click(await screen.findByRole('tab', { name: 'Flow' }));
+  await userEvent.click(await screen.findByRole('tab', { name: 'Flow Diagram' }));
   return within(await screen.findByRole('group', { name: 'Everything films touches' }));
 };
 const lane = (flow: ReturnType<typeof within>, name: string) => within(flow.getByRole('region', { name }));
@@ -128,7 +128,7 @@ const opens = async (box: HTMLElement) => {
   return inspector().getByRole('link', { name: /^Open in / });
 };
 
-describe('a query’s Flow tab', () => {
+describe('a query’s Flow Diagram tab', () => {
   it('shows everything the API touches, left to right, each box inspected with a link to where it is changed', async () => {
     fakeBackend(routes());
     renderAt('/queries/films');
@@ -247,6 +247,84 @@ describe('a query’s Flow tab', () => {
     await userEvent.click(grid);
     expect(grid).toHaveAttribute('aria-pressed', 'false');
     expect(document.querySelector('.fg-canvas.grid')).toBeNull();
+  });
+
+  it('lists what other screens show of a box picked: the first two lists open, the rest folded', async () => {
+    fakeBackend(routes());
+    renderAt('/queries/films');
+    const flow = await openFlow();
+    // a titled list in the Inspector, and its rows as "name: value"
+    const facts = (title: string) => {
+      const details = inspector().getByText(title, { selector: 'summary', exact: false }).closest('details')!;
+      const rows = [...details.querySelectorAll('.fg-rows > div')].map(
+        (div) => `${div.querySelector('dt')!.textContent}: ${div.querySelector('dd')!.textContent}`,
+      );
+      return { open: details.open, rows, details };
+    };
+
+    // an API key: itself and its limits open, what it reaches and its use folded
+    await userEvent.click(lane(flow, 'Who calls').getByRole('button', { name: /partner/ }));
+    expect(facts('Key').open).toBe(true);
+    expect(facts('Key').rows).toContain('Reaches this API: collection catalog');
+    expect(facts('Limits').open).toBe(true);
+    expect(facts('Limits').rows).toContain('Rate limit: 60/minute');
+    const reach = facts('Reach');
+    expect(reach.open).toBe(false);
+    expect(reach.rows).toContain('Collections: catalog');
+    await userEvent.click(within(reach.details).getByText('Reach', { exact: false }));
+    expect(facts('Reach').open).toBe(true);
+
+    // the endpoint, as Connect describes it
+    await userEvent.click(lane(flow, 'Ways in').getByRole('button', { name: /\/q\/films/ }));
+    expect(facts('Endpoint').rows).toEqual(
+      expect.arrayContaining(['Method: GET', 'X-Cache: HIT or MISS', 'Paging: ?page= and ?page_size=']),
+    );
+    expect(facts('Parameters').rows).toEqual(['film_id: integer · required']);
+
+    // each caller's rate limit, and the query's own
+    await userEvent.click(lane(flow, 'What applies').getByRole('button', { name: /Rate limits/ }));
+    expect(facts('This query, every caller').rows).toEqual(['Limits: none']);
+    expect(facts('Per caller').rows).toEqual(['partner (key): 60/minute', 'analyst (role): none']);
+
+    // the API's own settings
+    await userEvent.click(lane(flow, 'The API').getByRole('button', { name: /films/ }));
+    expect(facts('Saved query').rows).toContain('Collection: catalog');
+    expect(facts('Settings').rows).toEqual(
+      expect.arrayContaining(['Cache: 60 s', 'MCP tool: yes', 'Masking: 1 rule']),
+    );
+
+    // the export, as Exports shows it
+    await userEvent.click(lane(flow, 'Ways in').getByRole('button', { name: /nightly-films/ }));
+    expect(facts('Export').rows).toEqual(
+      expect.arrayContaining(['Destination: archive', 'Path: films/{date}.csv', 'Format: csv']),
+    );
+  });
+
+  it("counts a query's own limits as a rate limit, though no caller has one", async () => {
+    fakeBackend({
+      ...routes(),
+      'GET /api/v1/queries/films': () =>
+        jsonResponse(
+          {
+            ...PUBLISHED,
+            versions: [{ ...PUBLISHED.versions[0]!, rate_limit: '100/minute', max_concurrent: 2 }],
+          },
+          200,
+          { ETag: '"e1"' },
+        ),
+      'GET /api/v1/api-keys': () => ({
+        items: [apiKey('partner', { connections: [], collections: ['catalog'] })],
+      }),
+    });
+    renderAt('/queries/films');
+    const flow = await openFlow();
+    const rate = lane(flow, 'What applies').getByRole('button', { name: /Rate limits/ });
+    expect(rate).toHaveTextContent('The query');
+    await userEvent.click(rate);
+    const own = inspector()
+      .getByText('This query, every caller', { selector: 'summary', exact: false })
+      .closest('details')!;
+    expect(own).toHaveTextContent('Limits100/minute, 2 at once');
   });
 
   it('hides the Inspector to a rail and folds the minimap, each kept on this browser', async () => {
@@ -512,7 +590,7 @@ describe('a query’s Flow tab', () => {
     localStorage.setItem('queryapigate-ui-side-collapsed', '0');
     fakeBackend(routes());
     renderAt('/queries/films');
-    await screen.findByRole('tab', { name: 'Flow' });
+    await screen.findByRole('tab', { name: 'Flow Diagram' });
     expect(document.body).not.toHaveClass('flow-full');
     await openFlow();
     expect(document.body).toHaveClass('flow-full');
@@ -521,7 +599,7 @@ describe('a query’s Flow tab', () => {
     // board; Live and leaving full view at the end of its toolbar
     const header = within(document.getElementById('header-tabs')!);
     expect(header.getByText('films')).toBeInTheDocument();
-    expect(header.getByRole('tab', { name: 'Flow' })).toHaveAttribute('aria-selected', 'true');
+    expect(header.getByRole('tab', { name: 'Flow Diagram' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByText(/Last 24 hours, all versions:/)).toBeNull();
     const tools = within(screen.getByRole('toolbar', { name: 'Board' }));
     expect(tools.getByRole('button', { name: 'Exit full view' })).toHaveAttribute('aria-pressed', 'true');
@@ -540,7 +618,7 @@ describe('a query’s Flow tab', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Full view' }));
     await userEvent.click(screen.getByRole('tab', { name: 'SQL' }));
     expect(document.body).not.toHaveClass('flow-full');
-    await userEvent.click(screen.getByRole('tab', { name: 'Flow' }));
+    await userEvent.click(screen.getByRole('tab', { name: 'Flow Diagram' }));
     await waitFor(() => expect(document.body).toHaveClass('flow-full'));
   });
 

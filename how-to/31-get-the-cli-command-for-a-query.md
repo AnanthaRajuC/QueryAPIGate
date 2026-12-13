@@ -5,7 +5,7 @@ name, parameters and a dated output path filled in - copied from the Console ins
 
 ## Step 1: Open the query's CLI command
 
-**API Repository → (the query) → Connect → CLI**. For `example_rentals_since` from the
+**API Repository → (the query) → Connect → CLI export**. For `example_rentals_since` from the
 [example APIs](05-try-the-built-in-example-apis.md):
 
 ```bash
@@ -15,21 +15,23 @@ queryapigate export 'example_rentals_since' \
   --out '/exports/example_rentals_since_{date}.csv'
 ```
 
-**Copy command** puts it on the clipboard.
+The copy button at its top right puts it on the clipboard.
 
-[![example_rentals_since in API Repository with Connect open on CLI: queryapigate export 'example_rentals_since' --param 'since=2000-01-01' --format csv --out '/exports/example_rentals_since_{date}.csv'](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-31-cli-tab.png)](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-31-cli-tab.png)
+[![example_rentals_since in API Repository with Connect open on CLI export: queryapigate export 'example_rentals_since' --param 'since=2000-01-01' --format csv --out '/exports/example_rentals_since_{date}.csv'](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-31-cli-tab.png)](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-31-cli-tab.png)
 
-*Connect → CLI for `example_rentals_since`.*
+*Connect → CLI export for `example_rentals_since`.*
 
 How each line is built:
 
-- **`--param`** - one per parameter a caller supplies. A parameter with a `default` shows that default (`since`
-  above); one without shows a placeholder such as `'film_id=<film_id>'`, and the tab reminds you to replace it.
+- **`--param`** - one per parameter the call needs: every required one, and an optional one with an `example` or a
+  `default`. Its value is the parameter's own example, default or first allowed value (`since` above), or a number's
+  minimum; a required text parameter with none of those shows a placeholder such as `'title=YOUR_TITLE'`, and the
+  section reminds you to replace it.
   Parameters filled from a signed-in user's token (`from_claim`) are left out - there's no token on the command line.
 - **`--format csv`** - change it to `tsv`, `ndjson` or `parquet` if you prefer.
 - **`--out`** - `/exports/<name>_{date}.csv`; `{date}` becomes today's date (`YYYY-MM-DD`) when it runs.
 
-The tab is for the **published** version. On a draft or an older version it says so instead - `queryapigate export`
+The section is for the **published** version. On a draft or an older version it says so instead - `queryapigate export`
 always runs the published one.
 
 ## Step 2: Run it where the store is
@@ -49,7 +51,7 @@ so the file outlives the container).
 ## The same, for curl
 
 **curl**, beside it under **Connect**, gives the equivalent HTTP request - the same parameters, against `/q/<name>` with an API
-key. For an export, add `stream=true` so the whole result comes back in one response instead of a page:
+key - in any format; **Code** gives it in Python, JavaScript or Java. For an export, add `stream=true` so the whole result comes back in one response instead of a page:
 
 ```bash
 curl 'http://127.0.0.1:5000/q/example_rentals_since?since=2026-10-01&stream=true&format=csv' \

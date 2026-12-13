@@ -5,17 +5,19 @@ import { ApiError } from '@/api/client';
 import { useApiKeys, useRoles } from '@/app/data';
 import { Loading } from '@/app/feedback';
 
-import { useQueryDetail } from './api';
+import { useQueryDetail, type Query, type QueryVersion } from './api';
 import { FlowTab } from './flow';
 import { queryReach } from './reach';
 
-// An API's Flow tab in a popup - the API Catalog's Details column opens it, so a row's flow can be read without
+// An API's Flow Diagram tab in a popup - the API Catalog's Details column opens it, so a row's flow can be read without
 // leaving the table. The same FlowTab the API Repository shows, at the version that is served (the newest draft for
-// an API never published), without full view. Esc, the backdrop and × close it; focus goes back to what opened it.
+// an API never published), without full view - though, as in full view, the board takes the popup's height, its
+// numbers in the Inspector. Esc, the backdrop and × close it; focus goes back to what opened it.
 
 export function FlowPopup({ name, onClose }: { name: string; onClose: () => void }) {
   const titleId = useId();
   const close = useRef<HTMLButtonElement>(null);
+  const detail = useQueryDetail(name);
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     close.current?.focus();
@@ -28,18 +30,29 @@ export function FlowPopup({ name, onClose }: { name: string; onClose: () => void
       opener?.focus();
     };
   }, [onClose]);
+  const query = detail.data?.data;
+  // the version that is served - the newest draft for an API never published
+  const v = query
+    ? (query.versions.find((x) => x.version === query.published_version) ??
+      query.versions[query.versions.length - 1])
+    : undefined;
 
+  // one slim row of a head, and the board given the rest of the screen (FlowTab's inPopup: as in full view)
   return (
     <>
       <div className="backdrop" onClick={onClose} />
       <div className="flow-popup" role="dialog" aria-modal="true" aria-labelledby={titleId}>
-        <div className="drawer-head">
-          <div>
-            <div className="kicker">Flow</div>
-            <h3 id={titleId}>{name}</h3>
-          </div>
+        <div className="flow-popup-head">
+          <span className="kicker">Flow</span>
+          <h3 id={titleId}>{name}</h3>
+          {query && v && (
+            <span className="hint">
+              Version {v.version}
+              {query.published_version === v.version ? ', the one served' : ', a draft - never published'}
+            </span>
+          )}
           <span className="spacer" />
-          <Link className="btn" to={`/queries/${encodeURIComponent(name)}`} state={{ tab: 'flow' }}>
+          <Link className="btn sm" to={`/queries/${encodeURIComponent(name)}`} state={{ tab: 'flow' }}>
             Open in API Repository
           </Link>
           <button ref={close} type="button" className="btn ghost icon" aria-label="Close" onClick={onClose}>
@@ -47,30 +60,26 @@ export function FlowPopup({ name, onClose }: { name: string; onClose: () => void
           </button>
         </div>
         <div className="flow-popup-body">
-          <PopupFlow name={name} />
+          {detail.isPending ? (
+            <Loading />
+          ) : detail.isError ? (
+            <div className="hint">
+              {detail.error instanceof ApiError && detail.error.code === 'query_not_found'
+                ? `There is no saved query named “${name}”.`
+                : detail.error.message}
+            </div>
+          ) : (
+            query && v && <PopupFlow query={query} v={v} />
+          )}
         </div>
       </div>
     </>
   );
 }
 
-function PopupFlow({ name }: { name: string }) {
-  const detail = useQueryDetail(name);
+function PopupFlow({ query, v }: { query: Query; v: QueryVersion }) {
   const keys = useApiKeys();
   const roles = useRoles();
-  if (detail.isPending) return <Loading />;
-  if (detail.isError)
-    return (
-      <div className="hint">
-        {detail.error instanceof ApiError && detail.error.code === 'query_not_found'
-          ? `There is no saved query named “${name}”.`
-          : detail.error.message}
-      </div>
-    );
-  const query = detail.data.data;
-  const v =
-    query.versions.find((x) => x.version === query.published_version) ??
-    query.versions[query.versions.length - 1]!;
   const reach = queryReach(
     keys.data ?? {},
     roles.data ?? {},
@@ -79,12 +88,6 @@ function PopupFlow({ name }: { name: string }) {
     v.connection_name,
   );
   return (
-    <>
-      <p className="hint flow-popup-version">
-        Version {v.version}
-        {query.published_version === v.version ? ', the one served' : ', a draft - never published'}
-      </p>
-      <FlowTab query={query} v={v} reach={reach} keys={keys.data ?? {}} roles={roles.data ?? {}} inPopup />
-    </>
+    <FlowTab query={query} v={v} reach={reach} keys={keys.data ?? {}} roles={roles.data ?? {}} inPopup />
   );
 }

@@ -1,34 +1,38 @@
 import { useQuery } from '@tanstack/react-query';
 import { createContext, useCallback, useContext, useState, type ReactNode } from 'react';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 
-import { api, unwrap, type Schemas } from '@/api/client';
+import { api, unwrap } from '@/api/client';
 import { useAllQueries, useCollections } from '@/app/data';
 import { Loading } from '@/app/feedback';
-import { EyeIcon } from '@/components/icons';
+import { EyeIcon, FilterIcon } from '@/components/icons';
 import { PageTitle } from '@/components/PageTitle';
 import { PopoverButton } from '@/components/Popover';
-import { NoMatches, SortHeader, TableFilter } from '@/components/TableControls';
+import { SortHeader, TableFilter } from '@/components/TableControls';
 import { Time } from '@/components/Time';
 import { useTableControls, type Column } from '@/components/useTableControls';
 import { FlowPopup } from '@/features/repository/FlowPopup';
 
+import {
+  applyFilters,
+  filterChoices,
+  filterLabel,
+  filtersFrom,
+  withFilters,
+  type CatalogRow,
+  type FilterKey,
+  type Filters,
+} from './catalogFilters';
+
 // API Catalog (the API area's third tab): every saved query - every API - as one row of a wide table, the way an API
 // catalog lists them: its status, what it says about itself, where it is filed and who is granted it, its ages, whether
-// agents can call it over MCP, and a few checks (described, tagged, filed). Search, sortable columns, a column chooser
-// (kept in this browser), a CSV or JSON of what is shown, and under each column a summary of it. From what the Console already
-// reads - saved queries, collections and the MCP tools list. Details, by the identifier, opens an API's Flow tab in a
+// agents can call it over MCP, and a few checks (described, tagged, filed). Search, filters (catalogFilters.ts, kept in
+// the URL), sortable columns, a column chooser (kept in this browser), a CSV or JSON of what is shown, and under each
+// column a summary of it. From what the Console already
+// reads - saved queries, collections and the MCP tools list. Details, by the identifier, opens an API's Flow Diagram tab in a
 // popup (FlowPopup).
 
-type Query = Schemas['QuerySummary'];
-type Grants = { roles: string[]; keys: string[] };
-
-type Row = Query & {
-  status: 'Published' | 'Draft pending' | 'Draft';
-  grants: Grants | null;
-  mcp: 'Tool' | 'Off MCP' | null;
-  checks: { described: boolean; tagged: boolean; filed: boolean; published: boolean };
-};
+type Row = CatalogRow;
 
 type CatalogColumn = Column<Row> & {
   /** Shown until hidden in Columns. */
@@ -438,6 +442,8 @@ export function CatalogPage() {
   });
   const [hidden, setHidden] = useState(initialHidden);
   const [flowOf, setFlowOf] = useState<string | null>(null);
+  const [params, setParams] = useSearchParams();
+  const [now] = useState(() => Date.now());
   const closeFlow = useCallback(() => setFlowOf(null), []);
   const toggleColumn = (key: string) =>
     setHidden((h) => {
@@ -473,7 +479,12 @@ export function CatalogPage() {
     };
   });
   const columns = COLUMNS.filter((c) => !hidden.has(c.key));
-  const table = useTableControls(rows, {
+  const filters = filtersFrom(params);
+  const setFilters = (next: Filters) => setParams(withFilters(params, next), { replace: true });
+  const setFilter = (key: FilterKey, value: string) => setFilters({ ...filters, [key]: value || undefined });
+  const set = Object.entries(filters) as [FilterKey, string][];
+  const filtered = applyFilters(rows, filters, now);
+  const table = useTableControls(filtered, {
     columns,
     text: (r) => [r.name, r.description, r.collection, r.connection_name, r.status, r.mcp, ...r.tags],
   });
@@ -510,7 +521,29 @@ export function CatalogPage() {
                   ))}
                 </tr>
               ))}
-              {!table.rows.length && <NoMatches controls={table} span={columns.length} />}
+              {!table.rows.length && (
+                <tr className="no-matches">
+                  <td colSpan={columns.length}>
+                    {table.query.trim()
+                      ? `Nothing ${set.length ? 'filtered here ' : ''}matches “${table.query.trim()}”.`
+                      : 'No API matches these filters.'}{' '}
+                    <button
+                      type="button"
+                      className="btn ghost sm"
+                      onClick={() => {
+                        table.setQuery('');
+                        setFilters({});
+                      }}
+                    >
+                      {set.length && table.query.trim()
+                        ? 'Clear the search and filters'
+                        : set.length
+                          ? 'Clear the filters'
+                          : 'Clear the search'}
+                    </button>
+                  </td>
+                </tr>
+              )}
             </tbody>
             {table.rows.length > 0 && (
               <tfoot>
@@ -538,6 +571,40 @@ export function CatalogPage() {
       <PageTitle tab>API Catalog</PageTitle>
       <div className="cat-toolbar">
         <TableFilter controls={table} id="catalog-filter" placeholder="Search APIs…" label="Search APIs" />
+        <PopoverButton
+          label={set.length ? `Filters, ${set.length} set` : 'Filters'}
+          className={set.length ? 'btn cat-filter-btn on' : 'btn cat-filter-btn'}
+          button={
+            <>
+              <FilterIcon /> Filters {set.length ? <span className="dim">{set.length}</span> : null}
+            </>
+          }
+        >
+          <div className="cat-filters">
+            {filterChoices(rows, filters, now).map((f) => (
+              <div key={f.key} className="cat-filter">
+                <label htmlFor={`cat-filter-${f.key}`}>{f.label}</label>
+                <select
+                  id={`cat-filter-${f.key}`}
+                  value={filters[f.key] ?? ''}
+                  onChange={(e) => setFilter(f.key, e.target.value)}
+                >
+                  <option value="">{f.all}</option>
+                  {f.options.map((o) => (
+                    <option key={o.value} value={o.value} disabled={!o.n && filters[f.key] !== o.value}>
+                      {`${o.label} (${o.n})`}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ))}
+            {set.length ? (
+              <button type="button" className="btn-text" onClick={() => setFilters({})}>
+                Clear filters
+              </button>
+            ) : null}
+          </div>
+        </PopoverButton>
         <span className="spacer" />
         <PopoverButton
           label="Columns"
@@ -582,6 +649,33 @@ export function CatalogPage() {
           Download JSON
         </button>
       </div>
+      {set.length > 0 && (
+        <ul className="cat-chips" aria-label="Filters set">
+          {set.map(([key, value]) => {
+            const text = filterLabel(key, value, rows);
+            return (
+              <li key={key} className="cat-chip">
+                {text}
+                <button
+                  type="button"
+                  className="btn ghost icon sm"
+                  aria-label={`Remove ${text}`}
+                  onClick={() => setFilter(key, '')}
+                >
+                  ×
+                </button>
+              </li>
+            );
+          })}
+          {set.length > 1 && (
+            <li>
+              <button type="button" className="btn-text" onClick={() => setFilters({})}>
+                Clear filters
+              </button>
+            </li>
+          )}
+        </ul>
+      )}
       <ShowFlow.Provider value={setFlowOf}>{body}</ShowFlow.Provider>
       {flowOf !== null && <FlowPopup name={flowOf} onClose={closeFlow} />}
     </>

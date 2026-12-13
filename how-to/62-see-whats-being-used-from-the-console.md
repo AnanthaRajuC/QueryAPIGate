@@ -95,10 +95,12 @@ Grafana](35-wire-up-prometheus-and-grafana.md).
 
 ## 5. What agents did: the Agents screen
 
-**Observability → Agents** is the usage view for AI clients: what each agent called over MCP, in the recent window.
+**Observability → Agents** is the usage view for AI clients: what each agent called over MCP, in the recent window -
+who it signs in as, its calls and rows, and why its calls failed, split by kind. An agent opens to its calls across
+the window, the tools it used, its SQL, each failure explained, its writes and its latest calls.
 `GET /api/v1/usage/agents` backs it:
 
-[![The Agents screen: an agent with its calls, rows, failures and masked calls, opened to its saved queries and ad-hoc statements](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-47-agents.png)](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-47-agents.png)
+[![The Agents screen: tiles totalling the window, each agent with who it signs in as, its calls, rows and failures, one opened to its Overview with a chart of its calls across the window](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-47-agents.png)](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-47-agents.png)
 
 *Observability → Agents.*
 

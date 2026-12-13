@@ -100,6 +100,19 @@ def list_requests(status=None, limit=200, cursor=None):
     return [r for r in found if not status or r['status'] == status], next_cursor
 
 
+def counts():
+    """How many of this workspace's requests are in each status, whatever a list is filtered to - the Console's
+    Approvals tabs. A pending or approved request past its time counts as expired, as _row says."""
+    out = dict.fromkeys(STATUSES, 0)
+    rows = db.connection().execute('SELECT status, expires_at < ? AS late, COUNT(*) AS n FROM write_requests '
+                                   'WHERE workspace = ? GROUP BY status, late',
+                                   (time.time(), scope.current())).fetchall()
+    for row in rows:
+        status = 'expired' if row['late'] and row['status'] in ('pending', 'approved') else row['status']
+        out[status] = out.get(status, 0) + row['n']
+    return out
+
+
 def approval_url(request_id):
     base = config.console_url()
     return f'{base}/console/approvals/{request_id}' if base else f'/console/approvals/{request_id}'

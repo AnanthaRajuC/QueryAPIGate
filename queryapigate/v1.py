@@ -218,18 +218,19 @@ def get_version(name, version):
 
 @bp.route('/queries/<name>/versions/<int:version>/flow', methods=['GET'])
 def version_flow(name, version):
-    """The tables and joins the version's SQL touches, and its SQL formatted - best effort (see sqlflow.py): a
-    query that can't be analyzed (a Mongo query, an unsupported dialect, a parse failure) has an `error` and no
-    tables, rather than failing."""
+    """The tables and joins the version's SQL touches, the columns it reads, where its parameters are used, where
+    each result column comes from, and its SQL formatted - best effort (sqlflow.describe_flow): a query that can't be
+    analyzed (a Mongo query, an unsupported dialect, a parse failure) has an `error` and no tables, rather than
+    failing."""
     name, content = queries.load(name)
     data = content.get(str(version))
     if not isinstance(data, dict):
         raise ApiError(f'Version {version} not found', 404, code='version_not_found')
     if data.get('query_type') == 'mongo' or not isinstance(data.get('sql_query'), str):
-        return jsonify({'tables': [], 'sources': [], 'joins': [], 'formatted': None,
+        return jsonify({'tables': [], 'sources': [], 'joins': [], 'formatted': None, **sqlflow.EMPTY_DETAIL,
                         'error': "SQL analysis isn't available for this query"}), 200
     connection = store.read_connections().get(data.get('connection_name') or '')
-    return jsonify(sqlflow.extract_flow(data['sql_query'], connection['db'] if connection else None)), 200
+    return jsonify(sqlflow.describe_flow(data['sql_query'], connection['db'] if connection else None)), 200
 
 
 @bp.route('/queries/<name>/versions/<int:version>/describe', methods=['POST'])
@@ -1138,7 +1139,8 @@ def list_write_requests():
     from . import agentwrites
     found, next_cursor = agentwrites.list_requests(request.args.get('status'), request.args.get('limit'),
                                                    request.args.get('cursor'))
-    return jsonify({'items': [agentwrites.public(r) for r in found], 'next_cursor': next_cursor}), 200
+    return jsonify({'items': [agentwrites.public(r) for r in found], 'next_cursor': next_cursor,
+                    'counts': agentwrites.counts()}), 200
 
 
 @bp.route('/write-requests/<request_id>', methods=['GET'])
@@ -1340,6 +1342,24 @@ def mcp_status():
 def mcp_tools():
     """What `tools/list` returns for an unrestricted caller, whether or not the MCP server is running."""
     return jsonify({'items': mcp.tools()}), 200
+
+
+@bp.route('/mcp/server', methods=['GET'])
+def mcp_server_settings():
+    """How the MCP server is set up - port, public URL, how agents sign in, its row cap - never a secret."""
+    return jsonify(mcp.server()), 200
+
+
+@bp.route('/api-keys/<name>/mcp-tools', methods=['GET'])
+def api_key_mcp_tools(name):
+    """What `tools/list` returns to an agent using this key, by its grants."""
+    return jsonify({'items': mcp.tools_for_key(name)}), 200
+
+
+@bp.route('/roles/<name>/mcp-tools', methods=['GET'])
+def role_mcp_tools(name):
+    """What `tools/list` returns to an agent signed in with this role."""
+    return jsonify({'items': mcp.tools_for_role(name)}), 200
 
 
 # --------------------------------------------------------------------------------------

@@ -269,8 +269,65 @@ test("API Catalog: a row's Details opens its flow in a popup", async ({ page }) 
   await expect(popup.getByRole('group', { name: 'Everything example_top_films touches' })).toBeVisible();
   await expect(popup.getByRole('region', { name: 'Tables' })).toContainText('rental');
   await expect(popup.locator('.flow-lines path').first()).toBeAttached();
+  // the room goes to the board: the popup fills the window, and the board runs to near its foot
+  const screen = page.viewportSize()!;
+  const box = (await popup.boundingBox())!;
+  const board = (await popup.locator('.fg-canvas').boundingBox())!;
+  expect(box.width).toBeGreaterThan(screen.width - 40);
+  expect(box.height).toBeGreaterThan(screen.height - 40);
+  expect(board.y + board.height).toBeGreaterThan(box.y + box.height - 40);
+  await expect(popup.getByRole('button', { name: /Live/ })).toBeVisible(); // in the board's toolbar
   await page.keyboard.press('Escape');
   await expect(popup).toBeHidden();
+});
+
+test('API Catalog: Filters narrow the table, kept in the URL', async ({ page }) => {
+  await openInSection(page, '/catalog', 'API', /API Catalog/);
+  const rows = page.locator('.cat-table tbody tr');
+  await expect(rows.first()).toBeVisible();
+  const all = await rows.count();
+  await page.getByRole('button', { name: 'Filters', exact: true }).click();
+  const panel = page.getByRole('dialog', { name: 'Filters' });
+  // the panel holds its selects, inside the window
+  const screen = page.viewportSize()!;
+  const box = (await panel.boundingBox())!;
+  const select = (await panel.getByLabel('Collection', { exact: true }).boundingBox())!;
+  expect(box.x + box.width).toBeLessThanOrEqual(screen.width);
+  expect(select.x + select.width).toBeLessThanOrEqual(box.x + box.width);
+  await panel.getByLabel('Collection', { exact: true }).selectOption('examples-reporting');
+  await expect(page).toHaveURL(/[?&]collection=examples-reporting/);
+  const chips = page.getByRole('list', { name: 'Filters set' });
+  await expect(chips).toContainText('Collection: examples-reporting');
+  await expect(rows.filter({ has: page.getByRole('link', { name: 'example_top_films' }) })).toHaveCount(1);
+  expect(await rows.count()).toBeLessThan(all);
+  // a reload keeps them
+  await page.reload();
+  await expect(chips).toContainText('Collection: examples-reporting');
+  await chips.getByRole('button', { name: 'Remove Collection: examples-reporting' }).click();
+  await expect(rows).toHaveCount(all);
+  await expect(page).not.toHaveURL(/collection=/);
+});
+
+test('MCP server: a tool opened to its arguments, and the tools one key gets', async ({ page }) => {
+  await open(page, '/mcp?tab=tools', 'MCP server');
+  const strip = page.locator('dl.mcp-strip');
+  await expect(strip.locator('.mcp-url')).toHaveText(/^http:\/\/.+:\d+\/mcp\/$/);
+  await expect(strip).toContainText('up to 200 rows');
+  const rows = page.locator('#mcp-tools tbody tr');
+  await expect(rows.first()).toBeVisible();
+  const all = await rows.count();
+  await page.getByRole('button', { name: /example_film_lookup/ }).click();
+  const args = page.getByRole('region', { name: 'Arguments of example_film_lookup' });
+  await expect(args.getByRole('row', { name: /film_id/ })).toContainText('required');
+  await expect(page.getByRole('region', { name: 'Result of example_film_lookup' })).toContainText(
+    'Open in API Repository',
+  );
+  await page.getByLabel('See as').selectOption('key:example-partner');
+  await expect(page).toHaveURL(/as=key%3Aexample-partner|as=key:example-partner/);
+  await expect(page.getByText(/What tools\/list returns to an agent using key/)).toBeVisible();
+  await expect(page.getByRole('button', { name: /example_film_lookup/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /example_kpi_overdue/ })).toHaveCount(0);
+  expect(await rows.count()).toBeLessThan(all);
 });
 
 test('Access map: the table drill-down and View in Access map', async ({ page }) => {
@@ -283,10 +340,6 @@ test('Access map: the table drill-down and View in Access map', async ({ page })
   await page.getByLabel('Connection', { exact: true }).selectOption('');
   await page.goto('/console/queries/example_top_films');
   await page.locator('#query-detail button[data-subtab="access"]').click();
-  await page
-    .getByRole('tablist', { name: 'Access sections' })
-    .getByRole('tab', { name: 'Who can call it' })
-    .click();
   await page.getByRole('button', { name: 'View in Access map' }).click();
   await expect(page.getByPlaceholder('Filter by query or key…')).toHaveValue('example_top_films');
   await expect(page.locator('#accessmap-body tbody tr')).toHaveCount(1);

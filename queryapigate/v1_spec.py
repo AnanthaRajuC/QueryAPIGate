@@ -442,10 +442,14 @@ SCHEMAS = {
         },
     },
     'WriteRequestList': {
-        'type': 'object', 'required': ['items', 'next_cursor'],
+        'type': 'object', 'required': ['items', 'next_cursor', 'counts'],
         'properties': {'items': {'type': 'array', 'items': _ref('WriteRequest')},
                        'next_cursor': {'type': 'string', 'nullable': True,
-                                       'description': 'Send as cursor for the next page; null on the last.'}},
+                                       'description': 'Send as cursor for the next page; null on the last.'},
+                       'counts': {'type': 'object', 'additionalProperties': {'type': 'integer'},
+                                  'description': "How many of the workspace's requests (kept 30 days) are in each "
+                                                 'status, whatever the status filter: pending, approved, running, '
+                                                 'done, failed, rejected, expired.'}},
     },
     'EncryptionKeys': {
         'type': 'object', 'required': ['keys', 'values', 'by_key', 'under_old_keys', 'undecryptable'],
@@ -1229,18 +1233,56 @@ SCHEMAS = {
         'properties': {'items': {'type': 'array', 'items': _ref('SettingsSection')}},
     },
     'McpStatus': {
-        'type': 'object', 'required': ['reachable', 'port'],
-        'properties': {'reachable': {'type': 'boolean'}, 'port': {'type': 'integer'}},
+        'type': 'object', 'required': ['reachable', 'port', 'version'],
+        'properties': {'reachable': {'type': 'boolean'}, 'port': {'type': 'integer'},
+                       'version': {'type': 'string', 'nullable': True,
+                                   'description': "The version `queryapigate mcp` names on its /health - null when "
+                                                  "nothing answers, or what answers isn't it."}},
+    },
+    'McpServer': {
+        'type': 'object',
+        'required': ['port', 'resource_url', 'oauth', 'auth_server', 'scope', 'role', 'role_claim', 'workspace_claim',
+                     'max_rows', 'writes'],
+        'properties': {
+            'port': {'type': 'integer', 'description': 'QUERYAPIGATE_MCP_PORT.'},
+            'resource_url': {'type': 'string', 'nullable': True,
+                             'description': "QUERYAPIGATE_MCP_RESOURCE_URL: the server's public URL, when set."},
+            'oauth': {'type': 'boolean', 'description': 'Whether agents may sign in with an OAuth token as well as '
+                                                        'an API key.'},
+            'auth_server': {'type': 'string', 'nullable': True, 'description': "The tokens' issuer, with OAuth on."},
+            'scope': {'type': 'string', 'nullable': True, 'description': 'The scope a token must carry.'},
+            'role': {'type': 'string', 'nullable': True, 'description': "The role an OAuth caller's grants come "
+                                                                       "from, unless the role claim names another."},
+            'role_claim': {'type': 'string', 'nullable': True},
+            'workspace_claim': {'type': 'string', 'nullable': True},
+            'max_rows': {'type': 'integer', 'description': 'QUERYAPIGATE_MCP_MAX_ROWS: the most rows a result holds.'},
+            'writes': {'type': 'boolean', 'description': 'QUERYAPIGATE_ALLOW_WRITES: whether a tool can write.'},
+        },
     },
     'McpToolList': {
         'type': 'object', 'required': ['items'],
         'properties': {'items': {'type': 'array', 'items': {
-            'type': 'object', 'required': ['name', 'description', 'kind', 'params', 'read_only'],
+            'type': 'object',
+            'required': ['name', 'description', 'kind', 'query', 'params', 'parameters', 'columns', 'read_only',
+                         'destructive', 'approval'],
             'properties': {
                 'name': {'type': 'string'}, 'description': {'type': 'string'},
                 'kind': {'type': 'string', 'enum': ['ad-hoc', 'saved query']},
+                'query': {'type': 'string', 'nullable': True,
+                          'description': 'The saved query it runs; null for a built-in tool.'},
                 'params': {'type': 'array', 'items': {'type': 'string'}},
+                'parameters': {'type': 'array', 'description': 'Its arguments, in order, as the agent is told.',
+                               'items': {'type': 'object', 'required': ['name', 'type', 'required', 'description'],
+                                         'properties': {'name': {'type': 'string'}, 'type': {'type': 'string'},
+                                                        'required': {'type': 'boolean'},
+                                                        'description': {'type': 'string', 'nullable': True}}}},
+                'columns': {'type': 'array', 'description': "Its result's columns, when they are known.",
+                            'items': {'type': 'object', 'required': ['name', 'type', 'description'],
+                                      'properties': {'name': {'type': 'string'}, 'type': {'type': 'string'},
+                                                     'description': {'type': 'string', 'nullable': True}}}},
                 'read_only': {'type': 'boolean'},
+                'destructive': {'type': 'boolean', 'description': 'A write that may change or delete rows.'},
+                'approval': {'type': 'boolean', 'description': 'A write a person approves before it runs.'},
             }}}},
     },
     'GeneratedQueries': {
@@ -1312,7 +1354,8 @@ SCHEMAS = {
         },
     },
     'QueryFlow': {
-        'type': 'object', 'required': ['tables', 'sources', 'joins', 'formatted', 'error'],
+        'type': 'object', 'required': ['tables', 'sources', 'joins', 'formatted', 'error', 'columns', 'parameters',
+                                       'outputs', 'ctes', 'reads', 'clauses'],
         'properties': {
             'tables': {'type': 'array', 'items': {'type': 'string'},
                        'description': 'Every table name in the SQL, bare - CTE names included.'},
@@ -1333,6 +1376,47 @@ SCHEMAS = {
                                'on': {'type': 'string', 'description': 'The join condition; empty if none.'}}}},
             'formatted': _NULLABLE_STRING,
             'error': {'type': 'string', 'nullable': True, 'description': 'Why it could not be analyzed.'},
+            'columns': {'type': 'array', 'description': 'The columns read from each real table, anywhere in the '
+                                                        'statement; a bare column in a query of several tables is '
+                                                        "left out, since it can't be placed without the schema.",
+                        'items': {'type': 'object', 'required': ['table', 'columns'],
+                                  'properties': {'table': {'type': 'string'},
+                                                 'columns': {'type': 'array', 'items': {'type': 'string'}}}}},
+            'parameters': {'type': 'array', 'description': 'Where each bound parameter is used.',
+                           'items': {'type': 'object', 'required': ['name', 'clause', 'text'],
+                                     'properties': {
+                                         'name': {'type': 'string'},
+                                         'clause': {'type': 'string',
+                                                    'description': "The clause it is in, by its SQL keyword in "
+                                                                   "capitals: the filter's, HAVING, JOIN, LIMIT, "
+                                                                   "OFFSET, ORDER BY, GROUP BY or the result list's "
+                                                                   '(API.md lists them).'},
+                                         'text': {'type': 'string',
+                                                  'description': 'The condition it is in, as written: '
+                                                                 'f.category = :category.'}}}},
+            'outputs': {'type': 'array', 'description': 'Each result column (the first 64) traced to the table '
+                                                        'columns it comes from.',
+                        'items': {'type': 'object', 'required': ['name', 'sources', 'expression'],
+                                  'properties': {
+                                      'name': {'type': 'string'},
+                                      'sources': {'type': 'array', 'items': {'type': 'string'},
+                                                  'description': 'table.column, or table.* for a star the SQL '
+                                                                 "doesn't spell out; empty for a constant, a count "
+                                                                 'of rows, or one that could not be traced.'},
+                                      'expression': {'type': 'string', 'nullable': True,
+                                                     'description': "What computes it, when it isn't a column as it "
+                                                                    'is: an aggregate, a window function, an '
+                                                                    'expression.'}}}},
+            'ctes': {'type': 'array', 'description': 'Its CTEs, each with the tables or earlier CTEs it reads.',
+                     'items': {'type': 'object', 'required': ['name', 'reads'],
+                               'properties': {'name': {'type': 'string'},
+                                              'reads': {'type': 'array', 'items': {'type': 'string'}}}}},
+            'reads': {'type': 'array', 'items': {'type': 'string'},
+                      'description': 'The tables and CTEs the statement reads outside its CTEs.'},
+            'clauses': {'type': 'array', 'items': {'type': 'string'},
+                        'description': 'Which clauses it has, each by its SQL keyword in capitals - a CTE (WITH), '
+                                       'a subquery (SUBQUERY), a join, a filter, grouping, HAVING, a window, UNION, '
+                                       'DISTINCT, sorting, LIMIT; API.md lists them.'},
         },
     },
     'CacheEntryList': {
@@ -1843,7 +1927,8 @@ PATHS = {
                     parameters=[_NAME, _IF_MATCH], body=_ref('QueryVersionInput')),
     },
     '/api/v1/queries/{name}/versions/{version}/flow': {
-        'get': _op('The tables and joins its SQL touches, and the SQL formatted (best effort)',
+        'get': _op('The tables and joins its SQL touches, the columns it reads, where its parameters are used, '
+                   'where each result column comes from, and the SQL formatted (best effort)',
                    {'200': _ok(_ref('QueryFlow'))}, parameters=[_NAME, _VERSION]),
     },
     '/api/v1/queries/{name}/versions/{version}/describe': {
@@ -2143,6 +2228,18 @@ PATHS = {
     },
     '/api/v1/mcp/tools': {
         'get': _op('What tools/list returns for an unrestricted caller', {'200': _ok(_ref('McpToolList'))}),
+    },
+    '/api/v1/mcp/server': {
+        'get': _op("How the MCP server is set up: port, public URL, how agents sign in, its row cap",
+                   {'200': _ok(_ref('McpServer'))}),
+    },
+    '/api/v1/api-keys/{name}/mcp-tools': {
+        'get': _op('What tools/list returns to an agent using this key', {'200': _ok(_ref('McpToolList'))},
+                   parameters=[_NAME]),
+    },
+    '/api/v1/roles/{name}/mcp-tools': {
+        'get': _op('What tools/list returns to an agent signed in with this role', {'200': _ok(_ref('McpToolList'))},
+                   parameters=[_NAME]),
     },
     '/api/v1/api-keys': {
         'get': _op('List API keys (grants, status, expiry, last use, usage - never secrets)',

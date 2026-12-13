@@ -2,7 +2,7 @@ import { useLayoutEffect, useState, type RefObject } from 'react';
 
 // Lines between boxes, drawn once they're laid out, with dots running along a line while something travels it. The
 // boxes are any elements in `host` with a data-node attribute (or the one `attr` names); a line names the two it
-// joins. Shared by Home's data flow and a query's Flow tab.
+// joins. Shared by Home's data flow and a query's Flow Diagram tab.
 
 export interface LiveEdge {
   id: string;

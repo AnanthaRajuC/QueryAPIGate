@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react';
 
-// The Flow tab's boxes and lanes (flow.tsx builds them, flowGraph.tsx draws them), and what both read off a lane.
+import type { Facts } from './flowFacts';
+
+// The Flow Diagram tab's boxes and lanes (flow.tsx builds them, flowGraph.tsx draws them), and what both read off a lane.
 
 export type FlowNode = {
   id: string;
@@ -25,6 +27,8 @@ export type FlowNode = {
   hint?: string;
   /** A word on the lines into it: the cache's time, the database's kind. */
   into?: string;
+  /** More about it in the Inspector, in titled lists: what the screens that change it show (flowFacts.ts). */
+  facts?: Facts;
 };
 
 /** `ownLines`: lines into this lane come only from its boxes' `from`, not from every box of the lane before. */

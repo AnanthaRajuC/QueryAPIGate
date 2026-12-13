@@ -107,7 +107,9 @@ OPERATIONS = {
     'v1.run_metrics': 'observe',
     'v1.list_write_requests': 'writes.approve', 'v1.get_write_request': 'writes.approve',
     'v1.approve_write_request': 'writes.approve', 'v1.reject_write_request': 'writes.approve',
-    'v1.mcp_status': 'observe', 'v1.mcp_tools': 'observe',
+    'v1.mcp_status': 'observe', 'v1.mcp_tools': 'observe', 'v1.mcp_server_settings': 'observe',
+    # whose grants they read: as reading the key or role is
+    'v1.api_key_mcp_tools': 'access.read', 'v1.role_mcp_tools': 'access.read',
     'v1.get_settings': 'settings.read', 'v1.rekey': 'secrets.rotate',
     'v1.list_administrators': 'admins.read', 'v1.get_administrator': 'admins.read',
     'v1.create_administrator': 'admins.write', 'v1.update_administrator': 'admins.write',

@@ -2459,6 +2459,203 @@ tr.mcp-ov-sub td:first-child {
   padding-left: 28px;
 }
 
+/* Above the MCP screen's tabs (McpPage.tsx): the server as a strip of facts - its URL, the process (checked when
+   asked), how agents sign in, the row cap, writes - each a small label over its value. */
+.mcp-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px 30px;
+  margin: 0 0 14px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.mcp-fact {
+  min-width: 0;
+}
+.mcp-fact dt {
+  margin-bottom: 4px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+.mcp-fact dd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink);
+}
+.mcp-fact .dot.unknown {
+  background: var(--ink-3);
+}
+.mcp-fact .dot.checking {
+  background: var(--warn);
+}
+.mcp-url {
+  overflow: hidden;
+  max-width: 34ch;
+  font: 500 12.5px var(--mono);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.mcp-skew {
+  color: var(--warn);
+}
+.mcp-strip-link {
+  align-self: center;
+  margin-left: auto;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+/* The Overview's head: the window, then the totals as tiles, then why calls failed (codes with their counts). */
+.mcp-ov-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: -12px;
+}
+.mcp-ov-head h3 {
+  margin: 0;
+  font: 600 14px var(--sans);
+  color: var(--ink);
+}
+.mcp-ov-tiles {
+  margin: 0;
+}
+.mcp-ov-reasons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12.5px;
+}
+.mcp-ov-reasons li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* The Tools tab (McpTools.tsx): See as, each tool's row opening to what an agent is told of it - its arguments as a
+   small table, its result's columns as name-type pairs. */
+.mcp-seeas {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.mcp-seeas select {
+  max-width: 16rem;
+}
+.mcp-tools-table td {
+  vertical-align: top;
+}
+.mcp-tools-table tr.mcp-open td {
+  border-bottom-color: transparent;
+}
+.mcp-runs {
+  margin: 3px 0 0 20px;
+  font-size: 11.5px;
+}
+.tag.mcp-writes {
+  border-color: var(--warn);
+  background: transparent;
+  color: var(--warn);
+}
+tr.mcp-tool-row > td {
+  padding: 4px 18px 16px 34px;
+  background: var(--surface-2);
+}
+.mcp-tool-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 14px 30px;
+}
+.mcp-tool-detail h4 {
+  margin: 10px 0 6px;
+  font: 600 12.5px var(--sans);
+  color: var(--ink);
+}
+.mcp-tool-detail p {
+  margin: 0 0 8px;
+  font-size: 12.5px;
+}
+table.mcp-args td {
+  padding: 5px 10px 5px 0;
+  border: 0;
+  background: none;
+  font-size: 12.5px;
+}
+.mcp-cols {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+  font-size: 12.5px;
+}
+@media (max-width: 900px) {
+  .mcp-tool-detail {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* The Connect tab (McpConnect.tsx): numbered steps, each a heading and what to do - a choice, a snippet to copy. */
+.mcp-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  margin: 4px 18px 20px;
+  padding-left: 22px;
+}
+.mcp-steps li::marker {
+  font-weight: 600;
+  color: var(--ink-3);
+}
+.mcp-steps h4 {
+  margin: 0 0 6px;
+  font: 600 13.5px var(--sans);
+  color: var(--ink);
+}
+.mcp-steps p {
+  margin: 6px 0;
+  max-width: 80ch;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.mcp-steps a,
+.mcp-tab .mcp-intro a {
+  color: var(--ink-2);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.mcp-steps .seg {
+  margin: 2px 0 4px;
+}
+.mcp-snippet {
+  position: relative;
+}
+.mcp-snippet .curlbox {
+  margin: 0;
+  padding-right: 70px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.mcp-snippet > .btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+
 /* Administrators: a ring with each name's initial (its colour from the name), the role as a pill, workspaces as rings
    with their names - or rings alone past two - and the status as a pill. */
 .adm-initial {
@@ -2609,6 +2806,80 @@ tr.mcp-ov-sub td:first-child {
 .cat-toolbar .search {
   width: 280px;
 }
+/* API Catalog's filters (catalogFilters.ts): a panel of selects, and those set as chips under the toolbar */
+.cat-filter-btn {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+.cat-filter-btn svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+}
+.cat-filter-btn.on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+/* the panel opens to the right of its button, at the toolbar's left, where the room is */
+.popover:has(> .cat-filters) {
+  right: auto;
+  left: 0;
+  width: max-content;
+}
+.cat-filters {
+  display: grid;
+  grid-template-columns: repeat(2, 210px);
+  gap: 10px 14px;
+  padding: 12px 14px;
+}
+.cat-filter {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.cat-filters select {
+  width: 100%;
+  font-size: 12.5px;
+}
+.cat-filters .btn-text {
+  grid-column: 1 / -1;
+  justify-self: start;
+  font-size: 12px;
+}
+.cat-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin: -4px 0 12px;
+  padding: 0;
+  list-style: none;
+}
+.cat-chip {
+  display: inline-flex;
+  gap: 2px;
+  align-items: center;
+  padding: 1px 2px 1px 10px;
+  border: 1px solid color-mix(in oklab, var(--accent) 45%, var(--line));
+  border-radius: 999px;
+  background: var(--accent-soft);
+  font-size: 12px;
+}
+.cat-chip .btn.icon {
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  padding: 0;
+}
+.cat-chips .btn-text {
+  font-size: 12px;
+}
 .cat-columns {
   display: flex;
   flex-direction: column;
@@ -2676,32 +2947,38 @@ table.cat-table td.cat-details-col {
 .btn.icon.cat-details:hover {
   color: var(--accent);
 }
-/* the API Catalog's Details: an API's Flow tab, centred over the page (FlowPopup) */
+/* the API Catalog's Details: an API's Flow Diagram tab over the whole page (FlowPopup) - a slim head, the board the rest */
 .flow-popup {
   position: fixed;
-  top: 50%;
-  left: 50%;
+  inset: 12px;
   z-index: 41;
-  transform: translate(-50%, -50%);
   display: flex;
   flex-direction: column;
-  width: min(1600px, calc(100vw - 48px));
-  max-height: calc(100vh - 48px);
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 10px;
   box-shadow: var(--shadow);
 }
-.flow-popup .drawer-head {
+.flow-popup-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
   align-items: center;
+  padding: 7px 10px 7px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.flow-popup-head h3 {
+  margin: 0;
+  font: 600 14px var(--mono);
+}
+.flow-popup-head .kicker {
+  margin: 0;
 }
 .flow-popup-body {
   flex: 1;
+  min-height: 0;
   overflow: auto;
-  padding: 14px 18px 18px;
-}
-.flow-popup-version {
-  margin: 0 0 8px;
+  padding: 10px 12px 0;
 }
 /* a query's Run tab: the result's views as tabs down the left (SideTabs), its actions listed under them */
 .res-tabbed {
@@ -2822,7 +3099,7 @@ table.cat-table td.cat-details-col {
   color: var(--ink-3);
 }
 
-/* A query's Flow tab (flow.tsx): its lanes side by side - who calls, ways in, what applies, the API, reads, feeds -
+/* A query's Flow Diagram tab (flow.tsx): its lanes side by side - who calls, ways in, what applies, the API, reads, feeds -
    each a column of compact boxes (a link where a screen changes it), and quiet lines between them drawn under the
    boxes. It scrolls sideways in its own box when the panel is narrow. */
 /* the live numbers: a line over the lanes, and each box's own at its foot */
@@ -2937,7 +3214,7 @@ body.flow-full main {
   padding-bottom: 14px;
 }
 
-/* The Flow tab's board (flowGraph.tsx): lanes on a canvas that zooms, the Inspector beside it. Each lane's colour is
+/* The Flow Diagram tab's board (flowGraph.tsx): lanes on a canvas that zooms, the Inspector beside it. Each lane's colour is
    --lane, set by its .fg-c-* class. */
 .fg-c-roles {
   --lane: light-dark(oklch(0.55 0.17 295), oklch(0.74 0.14 295));
@@ -2985,7 +3262,8 @@ body.flow-full main {
   background-image: radial-gradient(var(--line-strong) 1px, transparent 1px);
   background-size: 20px 20px;
 }
-body.flow-full .fg-canvas {
+body.flow-full .fg-canvas,
+.flow-popup .fg-canvas {
   max-height: none; /* its height is the screen's rest, set by flowGraph.tsx */
 }
 .fg-sizer {
@@ -3603,15 +3881,6 @@ body.flow-full .fg-canvas {
     position: static;
     max-height: none;
   }
-}
-
-/* A query's own limits (the Limits tab) and its lifecycle (the Lifecycle tab): each a tab of its own */
-.limits-form h3 {
-  margin: 0 0 4px;
-  font-size: 14px;
-}
-.limits-form > .hint {
-  margin: 0 0 12px;
 }
 
 /* Security posture (features/posture): a score, then the checks - failed, to check yourself, passing. */
@@ -5419,4 +5688,1019 @@ table.busiest .bar-cell {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A query's Cache, Limits, Lifecycle and Connect tabs (cacheTab.tsx, limitsTab.tsx, lifecycleTab.tsx,
+   connectTab.tsx): sections down the left, as SQL, Metrics and Access have */
+.vtabbed.qt-tabbed {
+  grid-template-columns: 176px minmax(0, 1fr);
+}
+.qt-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 720px;
+}
+.qt-form .field {
+  margin: 0;
+}
+.qt-text {
+  margin: 0;
+  max-width: 760px;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.qt-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.qt-state {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--ink-3);
+  font: 500 11.5px/18px var(--sans);
+}
+.qt-state.on {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.qt-state.warn {
+  background: color-mix(in oklab, var(--warn) 16%, transparent);
+  color: var(--ink);
+}
+.qt-note {
+  margin: 0;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.qt-note.warn {
+  border-color: color-mix(in oklab, var(--warn) 45%, var(--line));
+  background: color-mix(in oklab, var(--warn) 10%, transparent);
+}
+.qt-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.qt-chip {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font: 500 12px var(--mono);
+  cursor: pointer;
+}
+.qt-chip:hover:not(:disabled) {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+.qt-chip.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.qt-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+}
+.qt-row-actions {
+  white-space: nowrap;
+  text-align: right;
+}
+.qt-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+.qt-inline select {
+  width: auto;
+  height: 28px;
+  padding: 0 6px;
+  font: 12px var(--mono);
+}
+.qt-headers {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+}
+.qt-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 18px;
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.qt-facts > div {
+  display: contents;
+}
+.qt-facts dt {
+  color: var(--ink-3);
+}
+.qt-facts dd {
+  margin: 0;
+  color: var(--ink-2);
+}
+/* Lifecycle's versions, newest first: a line each, the one shown marked */
+.qt-versions {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.qt-versions li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+}
+.qt-versions li:first-child {
+  border-top: 0;
+}
+.qt-versions li.on {
+  background: var(--accent-soft);
+}
+.qt-vdot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 2px solid var(--line-strong);
+}
+.qt-vdot.published {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.qt-vdot.draft {
+  border-color: var(--warn);
+}
+.qt-vmain {
+  flex: 1;
+  min-width: 0;
+}
+.qt-vline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.qt-vstatus {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.qt-vstatus.published {
+  color: var(--accent);
+  font-weight: 600;
+}
+.qt-vmeta {
+  margin-top: 2px;
+  font-size: 12px;
+}
+.qt-viewing {
+  font-size: 12px;
+}
+.qt-tabbed .stat-tiles {
+  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+  margin-bottom: 0;
+}
+.qt-narrow {
+  max-width: 260px;
+}
+.qt-tag {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.qt-facts .qt-tag {
+  margin-right: 4px;
+}
+#caller-limits td:first-child {
+  white-space: nowrap;
+}
+/* the Inspector's facts about the box picked (flowFacts.ts): titled lists, folded after the first two */
+.fg-facts > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  list-style: none;
+}
+.fg-facts > summary::-webkit-details-marker {
+  display: none;
+}
+.fg-facts > summary::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 0.15s;
+}
+.fg-facts[open] > summary::before {
+  transform: rotate(45deg);
+}
+.fg-facts:not([open]) > summary {
+  margin-bottom: 0;
+}
+.fg-facts-n {
+  margin-left: auto;
+  font-family: var(--mono);
+  letter-spacing: 0;
+}
+
+/* The SQL and Access tabs' Query flow (queryFlow.tsx): lanes of boxes left to right, the lines an SVG behind them.
+   Each box's colour is its lane's --lane (the Flow board's .fg-c-* classes); pointing at one lights its way. */
+.qf {
+  position: relative;
+  overflow-x: auto;
+  padding: 2px 2px 6px;
+}
+.qf-cols {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  gap: 30px;
+  align-items: stretch;
+}
+.qf-lane {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 118px;
+  max-width: 240px;
+}
+.qf-lane-h {
+  font: 600 10px var(--sans);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.qf-lane-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  justify-content: center;
+}
+.qf-box {
+  position: relative;
+  overflow: hidden;
+  padding: 7px 9px 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.06);
+  font-size: 12px;
+  outline: none;
+  transition:
+    opacity 0.12s,
+    border-color 0.12s,
+    box-shadow 0.12s;
+}
+.qf-box::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 3px;
+  background: var(--lane, var(--line-strong));
+}
+.qf-box:focus-visible,
+.qf-pill:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.qf-box.on {
+  border-color: var(--lane, var(--accent));
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--lane, var(--accent)) 22%, transparent);
+}
+.qf-box.dim,
+.qf-pill.dim {
+  opacity: 0.38;
+}
+.qf-query {
+  border-color: color-mix(in oklab, var(--accent) 55%, var(--line));
+}
+.qf-query .qf-name {
+  color: var(--accent);
+}
+.qf-name {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  align-items: baseline;
+  font: 600 12px var(--mono);
+  overflow-wrap: anywhere;
+}
+.qf-schema,
+.qf-op {
+  color: var(--ink-3);
+  font-weight: 400;
+}
+.qf-type {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  font: 500 10px var(--sans);
+  color: var(--ink-3);
+}
+.qf-kicker,
+.qf-clause {
+  font: 600 9.5px var(--sans);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.qf-sub {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+.qf-code {
+  overflow: hidden;
+  margin-top: 3px;
+  font: 11px var(--mono);
+  color: var(--ink-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.qf-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-top: 5px;
+}
+.qf-chip {
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface-2);
+  font: 10.5px var(--mono);
+  color: var(--ink-2);
+}
+.qf-chip.on {
+  border-color: var(--lane, var(--accent));
+  background: color-mix(in oklab, var(--lane, var(--accent)) 18%, var(--surface));
+  color: var(--ink);
+}
+.qf-chip.clause {
+  font-family: var(--sans);
+}
+.qf-chip.more {
+  color: var(--ink-3);
+}
+.qf-pill {
+  display: inline-flex;
+  align-self: flex-start;
+  border-radius: 999px;
+  outline: none;
+  transition: opacity 0.12s;
+}
+.qf-lines {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+.qf-line {
+  fill: none;
+  stroke: var(--line-strong);
+  stroke-width: 1.4;
+  transition:
+    opacity 0.12s,
+    stroke 0.12s;
+}
+.qf-line.param {
+  stroke-dasharray: 4 3;
+}
+.qf-line.on {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+.qf-line.dim {
+  opacity: 0.25;
+}
+.qf-summary {
+  margin-top: 6px;
+}
+
+/* Agents (AgentsPage.tsx, AgentDetail.tsx): the totals as tiles; each row with who it signs in as - a warning badge
+   for a shared or full-rights credential - its calls against the busiest, and its failures as one bar split by kind
+   (refused by its grant, called wrong, stopped by a limit, failed); an agent opened below its row, in side tabs. */
+.agents-tiles {
+  margin: 0 0 14px;
+}
+.agent-badge {
+  display: inline-block;
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.agent-badge[data-kind='shared'],
+.agent-badge[data-kind='open'],
+.agent-badge[data-kind='admin'] {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+.agent-calls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.agent-track {
+  display: inline-block;
+  width: 64px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.agent-track > span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--accent);
+}
+.agent-track.adhoc > span {
+  background: var(--ink-3);
+}
+.agent-fail {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+}
+.agent-split {
+  display: inline-flex;
+  width: 64px;
+  height: 6px;
+  margin-left: 8px;
+  overflow: hidden;
+  border-radius: 3px;
+  gap: 1px;
+}
+.agent-seg {
+  display: inline-block;
+  min-width: 3px;
+  height: 6px;
+}
+.agent-seg.grant {
+  background: var(--warn);
+}
+.agent-seg.call {
+  background: var(--ink-3);
+}
+.agent-seg.limit {
+  background: light-dark(oklch(0.55 0.12 260), oklch(0.75 0.1 260));
+}
+.agent-seg.failed {
+  background: var(--danger);
+}
+.agent-legend {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.agent-legend .agent-seg {
+  width: 10px;
+  border-radius: 2px;
+  vertical-align: middle;
+}
+.agents-table tr.agent-open td {
+  border-bottom-color: transparent;
+}
+tr.agent-detail-row > td {
+  padding: 6px 18px 18px;
+  background: var(--surface-2);
+}
+.agent-detail .vtabbed {
+  grid-template-columns: 176px minmax(0, 1fr);
+}
+.agent-panel {
+  min-width: 0;
+  padding-top: 4px;
+}
+.agent-who {
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 13px;
+}
+.agent-who.warn {
+  border-color: var(--warn);
+}
+.agent-who p {
+  margin: 6px 0 0;
+  color: var(--ink-2);
+}
+.agent-who a,
+.agent-panel p a {
+  color: var(--ink-2);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.agent-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px 24px;
+  margin: 0 0 16px;
+}
+.agent-facts dt {
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+.agent-facts dd {
+  margin: 2px 0 0;
+  font-size: 13px;
+  color: var(--ink);
+}
+.agent-h {
+  margin: 0 0 8px;
+  font: 600 12.5px var(--sans);
+  color: var(--ink);
+}
+.agent-activity {
+  margin: 0;
+}
+.agent-activity svg {
+  display: block;
+  width: 100%;
+  height: 90px;
+}
+.agent-activity-base {
+  stroke: var(--line-strong, var(--line));
+}
+.agent-bar {
+  fill: var(--accent);
+}
+.agent-bar.failed {
+  fill: var(--danger);
+}
+.agent-activity figcaption {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 4px;
+  font: 11.5px var(--mono);
+  color: var(--ink-3);
+}
+.agent-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12.5px;
+}
+.agent-tools li {
+  display: grid;
+  grid-template-columns: minmax(0, 16rem) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+.agent-tools .agent-track {
+  width: 100%;
+  height: 8px;
+}
+.tag.agent-kind.grant {
+  border-color: var(--warn);
+  background: transparent;
+  color: var(--warn);
+}
+.tag.agent-kind.limit {
+  border-color: light-dark(oklch(0.55 0.12 260), oklch(0.75 0.1 260));
+  background: transparent;
+  color: light-dark(oklch(0.55 0.12 260), oklch(0.75 0.1 260));
+}
+.tag.agent-kind.failed {
+  border-color: var(--danger);
+  background: transparent;
+  color: var(--danger);
+}
+table.agent-refusals td,
+table.agent-calls td {
+  vertical-align: top;
+  font-size: 12.5px;
+}
+.agent-writes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  margin: 0 0 10px;
+  padding: 0;
+  list-style: none;
+}
+
+/* Approvals (ApprovalsPage, ApprovalDetail): tiles for what needs a person now, status tabs with counts, a row per
+   write request - waiting ones marked, the time left flagged when it is short - and the opened request's state line,
+   facts, the SQL with its arguments in place, and what happened when. */
+.approvals-tiles {
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  margin-bottom: 16px;
+}
+.approvals-bar {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.approvals-bar .seg .n {
+  margin-left: 2px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink-3);
+}
+.approvals-bar .seg button.on .n {
+  color: var(--ink-2);
+}
+.approvals-chips {
+  margin: 0;
+}
+.approvals-table tr.approval-waiting > td:first-child {
+  box-shadow: inset 3px 0 0 var(--warn);
+}
+.approval-warn {
+  font-size: 12px;
+  color: var(--warn);
+  white-space: nowrap;
+}
+.approval-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 340px;
+}
+.approval-chip {
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface-2);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 220px;
+}
+.approval-soon {
+  color: var(--warn);
+  font-weight: 600;
+}
+.tag.approval-status {
+  background: transparent;
+}
+.tag.approval-status.wait {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+.tag.approval-status.go {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.tag.approval-status.ok {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.tag.approval-status.bad {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+.tag.approval-status.off {
+  color: var(--ink-3);
+}
+.approval-state {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-left-width: 4px;
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 13px;
+}
+.approval-state.wait {
+  border-left-color: var(--warn);
+}
+.approval-state.wait.soon {
+  border-color: var(--warn);
+}
+.approval-state.go,
+.approval-state.ok {
+  border-left-color: var(--accent);
+}
+.approval-state.bad {
+  border-left-color: var(--danger);
+}
+.approval-who {
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 13px;
+}
+.approval-who.warn {
+  border-color: var(--warn);
+}
+.approval-who p {
+  margin: 4px 0 0;
+}
+.approval-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.approval-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px 20px;
+  margin: 0;
+}
+.approval-facts dt {
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+.approval-facts dd {
+  margin: 2px 0 0;
+}
+.approval-sql-seg {
+  margin-bottom: 8px;
+}
+.approval-sql {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-2);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.approval-sql mark {
+  padding: 0 3px;
+  border-radius: 3px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.approval-sql mark.missing {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.approval-args th {
+  font-size: 11.5px;
+}
+.approval-timeline {
+  margin: 0;
+  padding: 0 0 0 4px;
+  list-style: none;
+}
+.approval-timeline li {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  justify-content: space-between;
+  padding: 3px 0 3px 18px;
+  font-size: 13px;
+}
+.approval-timeline li::before {
+  position: absolute;
+  top: 9px;
+  left: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ink-3);
+  content: '';
+}
+.approval-timeline li:not(:last-child)::after {
+  position: absolute;
+  top: 19px;
+  bottom: -5px;
+  left: 3.5px;
+  width: 1px;
+  background: var(--line);
+  content: '';
+}
+.approval-timeline li.go::before,
+.approval-timeline li.ok::before {
+  background: var(--accent);
+}
+.approval-timeline li.bad::before {
+  background: var(--danger);
+}
+.approval-sql-seg {
+  width: fit-content;
+}
+.approvals-table .approval-tool {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+/* Audit log (AuditLogPage): the integrity strip (hash chain, SIEM stream), tiles, filters, entries grouped by day
+   with an expand toggle, and an opened entry's fields before and after beside its place in the chain. */
+.audit-integrity {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--accent);
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 13px;
+}
+.audit-integrity.broken {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+.audit-integrity.broken strong {
+  color: var(--danger);
+}
+.audit-tiles {
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  margin-bottom: 16px;
+}
+.audit-bar {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.audit-chips {
+  margin: 0;
+}
+.audit-warn {
+  color: var(--warn);
+}
+.audit-table tr.audit-day > th {
+  padding: 10px 12px 4px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-align: left;
+  text-transform: none;
+  color: var(--ink-2);
+}
+.audit-toggle {
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.audit-toggle:hover {
+  color: var(--ink);
+}
+.audit-table tr.audit-open > td {
+  border-bottom-color: transparent;
+  background: var(--surface-2);
+}
+.audit-detail-row > td {
+  background: var(--surface-2);
+}
+.audit-summary {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.audit-summary .mono {
+  display: -webkit-box;
+  max-width: 460px;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.audit-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 260px;
+  gap: 20px;
+  padding: 6px 4px 10px;
+}
+.audit-fields td {
+  font-size: 12px;
+  word-break: break-word;
+}
+.audit-fields td.audit-from {
+  color: var(--danger);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in oklab, var(--danger) 45%, transparent);
+}
+.audit-fields td.audit-to {
+  color: var(--accent);
+}
+.audit-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  font-size: 13px;
+}
+.audit-meta dt {
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+.audit-meta dd {
+  margin: 2px 0 0;
+}
+.audit-hash {
+  font-size: 11px;
+}
+.audit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.audit-raw {
+  max-height: 320px;
+  margin: 10px 0 0;
+  padding: 10px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.audit-more {
+  display: flex;
+  justify-content: center;
+  padding: 12px;
+  border-top: 1px solid var(--line);
+}
+@media (max-width: 900px) {
+  .audit-detail {
+    grid-template-columns: 1fr;
+  }
+}
+.audit-table a.name {
+  color: var(--accent);
+}
+.audit-table a.name:hover {
+  text-decoration: underline;
+}
+.audit-meta {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.audit-actions .btn {
+  height: auto;
+  min-height: 26px;
+  max-width: 100%;
+  padding-top: 3px;
+  padding-bottom: 3px;
+  white-space: normal;
+  text-align: left;
+}
+
+/* Access tab: the line above the keys - their Reach letters explained, the Access map a click away - and the note on
+   how a role reaches callers. */
+.access-keys-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.access-keys-bar .legend {
+  margin-left: 0;
+}
+.access-roles-note {
+  margin: 0 0 8px;
 }

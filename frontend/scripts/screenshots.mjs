@@ -96,7 +96,7 @@ let approvalId = null;
 
 const keys = {};
 
-// Traffic as it happens, for the screens that show it live (Home, a query's Flow tab): each key at its own pace, a
+// Traffic as it happens, for the screens that show it live (Home, a query's Flow Diagram tab): each key at its own pace, a
 // few calls a second in all - the analyst still over its limit, the down connection still failing. Returns a stop.
 function liveTraffic() {
   let on = true;
@@ -382,6 +382,22 @@ await page.waitForSelector('#limits-save');
 await wait(500);
 await shot('query-limits', 900);
 
+// Retiring it, filled in but not saved: a sunset and a successor, and the headers every answer would carry
+await page.locator('[data-subtab="lifecycle"]').click();
+await page.locator('#lifecycle-tab-retire').click();
+await page.check('#lifecycle-deprecated');
+await page.fill('#lifecycle-sunset', day(90));
+await page.fill('#lifecycle-successor', 'example_revenue_by_category');
+await blur();
+await wait(500);
+await shot('query-lifecycle', 1000);
+
+// The endpoint described: method and URL, how to sign in, formats, paging, parameters and the headers worth reading
+await page.locator('[data-subtab="connect"]').click();
+await page.waitForSelector('#connect-params');
+await wait(500);
+await shot('query-connect', 1240);
+
 // New collection: a name, its first queries picked from a table, and a key granted it at once - not created
 await go('/queries/new/collection', '#nc-name');
 await page.fill('#nc-name', 'store-ops');
@@ -405,8 +421,24 @@ await page.waitForSelector('#result-columns table');
 await wait(500);
 await shot('saved-query-columns', 900);
 
+// A query's flow, from its SQL: its tables and the columns read from each, its join and parameters, the query and its
+// result columns traced to where they come from - one pointed at, lighting the way it is made
+await go('/queries/example_top_films', '.subtabs');
+await page.locator('[data-subtab="sql"]').click();
+await page.locator('#sql-tab-flow').click();
+await page.waitForSelector('[data-qf="o:1"]');
+await wait(400);
+await page.locator('[data-qf="o:1"]').focus(); // focus lights it as pointing does, and stays while shot() moves the mouse
+await wait(400);
+await shot('saved-query-flow-sql', 980, 1900);
+
 await go('/catalog', '.cat-table tbody tr'); // API Catalog: every saved query as a row
 await shot('api-catalog', 860);
+// its Filters: two set (chips under the toolbar, kept in the URL), the panel open with each option's count
+await go('/catalog?status=Published&collection=examples-reporting', '.cat-chips');
+await page.getByRole('button', { name: 'Filters, 2 set' }).click();
+await wait(300);
+await shot('api-catalog-filters', 640);
 
 // API templates: the gallery - its Events kind - then one built from a table, its choices beside the SQL and
 // parameters they make
@@ -472,15 +504,27 @@ await go('/security-posture', '#posture-score'); // what could be safer, with wh
 await shot('security-posture', 1100);
 await go('/caching', 'h1');
 await shot('caching', 760);
-await go('/mcp?tab=tools', '#mcp-tools table tbody tr'); // the Tools tab
-await shot('mcp', 1240);
+// MCP server: the Overview - the strip, agents' calls (the MCP process stopped above, so it isn't checked) - then the
+// Tools tab with one tool opened to its arguments and result
+await go('/mcp', '.mcp-overview .stat-tiles');
+await shot('mcp-overview', 1300);
+await go('/mcp?tab=tools', '#mcp-tools table tbody tr');
+await page.getByRole('button', { name: /example_film_lookup/ }).click();
+await shot('mcp', 1000);
 // Metrics: every API's runs over the last 24 hours - the APIs tab's table, the seeded traffic spread across them - and
 // the Live tab, this process's counters since it started (what /metrics serves to Prometheus)
 await go('/metrics?section=apis', '#metrics-apis tbody tr');
 await shot('metrics');
 await go('/metrics?section=live', '.stat-tiles');
 await shot('metrics-live');
+// Audit log: the hash chain strip, the tiles, entries by day - one change opened to its fields before and after
 await go('/audit-log', 'table.grid tbody tr');
+const changed = page
+  .locator('tr[data-seq]', { has: page.locator('.tag.act', { hasText: /^(update|set)_/ }) })
+  .first()
+  .locator('.audit-toggle');
+if (await changed.count()) await changed.click();
+await wait(400);
 await shot('audit-log', 1000);
 
 // The how-to guides' own shots (guide-NN-*.png, in how-to/NN-*.md): the forms, tabs and screens the tour above
@@ -562,7 +606,7 @@ await shot('guide-21-key-details', 1100);
 
 await go('/queries/example_rentals_since', '.subtabs');
 await page.locator('[data-subtab="connect"]').click();
-await page.getByRole('tablist', { name: 'Connect with' }).getByRole('tab', { name: 'CLI' }).click();
+await page.getByRole('tablist', { name: 'Connect with' }).getByRole('tab', { name: 'CLI export' }).click();
 await page.locator('.subtabs').evaluate((el) => el.scrollIntoView({ block: 'start' }));
 await wait(700);
 await shot('guide-31-cli-tab', 900);
@@ -576,8 +620,9 @@ await page.getByRole('button', { name: 'Runs' }).first().click();
 await page.waitForSelector('#export-runs tbody tr');
 await shot('guide-44-export-runs', 700);
 
-await go('/agents', 'table.grid tbody tr');
-await page.locator('table.grid tbody tr button').first().click();
+// Agents: the tiles, each agent with who it signs in as and how its failures split, rentals-assistant opened to its
+// Overview - its key, what it read, and its calls across the window
+await go('/agents?agent=rentals-assistant', '.agent-activity svg');
 await wait(700);
 await shot('guide-47-agents', 1000);
 

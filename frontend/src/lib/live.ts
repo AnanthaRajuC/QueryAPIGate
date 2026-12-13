@@ -1,6 +1,6 @@
 // What the server is doing now, from /metrics read every few seconds: each read a snapshot of its counters, and the
 // rates between snapshots. /metrics holds this process's totals since it started and no history, so the history is
-// the snapshots this tab has taken - the last five minutes of them. Home, the sidebar's card and a query's Flow tab
+// the snapshots this tab has taken - the last five minutes of them. Home, the sidebar's card and a query's Flow Diagram tab
 // read the same poll (app/live.ts).
 
 import { isApiCall, metricGauge, metricSum, type Reading, type Series } from './metrics';

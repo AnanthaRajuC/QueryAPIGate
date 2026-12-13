@@ -615,29 +615,67 @@ describe('API Repository - detail and publishing', () => {
     fakeBackend(baseRoutes());
     renderAt('/queries/films');
     await userEvent.click(within(await loadedDetail()).getByRole('tab', { name: 'Access' }));
-    // API keys, Roles, who can call it and the query flow are tabs down the left, the counts on them
+    // API keys, Roles and the query flow are tabs down the left, the counts on them
     const list = within(detail()).getByRole('tablist', { name: 'Access sections' });
     expect(list).toHaveAttribute('aria-orientation', 'vertical');
     expect(
       within(list)
         .getAllByRole('tab')
         .map((t) => t.textContent),
-    ).toEqual(['API keys 1', 'Roles 1', 'Who can call it', 'Query flow']);
+    ).toEqual(['API keys 1', 'Roles 1', 'Query flow']);
     expect(within(list).getByRole('tab', { name: 'API keys 1' })).toHaveAttribute('aria-selected', 'true');
     const keys = within(detail()).getByRole('tabpanel');
     expect(within(keys).getByRole('heading', { name: 'API keys 1' })).toBeInTheDocument();
     expect(within(keys).getByText('partner')).toBeInTheDocument();
     expect(within(keys).getByText('60/minute')).toBeInTheDocument();
-    // one at a time
-    await userEvent.click(within(list).getByRole('tab', { name: 'Who can call it' }));
+    // what a key's Reach letters mean, and the Access map a click away
+    expect(within(keys).getByLabelText('Reach')).toHaveTextContent('Q named query');
+    expect(within(keys).getByRole('button', { name: 'View in Access map' })).toBeInTheDocument();
+    // one at a time; a role is a template for keys, and live for users who sign in with it
+    await userEvent.click(within(list).getByRole('tab', { name: 'Roles 1' }));
     expect(within(detail()).getAllByRole('tabpanel')).toHaveLength(1);
-    expect(within(detail()).getByRole('heading', { name: 'Who can call it' })).toBeInTheDocument();
+    expect(within(detail()).getByText(/a key created from it copies its grants then/)).toBeInTheDocument();
     expect(within(detail()).queryByText('60/minute')).toBeNull();
     await userEvent.click(within(list).getByRole('tab', { name: 'Query flow' }));
     expect(within(detail()).getByRole('heading', { name: /^Query flow/ })).toBeInTheDocument();
   });
 
-  it("lists the SQL tab's sections down the left, opening on Parameters", async () => {
+  it('says a key or role writes this query when its queries grant allows writes through it alone', async () => {
+    fakeBackend({
+      ...baseRoutes(),
+      'GET /api/v1/api-keys': () => ({
+        items: [
+          apiKey('writer', { connections: [], queries: [{ name: 'films', allow_writes: true }] }),
+          apiKey('elsewhere', {
+            connections: [],
+            queries: ['films', { name: 'rentals', allow_writes: true }],
+            allowed_write_ops: ['update'],
+          }),
+          apiKey('everywhere', { connections: ['lite'], allow_writes: true }),
+        ],
+      }),
+      'GET /api/v1/roles': () => ({
+        items: [role('desk', { connections: [], queries: [{ name: 'films', allow_writes: true }] })],
+      }),
+    });
+    renderAt('/queries/films');
+    await userEvent.click(within(await loadedDetail()).getByRole('tab', { name: 'Access' }));
+    const keys = within(detail()).getByRole('tabpanel');
+    const row = (name: string) => keys.querySelector(`tr[data-name="${name}"]`) as HTMLElement;
+    await waitFor(() => expect(row('writer')).not.toBeNull());
+    expect(row('writer')).toHaveTextContent('Writes this query');
+    expect(within(row('writer')).getByText('Writes this query').closest('td')).not.toHaveClass('dim');
+    // it writes through rentals, not this one
+    expect(row('elsewhere')).toHaveTextContent('Read-only');
+    expect(row('everywhere')).toHaveTextContent('Read/write');
+    expect(within(row('writer')).getByTitle('named, with writes')).toHaveTextContent('Q');
+    await userEvent.click(within(detail()).getByRole('tab', { name: 'Roles 1' }));
+    expect(within(detail()).getByRole('tabpanel').querySelector('tr[data-name="desk"]')).toHaveTextContent(
+      'Writes this query',
+    );
+  });
+
+  it("lists the SQL tab's sections down the left, opening on Query flow", async () => {
     fakeBackend(baseRoutes());
     renderAt('/queries/films');
     await userEvent.click(within(await loadedDetail()).getByRole('tab', { name: 'SQL' }));
@@ -654,7 +692,9 @@ describe('API Repository - detail and publishing', () => {
       'Query plan experimental',
       'Query flow',
     ]);
-    expect(within(list).getByRole('tab', { name: 'Parameters 1' })).toHaveAttribute('aria-selected', 'true');
+    expect(within(list).getByRole('tab', { name: 'Query flow' })).toHaveAttribute('aria-selected', 'true');
+    expect(within(detail()).getByRole('heading', { name: /^Query flow/ })).toBeInTheDocument();
+    await userEvent.click(within(list).getByRole('tab', { name: 'Parameters 1' }));
     const panel = within(detail()).getByRole('tabpanel');
     expect(within(panel).getByRole('heading', { name: 'Parameters 1' })).toBeInTheDocument();
     expect(within(panel).getByText('film_id')).toBeInTheDocument();
@@ -664,8 +704,7 @@ describe('API Repository - detail and publishing', () => {
     expect(within(detail()).getByRole('heading', { name: 'Query' })).toBeInTheDocument();
     expect(within(detail()).getByRole('button', { name: 'Copy SQL' })).toBeInTheDocument();
     expect(within(detail()).queryByText('film_id')).toBeNull();
-    await userEvent.click(within(list).getByRole('tab', { name: 'Query flow' }));
-    expect(within(detail()).getByRole('heading', { name: /^Query flow/ })).toBeInTheDocument();
+    expect(within(detail()).queryByRole('heading', { name: /^Query flow/ })).toBeNull();
   });
 
   it('has ten tabs, in order', async () => {
@@ -679,7 +718,7 @@ describe('API Repository - detail and publishing', () => {
       'History',
       'Metrics',
       'Access',
-      'Flow',
+      'Flow Diagram',
       'Cache',
       'Limits',
       'Lifecycle',
@@ -748,7 +787,7 @@ describe('API Repository - detail and publishing', () => {
         }),
     });
     renderAt('/queries/films', { tab: 'cache' });
-    await loadedDetail();
+    await userEvent.click(within(await loadedDetail()).getByRole('tab', { name: 'Where it’s kept' }));
     await waitFor(() => expect(document.getElementById('cache-store')).toHaveTextContent(says));
     expect(within(document.getElementById('cache-store')!).getByRole('link', { name: link })).toHaveAttribute(
       'href',
@@ -767,7 +806,7 @@ describe('API Repository - detail and publishing', () => {
     expect(await within(detail()).findByRole('heading', { name: 'API keys 1' })).toBeInTheDocument();
   });
 
-  it('opens Connect on the CLI view for the old CLI tab, and switches views', async () => {
+  it('opens Connect on the CLI section for the old CLI tab, and switches sections', async () => {
     fakeBackend({
       ...baseRoutes(),
       'GET /api/v1/queries/films': () =>
@@ -779,17 +818,14 @@ describe('API Repository - detail and publishing', () => {
       'true',
     );
     const views = within(detail()).getByRole('tablist', { name: 'Connect with' });
-    expect(within(views).getByRole('tab', { name: 'CLI' })).toHaveAttribute('aria-selected', 'true');
+    expect(within(views).getByRole('tab', { name: 'CLI export' })).toHaveAttribute('aria-selected', 'true');
     expect(within(detail()).getByRole('tabpanel')).toHaveTextContent('queryapigate export');
     await userEvent.click(within(views).getByRole('tab', { name: 'curl' }));
     expect(within(detail()).getByRole('tabpanel')).toHaveTextContent('X-API-Key');
-    // a tab chosen by hand opens on its default view
+    // a tab chosen by hand opens on its first section, the endpoint
     await userEvent.click(within(detail()).getByRole('tab', { name: 'SQL' }));
     await userEvent.click(within(detail()).getByRole('tab', { name: 'Connect' }));
-    expect(within(views.ownerDocument.body).getByRole('tab', { name: 'curl' })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
+    expect(within(detail()).getByRole('tab', { name: 'Endpoint' })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('toggles MCP exposure in place from the MCP tab, conditionally on the loaded version', async () => {
@@ -965,6 +1001,7 @@ describe('API Repository - detail and publishing', () => {
     });
     renderAt('/queries/films');
     await userEvent.click(await screen.findByRole('tab', { name: 'Lifecycle' }));
+    await userEvent.click(within(detail()).getByRole('tab', { name: 'Retire' }));
     expect(within(detail()).queryByLabelText('Sunset')).not.toBeInTheDocument();
     await userEvent.click(within(detail()).getByRole('checkbox', { name: 'Deprecated' }));
     fireEvent.change(within(detail()).getByLabelText('Since'), { target: { value: '2026-12-01' } });
@@ -1011,6 +1048,7 @@ describe('API Repository - detail and publishing', () => {
     await waitFor(() => expect(detail().querySelector('.d-deprecated')).not.toBeNull());
     expect(detail().querySelector('.d-deprecated')).toHaveTextContent('Deprecated · sunset 2099-01-01');
     await userEvent.click(await screen.findByRole('tab', { name: 'Lifecycle' }));
+    await userEvent.click(within(detail()).getByRole('tab', { name: 'Retire' }));
     expect(within(detail()).getByRole('checkbox', { name: 'Deprecated' })).toBeChecked();
     expect(within(detail()).getByText(/Called in the last 7 days by: partner/)).toBeInTheDocument();
   });

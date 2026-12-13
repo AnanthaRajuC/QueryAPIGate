@@ -51,7 +51,9 @@ export function IntegrationsPage() {
   const { openDrawer } = useFeedback();
   const settings = useSettings();
   const { list, pending } = useConnected();
-  const { tab: asked, part } = useParams();
+  const { tab: given, part } = useParams();
+  // Sign-in and secrets were one tab, /integrations/security, before they were split: its links open Sign-in
+  const asked = given === 'security' ? 'sign-in' : given;
   const [q, setQ] = useState('');
 
   const rows = settings.data?.flatMap((s) => s.rows) ?? [];

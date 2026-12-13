@@ -18,6 +18,7 @@ import { QueryInfo } from './QueryInfo';
 import { amapState, setAmapState, type AmapState } from './state';
 import { Time } from '@/components/Time';
 import { PageTitle } from '@/components/PageTitle';
+import { writeAccess } from '@/features/access/writeAccess';
 
 // The classic Access map (ui.py #tab-accessmap, renderAccessMap and its helpers): every saved query against every
 // API key and role - how each reaches it (Q a named query, C a collection, W a whole connection) - with the
@@ -365,7 +366,7 @@ function Matrix({
         {revoked ? <span className="dim">{revoked}</span> : null}
       </span>
       <span className="amap-key-sub">
-        {(entry.allow_writes ? 'Read/write' : 'Read-only') + ' · ' + (entry.rate_limit || 'server default')}
+        {writeAccess(entry).text + ' · ' + (entry.rate_limit || 'server default')}
         {entry.mask?.length ? (
           <span className="tag" title={entry.mask.map((r) => `${r.column}: ${r.action}`).join(', ')}>
             masked

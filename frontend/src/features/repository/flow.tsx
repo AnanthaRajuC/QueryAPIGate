@@ -2,7 +2,16 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
 import { api, unwrap, type Schemas } from '@/api/client';
-import { useConnections, useHealth, type ApiKeyEntry, type RoleEntry } from '@/app/data';
+import {
+  useAllQueries,
+  useCan,
+  useConnections,
+  useHealth,
+  useSettings,
+  type ApiKeyEntry,
+  type RoleEntry,
+} from '@/app/data';
+import { useCacheEntries } from '@/features/caching/api';
 import { useLive } from '@/app/live';
 import { useFullViewHere } from '@/lib/flowFull';
 import { FullViewButton } from '@/components/FullViewButton';
@@ -14,10 +23,23 @@ import { useExports } from '@/features/exports/shared';
 import { useQueryFlow, useQueryStats } from './api';
 import { trafficCounts, trafficEdges, useLiveRunsOf } from './traffic';
 import { FlowGraph } from './flowGraph';
+import {
+  connectionFacts,
+  exportFacts,
+  keyFacts,
+  mcpFacts,
+  queryFacts,
+  restFacts,
+  roleFacts,
+  tableFacts,
+  type FactRow,
+  type Facts,
+} from './flowFacts';
 import { laneCount, type FlowLane, type FlowNode } from './flowModel';
+import { size } from './queryTabs';
 import type { Reach } from './reach';
 
-// A query's Flow tab: everything this API touches, read left to right - who can call it, the ways in, what applies on
+// A query's Flow Diagram tab: everything this API touches, read left to right - who can call it, the ways in, what applies on
 // the way (authentication, rate limits, IP allow-lists, masking, caching, limits), the API itself, where it reads,
 // and what it feeds. It is the configuration as it is, on a board that zooms (flowGraph.tsx): a click on a box shows
 // it in the Inspector beside the board, with a link to the screen that changes it. From what the Console already reads.
@@ -114,11 +136,23 @@ export function FlowTab({
   reach: Reach;
   keys: Record<string, ApiKeyEntry>;
   roles: Record<string, RoleEntry>;
-  /** Shown in the API Catalog's popup (FlowPopup): no full view there - the popup already has the screen. */
+  /** Shown in the API Catalog's popup (FlowPopup): no full view there - the popup already has the screen, and the
+   * board fills it as full view's does. */
   inPopup?: boolean;
 }) {
   const connections = useConnections();
   const exports = useExports();
+  const can = useCan();
+  const settings = useSettings();
+  const allQueries = useAllQueries();
+  const cached = useCacheEntries(can('cache.read'));
+  const setting = (env: string) =>
+    settings.data?.flatMap((x) => x.rows).find((r) => r.env === env)?.value ?? null;
+  // the server's rate limit for a key without its own: "off" when there's none
+  const serverRate = /^\d/.test(setting('QUERYAPIGATE_RATE_LIMIT') ?? '')
+    ? setting('QUERYAPIGATE_RATE_LIMIT')
+    : null;
+  const origin = globalThis.location?.origin ?? '';
   const usage = useQuery({
     queryKey: ['usage', 'agents', '24h'],
     queryFn: async () => unwrap(await api.GET('/api/v1/usage/agents', { params: { query: { hours: 24 } } })),
@@ -174,6 +208,14 @@ export function FlowTab({
       detail: made ? `${plural(made, 'key')} made from it` : undefined,
       hint: 'Applies to users signed in with this role. Keys made from it hold copies of its grants, not links to it.',
       to: '/roles',
+      facts: roles[r.name]
+        ? roleFacts(
+            roles[r.name]!,
+            reach.keys.filter((k) => madeFrom(k.name) === r.name).map((k) => k.name),
+            r.via,
+            query.name,
+          )
+        : undefined,
     };
   });
   if (reach.roles.length > MAX_CALLERS)
@@ -206,6 +248,7 @@ export function FlowTab({
       tone: k.active === false ? 'warn' : undefined,
       stat: runs(counts.byKey[k.name]),
       to: `/api-keys/${encodeURIComponent(k.name)}`,
+      facts: keys[k.name] ? keyFacts(keys[k.name]!, k.via, serverRate, query.name) : undefined,
     };
   });
   who.push(...keyNodes.slice(0, MAX_CALLERS));
@@ -226,6 +269,12 @@ export function FlowTab({
       detail: "Their role's grants, live",
       from: rolesShown.map((r) => ({ id: 'role:' + r.name })),
       to: '/roles',
+      facts: [
+        {
+          title: 'Signed in with',
+          rows: reach.roles.map((r): FactRow => [r.name, r.via.map((x) => x.label).join(', ')]),
+        },
+      ],
     });
   if (agents.length)
     who.push({
@@ -242,6 +291,12 @@ export function FlowTab({
         .map((a) => a.agent)
         .join(', '),
       to: '/agents',
+      facts: [
+        {
+          title: 'Runs, last 24 hours',
+          rows: agents.map((a): FactRow => [a.agent, plural(a.queries[query.name] ?? 0, 'run')]),
+        },
+      ],
     });
   who.push({
     id: 'admins',
@@ -249,6 +304,16 @@ export function FlowTab({
     title: 'Administrators',
     kicker: 'Console and Management API',
     to: '/administrators',
+    facts: [
+      {
+        title: 'Administrators',
+        rows: [
+          ['Reach', 'every API, without grants'],
+          ['Drafts', 'only they run them, with ?version='],
+          ['This query’s own limits', v.rate_limit || v.max_concurrent ? 'apply to them too' : 'none set'],
+        ],
+      },
+    ],
   });
 
   // the ways in
@@ -268,6 +333,7 @@ export function FlowTab({
       kicker: 'REST',
       detail: v.placeholders.length ? `?${v.placeholders.join('&')}` : 'no parameters',
       stat: runs(counts.byTransport.rest),
+      facts: restFacts(query, v, origin),
     });
     ways.push(
       v.mcp
@@ -277,6 +343,11 @@ export function FlowTab({
             kicker: 'MCP tool',
             to: '/mcp?tab=tools',
             stat: runs(counts.byTransport.mcp),
+            facts: mcpFacts(
+              query,
+              v,
+              agents.map((a) => ({ agent: a.agent, runs: a.queries[query.name] ?? 0 })),
+            ),
           }
         : { id: 'mcp', title: 'Off MCP', kicker: 'MCP', detail: 'Hidden from agents', tone: 'muted' },
     );
@@ -288,6 +359,7 @@ export function FlowTab({
       kicker: 'Scheduled export',
       detail: `${e.format} → ${e.destination}`,
       to: '/exports',
+      facts: exportFacts(e),
       stat: live.data ? plural(counts.byDestination[e.destination] ?? 0, 'run') : undefined,
     });
 
@@ -297,28 +369,86 @@ export function FlowTab({
   const withIps = callers.filter((c) => (c.grants.allowed_ips ?? []).length);
   const withMask = callers.filter((c) => (c.grants.mask ?? []).length);
   const withRows = grants.filter((g) => g.max_rows || g.query_timeout);
+  // the query's own limits first - they hold for every caller - then each caller's
+  const ownRate = [
+    v.rate_limit
+      ? v.rate_limit_burst
+        ? `${v.rate_limit} · burst ${v.rate_limit_burst}`
+        : v.rate_limit
+      : null,
+    v.max_concurrent ? `${v.max_concurrent} at once` : null,
+  ].filter(Boolean);
+  const rateFacts = [
+    { title: 'This query, every caller', rows: [['Limits', ownRate.join(', ') || 'none'] as FactRow] },
+    {
+      title: 'Per caller',
+      rows: callers.map((c): FactRow => [
+        `${c.name} (${c.kind})`,
+        c.grants.rate_limit
+          ? c.grants.rate_limit_burst
+            ? `${c.grants.rate_limit} · burst ${c.grants.rate_limit_burst}`
+            : c.grants.rate_limit
+          : c.kind === 'key' && serverRate
+            ? `server’s, ${serverRate}`
+            : 'none',
+      ]),
+    },
+  ].filter((f) => f.rows.length);
   const applies: Node[] = [
     {
       id: 'auth',
       title: 'Authentication',
       kicker: 'Every call',
       detail: 'An API key, an admin token, or a signed-in user',
+      facts: [
+        {
+          title: 'Who may call',
+          rows: [
+            ['API keys', String(reach.keys.length)],
+            ['Roles (signed-in users)', String(reach.roles.length)],
+            ['Header', 'X-API-Key, or Authorization: Bearer'],
+            ['Without a key', '401'],
+            ['Not granted it', '403'],
+          ],
+        },
+      ],
     },
-    withLimit.length
+    withLimit.length || ownRate.length
       ? {
           id: 'rate',
           title: 'Rate limits',
-          kicker: `${withLimit.length} of ${plural(callers.length, 'caller')}`,
-          detail: [...new Set(withLimit.map((c) => c.grants.rate_limit))].join(', '),
+          kicker: [
+            ownRate.length ? 'The query' : null,
+            withLimit.length ? `${withLimit.length} of ${plural(callers.length, 'caller')}` : null,
+          ]
+            .filter(Boolean)
+            .join(' · '),
+          detail: [...ownRate, ...new Set(withLimit.map((c) => c.grants.rate_limit))].join(', '),
           to: '/api-keys',
+          facts: rateFacts,
         }
-      : { id: 'rate', title: 'No rate limit', kicker: 'On its keys and roles', tone: 'muted' },
+      : {
+          id: 'rate',
+          title: 'No rate limit',
+          kicker: 'On its keys and roles',
+          tone: 'muted',
+          facts: rateFacts,
+        },
     withIps.length
       ? {
           id: 'ips',
           title: 'IP allow-lists',
           kicker: `${withIps.length} of ${plural(callers.length, 'caller')}`,
           to: '/api-keys',
+          facts: [
+            {
+              title: 'Allowed addresses',
+              rows: callers.map((c): FactRow => [
+                `${c.name} (${c.kind})`,
+                (c.grants.allowed_ips ?? []).join(', ') || 'any',
+              ]),
+            },
+          ],
         }
       : { id: 'ips', title: 'Any address', kicker: 'No IP allow-list', tone: 'muted' },
     v.mask.length || withMask.length
@@ -335,6 +465,13 @@ export function FlowTab({
             .slice(0, 3)
             .map((m) => `${m.column} ${m.action}`)
             .join(', '),
+          facts: [
+            { title: 'On the query', rows: v.mask.map((m): FactRow => [m.column, m.action]) },
+            ...withMask.map((c) => ({
+              title: `${c.name} (${c.kind})`,
+              rows: (c.grants.mask ?? []).map((m): FactRow => [m.column, m.action]),
+            })),
+          ].filter((f) => f.rows.length),
         }
       : { id: 'mask', title: 'No masking', kicker: 'Rows as the database returns them', tone: 'muted' },
   ];
@@ -344,6 +481,22 @@ export function FlowTab({
       title: 'Row and time limits',
       kicker: `${withRows.length} of ${plural(callers.length, 'caller')}`,
       to: '/api-keys',
+      facts: [
+        {
+          title: 'Per caller',
+          rows: callers
+            .filter((c) => c.grants.max_rows || c.grants.query_timeout)
+            .map((c): FactRow => [
+              `${c.name} (${c.kind})`,
+              [
+                c.grants.query_timeout ? `${c.grants.query_timeout} s` : null,
+                c.grants.max_rows ? `${c.grants.max_rows.toLocaleString()} rows` : null,
+              ]
+                .filter(Boolean)
+                .join(' · '),
+            ]),
+        },
+      ],
     });
   if (v.agent_writes)
     applies.push({
@@ -351,6 +504,20 @@ export function FlowTab({
       title: v.agent_writes === 'approval' ? 'Writes need approval' : 'Agents may insert',
       kicker: 'Agent writes',
       to: '/approvals',
+      facts: [
+        {
+          title: 'Agent writes',
+          rows: [
+            [
+              'Kind',
+              v.agent_writes === 'approval'
+                ? 'each write approved by a person'
+                : 'a single INSERT, no approval',
+            ],
+            ['Rows per write', String(v.max_affected_rows ?? 1)],
+          ],
+        },
+      ],
     });
 
   // the API
@@ -373,12 +540,42 @@ export function FlowTab({
       detail: v.placeholders.length
         ? `${plural(v.placeholders.length, 'parameter')}: ${v.placeholders.join(', ')}`
         : '',
+      facts: queryFacts(query, v),
     },
   ];
 
   // Its response cache, between it and the database: what it keeps, and - live - how many calls it answers itself
   const share = hitShare(lately?.byQuery[query.name]);
   const hitsNow = now ? perSecond(now.byQuery[query.name]?.hits ?? 0, now) : 0;
+  const store = setting('QUERYAPIGATE_REDIS_URL');
+  const sinceStart = snaps.length ? snaps[snaps.length - 1]!.byQuery[query.name] : undefined;
+  const mine = (cached.data ?? []).filter((e) => e.meta?.name === query.name);
+  const cacheFacts: Facts = [
+    {
+      title: 'Response cache',
+      rows: [
+        ['TTL', v.cache_ttl ? `${v.cache_ttl} s, for v${v.version}` : 'off'] as FactRow,
+        ...(store ? ([['Kept in', store]] as FactRow[]) : []),
+        ...(sinceStart
+          ? ([
+              ['Hits since start', sinceStart.hits.toLocaleString()],
+              ['Misses since start', sinceStart.misses.toLocaleString()],
+            ] as FactRow[])
+          : []),
+        ...(share === null ? [] : ([['Hit share, 5 min', `${Math.round(100 * share)}%`]] as FactRow[])),
+        ...(cached.data
+          ? ([
+              [
+                'Cached now',
+                mine.length
+                  ? `${plural(mine.length, 'response')}, ${size(mine.reduce((n, e) => n + e.size_bytes, 0))}`
+                  : 'nothing',
+              ],
+            ] as FactRow[])
+          : []),
+      ],
+    },
+  ];
   const cacheNodes: Node[] = [
     v.cache_ttl
       ? {
@@ -390,6 +587,7 @@ export function FlowTab({
           detail: 'A repeat call within that is answered here, without the database',
           hint: share === null ? undefined : `${rateText(hitsNow)} answered from the cache a second now`,
           to: '/caching',
+          facts: cacheFacts,
         }
       : {
           id: 'cache',
@@ -398,6 +596,7 @@ export function FlowTab({
           detail: 'Every call reaches the database',
           tone: 'muted',
           to: '/caching',
+          facts: cacheFacts,
         },
   ];
 
@@ -440,6 +639,10 @@ export function FlowTab({
       detail: [conn.host, conn.database].filter(Boolean).join(' / '),
       tone: conn.active ? undefined : 'warn',
       to: '/connections',
+      facts: connectionFacts(
+        conn,
+        (allQueries.data ?? []).filter((q) => q.connection_name === conn.name).length,
+      ),
     });
   else if (v.connection_name)
     reads.push({
@@ -465,6 +668,16 @@ export function FlowTab({
       title: part,
       kicker: partKind(conn?.db, Boolean(s.catalog)),
       detail: `Through ${v.connection_name ?? 'its connection'}`,
+      facts: [
+        {
+          title: 'Where',
+          rows: [
+            ['Kind', partKind(conn?.db, Boolean(s.catalog))],
+            ['Through', v.connection_name ?? 'its connection'],
+            ['Tables of it read', String(sources.filter((x) => partOf(x) === part).length)],
+          ],
+        },
+      ],
     });
   }
   const MAX_TABLES = 8;
@@ -485,6 +698,11 @@ export function FlowTab({
       kicker: isMongo ? 'Collection' : 'Table',
       hint: isMongo ? undefined : 'Named in its SQL',
       from: [{ id: part ? 'db:' + part : 'conn' }],
+      facts: tableFacts(
+        [s.catalog, s.schema, s.table].filter(Boolean).join('.'),
+        flow.data && !flow.data.error ? flow.data.joins : [],
+        flow.data?.columns?.find((c) => c.table === s.table)?.columns,
+      ),
     };
   });
   if (sources.length > MAX_TABLES)
@@ -503,6 +721,14 @@ export function FlowTab({
       title: d,
       kicker: 'Destination',
       to: '/destinations',
+      facts: [
+        {
+          title: 'Exports writing here',
+          rows: feeds
+            .filter((e) => e.destination === d)
+            .map((e): FactRow => [e.name, `${e.format}${e.path ? ` → ${e.path}` : ''}`]),
+        },
+      ],
       stat: live.data ? plural(counts.byDestination[d] ?? 0, 'write') : undefined,
     });
 
@@ -565,11 +791,14 @@ export function FlowTab({
     </button>
   );
   const fullButton = inPopup ? null : <FullViewButton full={full} what="the whole flow" />;
+  // the board given the room it's in - the screen in full view, the popup in the API Catalog's
+  const filled = full || inPopup;
 
   return (
     <>
-      {/* in full view the board has the screen: Live and full view join its toolbar, the numbers its Inspector */}
-      {full ? null : (
+      {/* in full view (and the popup) the board has the screen: Live and full view join its toolbar, the numbers
+          its Inspector */}
+      {filled ? null : (
         <div className="flow-bar">
           <p className="flow-summary">
             {live.isPending ? (
@@ -601,9 +830,9 @@ export function FlowTab({
         lanes={lanes}
         label={`Everything ${query.name} touches`}
         traffic={paused ? traffic.map((e) => ({ ...e, dots: 0 })) : traffic}
-        full={full}
+        full={filled}
         tools={
-          full ? (
+          filled ? (
             <>
               {liveControl}
               {fullButton}

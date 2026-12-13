@@ -608,7 +608,8 @@ describe('Integrations', () => {
     fakeBackend({ ...routes(), ...me(['connections.read']) });
     renderAt('/integrations/data');
     await card('PostgreSQL');
-    await waitFor(() => expect(screen.queryByRole('tab', { name: 'Sign-in and secrets' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('tab', { name: 'Sign-in' })).toBeNull());
+    expect(screen.queryByRole('tab', { name: 'Secrets' })).toBeNull();
     expect(screen.queryByRole('button', { name: /^(Connect|Set up|Read files|Export to it): / })).toBeNull();
     expect(screen.getByRole('link', { name: 'Guide: PostgreSQL' })).toBeInTheDocument();
   });
@@ -634,5 +635,16 @@ describe('the integrations catalog', () => {
     expect(envLine('A', 'pa$s #1')).toBe("A='pa$s #1'");
     expect(envLine('A', "it's")).toBe("A='it'\\''s'");
     expect(envLines([{ env: 'A', label: '', placeholder: '' }], { A: '  ' })).toEqual([]);
+  });
+
+  it('has a tab for sign-in and one for secrets - and the old shared tab opens Sign-in', async () => {
+    fakeBackend(routes());
+    renderAt('/integrations/security');
+    expect(await screen.findByRole('tab', { name: 'Sign-in' })).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByRole('button', { name: 'Set up: Console sign-in (SSO)' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Set up: HashiCorp Vault' })).toBeNull();
+    await userEvent.click(screen.getByRole('tab', { name: 'Secrets' }));
+    expect(await screen.findByRole('button', { name: 'Set up: HashiCorp Vault' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Set up: Console sign-in (SSO)' })).toBeNull();
   });
 });

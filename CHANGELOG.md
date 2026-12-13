@@ -63,6 +63,8 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ### Added
 
+- `GET /api/v1/write-requests` adds `counts`: how many of the workspace's write requests are in each status - pending,
+  approved, running, done, failed, rejected, expired - whatever the list is filtered to.
 - **API templates** (Console, API, Templates): eight common shapes of an API - a paginated list (a keyset cursor on
   the primary key), a lookup by id, a search with optional filters, a KPI tile (cached a minute), a time series
   (totals per day between two dates, cached five minutes), a partner feed (personal columns masked, 60 runs a minute,
@@ -99,9 +101,73 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   want. It shows the SQL it writes and runs it as any other; **Edit as SQL** goes on in the editor, and Build asks
   before replacing SQL written by hand. **Save as API** keeps each parameter as Build made it: typed, required or
   optional, and described.
+- **Filters** in the API Catalog (Console), beside its search: narrow the table by status (published, draft pending,
+  never published), collection (or none), connection, type, tag (or none), on or off MCP, checks (all passed, one
+  failed, or a given one failed), when it was last used (the last 7 or 30 days, not in 30 days, never) and, with the
+  examples loaded, with or without them. Each option counts the APIs it would leave given the others, and those that
+  would leave none can't be picked. The filters set show as chips under the toolbar, each removable, and are kept in
+  the page's URL (`/console/catalog?status=Draft&tag=finance`), so a filtered catalog can be shared or bookmarked.
+  The count, the summary row and the CSV and JSON downloads follow what is shown.
+- **The tools one key or role is listed over MCP**: `GET /api/v1/api-keys/{name}/mcp-tools` and
+  `GET /api/v1/roles/{name}/mcp-tools` return what `tools/list` gives an agent using that key, or signed in with that
+  role - the same listing the MCP server makes, by its grants (`access.read`, as reading the key or role is). And
+  `GET /api/v1/mcp/server` (`observe`): how the MCP server is set up - its port and public URL, whether agents may sign
+  in with OAuth (its issuer, scope, role and claims), the row cap on a result and whether tools can write. Never a
+  secret.
+- `GET /api/v1/mcp/tools` (and the per-key and per-role lists) say more of each tool: `query`, the saved query it runs
+  (null for a built-in one); `parameters`, each argument with its type, whether it is required and its description;
+  `columns`, its result's columns and their types when known; and `destructive` and `approval` for a write. `params`
+  stays. `GET /api/v1/mcp/status` adds `version`: what `queryapigate mcp` names on its `/health` - null when nothing
+  answers, or what answers isn't it.
 
 ### Changed
 
+- The Console's **MCP server** screen is rebuilt. Above its tabs, a strip: the URL clients connect to (with
+  **Copy**), the process - **Check now** asks its `/health`, and says *Running, v...* (and when that differs from the
+  Console's server), *Something else answers*, or *Not reachable* - how agents sign in, how many rows a result holds,
+  whether tools can write, and **Settings →**. The Reachability tab is gone into it (`?tab=reachability` opens the
+  Overview). **Overview** counts agents' calls over 24 hours, 7 or 30 days as tiles - calls, failed or refused, rows
+  read, masked results, ad-hoc SQL, write requests - and says why calls failed, by error code. **Tools** has **See
+  as**: any caller, or an agent using one API key or signed in with one role (`?as=key:<name>`); each tool opens to
+  its typed arguments, its result's columns and **Open in API Repository**, and its kind says whether it writes.
+  **Connect a client** is four steps - run it, give the agent an identity (a key, or OAuth sign-in when it is set up,
+  naming the issuer, scope and role), add it to a client, check it - with snippets for Claude Code, an mcpServers
+  file, VS Code and curl. The URL now ends in `/mcp/`: `/mcp` answers with a redirect a client may not follow.
+- API Repository, Access: **Who can call it** is gone - it showed the keys and roles the **API keys** and **Roles**
+  sections list. What only it had moved: the key Reach letters explained and **View in Access map** sit above the
+  keys, and Roles says how a role reaches callers - a key created from it copies its grants once; users who sign in
+  with it get them as they are now.
+- API Repository: a query's **Flow** tab is called **Flow Diagram** (links that open it still name it `flow`), and its
+  **SQL** tab opens on **Query flow** rather than Parameters.
+- Integrations' **Sign-in and secrets** tab is two: **Sign-in** (Console sign-in through your identity provider,
+  and sign-in for AI clients) and **Secrets** (HashiCorp Vault and OpenBao, AWS Secrets Manager). A link to
+  `/integrations/security` opens Sign-in.
+- The Console's **Audit log** screen is rebuilt. Entries are grouped by day, over the last 24 hours, 7 or 30 days or
+  all of it, narrowed by area (connections, saved queries, keys and roles, administrators and sign-in, workspaces,
+  delivery, agent writes, server), action, person, how they signed in, one target, and text - all kept in the URL
+  (`?q=` still opens it filtered). Tiles: changes, the people who made them, those made with the shared admin key or
+  on an open server, removals, refused sign-ins. Each row says how its actor signed in, links to its target while it
+  exists, and opens to every field before and after, its place in the hash chain, and **Everything on** its target or
+  **by** its actor. For a server-wide role, a line says whether the hash chain is intact and where the log is
+  streamed. **Load older entries** reads past the first page; **Export JSON** and **Export CSV** write what is shown.
+- The Console's **Approvals** screen is rebuilt. Tabs by status, each with its count (`?status=`, Waiting by
+  default), narrowed to one agent or tool (`?agent=`, `?query=`, from the Agents screen's **Writes asked**), a filter
+  and sortable columns; tiles for what needs a person now - writes waiting and the oldest's wait, those expiring
+  within 5 minutes - and how the rest ended. Each row has the agent (flagged when it is the shared admin key or an
+  administrator's token), the tool and what it changes (`UPDATE tickets · helpdesk`), the arguments, and the time it
+  has left or what became of it; the list refreshes every 15 seconds while it shows writes waiting. An opened request
+  says where it stands, who asked (with links to its key and to what it did over MCP), what it changes and its row
+  ceiling, its SQL with the arguments read in place (or as saved), each argument against its parameter's rule, what
+  happened when, what it returned, and the agent's other requests.
+- The Console's **Agents** screen is rebuilt. The window is a choice of the last hour, 24 hours, 7 or 30 days, kept in
+  the URL with the agent opened (`?window=`, `?agent=`). Tiles total the window: agents (and how many use a shared or
+  full-rights credential), calls, failed or refused, refused by a grant, rows read, writes waiting for a person. Each
+  agent's row says who it signs in as - its own API key, a signed-in user, the shared admin key, an administrator's
+  token, or no credential, the last three flagged - and splits its failures into refused by its grant, called wrong,
+  stopped by a limit and failed. An agent opens to side tabs: **Overview** (its key's state and how many tools it is
+  listed, with **See them** on the MCP server screen; its calls, rows, masked results and a chart of its calls across
+  the window), **Tools used**, **Ad-hoc SQL**, **Failed or refused** (each code, what it means and what to do),
+  **Writes asked** and **Latest calls** (from run history).
 - API Repository's examples line, when only some are loaded, says how many scenarios are in and offers **Load the
   rest** (it said "an interrupted load" and **Finish loading**); `queryapigate examples status` names the complete
   scenarios.
@@ -110,7 +176,9 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   so under their name, and Parameters and Result columns carry their count.
 - API Catalog has a **Details** column beside the identifier: its eye opens that API's Flow tab in a popup - who
   calls it, what applies, its cache, database and tables, at the version that is served - with **Open in API
-  Repository** to go on there. The CSV and JSON downloads leave it out.
+  Repository** to go on there. The popup takes the whole window: one slim row of a head (the API, its version and
+  the buttons), and the board the rest of the height, as in full view - Live in its toolbar, the last 24 hours'
+  numbers in its Inspector. The CSV and JSON downloads leave it out.
 - A query's **Run** tab lays out a run's result as the SQL tab does: **Rows**, **Headers** and **Chart** (when a
   column is numeric) are tabs down the left, one shown at a time, Rows and Headers with their count; **Copy**,
   **Download** and **Copy as TSV** are listed under them. They were a row of buttons above the rows. The API
@@ -140,9 +208,60 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   says a box is picked), and a **minimap** at the board's bottom left shows the whole flow, each box in its lane's
   colour and the part in view framed - a click or a drag on it moves the view. Both can be folded, and stay as they
   were left on that browser.
+- A query's **Cache**, **Limits**, **Lifecycle** and **Connect** tabs list their sections down the left, as SQL,
+  Metrics and Access do, and say more than their settings:
+  - **Cache:** *Settings* (the TTL, with 30 s to 1 h a click away, what it means, and a warning when the version
+    writes and so is never cached; **Save** is enabled once something changed), *Hit rate* (this instance's hits,
+    misses and hit share for the query, live from `/metrics`, and over the last few minutes), *Cached now* (the
+    query's entries - version, format, page, size and time left - each viewable as a caller receives it and
+    evictable, or **Evict all**) and *Where it's kept*.
+  - **Limits:** *This query* (its limits, read back as they're typed - "at most 600 runs a minute (10 a second), 20
+    of them back to back" - with presets, and a rate limit or burst the server would refuse caught before saving), *Per
+    caller* (the rate limit, burst, runs at once, time limit and rows of each API key and role that reaches it,
+    each a click from its editor) and *Traffic* (its runs over 7 days, the busiest hour beside the rate limit, the
+    calls a limit refused and p95).
+  - **Lifecycle:** *Versions* (every version, newest first: published, draft or previous, when and by whom it was
+    saved, its runs and what it changes - cached, limited, an MCP tool, a sunset - each a click from showing it),
+    *Retire* (as before, now with the `Deprecation`, `Sunset` and `Link` headers its answers will carry, worked out
+    as the form changes, and a successor picked from the saved queries) and *Who calls it* (its callers over 7 or 30
+    days - who to tell).
+  - **Connect:** *Endpoint* (its method and URL, how to sign in, its formats, paging, parameters and the headers
+    worth reading, and the OpenAPI command for a client generator), *curl* (in any format), *Code* (Python,
+    JavaScript or Java, as Integrations gives it), *CLI export* and *MCP* (the tool it becomes, with its arguments).
+    curl and CLI fill parameters in from the query's own examples and defaults, as Integrations does, instead of
+    `<name>` placeholders; a call to a version that isn't published names it with `?version=`.
+- The **Flow** tab's Inspector says more of the box picked - what the screens that change it show, in titled lists,
+  the first two open and the rest folded a click away: an API key's status, how it reaches the API, its limits, what
+  it reaches and may do, and its use and quota; a role's grants and the keys made from it; the REST endpoint (method,
+  URL, formats, paging, parameters) and the MCP tool (its kind, arguments and the agents that called it); an export's
+  destination, path and parameters; each caller's rate limit, IP allow-list, masking and row and time limits; the
+  saved query's version and settings; the cache's TTL, where it's kept, its hits and what it holds now; the
+  connection's address, load and the saved queries on it; and a table's joins. The **Rate limits** box counts the
+  query's own limits: it said "No rate limit" when only the query had one.
+- The **Query flow** (a query's SQL and Access tabs) draws what the SQL does, not just which tables it names: lanes
+  left to right of its tables, each with the columns it is read for; its CTEs, with what each reads; its joins, with
+  their `ON` conditions; its parameters, each with where it is used (`WHERE f.category = :category`, `LIMIT :top_n`)
+  and its type; the query, with its shape (subquery, filters, groups, window, sorts, LIMIT); and then its result
+  columns - each traced to the table columns it comes from, or to what computes it (`= COUNT(*)`) - on the SQL tab,
+  or the keys and roles that can call it on the Access tab. Pointing at a box, or a table's column, lights the way
+  its data travels and dims the rest: a result column lights the columns it is made from. Each join is drawn to the
+  table its condition names, where it used to be drawn to the table before it in the `FROM`, and the tables come in
+  the order the joins take them. The lines are drawn again when the panel's size changes. The Flow board's table
+  boxes list the columns read from them too. Behind it, `GET /api/v1/queries/{name}/versions/{n}/flow` answers
+  `columns`, `parameters`, `outputs`, `ctes`, `reads` and `clauses` as well (sqlglot, best effort, cached per
+  statement; tested on sqlglot 25.2 and 30). The diagram had also lost its layout to the Flow board's styles, its
+  tables piled on one another.
 
 - **CI:** the upgrade fixtures from 0.59.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.59.0.
+
+### Fixed
+
+- The Console said **Read-only** for a key or role that may write through a query its `queries` grant names with
+  `"allow_writes": true` (the server allowed the write). A query's Access tab now says **Writes this query**. API
+  Keys and Roles say **Read-only, writes 2 queries**, and the names show on hover. A key's page and the Access map
+  say the same, and the Flow Diagram Inspector's Writes row says **through this query**. The Reach letter's hover
+  reads **named, with writes**, and sorting by Access puts these keys between read-only and read/write.
 
 ## [0.59.0] - 2026-12-12
 

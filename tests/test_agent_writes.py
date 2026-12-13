@@ -382,6 +382,20 @@ class ListFilterTests(AgentWriteTestCase):
         res = self.client.get('/api/v1/write-requests?status=pending', headers=ADMIN)
         self.assertEqual([r['id'] for r in res.get_json()['items']], ['old-pending'])
 
+    def test_the_list_counts_every_status_whatever_it_is_filtered_to(self):
+        import time
+        later, earlier = time.time() + 3600, time.time() - 60
+        self.insert('p1', 'pending', '2026-06-01 00:00:01', later)
+        self.insert('p2', 'pending', '2026-06-01 00:00:02', later)
+        self.insert('a-lapsed', 'approved', '2026-06-01 00:00:03', earlier)
+        self.insert('p-lapsed', 'pending', '2026-06-01 00:00:04', earlier)
+        self.insert('d1', 'done', '2026-06-01 00:00:05', earlier)  # done stays done past its time
+        self.insert('r1', 'rejected', '2026-06-01 00:00:06', later)
+        res = self.client.get('/api/v1/write-requests?status=done', headers=ADMIN).get_json()
+        self.assertEqual([r['id'] for r in res['items']], ['d1'])
+        self.assertEqual(res['counts'], {'pending': 2, 'approved': 0, 'running': 0, 'done': 1, 'failed': 0,
+                                         'rejected': 1, 'expired': 2})
+
     def test_every_request_is_reached_page_by_page(self):
         # rc1 (B13): limit + cursor + next_cursor - before, the newest 200 and no way to the rest
         import time

@@ -127,8 +127,9 @@ Open **<http://127.0.0.1:5000/console>**. Two things worth noticing right away:
 
 From there, the same tabs work as they would for a query you wrote yourself: **Run**, **SQL** (the query text),
 **History** (every run, seeded or real), **Metrics**, **Access** (which of the five keys and roles can reach this
-specific query, and its query flow), **Cache** (for the dashboard scenario's `cache_ttl=30` queries) and **Connect**
-(copy-pasteable curl and CLI commands, and the query as an MCP tool). Visit **Access map** (a tab of **Access**, in the sidebar) to see all
+specific query, and its query flow), **Cache** (for the dashboard scenario's `cache_ttl=30` queries: its TTL, hit rate
+and what is cached now), **Limits**, **Lifecycle** (its versions, and retiring it) and **Connect** (the endpoint
+described, copy-pasteable curl, Python, JavaScript, Java and CLI commands, and the query as an MCP tool). Visit **Access map** (a tab of **Access**, in the sidebar) to see all
 five keys and every query they reach laid out at once - the fastest way to build intuition for how
 `connections`/`queries`/`collections` grants actually compose, before designing your own.
 

@@ -33,10 +33,10 @@ SQL editor, the demo video and the architecture.
 <p align="center">
   <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/mcp.png">
     <img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/mcp.png"
-         alt="The MCP server screen: your saved queries listed as tools an AI agent can call over MCP, each marked read-only with its parameters and description and a 30-day MCP-activity column; above the list, the connect-a-client config snippet with the MCP server URL and X-API-Key header, and a reachability check" width="820">
+         alt="The MCP server screen on its Tools tab: above the tabs, a strip with the URL clients connect to, the process checked and running with its version, how agents sign in, the row cap and writes; below, a See as choice and your saved queries listed as tools an AI agent can call over MCP, each with its kind, read-only, its parameters (required ones starred), description and a 30-day MCP-activity column - one opened to its typed arguments and result columns, with Open in API Repository" width="820">
   </a>
   <br>
-  <sub>MCP server: your saved queries as governed tools for AI agents - read-only by default, with the connect snippet and a reachability check, the same identity, masking and audit as every other caller.</sub>
+  <sub>MCP server: your saved queries as governed tools for AI agents - seen as any key or role would see them, each opened to what an agent is told, with the same identity, masking and audit as every other caller.</sub>
 </p>
 
 <p align="center">
@@ -58,7 +58,7 @@ SQL editor, the demo video and the architecture.
 </td>
 <td width="25%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/saved-queries.png">
-<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/saved-queries.png" alt="The API Repository: one collection's saved queries, headed by its name, query count and a menu with its keys, Postman export and Rename, beside the selected query's one-line header, its connection, author and tags, a strip of run figures with a seven-day sparkline, the Run, SQL, History, Metrics, Access, Flow, Cache and Connect tabs, and the GET /q/ request row">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/saved-queries.png" alt="The API Repository: one collection's saved queries, headed by its name, query count and a menu with its keys, Postman export and Rename, beside the selected query's one-line header, its connection, author and tags, a strip of run figures with a seven-day sparkline, the Run, SQL, History, Metrics, Access, Flow, Cache, Limits, Lifecycle and Connect tabs, and the GET /q/ request row">
 </a>
 <br><sub>Every saved query becomes a documented REST endpoint - grouped into collections</sub>
 </td>
@@ -87,9 +87,9 @@ SQL editor, the demo video and the architecture.
 </td>
 <td width="33%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/audit-log.png">
-<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/audit-log.png" alt="Audit log screen listing every administrative change - saved queries, roles and API keys created or updated - with an action filter and search box">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/audit-log.png" alt="Audit log screen: whether the hash chain is intact, tiles for what to look at first, filters for window, area, action, sign-in and person, and every administrative change grouped by day - one opened to its fields before and after">
 </a>
-<br><sub>A durable audit log of every configuration change, filterable by action, actor and target</sub>
+<br><sub>A tamper-evident audit log of every configuration change, filterable by area, action, actor and target</sub>
 </td>
 <td width="33%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/metrics.png">
@@ -104,16 +104,28 @@ SQL editor, the demo video and the architecture.
 <tr>
 <td width="50%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/saved-query-flow.png">
-<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/saved-query-flow.png" alt="A saved query's Flow tab in full view, the query's name and tabs in the top bar: a board of same-size boxes on a dotted grid, each lane's colour down its boxes' edge, left to right - its roles, with a dashed line to each key made from them and a solid one to signed-in users; who calls it (API keys, signed-in users, an agent, administrators), each with its runs in the last 24 hours; its REST endpoint and MCP tool with theirs; what applies on the way, dashed and labelled off when it isn't applied (authentication, rate limits, IP allow-list, masking); the API itself with its runs and p95; its response cache with its hit share, the line into it labelled with its TTL; the database it reads, the line into it labelled with its dialect; and its tables. Curved lines join the lanes, with dots travelling them as runs come in. Zoom, Fit, Grid, Live and exit full view buttons sit at the board's bottom right, and a minimap of the whole flow, the part in view framed, at its bottom left; beside it, the Inspector, which can be hidden to a rail, shows the rate limits box picked: applied to this API, its limits, the boxes it is joined to and Open in API Keys">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/saved-query-flow.png" alt="A saved query's Flow Diagram tab in full view, the query's name and tabs in the top bar: a board of same-size boxes on a dotted grid, each lane's colour down its boxes' edge, left to right - its roles, with a dashed line to each key made from them and a solid one to signed-in users; who calls it (API keys, signed-in users, an agent, administrators), each with its runs in the last 24 hours; its REST endpoint and MCP tool with theirs; what applies on the way, dashed and labelled off when it isn't applied (authentication, rate limits, IP allow-list, masking); the API itself with its runs and p95; its response cache with its hit share, the line into it labelled with its TTL; the database it reads, the line into it labelled with its dialect; and its tables. Curved lines join the lanes, with dots travelling them as runs come in. Zoom, Fit, Grid, Live and exit full view buttons sit at the board's bottom right, and a minimap of the whole flow, the part in view framed, at its bottom left; beside it, the Inspector, which can be hidden to a rail, shows the rate limits box picked: applied to this API, its details, then lists that fold under their titles with a count - the query's own limits for every caller, and each caller's rate limit - the boxes it is joined to and Open in API Keys">
 </a>
 <br><sub>A query's Flow, in full view: everything the API touches, from the roles and keys that can call it to the tables it reads - the last 24 hours on every box, its runs live along the lines, and the box picked in the Inspector</sub>
 </td>
 <td width="50%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-catalog.png">
-<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-catalog.png" alt="API Catalog: every saved query as a row of one wide table - identifier, an eye under Details that opens its flow in a popup, status, description, tags, collection and who it is granted to, and more columns to the right - with a search box, a Columns chooser, Download CSV and Download JSON, and a summary row under the columns">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-catalog.png" alt="API Catalog: every saved query as a row of one wide table - identifier, an eye under Details that opens its flow in a popup, status, description, tags, collection and who it is granted to, and more columns to the right - with a search box, Filters, a Columns chooser, Download CSV and Download JSON, and a summary row under the columns">
 </a>
 <br><sub>API Catalog: every API in one searchable table, with the columns you choose, each one's flow a click away, and a CSV or JSON of what is shown</sub>
 </td>
+</tr>
+</table>
+
+<table>
+<tr>
+<td width="50%">
+<a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-catalog-filters.png">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-catalog-filters.png" alt="API Catalog's Filters open: Status set to Published (3) and Collection to examples-reporting (3), with Connection, Type, Tag, MCP, Checks, Last used and Examples beside them, each option counting the APIs it would leave, and Clear filters; under the toolbar the two filters set as removable chips, and the table down to 3 of 13 APIs">
+</a>
+<br><sub>API Catalog's Filters: status, collection, connection, tag, MCP, checks and last use - each option counted, the filters set as chips and kept in the URL, to share a filtered catalog</sub>
+</td>
+<td width="50%"></td>
 </tr>
 </table>
 
@@ -178,15 +190,43 @@ SQL editor, the demo video and the architecture.
 </td>
 <td width="33%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/query-limits.png">
-<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/query-limits.png" alt="A saved query's Limits tab: its own limits for every caller - runs at once, a rate limit of 600 a minute with a burst of 20 - with the query's head showing Cached 60s and Limited, and Cache, Limits and Lifecycle as tabs of their own">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/query-limits.png" alt="A saved query's Limits tab, its sections down the left - This query, Per caller, Traffic - and This query open: its own limits for every caller - 4 runs at once, a rate limit of 600 a minute with a burst of 20, presets, and the limits read back in words - with the query's head showing Cached 60s and Limited">
 </a>
-<br><sub>A query's own limits, for every caller: runs at once and a rate limit with its burst</sub>
+<br><sub>A query's own limits, for every caller: runs at once and a rate limit with its burst, read back in words</sub>
 </td>
 <td width="33%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/security-posture.png">
 <img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/security-posture.png" alt="Security posture: a score and grade, then the checks to fix - personal data a saved query returns unmasked, the shared admin key, no server-wide rate limit, keys that never expire - each with what it found and what to change, a database account to check yourself, and the passing checks folded away">
 </a>
 <br><sub>Security posture: what could be safer, check by check, with what it found and what to change - and a score</sub>
+</td>
+</tr>
+</table>
+
+<table>
+<tr>
+<td width="50%">
+<a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/query-lifecycle.png">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/query-lifecycle.png" alt="A saved query's Lifecycle tab, its sections down the left - Versions, Retire, Who calls it - and Retire open: Deprecated ticked, since today, a sunset 90 days away with when it stops answering, example_revenue_by_category to use instead, and the Deprecation, Sunset and Link headers every answer would carry">
+</a>
+<br><sub>Retiring a query: a sunset and a successor, and the headers its callers will get - worked out as you type</sub>
+</td>
+<td width="50%">
+<a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/query-connect.png">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/query-connect.png" alt="A saved query's Connect tab, its sections down the left - Endpoint, curl, Code, CLI export, MCP - and Endpoint open: GET and its URL with Copy URL, how to sign in, the formats, paging, a table of its parameters with their types and examples, the headers worth reading, and the OpenAPI command for a client generator">
+</a>
+<br><sub>A query's endpoint, described: URL, parameters, formats, paging and headers - then curl, code, the CLI and MCP</sub>
+</td>
+</tr>
+</table>
+
+<table>
+<tr>
+<td width="100%">
+<a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/saved-query-flow-sql.png">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/saved-query-flow-sql.png" alt="A saved query's SQL tab with Query flow open: lanes left to right - Tables, rental and film, each with the columns the query reads from it; Joins and parameters, the join of rental and film on f.film_id = r.film_id, and the parameters top_n and category, each with its type and where it is used (WHERE rank &lt;= :top_n, WHERE f.category = :category); The query, with its shape - subquery, filters, groups, window, sorts; and Result columns, each with its type and where it comes from (from film.title) or what computes it (= COUNT(*)). The category result column is pointed at: it, the query, the join and film are lit, film's category column highlighted, and the rest dimmed">
+</a>
+<br><sub>Query flow: the tables and the columns read from each, the joins and where each parameter is used, and every result column traced back to its source - point at one to light the way it is made</sub>
 </td>
 </tr>
 </table>
@@ -218,7 +258,7 @@ SQL editor, the demo video and the architecture.
 <tr>
 <td width="50%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/integrations.png">
-<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/integrations.png" alt="Integrations, Data sources tab: a card per database in its brand colours - PostgreSQL, MySQL and MariaDB, MongoDB, ClickHouse, SQLite, DuckDB, Trino, H2 and JDBC - each with the connections already made to it, Add another or Connect, and a guide; tabs above for what is connected, connecting an app, AI agents, events, sign-in, scale and monitoring">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/integrations.png" alt="Integrations, Data sources tab: a card per database in its brand colours - PostgreSQL, MySQL and MariaDB, MongoDB, ClickHouse, SQLite, DuckDB, Trino, H2 and JDBC - each with the connections already made to it, Add another or Connect, and a guide; tabs above for what is connected, connecting an app, AI agents, events, delivery, sign-in, secrets, scale and monitoring">
 </a>
 <br><sub>Integrations: what the gateway is connected to and what it can be, each with a form that writes the settings and a guide</sub>
 </td>

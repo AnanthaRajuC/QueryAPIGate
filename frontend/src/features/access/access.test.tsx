@@ -77,6 +77,31 @@ describe('API keys', () => {
     expect(row('old').querySelector('.dot.off')).toHaveAttribute('title', 'Revoked');
   });
 
+  it('says how many queries a read-only key writes through, and names them', async () => {
+    fakeBackend({
+      ...routes(),
+      'GET /api/v1/api-keys': () => ({
+        items: [
+          apiKey('helpdesk', {
+            connections: [],
+            queries: [
+              'films',
+              { name: 'close_ticket', allow_writes: true },
+              { name: 'reopen', allow_writes: true },
+            ],
+          }),
+          apiKey('reader', { connections: ['lite'] }),
+        ],
+      }),
+    });
+    renderAt('/api-keys');
+    await waitFor(() => expect(row('helpdesk')).not.toBeNull());
+    const cell = within(row('helpdesk')).getByText('Read-only, writes 2 queries');
+    expect(cell).toHaveAttribute('title', 'Writes through close_ticket, reopen');
+    expect(cell.closest('td')).not.toHaveClass('dim');
+    expect(within(row('reader')).getByText('Read-only').closest('td')).toHaveClass('dim');
+  });
+
   it('sorts keys by a column and filters them by what they grant', async () => {
     fakeBackend(routes());
     renderAt('/api-keys');
