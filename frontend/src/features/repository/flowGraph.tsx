@@ -318,6 +318,7 @@ export function FlowGraph({
   traffic,
   overview,
   full,
+  tools,
 }: {
   lanes: FlowLane[];
   label: string;
@@ -326,6 +327,8 @@ export function FlowGraph({
   overview: ReactNode;
   /** Full view: the board fits again when it starts or ends. */
   full: boolean;
+  /** More controls at the end of the board's toolbar (full view: Live, and leaving full view). */
+  tools?: ReactNode;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const world = useRef<HTMLDivElement>(null);
@@ -537,6 +540,12 @@ export function FlowGraph({
           >
             Grid
           </button>
+          {tools ? (
+            <>
+              <span className="fg-sep" />
+              {tools}
+            </>
+          ) : null}
         </div>
       </div>
       {inspectorHidden ? (

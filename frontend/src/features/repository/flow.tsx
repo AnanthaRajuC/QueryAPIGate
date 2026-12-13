@@ -528,78 +528,102 @@ export function FlowTab({
     { title: isMongo ? 'Collections' : 'Tables', nodes: tableNodes, ownLines: true },
   ].filter((l) => l.nodes.length);
 
+  const rate = counts.total ? ` (${Math.round((100 * counts.errors) / counts.total)}%)` : '';
+  // what the numbers leave out: runs history didn't keep, responses from the cache
+  const notes = live.data ? (
+    <>
+      {partial ? (
+        <span className="dim flow-note">
+          {`The numbers on each box, and p95, are from the ${plural(kept.total, 'run')} history keeps of them.`}
+        </span>
+      ) : null}
+      {v.cache_ttl ? (
+        <span className="dim flow-note">Responses served from its cache aren't runs, so aren't counted.</span>
+      ) : null}
+    </>
+  ) : null;
+  const liveControl = !published ? null : liveRuns.down ? (
+    <span
+      className="live-label"
+      title="The server's live runs can't be reached: the numbers are the last 24 hours'"
+    >
+      Live runs unavailable
+    </span>
+  ) : (
+    <button
+      type="button"
+      className={'live-label live-toggle' + (paused ? ' paused' : '')}
+      aria-pressed={!paused}
+      title={
+        paused
+          ? 'Paused: the lines keep their numbers, without dots'
+          : 'A dot is a run on its way, as it happens; a red one failed'
+      }
+      onClick={() => setPaused((p) => !p)}
+    >
+      <span className="live-dot" /> Live
+    </button>
+  );
+  const fullButton = inPopup ? null : <FullViewButton full={full} what="the whole flow" />;
+
   return (
     <>
-      <div className="flow-bar">
-        <p className="flow-summary">
-          {live.isPending ? (
-            'Counting the last 24 hours…'
-          ) : live.isError ? (
-            <span className="dim">Run history can't be read here, so no numbers: {live.error.message}</span>
-          ) : (
-            <>
-              Last 24 hours, all versions: <b>{plural(counts.total, 'run')}</b>
-              {counts.total ? (
-                <>
-                  {' · '}
-                  <span className={counts.errors ? 'flow-errors' : undefined}>
-                    {plural(counts.errors, 'error')} ({Math.round((100 * counts.errors) / counts.total)}%)
-                  </span>
-                  {counts.p95 !== null && ` · p95 ${counts.p95} ms`}
-                </>
-              ) : null}
-              {partial ? (
-                <span className="dim flow-note">
-                  {`The numbers on each box, and p95, are from the ${plural(kept.total, 'run')} history keeps of them.`}
-                </span>
-              ) : null}
-              {v.cache_ttl ? (
-                <span className="dim flow-note">
-                  Responses served from its cache aren't runs, so aren't counted.
-                </span>
-              ) : null}
-            </>
-          )}
-        </p>
-        {published &&
-          (liveRuns.down ? (
-            <span
-              className="live-label"
-              title="The server's live runs can't be reached: the numbers are the last 24 hours'"
-            >
-              Live runs unavailable
-            </span>
-          ) : (
-            <button
-              type="button"
-              className={'live-label live-toggle' + (paused ? ' paused' : '')}
-              aria-pressed={!paused}
-              title={
-                paused
-                  ? 'Paused: the lines keep their numbers, without dots'
-                  : 'A dot is a run on its way, as it happens; a red one failed'
-              }
-              onClick={() => setPaused((p) => !p)}
-            >
-              <span className="live-dot" /> Live
-            </button>
-          ))}
-        {!inPopup && <FullViewButton full={full} what="the whole flow" />}
-      </div>
+      {/* in full view the board has the screen: Live and full view join its toolbar, the numbers its Inspector */}
+      {full ? null : (
+        <div className="flow-bar">
+          <p className="flow-summary">
+            {live.isPending ? (
+              'Counting the last 24 hours…'
+            ) : live.isError ? (
+              <span className="dim">Run history can't be read here, so no numbers: {live.error.message}</span>
+            ) : (
+              <>
+                Last 24 hours, all versions: <b>{plural(counts.total, 'run')}</b>
+                {counts.total ? (
+                  <>
+                    {' · '}
+                    <span className={counts.errors ? 'flow-errors' : undefined}>
+                      {plural(counts.errors, 'error')}
+                      {rate}
+                    </span>
+                    {counts.p95 !== null && ` · p95 ${counts.p95} ms`}
+                  </>
+                ) : null}
+                {notes}
+              </>
+            )}
+          </p>
+          {liveControl}
+          {fullButton}
+        </div>
+      )}
       <FlowGraph
         lanes={lanes}
         label={`Everything ${query.name} touches`}
         traffic={paused ? traffic.map((e) => ({ ...e, dots: 0 })) : traffic}
         full={full}
+        tools={
+          full ? (
+            <>
+              {liveControl}
+              {fullButton}
+            </>
+          ) : null
+        }
         overview={
           <>
             <p className="fg-desc">
               Everything that touches <span className="mono">{query.name}</span>, left to right: who can call
               it, how, what applies on the way, and where its data comes from. Select a box to inspect it.
             </p>
+            {live.isError ? (
+              <p className="fg-desc dim">
+                Run history can't be read here, so no numbers: {live.error.message}
+              </p>
+            ) : null}
             {live.data ? (
               <div>
-                <h4 className="fg-h">Last 24 hours</h4>
+                <h4 className="fg-h">Last 24 hours, all versions</h4>
                 <dl className="fg-rows">
                   <div>
                     <dt>Runs</dt>
@@ -607,9 +631,9 @@ export function FlowTab({
                   </div>
                   <div>
                     <dt>Errors</dt>
-                    <dd>
+                    <dd className={counts.errors ? 'flow-errors' : undefined}>
                       {counts.errors}
-                      {counts.total ? ` (${Math.round((100 * counts.errors) / counts.total)}%)` : ''}
+                      {rate}
                     </dd>
                   </div>
                   {counts.p95 !== null ? (
@@ -623,6 +647,7 @@ export function FlowTab({
                     <dd>{laneCount({ title: 'What applies', nodes: applies })}</dd>
                   </div>
                 </dl>
+                {notes ? <p className="fg-notes">{notes}</p> : null}
               </div>
             ) : null}
             <div>

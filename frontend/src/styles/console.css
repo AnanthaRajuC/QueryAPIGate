@@ -2878,6 +2878,57 @@ body.flow-full #queries-panel,
 body.flow-full #query-detail .d-head > :not(.subtabs) {
   display: none;
 }
+/* ...the query's tabs moved up into the header (QueryDetail.tsx), after its name: the breadcrumbs make way, the
+   search box moves right */
+#header-tabs {
+  display: flex;
+  align-self: stretch;
+  min-width: 0;
+}
+#header-tabs:empty {
+  display: none;
+}
+body.flow-full #query-detail .d-head,
+body.flow-full header.top .crumbs {
+  display: none;
+}
+body.flow-full .search-wrap {
+  justify-content: flex-end;
+}
+body.flow-full #global-search {
+  max-width: 300px;
+}
+.top-tabs {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  height: 100%;
+}
+.top-tabs-name {
+  max-width: 220px;
+  padding-right: 12px;
+  border-right: 1px solid var(--line);
+  overflow: hidden;
+  font: 600 12.5px var(--mono);
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.top-tabs .subtabs {
+  flex-wrap: nowrap;
+  align-self: stretch;
+  margin: 0;
+  padding: 0;
+  border-bottom: 0;
+}
+.top-tabs .subtabs button {
+  padding: 0 8px;
+  white-space: nowrap;
+}
+.top-tabs .subtabs button.on::after {
+  bottom: 0;
+}
 body.flow-full .split {
   grid-template-columns: minmax(0, 1fr);
 }
@@ -4274,6 +4325,28 @@ a.hf-box:hover {
   top: 0;
   left: 0;
   pointer-events: none;
+}
+/* full view: Live and leaving full view at the end of the board's toolbar, what the numbers leave out under them in
+   the Inspector */
+.fg-tools .live-label {
+  height: 26px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+}
+.fg-tools .flow-full-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+.fg-notes {
+  margin: 8px 0 0;
+}
+.fg-notes .flow-note {
+  font-size: 11.5px;
+  line-height: 1.45;
 }
 .flow-bar .live-label {
   align-self: flex-start;

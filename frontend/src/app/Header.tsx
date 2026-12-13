@@ -10,8 +10,8 @@ import { activeItem } from './Sidebar';
 import type { SidebarCollapse } from './sidebarCollapse';
 import { WorkspaceChip } from './WorkspaceSwitcher';
 
-// ui.py <header class="top">: the workspace (always), breadcrumbs, global search (Ctrl K), the
-// rate-limit chip, and the font size and light/dark switches.
+// ui.py <header class="top">: the workspace (always), breadcrumbs - or, with a query's tab in full view, that query's
+// tabs - global search (Ctrl K), the rate-limit chip, and the font size and light/dark switches.
 
 /** `side` is the sidebar's collapse - its button is in the sidebar, its Ctrl B here, with the palette's Ctrl K. */
 export function Header({ side }: { side: SidebarCollapse }) {
@@ -50,6 +50,8 @@ export function Header({ side }: { side: SidebarCollapse }) {
           <span className="sl">/</span>
           <b id="crumb-page">{active?.label ?? 'Home'}</b>
         </div>
+        {/* a query's tabs, in full view (QueryDetail puts them here) */}
+        <div id="header-tabs" />
         <div className="search-wrap">
           <button
             type="button"

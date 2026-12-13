@@ -116,6 +116,12 @@ const openFlow = async () => {
 };
 const lane = (flow: ReturnType<typeof within>, name: string) => within(flow.getByRole('region', { name }));
 const inspector = () => within(screen.getByRole('complementary', { name: 'Inspector' }));
+// in full view, the last 24 hours are in the Inspector: a row of them, and what the numbers leave out
+const numbers = async () => {
+  const head = await inspector().findByText('Last 24 hours, all versions');
+  const box = within(head.parentElement!);
+  return { row: (name: string) => box.getByText(name).closest('div')!, notes: head.parentElement! };
+};
 // a box is picked to be inspected; the Inspector links to where it is changed
 const opens = async (box: HTMLElement) => {
   await userEvent.click(box);
@@ -179,9 +185,16 @@ describe('a query’s Flow tab', () => {
     const { calls } = fakeBackend(routes());
     renderAt('/queries/films');
     const flow = await openFlow();
-    const summary = await screen.findByText(/Last 24 hours, all versions/);
-    expect(summary).toHaveTextContent('5 runs · 1 error (20%) · p95 400 ms');
+    const { row, notes } = await numbers();
+    await waitFor(() => expect(row('Runs')).toHaveTextContent('5'));
+    expect(row('Errors')).toHaveTextContent('1 (20%)');
+    expect(row('p95')).toHaveTextContent('400 ms');
     // cached for 60 s: what the cache served isn't a run
+    expect(notes).toHaveTextContent("Responses served from its cache aren't runs");
+    // out of full view, the same in a line over the board
+    await userEvent.keyboard('{Escape}');
+    const summary = await screen.findByText(/Last 24 hours, all versions:/);
+    expect(summary).toHaveTextContent('5 runs · 1 error (20%) · p95 400 ms');
     expect(summary).toHaveTextContent("Responses served from its cache aren't runs");
     const history = calls.find((c) => c.path === '/api/v1/history')!;
     expect(history.search.get('query')).toBe('films');
@@ -204,7 +217,7 @@ describe('a query’s Flow tab', () => {
     renderAt('/queries/films');
     const flow = await openFlow();
     // nothing picked: the last 24 hours and how to read the board
-    expect(inspector().getByText('Last 24 hours')).toBeInTheDocument();
+    expect(inspector().getByText('Last 24 hours, all versions')).toBeInTheDocument();
     expect(inspector().getByText('Reading the flow')).toBeInTheDocument();
     const partner = lane(flow, 'Who calls').getByRole('button', { name: /partner/ });
     await userEvent.click(partner);
@@ -348,9 +361,10 @@ describe('a query’s Flow tab', () => {
     const { calls } = fakeBackend({ ...routes(), 'GET /api/v1/queries/films/stats': () => stats(120, 3) });
     renderAt('/queries/films');
     const flow = await openFlow();
-    const summary = await screen.findByText(/Last 24 hours, all versions/);
-    await waitFor(() => expect(summary).toHaveTextContent('120 runs · 3 errors (3%) · p95 400 ms'));
-    expect(summary).toHaveTextContent(
+    const { row, notes } = await numbers();
+    await waitFor(() => expect(row('Runs')).toHaveTextContent('120'));
+    expect(row('Errors')).toHaveTextContent('3 (3%)');
+    expect(notes).toHaveTextContent(
       'The numbers on each box, and p95, are from the 5 runs history keeps of them.',
     );
     // every version's counts, beside the strip's own for the version shown
@@ -503,7 +517,15 @@ describe('a query’s Flow tab', () => {
     await openFlow();
     expect(document.body).toHaveClass('flow-full');
     await waitFor(() => expect(document.body).toHaveClass('side-collapsed'));
-    expect(screen.getByRole('button', { name: 'Exit full view' })).toHaveAttribute('aria-pressed', 'true');
+    // the board has the screen: the query's tabs are up in the header, after its name; no line of numbers over the
+    // board; Live and leaving full view at the end of its toolbar
+    const header = within(document.getElementById('header-tabs')!);
+    expect(header.getByText('films')).toBeInTheDocument();
+    expect(header.getByRole('tab', { name: 'Flow' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByText(/Last 24 hours, all versions:/)).toBeNull();
+    const tools = within(screen.getByRole('toolbar', { name: 'Board' }));
+    expect(tools.getByRole('button', { name: 'Exit full view' })).toHaveAttribute('aria-pressed', 'true');
+    expect(await tools.findByText(/Live/)).toBeInTheDocument();
     // the sidebar as the viewer saved it is untouched
     expect(localStorage.getItem('queryapigate-ui-side-collapsed')).toBe('0');
     await userEvent.keyboard('{Escape}');

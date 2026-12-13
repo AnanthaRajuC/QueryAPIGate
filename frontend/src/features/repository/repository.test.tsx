@@ -600,8 +600,15 @@ describe('API Repository - detail and publishing', () => {
     await userEvent.keyboard('{Escape}');
     expect(document.body).not.toHaveClass('flow-full');
     await userEvent.click(within(detail()).getByRole('button', { name: 'Full view' }));
-    await userEvent.click(within(detail()).getByRole('tab', { name: 'SQL' }));
+    // in full view the query's tabs are in the header, after its name
+    const header = within(document.getElementById('header-tabs')!);
+    expect(header.getByText('films')).toBeInTheDocument();
+    expect(within(detail()).queryByRole('tab', { name: 'SQL' })).toBeNull();
+    await userEvent.click(header.getByRole('tab', { name: 'SQL' }));
     expect(document.body).not.toHaveClass('flow-full');
+    // and back where they were
+    expect(document.getElementById('header-tabs')).toBeEmptyDOMElement();
+    expect(within(detail()).getByRole('tab', { name: 'SQL' })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('lists the keys that reach the query, from their grants', async () => {
