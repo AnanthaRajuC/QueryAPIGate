@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import { timedFetch } from '@/api/client';
@@ -25,6 +25,7 @@ import {
 import { useAccessDrawers } from '@/features/access/forms';
 import { presetQuery } from '@/features/accessmap/state';
 
+import { QueryFlowPanel } from './queryFlow';
 import { AccessCell, AccessPill, ReachDot, type Reach } from './reach';
 import { Time } from '@/components/Time';
 
@@ -304,7 +305,7 @@ export function SqlTab({ query, v }: { query: Query; v: QueryVersion }) {
         {shown === 'columns' && <ResultColumns query={query} v={v} />}
         {shown === 'query' && <QuerySource query={query} v={v} />}
         {shown === 'plan' && <PlanCheck key={v.version} query={query} v={v} />}
-        {shown === 'flow' && <FlowPanel query={query} v={v} reach={null} />}
+        {shown === 'flow' && <QueryFlowPanel query={query} v={v} reach={null} />}
       </section>
     </div>
   );
@@ -988,7 +989,7 @@ export function AccessTab({
               <ReachSummary query={query} reach={reach} />
             </>
           )}
-          {shown === 'flow' && <FlowPanel query={query} v={v} reach={reach} />}
+          {shown === 'flow' && <QueryFlowPanel query={query} v={v} reach={reach} />}
         </section>
       </div>
     </>
@@ -1059,148 +1060,5 @@ function ReachSummary({ query, reach }: { query: Query; reach: Reach }) {
         )}
       </div>
     </>
-  );
-}
-
-const FLOW_MAX_PER_COL = 10;
-
-/** "Query flow": the tables (and joins) the SQL touches, flowing into the query and - on the Access tab - out to
- * the keys and roles that can call it. Nodes are HTML; only the connecting lines are SVG, drawn from the nodes'
- * measured positions (ui.py renderFlowDiagram). */
-function FlowPanel({ query, v, reach }: { query: Query; v: QueryVersion; reach: Reach | null }) {
-  const flow = useQueryFlow(query.name, v.version, v.query_type === 'sql');
-  const note = (
-    <span className="hint" style={{ marginLeft: 8, fontWeight: 400 }}>
-      best effort, detected from this query’s SQL
-    </span>
-  );
-  return (
-    <>
-      <h4 className="access-h">Query flow {note}</h4>
-      <div className="access-box">
-        {v.query_type !== 'sql' ? (
-          <div className="hint">SQL analysis isn&apos;t available for this query</div>
-        ) : flow.isPending ? (
-          <div className="hint">Analyzing…</div>
-        ) : flow.isError ? (
-          <div className="hint">{flow.error.message}</div>
-        ) : flow.data.error ? (
-          <div className="hint">{flow.data.error}</div>
-        ) : !flow.data.tables.length ? (
-          <div className="hint">No tables detected.</div>
-        ) : (
-          <FlowDiagram tables={flow.data.tables} joins={flow.data.joins} name={query.name} reach={reach} />
-        )}
-      </div>
-    </>
-  );
-}
-
-function FlowDiagram({
-  tables: allTables,
-  joins,
-  name,
-  reach,
-}: {
-  tables: string[];
-  joins: { left: string; right: string; type: string }[];
-  name: string;
-  reach: Reach | null;
-}) {
-  const wrap = useRef<HTMLDivElement>(null);
-  const [edges, setEdges] = useState<
-    { d: string; join: boolean; label?: { x: number; y: number; text: string } }[]
-  >([]);
-  const [box, setBox] = useState({ w: 0, h: 0 });
-  const tables = allTables.slice(0, FLOW_MAX_PER_COL);
-  const keys = reach ? reach.keys.slice(0, FLOW_MAX_PER_COL) : [];
-  const roles = reach ? reach.roles.slice(0, Math.max(0, FLOW_MAX_PER_COL - keys.length)) : [];
-  const omitted = reach ? reach.keys.length - keys.length + (reach.roles.length - roles.length) : 0;
-
-  useLayoutEffect(() => {
-    const root = wrap.current;
-    if (!root) return;
-    const b = root.getBoundingClientRect();
-    const node = (sel: string) => root.querySelector<HTMLElement>(sel);
-    const anchor = (el: HTMLElement, side: 'left' | 'right') => {
-      const a = el.getBoundingClientRect();
-      return { x: (side === 'right' ? a.left + a.width : a.left) - b.left, y: a.top - b.top + a.height / 2 };
-    };
-    const curve = (p1: { x: number; y: number }, p2: { x: number; y: number }) => {
-      const mx = (p1.x + p2.x) / 2;
-      return `M ${p1.x} ${p1.y} C ${mx} ${p1.y}, ${mx} ${p2.y}, ${p2.x} ${p2.y}`;
-    };
-    const queryNode = node('.flow-query');
-    if (!queryNode) return;
-    const out: typeof edges = [];
-    joins.forEach((j) => {
-      const l = node(`[data-table="${CSS.escape(j.left)}"]`);
-      const r = node(`[data-table="${CSS.escape(j.right)}"]`);
-      if (!l || !r) return;
-      const p1 = anchor(l, 'left');
-      const p2 = anchor(r, 'left');
-      p1.x -= 32;
-      p2.x -= 32;
-      out.push({
-        d: curve(p1, p2),
-        join: true,
-        label: { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 - 4, text: j.type },
-      });
-    });
-    root
-      .querySelectorAll<HTMLElement>('[data-table]')
-      .forEach((t) => out.push({ d: curve(anchor(t, 'right'), anchor(queryNode, 'left')), join: false }));
-    root
-      .querySelectorAll<HTMLElement>('.flow-col-reach .access-pill')
-      .forEach((p) => out.push({ d: curve(anchor(queryNode, 'right'), anchor(p, 'left')), join: false }));
-    setEdges(out);
-    setBox({ w: b.width, h: b.height });
-  }, [tables.join(','), joins, keys.length, roles.length]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  return (
-    <div className="flow-diagram" ref={wrap}>
-      <div className="flow-cols">
-        <div className="flow-col">
-          {tables.map((t) => (
-            <span key={t} className="tag flow-node" data-table={t}>
-              {t}
-            </span>
-          ))}
-          {allTables.length > tables.length && (
-            <div className="hint">{`+${allTables.length - tables.length} more`}</div>
-          )}
-        </div>
-        <div className="flow-col flow-col-mid">
-          <span className="flow-node flow-query">{name}</span>
-        </div>
-        {reach && (
-          <div className="flow-col flow-col-reach">
-            {keys.map((k) => (
-              <AccessPill key={k.name} entry={k} />
-            ))}
-            {roles.map((r) => (
-              <AccessPill key={r.name} entry={r} role />
-            ))}
-            {!keys.length && !roles.length ? (
-              <div className="hint">Only administrators can run it.</div>
-            ) : omitted > 0 ? (
-              <div className="hint">{`+${omitted} more — see above`}</div>
-            ) : null}
-          </div>
-        )}
-      </div>
-      <svg className="flow-edges" width={box.w} height={box.h} viewBox={`0 0 ${box.w} ${box.h}`}>
-        {edges.map((e, i) => (
-          <g key={i}>
-            <path d={e.d} className={e.join ? 'flow-edge join' : 'flow-edge'} />
-            {e.label && (
-              <text x={e.label.x} y={e.label.y} className="flow-edge-label">
-                {e.label.text}
-              </text>
-            )}
-          </g>
-        ))}
-      </svg>
-    </div>
   );
 }

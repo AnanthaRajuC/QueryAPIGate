@@ -699,6 +699,7 @@ export function FlowTab({
       facts: tableFacts(
         [s.catalog, s.schema, s.table].filter(Boolean).join('.'),
         flow.data && !flow.data.error ? flow.data.joins : [],
+        flow.data?.columns?.find((c) => c.table === s.table)?.columns,
       ),
     };
   });

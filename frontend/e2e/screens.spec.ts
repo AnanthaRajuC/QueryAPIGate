@@ -59,6 +59,36 @@ test('the breadcrumb, Ctrl+K search and sidebar collapse work', async ({ page })
   await page.keyboard.press('Control+b');
 });
 
+test("a query's SQL tab lays out its Query flow, and lights the way of a result column", async ({ page }) => {
+  // the server's own analysis (sqlflow.describe_flow) of a real example, drawn: the Flow board's boxes once took
+  // the diagram's class names, and its tables piled up on one another
+  await open(page, '/queries/example_top_films', 'API');
+  await page.locator('[data-subtab="sql"]').click();
+  await page.locator('#sql-tab-flow').click();
+  const panel = page.locator('#sql-flow');
+  const box = (id: string) => panel.locator(`[data-qf="${id}"]`);
+  await expect(box('t:film')).toContainText('category'); // a column it is read for
+  await expect(box('j:0')).toContainText('rental ⋈ film');
+  await expect(box('p:category')).toContainText('f.category = :category');
+  await expect(box('o:3')).toContainText('= COUNT(*)');
+  const rental = (await box('t:rental').boundingBox())!;
+  const film = (await box('t:film').boundingBox())!;
+  const join = (await box('j:0').boundingBox())!;
+  const query = (await box('q').boundingBox())!;
+  const title = (await box('o:0').boundingBox())!;
+  expect(film.y).toBeGreaterThanOrEqual(rental.y + rental.height); // stacked, not piled
+  expect(join.x).toBeGreaterThan(film.x + film.width);
+  expect(query.x).toBeGreaterThan(join.x + join.width);
+  expect(title.x).toBeGreaterThan(query.x + query.width);
+  await expect(panel.locator('.qf-line')).toHaveCount(10); // 2 tables into the join, it and 2 parameters into the query, 5 out
+  // pointing at a result column lights the table column it comes from, and dims what doesn't feed it
+  await box('o:0').hover();
+  await expect(box('t:film')).toHaveClass(/\bon\b/);
+  await expect(box('t:film').getByText('title', { exact: true })).toHaveClass(/\bon\b/);
+  await expect(box('t:rental')).toHaveClass(/\bdim\b/);
+  await expect(panel.locator('.qf-line.on')).toHaveCount(3); // film > join > query > title
+});
+
 test('a larger font size scales the page and still fits the window', async ({ page }) => {
   await open(page, '/', 'Home');
   await page.locator('header.top').getByRole('button', { name: 'Large text' }).click();

@@ -124,6 +124,12 @@ export function baseRoutes(): Record<string, (call: { search: URLSearchParams })
       joins: [],
       formatted: null,
       error: null,
+      columns: [{ table: 'film', columns: ['title', 'film_id'] }],
+      parameters: [{ name: 'film_id', clause: 'WHERE', text: 'film_id = :film_id' }],
+      outputs: [{ name: 'title', sources: ['film.title'], expression: null }],
+      ctes: [],
+      reads: ['film'],
+      clauses: ['WHERE'],
     }),
     // Activity sparklines (KeyActivity/ConnectionActivity/etc.) read this; empty by default, overridden per test.
     'GET /api/v1/history': () => ({ items: [], next_cursor: null }),

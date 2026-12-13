@@ -3671,6 +3671,57 @@
       },
       "QueryFlow": {
         "properties": {
+          "clauses": {
+            "description": "Which clauses it has, each by its SQL keyword in capitals - a CTE (WITH), a subquery (SUBQUERY), a join, a filter, grouping, HAVING, a window, UNION, DISTINCT, sorting, LIMIT; API.md lists them.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "columns": {
+            "description": "The columns read from each real table, anywhere in the statement; a bare column in a query of several tables is left out, since it can't be placed without the schema.",
+            "items": {
+              "properties": {
+                "columns": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "table": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "table",
+                "columns"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "ctes": {
+            "description": "Its CTEs, each with the tables or earlier CTEs it reads.",
+            "items": {
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "reads": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "name",
+                "reads"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "error": {
             "description": "Why it could not be analyzed.",
             "nullable": true,
@@ -3705,6 +3756,67 @@
                 "on"
               ],
               "type": "object"
+            },
+            "type": "array"
+          },
+          "outputs": {
+            "description": "Each result column (the first 64) traced to the table columns it comes from.",
+            "items": {
+              "properties": {
+                "expression": {
+                  "description": "What computes it, when it isn't a column as it is: an aggregate, a window function, an expression.",
+                  "nullable": true,
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "sources": {
+                  "description": "table.column, or table.* for a star the SQL doesn't spell out; empty for a constant, a count of rows, or one that could not be traced.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "name",
+                "sources",
+                "expression"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "parameters": {
+            "description": "Where each bound parameter is used.",
+            "items": {
+              "properties": {
+                "clause": {
+                  "description": "The clause it is in, by its SQL keyword in capitals: the filter's, HAVING, JOIN, LIMIT, OFFSET, ORDER BY, GROUP BY or the result list's (API.md lists them).",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "text": {
+                  "description": "The condition it is in, as written: f.category = :category.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "clause",
+                "text"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "reads": {
+            "description": "The tables and CTEs the statement reads outside its CTEs.",
+            "items": {
+              "type": "string"
             },
             "type": "array"
           },
@@ -3747,7 +3859,13 @@
           "sources",
           "joins",
           "formatted",
-          "error"
+          "error",
+          "columns",
+          "parameters",
+          "outputs",
+          "ctes",
+          "reads",
+          "clauses"
         ],
         "type": "object"
       },
@@ -14666,7 +14784,7 @@
             "description": "Not found"
           }
         },
-        "summary": "The tables and joins its SQL touches, and the SQL formatted (best effort)",
+        "summary": "The tables and joins its SQL touches, the columns it reads, where its parameters are used, where each result column comes from, and the SQL formatted (best effort)",
         "tags": [
           "Management API v1"
         ]

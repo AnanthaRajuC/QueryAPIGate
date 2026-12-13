@@ -332,11 +332,18 @@ export function connectionFacts(c: Connection, sharing: number): Facts {
 export function tableFacts(
   name: string,
   joins: { left: string; right: string; type: string; on: string }[],
+  columns: string[] = [],
 ): Facts {
   const bare = (x: string) => x.split('.').pop()!.toLowerCase();
   const mine = joins.filter((j) => bare(j.left) === bare(name) || bare(j.right) === bare(name));
   return kept([
-    { title: 'Table', rows: [['Name', name]] },
+    {
+      title: 'Table',
+      rows: [
+        ['Name', name],
+        ...(columns.length ? [['Columns it reads', columns.join(', ')] as FactRow] : []),
+      ],
+    },
     {
       title: 'Joins',
       rows: mine.map((j): FactRow => [

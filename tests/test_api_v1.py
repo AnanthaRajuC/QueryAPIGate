@@ -596,6 +596,11 @@ class SummaryFlowAndCacheTests(V1TestCase):
         self.assertEqual(flow['tables'], ['film'])
         self.assertEqual(flow['sources'], [{'catalog': None, 'schema': None, 'table': 'film'}])
         self.assertIsNone(flow['error'])
+        # and what it does with them: the columns it reads, where each result column comes from
+        self.assertEqual(flow['columns'], [{'table': 'film', 'columns': ['film_id', 'title']}])
+        self.assertEqual(flow['outputs'], [{'name': 'film_id', 'sources': ['film.film_id'], 'expression': None},
+                                           {'name': 'title', 'sources': ['film.title'], 'expression': None}])
+        self.assertEqual(flow['clauses'], ['ORDER BY'])
         res = self.call('get', '/api/v1/queries/films/versions/9/flow',
                         '/api/v1/queries/{name}/versions/{version}/flow', 404)
         self.assertEqual(res.get_json()['code'], 'version_not_found')

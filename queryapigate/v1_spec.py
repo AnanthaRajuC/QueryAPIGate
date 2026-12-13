@@ -1312,7 +1312,8 @@ SCHEMAS = {
         },
     },
     'QueryFlow': {
-        'type': 'object', 'required': ['tables', 'sources', 'joins', 'formatted', 'error'],
+        'type': 'object', 'required': ['tables', 'sources', 'joins', 'formatted', 'error', 'columns', 'parameters',
+                                       'outputs', 'ctes', 'reads', 'clauses'],
         'properties': {
             'tables': {'type': 'array', 'items': {'type': 'string'},
                        'description': 'Every table name in the SQL, bare - CTE names included.'},
@@ -1333,6 +1334,47 @@ SCHEMAS = {
                                'on': {'type': 'string', 'description': 'The join condition; empty if none.'}}}},
             'formatted': _NULLABLE_STRING,
             'error': {'type': 'string', 'nullable': True, 'description': 'Why it could not be analyzed.'},
+            'columns': {'type': 'array', 'description': 'The columns read from each real table, anywhere in the '
+                                                        'statement; a bare column in a query of several tables is '
+                                                        "left out, since it can't be placed without the schema.",
+                        'items': {'type': 'object', 'required': ['table', 'columns'],
+                                  'properties': {'table': {'type': 'string'},
+                                                 'columns': {'type': 'array', 'items': {'type': 'string'}}}}},
+            'parameters': {'type': 'array', 'description': 'Where each bound parameter is used.',
+                           'items': {'type': 'object', 'required': ['name', 'clause', 'text'],
+                                     'properties': {
+                                         'name': {'type': 'string'},
+                                         'clause': {'type': 'string',
+                                                    'description': "The clause it is in, by its SQL keyword in "
+                                                                   "capitals: the filter's, HAVING, JOIN, LIMIT, "
+                                                                   "OFFSET, ORDER BY, GROUP BY or the result list's "
+                                                                   '(API.md lists them).'},
+                                         'text': {'type': 'string',
+                                                  'description': 'The condition it is in, as written: '
+                                                                 'f.category = :category.'}}}},
+            'outputs': {'type': 'array', 'description': 'Each result column (the first 64) traced to the table '
+                                                        'columns it comes from.',
+                        'items': {'type': 'object', 'required': ['name', 'sources', 'expression'],
+                                  'properties': {
+                                      'name': {'type': 'string'},
+                                      'sources': {'type': 'array', 'items': {'type': 'string'},
+                                                  'description': 'table.column, or table.* for a star the SQL '
+                                                                 "doesn't spell out; empty for a constant, a count "
+                                                                 'of rows, or one that could not be traced.'},
+                                      'expression': {'type': 'string', 'nullable': True,
+                                                     'description': "What computes it, when it isn't a column as it "
+                                                                    'is: an aggregate, a window function, an '
+                                                                    'expression.'}}}},
+            'ctes': {'type': 'array', 'description': 'Its CTEs, each with the tables or earlier CTEs it reads.',
+                     'items': {'type': 'object', 'required': ['name', 'reads'],
+                               'properties': {'name': {'type': 'string'},
+                                              'reads': {'type': 'array', 'items': {'type': 'string'}}}}},
+            'reads': {'type': 'array', 'items': {'type': 'string'},
+                      'description': 'The tables and CTEs the statement reads outside its CTEs.'},
+            'clauses': {'type': 'array', 'items': {'type': 'string'},
+                        'description': 'Which clauses it has, each by its SQL keyword in capitals - a CTE (WITH), '
+                                       'a subquery (SUBQUERY), a join, a filter, grouping, HAVING, a window, UNION, '
+                                       'DISTINCT, sorting, LIMIT; API.md lists them.'},
         },
     },
     'CacheEntryList': {
@@ -1843,7 +1885,8 @@ PATHS = {
                     parameters=[_NAME, _IF_MATCH], body=_ref('QueryVersionInput')),
     },
     '/api/v1/queries/{name}/versions/{version}/flow': {
-        'get': _op('The tables and joins its SQL touches, and the SQL formatted (best effort)',
+        'get': _op('The tables and joins its SQL touches, the columns it reads, where its parameters are used, '
+                   'where each result column comes from, and the SQL formatted (best effort)',
                    {'200': _ok(_ref('QueryFlow'))}, parameters=[_NAME, _VERSION]),
     },
     '/api/v1/queries/{name}/versions/{version}/describe': {

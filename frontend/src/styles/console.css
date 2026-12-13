@@ -5653,3 +5653,182 @@ table.busiest .bar-cell {
   font-family: var(--mono);
   letter-spacing: 0;
 }
+
+/* The SQL and Access tabs' Query flow (queryFlow.tsx): lanes of boxes left to right, the lines an SVG behind them.
+   Each box's colour is its lane's --lane (the Flow board's .fg-c-* classes); pointing at one lights its way. */
+.qf {
+  position: relative;
+  overflow-x: auto;
+  padding: 2px 2px 6px;
+}
+.qf-cols {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  gap: 30px;
+  align-items: stretch;
+}
+.qf-lane {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 118px;
+  max-width: 240px;
+}
+.qf-lane-h {
+  font: 600 10px var(--sans);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.qf-lane-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  justify-content: center;
+}
+.qf-box {
+  position: relative;
+  overflow: hidden;
+  padding: 7px 9px 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.06);
+  font-size: 12px;
+  outline: none;
+  transition:
+    opacity 0.12s,
+    border-color 0.12s,
+    box-shadow 0.12s;
+}
+.qf-box::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 3px;
+  background: var(--lane, var(--line-strong));
+}
+.qf-box:focus-visible,
+.qf-pill:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.qf-box.on {
+  border-color: var(--lane, var(--accent));
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--lane, var(--accent)) 22%, transparent);
+}
+.qf-box.dim,
+.qf-pill.dim {
+  opacity: 0.38;
+}
+.qf-query {
+  border-color: color-mix(in oklab, var(--accent) 55%, var(--line));
+}
+.qf-query .qf-name {
+  color: var(--accent);
+}
+.qf-name {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  align-items: baseline;
+  font: 600 12px var(--mono);
+  overflow-wrap: anywhere;
+}
+.qf-schema,
+.qf-op {
+  color: var(--ink-3);
+  font-weight: 400;
+}
+.qf-type {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  font: 500 10px var(--sans);
+  color: var(--ink-3);
+}
+.qf-kicker,
+.qf-clause {
+  font: 600 9.5px var(--sans);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.qf-sub {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+.qf-code {
+  overflow: hidden;
+  margin-top: 3px;
+  font: 11px var(--mono);
+  color: var(--ink-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.qf-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-top: 5px;
+}
+.qf-chip {
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface-2);
+  font: 10.5px var(--mono);
+  color: var(--ink-2);
+}
+.qf-chip.on {
+  border-color: var(--lane, var(--accent));
+  background: color-mix(in oklab, var(--lane, var(--accent)) 18%, var(--surface));
+  color: var(--ink);
+}
+.qf-chip.clause {
+  font-family: var(--sans);
+}
+.qf-chip.more {
+  color: var(--ink-3);
+}
+.qf-pill {
+  display: inline-flex;
+  align-self: flex-start;
+  border-radius: 999px;
+  outline: none;
+  transition: opacity 0.12s;
+}
+.qf-lines {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+.qf-line {
+  fill: none;
+  stroke: var(--line-strong);
+  stroke-width: 1.4;
+  transition:
+    opacity 0.12s,
+    stroke 0.12s;
+}
+.qf-line.param {
+  stroke-dasharray: 4 3;
+}
+.qf-line.on {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+.qf-line.dim {
+  opacity: 0.25;
+}
+.qf-summary {
+  margin-top: 6px;
+}
