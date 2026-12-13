@@ -140,6 +140,28 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   says a box is picked), and a **minimap** at the board's bottom left shows the whole flow, each box in its lane's
   colour and the part in view framed - a click or a drag on it moves the view. Both can be folded, and stay as they
   were left on that browser.
+- A query's **Cache**, **Limits**, **Lifecycle** and **Connect** tabs list their sections down the left, as SQL,
+  Metrics and Access do, and say more than their settings:
+  - **Cache:** *Settings* (the TTL, with 30 s to 1 h a click away, what it means, and a warning when the version
+    writes and so is never cached; **Save** is enabled once something changed), *Hit rate* (this instance's hits,
+    misses and hit share for the query, live from `/metrics`, and over the last few minutes), *Cached now* (the
+    query's entries - version, format, page, size and time left - each viewable as a caller receives it and
+    evictable, or **Evict all**) and *Where it's kept*.
+  - **Limits:** *This query* (its limits, read back as they're typed - "at most 600 runs a minute (10 a second), 20
+    of them back to back" - with presets, and a rate limit or burst the server would refuse caught before saving), *Per
+    caller* (the rate limit, burst, runs at once, time limit and rows of each API key and role that reaches it,
+    each a click from its editor) and *Traffic* (its runs over 7 days, the busiest hour beside the rate limit, the
+    calls a limit refused and p95).
+  - **Lifecycle:** *Versions* (every version, newest first: published, draft or previous, when and by whom it was
+    saved, its runs and what it changes - cached, limited, an MCP tool, a sunset - each a click from showing it),
+    *Retire* (as before, now with the `Deprecation`, `Sunset` and `Link` headers its answers will carry, worked out
+    as the form changes, and a successor picked from the saved queries) and *Who calls it* (its callers over 7 or 30
+    days - who to tell).
+  - **Connect:** *Endpoint* (its method and URL, how to sign in, its formats, paging, parameters and the headers
+    worth reading, and the OpenAPI command for a client generator), *curl* (in any format), *Code* (Python,
+    JavaScript or Java, as Integrations gives it), *CLI export* and *MCP* (the tool it becomes, with its arguments).
+    curl and CLI fill parameters in from the query's own examples and defaults, as Integrations does, instead of
+    `<name>` placeholders; a call to a version that isn't published names it with `?version=`.
 
 - **CI:** the upgrade fixtures from 0.59.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.59.0.

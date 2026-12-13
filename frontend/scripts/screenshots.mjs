@@ -382,6 +382,22 @@ await page.waitForSelector('#limits-save');
 await wait(500);
 await shot('query-limits', 900);
 
+// Retiring it, filled in but not saved: a sunset and a successor, and the headers every answer would carry
+await page.locator('[data-subtab="lifecycle"]').click();
+await page.locator('#lifecycle-tab-retire').click();
+await page.check('#lifecycle-deprecated');
+await page.fill('#lifecycle-sunset', day(90));
+await page.fill('#lifecycle-successor', 'example_revenue_by_category');
+await blur();
+await wait(500);
+await shot('query-lifecycle', 1000);
+
+// The endpoint described: method and URL, how to sign in, formats, paging, parameters and the headers worth reading
+await page.locator('[data-subtab="connect"]').click();
+await page.waitForSelector('#connect-params');
+await wait(500);
+await shot('query-connect', 1240);
+
 // New collection: a name, its first queries picked from a table, and a key granted it at once - not created
 await go('/queries/new/collection', '#nc-name');
 await page.fill('#nc-name', 'store-ops');
@@ -562,7 +578,7 @@ await shot('guide-21-key-details', 1100);
 
 await go('/queries/example_rentals_since', '.subtabs');
 await page.locator('[data-subtab="connect"]').click();
-await page.getByRole('tablist', { name: 'Connect with' }).getByRole('tab', { name: 'CLI' }).click();
+await page.getByRole('tablist', { name: 'Connect with' }).getByRole('tab', { name: 'CLI export' }).click();
 await page.locator('.subtabs').evaluate((el) => el.scrollIntoView({ block: 'start' }));
 await wait(700);
 await shot('guide-31-cli-tab', 900);

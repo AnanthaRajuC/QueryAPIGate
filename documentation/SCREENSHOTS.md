@@ -58,7 +58,7 @@ SQL editor, the demo video and the architecture.
 </td>
 <td width="25%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/saved-queries.png">
-<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/saved-queries.png" alt="The API Repository: one collection's saved queries, headed by its name, query count and a menu with its keys, Postman export and Rename, beside the selected query's one-line header, its connection, author and tags, a strip of run figures with a seven-day sparkline, the Run, SQL, History, Metrics, Access, Flow, Cache and Connect tabs, and the GET /q/ request row">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/saved-queries.png" alt="The API Repository: one collection's saved queries, headed by its name, query count and a menu with its keys, Postman export and Rename, beside the selected query's one-line header, its connection, author and tags, a strip of run figures with a seven-day sparkline, the Run, SQL, History, Metrics, Access, Flow, Cache, Limits, Lifecycle and Connect tabs, and the GET /q/ request row">
 </a>
 <br><sub>Every saved query becomes a documented REST endpoint - grouped into collections</sub>
 </td>
@@ -178,15 +178,32 @@ SQL editor, the demo video and the architecture.
 </td>
 <td width="33%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/query-limits.png">
-<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/query-limits.png" alt="A saved query's Limits tab: its own limits for every caller - runs at once, a rate limit of 600 a minute with a burst of 20 - with the query's head showing Cached 60s and Limited, and Cache, Limits and Lifecycle as tabs of their own">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/query-limits.png" alt="A saved query's Limits tab, its sections down the left - This query, Per caller, Traffic - and This query open: its own limits for every caller - 4 runs at once, a rate limit of 600 a minute with a burst of 20, presets, and the limits read back in words - with the query's head showing Cached 60s and Limited">
 </a>
-<br><sub>A query's own limits, for every caller: runs at once and a rate limit with its burst</sub>
+<br><sub>A query's own limits, for every caller: runs at once and a rate limit with its burst, read back in words</sub>
 </td>
 <td width="33%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/security-posture.png">
 <img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/security-posture.png" alt="Security posture: a score and grade, then the checks to fix - personal data a saved query returns unmasked, the shared admin key, no server-wide rate limit, keys that never expire - each with what it found and what to change, a database account to check yourself, and the passing checks folded away">
 </a>
 <br><sub>Security posture: what could be safer, check by check, with what it found and what to change - and a score</sub>
+</td>
+</tr>
+</table>
+
+<table>
+<tr>
+<td width="50%">
+<a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/query-lifecycle.png">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/query-lifecycle.png" alt="A saved query's Lifecycle tab, its sections down the left - Versions, Retire, Who calls it - and Retire open: Deprecated ticked, since today, a sunset 90 days away with when it stops answering, example_revenue_by_category to use instead, and the Deprecation, Sunset and Link headers every answer would carry">
+</a>
+<br><sub>Retiring a query: a sunset and a successor, and the headers its callers will get - worked out as you type</sub>
+</td>
+<td width="50%">
+<a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/query-connect.png">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/query-connect.png" alt="A saved query's Connect tab, its sections down the left - Endpoint, curl, Code, CLI export, MCP - and Endpoint open: GET and its URL with Copy URL, how to sign in, the formats, paging, a table of its parameters with their types and examples, the headers worth reading, and the OpenAPI command for a client generator">
+</a>
+<br><sub>A query's endpoint, described: URL, parameters, formats, paging and headers - then curl, code, the CLI and MCP</sub>
 </td>
 </tr>
 </table>
