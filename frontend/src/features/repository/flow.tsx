@@ -136,7 +136,8 @@ export function FlowTab({
   reach: Reach;
   keys: Record<string, ApiKeyEntry>;
   roles: Record<string, RoleEntry>;
-  /** Shown in the API Catalog's popup (FlowPopup): no full view there - the popup already has the screen. */
+  /** Shown in the API Catalog's popup (FlowPopup): no full view there - the popup already has the screen, and the
+   * board fills it as full view's does. */
   inPopup?: boolean;
 }) {
   const connections = useConnections();
@@ -789,11 +790,14 @@ export function FlowTab({
     </button>
   );
   const fullButton = inPopup ? null : <FullViewButton full={full} what="the whole flow" />;
+  // the board given the room it's in - the screen in full view, the popup in the API Catalog's
+  const filled = full || inPopup;
 
   return (
     <>
-      {/* in full view the board has the screen: Live and full view join its toolbar, the numbers its Inspector */}
-      {full ? null : (
+      {/* in full view (and the popup) the board has the screen: Live and full view join its toolbar, the numbers
+          its Inspector */}
+      {filled ? null : (
         <div className="flow-bar">
           <p className="flow-summary">
             {live.isPending ? (
@@ -825,9 +829,9 @@ export function FlowTab({
         lanes={lanes}
         label={`Everything ${query.name} touches`}
         traffic={paused ? traffic.map((e) => ({ ...e, dots: 0 })) : traffic}
-        full={full}
+        full={filled}
         tools={
-          full ? (
+          filled ? (
             <>
               {liveControl}
               {fullButton}

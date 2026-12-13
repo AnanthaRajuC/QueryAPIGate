@@ -2676,32 +2676,38 @@ table.cat-table td.cat-details-col {
 .btn.icon.cat-details:hover {
   color: var(--accent);
 }
-/* the API Catalog's Details: an API's Flow tab, centred over the page (FlowPopup) */
+/* the API Catalog's Details: an API's Flow tab over the whole page (FlowPopup) - a slim head, the board the rest */
 .flow-popup {
   position: fixed;
-  top: 50%;
-  left: 50%;
+  inset: 12px;
   z-index: 41;
-  transform: translate(-50%, -50%);
   display: flex;
   flex-direction: column;
-  width: min(1600px, calc(100vw - 48px));
-  max-height: calc(100vh - 48px);
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 10px;
   box-shadow: var(--shadow);
 }
-.flow-popup .drawer-head {
+.flow-popup-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
   align-items: center;
+  padding: 7px 10px 7px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.flow-popup-head h3 {
+  margin: 0;
+  font: 600 14px var(--mono);
+}
+.flow-popup-head .kicker {
+  margin: 0;
 }
 .flow-popup-body {
   flex: 1;
+  min-height: 0;
   overflow: auto;
-  padding: 14px 18px 18px;
-}
-.flow-popup-version {
-  margin: 0 0 8px;
+  padding: 10px 12px 0;
 }
 /* a query's Run tab: the result's views as tabs down the left (SideTabs), its actions listed under them */
 .res-tabbed {
@@ -2985,7 +2991,8 @@ body.flow-full main {
   background-image: radial-gradient(var(--line-strong) 1px, transparent 1px);
   background-size: 20px 20px;
 }
-body.flow-full .fg-canvas {
+body.flow-full .fg-canvas,
+.flow-popup .fg-canvas {
   max-height: none; /* its height is the screen's rest, set by flowGraph.tsx */
 }
 .fg-sizer {

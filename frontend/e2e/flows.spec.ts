@@ -269,6 +269,14 @@ test("API Catalog: a row's Details opens its flow in a popup", async ({ page }) 
   await expect(popup.getByRole('group', { name: 'Everything example_top_films touches' })).toBeVisible();
   await expect(popup.getByRole('region', { name: 'Tables' })).toContainText('rental');
   await expect(popup.locator('.flow-lines path').first()).toBeAttached();
+  // the room goes to the board: the popup fills the window, and the board runs to near its foot
+  const screen = page.viewportSize()!;
+  const box = (await popup.boundingBox())!;
+  const board = (await popup.locator('.fg-canvas').boundingBox())!;
+  expect(box.width).toBeGreaterThan(screen.width - 40);
+  expect(box.height).toBeGreaterThan(screen.height - 40);
+  expect(board.y + board.height).toBeGreaterThan(box.y + box.height - 40);
+  await expect(popup.getByRole('button', { name: /Live/ })).toBeVisible(); // in the board's toolbar
   await page.keyboard.press('Escape');
   await expect(popup).toBeHidden();
 });
