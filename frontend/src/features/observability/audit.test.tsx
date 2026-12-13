@@ -244,6 +244,8 @@ describe('auditModel', () => {
     expect(areaOf('set_workspace_member')).toBe('workspaces');
     expect(areaOf('rotate_webhook_secret')).toBe('delivery');
     expect(areaOf('cancel_job')).toBe('delivery');
+    expect(areaOf('create_destination')).toBe('delivery');
+    expect(areaOf('delete_cdc_source')).toBe('delivery');
     expect(areaOf('approve_write')).toBe('writes');
     expect(areaOf('audit_key_rotated')).toBe('server');
     expect(areaOf('something_new')).toBe('server');
@@ -254,6 +256,8 @@ describe('auditModel', () => {
     expect(targetLink('delete_query', 'films')).toBeNull();
     expect(targetLink('approve_write', 'wr_1')).toBe('/approvals/wr_1');
     expect(targetLink('sign_in', 'alice')).toBeNull();
+    expect(targetLink('break_glass_used', 'admin')).toBeNull();
+    expect(targetLink('issue_admin_token', 'maria')).toBe('/administrators');
     expect(targetLink('update_webhook', 'hook')).toBe('/webhooks');
   });
 

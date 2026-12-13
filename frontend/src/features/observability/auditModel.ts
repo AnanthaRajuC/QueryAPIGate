@@ -28,7 +28,7 @@ export function areaOf(action: string): Area {
     return 'access';
   if (/_admin(_\w+)?$|^sign_(in|out)|^break_glass_used$/.test(action)) return 'admins';
   if (/workspace/.test(action)) return 'workspaces';
-  if (/_(destination|export|webhook|job|cdc_source)$|webhook|cdc_source/.test(action)) return 'delivery';
+  if (/_(destination|export|job)$/.test(action) || /webhook|cdc_source/.test(action)) return 'delivery';
   if (/_write$/.test(action)) return 'writes';
   return 'server';
 }
@@ -61,7 +61,7 @@ export function targetLink(action: string, target: string | null | undefined): s
   if (area === 'access') return /_role$/.test(action) ? '/roles' : `/api-keys/${name}`;
   if (area === 'connections' && action !== 'rekey') return '/connections';
   if (area === 'writes') return `/approvals/${name}`;
-  if (area === 'admins' && !/^sign_|break_glass/.test(action)) return '/administrators';
+  if (area === 'admins' && !/^sign_/.test(action) && !/break_glass/.test(action)) return '/administrators';
   if (area === 'workspaces') return '/workspaces';
   if (/webhook/.test(action)) return '/webhooks';
   if (/_export$/.test(action)) return '/exports';
