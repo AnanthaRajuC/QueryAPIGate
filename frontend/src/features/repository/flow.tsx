@@ -131,8 +131,9 @@ export function FlowTab({
   const snaps = useLive(5000).data?.snaps ?? [];
   const lately = windowOf(snaps, LATELY);
   const now = windowOf(snaps, NOW);
-  // full view: ends with Esc, and whenever the tab goes (another tab, another query, another screen)
-  const full = useFullViewHere();
+  // full view: the tab opens in it (not in a popup), the board given the screen; it ends with Esc or its button, and
+  // whenever the tab goes (another tab, another query, another screen)
+  const full = useFullViewHere(!inPopup);
   // Live: the dots can be paused, to read the board still
   const [paused, setPaused] = useState(false);
   const flow = useQueryFlow(query.name, v.version, v.query_type === 'sql');

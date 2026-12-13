@@ -129,6 +129,7 @@ describe('API Catalog', () => {
       }),
     ).toHaveAttribute('href', '/api-keys/partner');
     expect(within(popup).queryByRole('button', { name: 'Full view' })).toBeNull();
+    expect(document.body).not.toHaveClass('flow-full'); // the Flow tab opens in full view; the popup doesn't
     expect(within(popup).getByRole('link', { name: 'Open in API Repository' })).toHaveAttribute(
       'href',
       '/queries/films',

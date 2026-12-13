@@ -454,13 +454,13 @@ describe('a query’s Flow tab', () => {
     expect(reads.getByText('pay')).toBeInTheDocument();
   });
 
-  it('opens in full view and back - the sidebar collapsed, the head hidden - with Esc or by leaving the tab', async () => {
+  it('opens in full view - the sidebar collapsed, the head hidden - and leaves it with Esc, its button or the tab', async () => {
     localStorage.setItem('queryapigate-ui-side-collapsed', '0');
     fakeBackend(routes());
     renderAt('/queries/films');
+    await screen.findByRole('tab', { name: 'Flow' });
+    expect(document.body).not.toHaveClass('flow-full');
     await openFlow();
-    expect(document.body).not.toHaveClass('side-collapsed');
-    await userEvent.click(screen.getByRole('button', { name: 'Full view' }));
     expect(document.body).toHaveClass('flow-full');
     await waitFor(() => expect(document.body).toHaveClass('side-collapsed'));
     expect(screen.getByRole('button', { name: 'Exit full view' })).toHaveAttribute('aria-pressed', 'true');
@@ -469,11 +469,17 @@ describe('a query’s Flow tab', () => {
     await userEvent.keyboard('{Escape}');
     expect(document.body).not.toHaveClass('flow-full');
     await waitFor(() => expect(document.body).not.toHaveClass('side-collapsed'));
-    // again, then another tab: full view ends with the Flow tab
+    // again with its button, then out with it
     await userEvent.click(screen.getByRole('button', { name: 'Full view' }));
     expect(document.body).toHaveClass('flow-full');
+    await userEvent.click(screen.getByRole('button', { name: 'Exit full view' }));
+    expect(document.body).not.toHaveClass('flow-full');
+    // another tab ends it; coming back to Flow opens it again
+    await userEvent.click(screen.getByRole('button', { name: 'Full view' }));
     await userEvent.click(screen.getByRole('tab', { name: 'SQL' }));
     expect(document.body).not.toHaveClass('flow-full');
+    await userEvent.click(screen.getByRole('tab', { name: 'Flow' }));
+    await waitFor(() => expect(document.body).toHaveClass('flow-full'));
   });
 
   it('says a draft is not served, and draws no feeds without an export', async () => {

@@ -2883,6 +2883,7 @@ body.flow-full .split {
 }
 body.flow-full main {
   padding-top: 14px;
+  padding-bottom: 14px;
 }
 
 /* The Flow tab's board (flowGraph.tsx): lanes on a canvas that zooms, the Inspector beside it. Each lane's colour is
@@ -2934,7 +2935,7 @@ body.flow-full main {
   background-size: 20px 20px;
 }
 body.flow-full .fg-canvas {
-  max-height: calc(100vh / var(--zoom, 1) - 210px);
+  max-height: none; /* its height is the screen's rest, set by flowGraph.tsx */
 }
 .fg-sizer {
   position: relative;
@@ -3231,9 +3232,6 @@ body.flow-full .fg-canvas {
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--surface);
-}
-body.flow-full .fg-inspector {
-  max-height: calc(100vh / var(--zoom, 1) - 210px);
 }
 .fg-inspector-head {
   display: flex;

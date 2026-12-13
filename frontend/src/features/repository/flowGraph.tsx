@@ -29,13 +29,20 @@ const GROUP = 22;
 const PAD = 24;
 const MIN_ZOOM = 0.4;
 const MAX_ZOOM = 1.6;
+// full view: the space kept below the board (the card's padding and the page's), the least height it takes, and the
+// most a flow is enlarged to fill it
+const FULL_BELOW = 36;
+const FULL_MIN_HEIGHT = 360;
+const FULL_MAX_FIT = 1.25;
+const MAX_GAP_Y = 120;
 
 type Spot = { x: number; y: number };
 type Edge = { id: string; d: string; copy: boolean; off: boolean; label?: string; mx: number; my: number };
 
 /** Where every lane, group and box sits, and the board's size: lanes side by side, each one's boxes centred on the
  * tallest. */
-function layout(lanes: FlowLane[]) {
+/** `fill`: the height the board takes (full view) - the lanes are centred in it, their headings at its top. */
+function layout(lanes: FlowLane[], gapY = GAP_Y, fill = 0) {
   const cols = lanes.map((lane) => {
     const runs: { group?: string; top: number; nodes: { node: FlowNode; top: number }[] }[] = [];
     let y = 0;
@@ -48,11 +55,11 @@ function layout(lanes: FlowLane[]) {
         if (node.group) y += GROUP;
       }
       run.nodes.push({ node, top: y - run.top });
-      y += H + GAP_Y;
+      y += H + gapY;
     }
-    return { runs, height: Math.max(0, y - GAP_Y) };
+    return { runs, height: Math.max(0, y - gapY) };
   });
-  const tallest = Math.max(H, ...cols.map((c) => c.height));
+  const tallest = Math.max(H, fill - HEAD - PAD, ...cols.map((c) => c.height));
   const spots: Record<string, Spot> = {};
   const placed = cols.map((c, i) => {
     const x = PAD + i * (W + GAP_X);
@@ -293,9 +300,10 @@ export function FlowGraph({
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const world = useRef<HTMLDivElement>(null);
-  // the zoom: fitted to the board's width (at least 90%, to stay readable: wider boards scroll) until the viewer zooms; full view starting
-  // or ending fits it again
-  const [boxWidth, setBoxWidth] = useState(0);
+  // the zoom, until the viewer zooms: in full view the board takes the rest of the screen's height and the flow is
+  // fitted to it, both ways (at least 60%: wider boards scroll), and centred; otherwise it's fitted to the width, at
+  // least 90%. Full view starting or ending fits it again.
+  const [room, setRoom] = useState({ w: 0, h: 0 });
   const [manual, setManual] = useState<number | null>(null);
   const [seenFull, setSeenFull] = useState(full);
   if (seenFull !== full) {
@@ -304,21 +312,48 @@ export function FlowGraph({
   }
   const [grid, setGrid] = useState(true);
   const [picked, setPicked] = useState<string | null>(null);
-  const { placed, spots, width, height, middle } = layout(lanes);
-  const { edges, near } = edgesOf(lanes, spots, middle);
+  const base = layout(lanes);
   const all = lanes.flatMap((l) => l.nodes.map((n) => ({ node: n, lane: l })));
   const chosen = all.find((x) => x.node.id === picked) ?? null;
 
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => setBoxWidth(el.clientWidth));
+    const measure = () => {
+      // the height left below the board's top, in CSS pixels (the font size setting zooms the page)
+      const box = el.getBoundingClientRect();
+      const ratio = el.offsetWidth ? box.width / el.offsetWidth : 1;
+      setRoom({ w: el.clientWidth, h: Math.floor((window.innerHeight - box.top) / ratio) - FULL_BELOW });
+    };
+    const observer = new ResizeObserver(measure);
     observer.observe(el);
-    return () => observer.disconnect();
+    observer.observe(document.body);
+    window.addEventListener('resize', measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', measure);
+    };
   }, []);
   const clamp = (s: number) => Math.round(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, s)) * 100) / 100;
-  const fitted = boxWidth ? clamp(Math.min(1, (boxWidth - 16) / width)) : 1;
-  const scale = manual ?? Math.max(0.9, fitted);
+  const canvasHeight = full ? Math.max(FULL_MIN_HEIGHT, room.h) : 0;
+  const fitW = (room.w - 16) / base.width;
+  const fitted = !room.w
+    ? 1
+    : full
+      ? clamp(Math.min(FULL_MAX_FIT, fitW, (canvasHeight - 18) / base.height))
+      : clamp(Math.min(1, fitW));
+  const scale = manual ?? Math.max(full ? 0.6 : 0.9, fitted);
+  // in full view, a flow wider than it is tall spreads its boxes down the height it would leave empty
+  const gaps = Math.max(0, ...lanes.map((l) => l.nodes.length - 1));
+  const spread =
+    full && gaps && room.w
+      ? Math.min(MAX_GAP_Y - GAP_Y, Math.max(0, ((canvasHeight - 18) / scale - base.height) / gaps))
+      : 0;
+  const { placed, spots, width, height, middle } =
+    full && room.w ? layout(lanes, GAP_Y + spread, (canvasHeight - 18) / scale) : base;
+  const { edges, near } = edgesOf(lanes, spots, middle);
+  // the flow centred across the room it doesn't fill
+  const offX = Math.max(0, Math.floor((room.w - width * scale) / 2));
   const zoom = (by: number) => setManual(clamp(scale + by));
   const deselect = (e: MouseEvent) => {
     if (!(e.target as HTMLElement).closest('.flow-node')) setPicked(null);
@@ -330,16 +365,16 @@ export function FlowGraph({
         <div
           className={'fg-canvas' + (grid ? ' grid' : '')}
           ref={scroller}
-          style={{ height: Math.round(height * scale) + 16 }}
+          style={{ height: full ? canvasHeight : Math.round(height * scale) + 16 }}
           onClick={deselect}
         >
-          <div className="fg-sizer" style={{ width: width * scale, height: height * scale }}>
+          <div className="fg-sizer" style={{ width: width * scale + 2 * offX, height: height * scale }}>
             <div
               className="fg-world"
               ref={world}
               role="group"
               aria-label={label}
-              style={{ width, height, transform: `scale(${scale})` }}
+              style={{ left: offX, width, height, transform: `scale(${scale})` }}
             >
               <svg className="flow-lines" width={width} height={height} aria-hidden="true">
                 {edges.map((e) => (
@@ -441,7 +476,11 @@ export function FlowGraph({
           </button>
         </div>
       </div>
-      <aside className="fg-inspector" aria-label="Inspector">
+      <aside
+        className="fg-inspector"
+        aria-label="Inspector"
+        style={full ? { maxHeight: canvasHeight } : undefined}
+      >
         <div className="fg-inspector-head">
           <h3>Inspector</h3>
           <span className="fg-tag">{chosen ? chosen.lane.title : 'Flow'}</span>

@@ -28,10 +28,13 @@ export function useFlowFull() {
 }
 
 /** For a tab that offers full view: it ends with Esc, and whenever the tab goes (another tab, another query, another
- * screen). Returns whether it's on. */
-export function useFullViewHere() {
+ * screen). With `opens`, the tab starts in it each time it's shown. Returns whether it's on. */
+export function useFullViewHere(opens = false) {
   const full = useFlowFull();
-  useEffect(() => () => setFlowFull(false), []);
+  useEffect(() => {
+    if (opens) setFlowFull(true);
+    return () => setFlowFull(false);
+  }, [opens]);
   useEffect(() => {
     if (!full) return;
     const onKey = (e: KeyboardEvent) => {
