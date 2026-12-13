@@ -26,7 +26,7 @@ import { useAccessDrawers } from '@/features/access/forms';
 import { presetQuery } from '@/features/accessmap/state';
 
 import { QueryFlowPanel } from './queryFlow';
-import { AccessCell, AccessPill, ReachDot, type Reach } from './reach';
+import { AccessCell, ReachDot, type Reach } from './reach';
 import { Time } from '@/components/Time';
 
 // The saved-query detail tabs - Run, SQL, History and Access (the keys and roles that reach the query, and who can call
@@ -783,7 +783,7 @@ export function HistoryTab({
 export function KeysTab({ reach, keys }: { reach: Reach; keys: Record<string, ApiKeyEntry> }) {
   const drawers = useAccessDrawers();
   if (!reach.keys.length)
-    return <Empty>No API key reaches this query yet - only the admin key can run it.</Empty>;
+    return <Empty>No API key reaches this query yet - only administrators can run it.</Empty>;
   const today = new Date().toISOString().slice(0, 10);
   return (
     <div style={{ overflowX: 'auto' }}>
@@ -902,16 +902,15 @@ export function RolesTab({
   );
 }
 
-// ---- Access: the keys and roles that reach the query, and who can call it ----
+// ---- Access: the keys and roles that reach the query, and its flow ----
 
-export type AccessPart = 'keys' | 'roles' | 'who' | 'flow';
+export type AccessPart = 'keys' | 'roles' | 'flow';
 
-/** The Access tab: API keys, Roles, then who can call it and the query's flow - each a section with its own heading
- * (and count). `focus` scrolls to a section when the tab is opened for it (a link to the old API Keys tab). */
+/** The Access tab: API keys, Roles and the query's flow - each a section with its own heading (and count). `focus`
+ * opens a section when the tab is opened for it (a link to the old API Keys tab). */
 const ACCESS_PARTS: { id: AccessPart; label: string }[] = [
   { id: 'keys', label: 'API keys' },
   { id: 'roles', label: 'Roles' },
-  { id: 'who', label: 'Who can call it' },
   { id: 'flow', label: 'Query flow' },
 ];
 
@@ -919,20 +918,16 @@ const ACCESS_PARTS: { id: AccessPart; label: string }[] = [
 function AccessIcon({ id }: { id: AccessPart }) {
   if (id === 'keys') return <KeyIcon />;
   if (id === 'roles') return <ShieldIcon />;
-  const d =
-    id === 'who'
-      ? 'M16 21v-2a4 4 0 0 0 -4 -4H6a4 4 0 0 0 -4 4v2M9 11a4 4 0 1 0 0 -8 4 4 0 0 0 0 8M22 21v-2a4 4 0 0 0 -3 -3.9M16 3.1a4 4 0 0 1 0 7.8'
-      : 'M3 5h6v4H3zM15 15h6v4h-6zM9 7h3a2 2 0 0 1 2 2v6a2 2 0 0 0 2 2';
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d={d} />
+      <path d="M3 5h6v4H3zM15 15h6v4h-6zM9 7h3a2 2 0 0 1 2 2v6a2 2 0 0 0 2 2" />
     </svg>
   );
 }
 
-/** Who can reach the query, in tabs down the left (SideTabs): the API keys that reach it, the roles granted it, a
- * summary of who can call it, and its query flow - the tables it reads out to the keys and roles. `focus` opens one
- * (a link from before, to `keys` or `roles`). */
+/** Who can reach the query, in tabs down the left (SideTabs): the API keys that reach it (and how, with the Access
+ * map a click away), the roles granted it, and its query flow - the tables it reads out to the keys and roles.
+ * `focus` opens one (a link from before, to `keys` or `roles`). */
 export function AccessTab({
   query,
   v,
@@ -972,6 +967,7 @@ export function AccessTab({
               <h4 className="access-h">
                 API keys <span className="count">{reach.keys.length}</span>
               </h4>
+              <KeysBar query={query} reach={reach} />
               <KeysTab reach={reach} keys={keys} />
             </>
           )}
@@ -980,13 +976,13 @@ export function AccessTab({
               <h4 className="access-h">
                 Roles <span className="count">{reach.roles.length}</span>
               </h4>
+              {reach.roles.length > 0 && (
+                <p className="hint access-roles-note">
+                  A role is a template: a key created from it copies its grants then, and stays as it is
+                  after. Users who sign in with it (QUERYAPIGATE_JWT_ROLE) get its grants as they are now.
+                </p>
+              )}
               <RolesTab reach={reach} keys={keys} roles={roles} />
-            </>
-          )}
-          {shown === 'who' && (
-            <>
-              <h4 className="access-h">Who can call it</h4>
-              <ReachSummary query={query} reach={reach} />
             </>
           )}
           {shown === 'flow' && <QueryFlowPanel query={query} v={v} reach={reach} />}
@@ -1013,52 +1009,28 @@ function WorkspaceScope() {
   );
 }
 
-function ReachSummary({ query, reach }: { query: Query; reach: Reach }) {
+/** Above the keys: what their Reach letters mean, and the Access map opened on this query. */
+function KeysBar({ query, reach }: { query: Query; reach: Reach }) {
   const navigate = useNavigate();
   return (
-    <>
-      <div className="access-box">
-        <div className="access-summary">
-          <b>{reach.keys.length}</b>
-          {` ${reach.keys.length === 1 ? 'API key' : 'API keys'}${reach.keys.length ? ' reach' : ' reaches'} this query`}
-          {reach.keys.length ? (
-            <span className="legend">
-              <span className="amap-dot">Q</span> named query <span className="amap-dot">C</span> collection{' '}
-              <span className="amap-dot conn">W</span> whole connection
-            </span>
-          ) : null}
-          {!reach.keys.length && <span className="hint">Only administrators can run it.</span>}
-          <button
-            type="button"
-            className="btn sm ghost"
-            style={{ marginLeft: 'auto' }}
-            onClick={() => {
-              presetQuery(query.name);
-              navigate('/access-map');
-            }}
-          >
-            View in Access map
-          </button>
-        </div>
-        {reach.keys.length > 0 && (
-          <div className="access-reach">
-            {reach.keys.map((k) => (
-              <AccessPill key={k.name} entry={k} />
-            ))}
-          </div>
-        )}
-        {reach.roles.length > 0 && (
-          <div className="access-roles hint">
-            {'Also granted to role' + (reach.roles.length > 1 ? 's' : '') + ': '}
-            <div className="access-reach" style={{ display: 'inline-flex', marginLeft: 4 }}>
-              {reach.roles.map((r) => (
-                <AccessPill key={r.name} entry={r} role />
-              ))}
-            </div>
-            {' - a key must be created from one of these to actually call it.'}
-          </div>
-        )}
-      </div>
-    </>
+    <div className="access-keys-bar">
+      {reach.keys.length ? (
+        <span className="legend" aria-label="Reach">
+          Reach: <span className="amap-dot">Q</span> named query <span className="amap-dot">C</span>{' '}
+          collection <span className="amap-dot conn">W</span> whole connection
+        </span>
+      ) : null}
+      <button
+        type="button"
+        className="btn sm ghost"
+        style={{ marginLeft: 'auto' }}
+        onClick={() => {
+          presetQuery(query.name);
+          navigate('/access-map');
+        }}
+      >
+        View in Access map
+      </button>
+    </div>
   );
 }

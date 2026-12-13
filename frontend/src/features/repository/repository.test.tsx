@@ -615,23 +615,26 @@ describe('API Repository - detail and publishing', () => {
     fakeBackend(baseRoutes());
     renderAt('/queries/films');
     await userEvent.click(within(await loadedDetail()).getByRole('tab', { name: 'Access' }));
-    // API keys, Roles, who can call it and the query flow are tabs down the left, the counts on them
+    // API keys, Roles and the query flow are tabs down the left, the counts on them
     const list = within(detail()).getByRole('tablist', { name: 'Access sections' });
     expect(list).toHaveAttribute('aria-orientation', 'vertical');
     expect(
       within(list)
         .getAllByRole('tab')
         .map((t) => t.textContent),
-    ).toEqual(['API keys 1', 'Roles 1', 'Who can call it', 'Query flow']);
+    ).toEqual(['API keys 1', 'Roles 1', 'Query flow']);
     expect(within(list).getByRole('tab', { name: 'API keys 1' })).toHaveAttribute('aria-selected', 'true');
     const keys = within(detail()).getByRole('tabpanel');
     expect(within(keys).getByRole('heading', { name: 'API keys 1' })).toBeInTheDocument();
     expect(within(keys).getByText('partner')).toBeInTheDocument();
     expect(within(keys).getByText('60/minute')).toBeInTheDocument();
-    // one at a time
-    await userEvent.click(within(list).getByRole('tab', { name: 'Who can call it' }));
+    // what a key's Reach letters mean, and the Access map a click away
+    expect(within(keys).getByLabelText('Reach')).toHaveTextContent('Q named query');
+    expect(within(keys).getByRole('button', { name: 'View in Access map' })).toBeInTheDocument();
+    // one at a time; a role is a template for keys, and live for users who sign in with it
+    await userEvent.click(within(list).getByRole('tab', { name: 'Roles 1' }));
     expect(within(detail()).getAllByRole('tabpanel')).toHaveLength(1);
-    expect(within(detail()).getByRole('heading', { name: 'Who can call it' })).toBeInTheDocument();
+    expect(within(detail()).getByText(/a key created from it copies its grants then/)).toBeInTheDocument();
     expect(within(detail()).queryByText('60/minute')).toBeNull();
     await userEvent.click(within(list).getByRole('tab', { name: 'Query flow' }));
     expect(within(detail()).getByRole('heading', { name: /^Query flow/ })).toBeInTheDocument();

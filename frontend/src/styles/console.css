@@ -6686,3 +6686,21 @@ table.agent-calls td {
   white-space: normal;
   text-align: left;
 }
+
+/* Access tab: the line above the keys - their Reach letters explained, the Access map a click away - and the note on
+   how a role reaches callers. */
+.access-keys-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.access-keys-bar .legend {
+  margin-left: 0;
+}
+.access-roles-note {
+  margin: 0 0 8px;
+}

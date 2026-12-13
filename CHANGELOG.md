@@ -133,6 +133,10 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   **Connect a client** is four steps - run it, give the agent an identity (a key, or OAuth sign-in when it is set up,
   naming the issuer, scope and role), add it to a client, check it - with snippets for Claude Code, an mcpServers
   file, VS Code and curl. The URL now ends in `/mcp/`: `/mcp` answers with a redirect a client may not follow.
+- API Repository, Access: **Who can call it** is gone - it showed the keys and roles the **API keys** and **Roles**
+  sections list. What only it had moved: the key Reach letters explained and **View in Access map** sit above the
+  keys, and Roles says how a role reaches callers - a key created from it copies its grants once; users who sign in
+  with it get them as they are now.
 - Integrations' **Sign-in and secrets** tab is two: **Sign-in** (Console sign-in through your identity provider,
   and sign-in for AI clients) and **Secrets** (HashiCorp Vault and OpenBao, AWS Secrets Manager). A link to
   `/integrations/security` opens Sign-in.
