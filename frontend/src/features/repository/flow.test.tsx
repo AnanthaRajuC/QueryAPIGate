@@ -111,7 +111,7 @@ const routes = () => ({
 });
 
 const openFlow = async () => {
-  await userEvent.click(await screen.findByRole('tab', { name: 'Flow' }));
+  await userEvent.click(await screen.findByRole('tab', { name: 'Flow Diagram' }));
   return within(await screen.findByRole('group', { name: 'Everything films touches' }));
 };
 const lane = (flow: ReturnType<typeof within>, name: string) => within(flow.getByRole('region', { name }));
@@ -128,7 +128,7 @@ const opens = async (box: HTMLElement) => {
   return inspector().getByRole('link', { name: /^Open in / });
 };
 
-describe('a query’s Flow tab', () => {
+describe('a query’s Flow Diagram tab', () => {
   it('shows everything the API touches, left to right, each box inspected with a link to where it is changed', async () => {
     fakeBackend(routes());
     renderAt('/queries/films');
@@ -590,7 +590,7 @@ describe('a query’s Flow tab', () => {
     localStorage.setItem('queryapigate-ui-side-collapsed', '0');
     fakeBackend(routes());
     renderAt('/queries/films');
-    await screen.findByRole('tab', { name: 'Flow' });
+    await screen.findByRole('tab', { name: 'Flow Diagram' });
     expect(document.body).not.toHaveClass('flow-full');
     await openFlow();
     expect(document.body).toHaveClass('flow-full');
@@ -599,7 +599,7 @@ describe('a query’s Flow tab', () => {
     // board; Live and leaving full view at the end of its toolbar
     const header = within(document.getElementById('header-tabs')!);
     expect(header.getByText('films')).toBeInTheDocument();
-    expect(header.getByRole('tab', { name: 'Flow' })).toHaveAttribute('aria-selected', 'true');
+    expect(header.getByRole('tab', { name: 'Flow Diagram' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByText(/Last 24 hours, all versions:/)).toBeNull();
     const tools = within(screen.getByRole('toolbar', { name: 'Board' }));
     expect(tools.getByRole('button', { name: 'Exit full view' })).toHaveAttribute('aria-pressed', 'true');
@@ -618,7 +618,7 @@ describe('a query’s Flow tab', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Full view' }));
     await userEvent.click(screen.getByRole('tab', { name: 'SQL' }));
     expect(document.body).not.toHaveClass('flow-full');
-    await userEvent.click(screen.getByRole('tab', { name: 'Flow' }));
+    await userEvent.click(screen.getByRole('tab', { name: 'Flow Diagram' }));
     await waitFor(() => expect(document.body).toHaveClass('flow-full'));
   });
 

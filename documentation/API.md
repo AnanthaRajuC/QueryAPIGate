@@ -2018,7 +2018,7 @@ label, and signed-in users under one `jwt`, so no person's name is a label.
   an MCP tool call is never cached). A call counts once the query is found, so a name a caller makes up never becomes
   a label; one refused before that (no key, the client's or key's rate limit) counts only in
   `queryapigate_requests_total`. One series per saved query, status and cache result. The Console's Home and a
-  query's Flow tab draw their traffic and cache hit rates from it.
+  query's Flow Diagram tab draw their traffic and cache hit rates from it.
 - `queryapigate_rows_returned_total` - total rows actually returned, by connection, dialect and the calling
   key's name: the trimmed page for a paged query, or however many rows made it out of a streaming export
   before it finished or failed partway through (a partial count on failure is still counted - that data

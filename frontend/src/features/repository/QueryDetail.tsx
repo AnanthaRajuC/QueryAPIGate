@@ -270,7 +270,7 @@ function Detail({ query, etag }: { query: Query; etag: string | null }) {
             {tabButton('history', 'History', runs.length)}
             {tabButton('metrics', 'Metrics')}
             {tabButton('access', 'Access')}
-            {tabButton('flow', 'Flow')}
+            {tabButton('flow', 'Flow Diagram')}
             {tabButton('cache', 'Cache')}
             {tabButton('limits', 'Limits')}
             {tabButton('lifecycle', 'Lifecycle')}

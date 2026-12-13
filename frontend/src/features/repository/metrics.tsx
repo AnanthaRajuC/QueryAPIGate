@@ -45,7 +45,7 @@ export function QueryMetricsTab({ query, v }: { query: Query; v: QueryVersion })
   const [every, setEvery] = useState(false);
   const metrics = useQueryMetrics(query.name, every ? undefined : v.version, range);
   const [active, setActive] = useState<SectionId>('performance');
-  // full view, as the Flow tab has: ends with Esc, and when the tab goes
+  // full view, as the Flow Diagram tab has: ends with Esc, and when the tab goes
   const full = useFullViewHere();
   const data = metrics.data;
 

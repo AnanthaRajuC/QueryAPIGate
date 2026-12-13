@@ -137,6 +137,8 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   sections list. What only it had moved: the key Reach letters explained and **View in Access map** sit above the
   keys, and Roles says how a role reaches callers - a key created from it copies its grants once; users who sign in
   with it get them as they are now.
+- API Repository: a query's **Flow** tab is called **Flow Diagram** (links that open it still name it `flow`), and its
+  **SQL** tab opens on **Query flow** rather than Parameters.
 - Integrations' **Sign-in and secrets** tab is two: **Sign-in** (Console sign-in through your identity provider,
   and sign-in for AI clients) and **Secrets** (HashiCorp Vault and OpenBao, AWS Secrets Manager). A link to
   `/integrations/security` opens Sign-in.

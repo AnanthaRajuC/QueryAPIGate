@@ -640,7 +640,7 @@ describe('API Repository - detail and publishing', () => {
     expect(within(detail()).getByRole('heading', { name: /^Query flow/ })).toBeInTheDocument();
   });
 
-  it("lists the SQL tab's sections down the left, opening on Parameters", async () => {
+  it("lists the SQL tab's sections down the left, opening on Query flow", async () => {
     fakeBackend(baseRoutes());
     renderAt('/queries/films');
     await userEvent.click(within(await loadedDetail()).getByRole('tab', { name: 'SQL' }));
@@ -657,7 +657,9 @@ describe('API Repository - detail and publishing', () => {
       'Query plan experimental',
       'Query flow',
     ]);
-    expect(within(list).getByRole('tab', { name: 'Parameters 1' })).toHaveAttribute('aria-selected', 'true');
+    expect(within(list).getByRole('tab', { name: 'Query flow' })).toHaveAttribute('aria-selected', 'true');
+    expect(within(detail()).getByRole('heading', { name: /^Query flow/ })).toBeInTheDocument();
+    await userEvent.click(within(list).getByRole('tab', { name: 'Parameters 1' }));
     const panel = within(detail()).getByRole('tabpanel');
     expect(within(panel).getByRole('heading', { name: 'Parameters 1' })).toBeInTheDocument();
     expect(within(panel).getByText('film_id')).toBeInTheDocument();
@@ -667,8 +669,7 @@ describe('API Repository - detail and publishing', () => {
     expect(within(detail()).getByRole('heading', { name: 'Query' })).toBeInTheDocument();
     expect(within(detail()).getByRole('button', { name: 'Copy SQL' })).toBeInTheDocument();
     expect(within(detail()).queryByText('film_id')).toBeNull();
-    await userEvent.click(within(list).getByRole('tab', { name: 'Query flow' }));
-    expect(within(detail()).getByRole('heading', { name: /^Query flow/ })).toBeInTheDocument();
+    expect(within(detail()).queryByRole('heading', { name: /^Query flow/ })).toBeNull();
   });
 
   it('has ten tabs, in order', async () => {
@@ -682,7 +683,7 @@ describe('API Repository - detail and publishing', () => {
       'History',
       'Metrics',
       'Access',
-      'Flow',
+      'Flow Diagram',
       'Cache',
       'Limits',
       'Lifecycle',

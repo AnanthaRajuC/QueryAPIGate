@@ -39,7 +39,7 @@ import { laneCount, type FlowLane, type FlowNode } from './flowModel';
 import { size } from './queryTabs';
 import type { Reach } from './reach';
 
-// A query's Flow tab: everything this API touches, read left to right - who can call it, the ways in, what applies on
+// A query's Flow Diagram tab: everything this API touches, read left to right - who can call it, the ways in, what applies on
 // the way (authentication, rate limits, IP allow-lists, masking, caching, limits), the API itself, where it reads,
 // and what it feeds. It is the configuration as it is, on a board that zooms (flowGraph.tsx): a click on a box shows
 // it in the Inspector beside the board, with a link to the screen that changes it. From what the Console already reads.

@@ -14,7 +14,7 @@ import { LiveLines, type LiveEdge } from '@/components/LiveLines';
 import { laneCount, laneKey, type FlowLane, type FlowNode } from './flowModel';
 import { PASS_THROUGH } from './traffic';
 
-// The Flow tab's canvas: its lanes left to right on a board that zooms - every box the same size, a coloured rail for
+// The Flow Diagram tab's canvas: its lanes left to right on a board that zooms - every box the same size, a coloured rail for
 // its lane, the lines between them drawn from the layout (curves, dashed where a line is a copy or leads from
 // something that's off, a word on a few: "off", the cache's time, the database's kind), and the live runs over them
 // (LiveLines). A click on a box selects it: the Inspector beside the board says what it is, its numbers, the settings

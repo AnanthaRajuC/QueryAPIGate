@@ -29,7 +29,7 @@ import {
 // agents can call it over MCP, and a few checks (described, tagged, filed). Search, filters (catalogFilters.ts, kept in
 // the URL), sortable columns, a column chooser (kept in this browser), a CSV or JSON of what is shown, and under each
 // column a summary of it. From what the Console already
-// reads - saved queries, collections and the MCP tools list. Details, by the identifier, opens an API's Flow tab in a
+// reads - saved queries, collections and the MCP tools list. Details, by the identifier, opens an API's Flow Diagram tab in a
 // popup (FlowPopup).
 
 type Row = CatalogRow;

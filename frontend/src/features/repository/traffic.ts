@@ -4,7 +4,7 @@ import { useRunEvents, type RunEvent } from '@/app/events';
 import type { LiveEdge } from '@/components/LiveLines';
 import { dotsFor } from '@/lib/live';
 
-// A query's Flow tab, live (flow.tsx): the ways its runs go, as lines - thick as the last 24 hours' runs on them - with
+// A query's Flow Diagram tab, live (flow.tsx): the ways its runs go, as lines - thick as the last 24 hours' runs on them - with
 // dots while runs travel them now, from the shared /events stream. A line is named by its boxes, `from|to`.
 
 /** The 24 hours' runs on each line: by key and way in, by way in, by destination, and in all. */

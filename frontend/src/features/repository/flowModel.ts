@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 
 import type { Facts } from './flowFacts';
 
-// The Flow tab's boxes and lanes (flow.tsx builds them, flowGraph.tsx draws them), and what both read off a lane.
+// The Flow Diagram tab's boxes and lanes (flow.tsx builds them, flowGraph.tsx draws them), and what both read off a lane.
 
 export type FlowNode = {
   id: string;

@@ -96,7 +96,7 @@ let approvalId = null;
 
 const keys = {};
 
-// Traffic as it happens, for the screens that show it live (Home, a query's Flow tab): each key at its own pace, a
+// Traffic as it happens, for the screens that show it live (Home, a query's Flow Diagram tab): each key at its own pace, a
 // few calls a second in all - the analyst still over its limit, the down connection still failing. Returns a stop.
 function liveTraffic() {
   let on = true;

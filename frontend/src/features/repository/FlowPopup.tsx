@@ -9,7 +9,7 @@ import { useQueryDetail, type Query, type QueryVersion } from './api';
 import { FlowTab } from './flow';
 import { queryReach } from './reach';
 
-// An API's Flow tab in a popup - the API Catalog's Details column opens it, so a row's flow can be read without
+// An API's Flow Diagram tab in a popup - the API Catalog's Details column opens it, so a row's flow can be read without
 // leaving the table. The same FlowTab the API Repository shows, at the version that is served (the newest draft for
 // an API never published), without full view - though, as in full view, the board takes the popup's height, its
 // numbers in the Inspector. Esc, the backdrop and × close it; focus goes back to what opened it.

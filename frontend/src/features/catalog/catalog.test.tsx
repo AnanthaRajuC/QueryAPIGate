@@ -179,7 +179,7 @@ describe('API Catalog', () => {
     const eye = within(row(t, 'films')).getByRole('button', { name: 'Details of films' });
     await userEvent.click(eye);
     const popup = screen.getByRole('dialog', { name: 'films' });
-    // the served version's flow (films has a draft v2 too), the same boxes as the Flow tab, without full view
+    // the served version's flow (films has a draft v2 too), the same boxes as the Flow Diagram tab, without full view
     expect(within(popup).getByText(/Version 1, the one served/)).toBeInTheDocument();
     const flow = within(await within(popup).findByRole('group', { name: 'Everything films touches' }));
     await userEvent.click(
@@ -191,7 +191,7 @@ describe('API Catalog', () => {
       }),
     ).toHaveAttribute('href', '/api-keys/partner');
     expect(within(popup).queryByRole('button', { name: 'Full view' })).toBeNull();
-    expect(document.body).not.toHaveClass('flow-full'); // the Flow tab opens in full view; the popup doesn't
+    expect(document.body).not.toHaveClass('flow-full'); // the Flow Diagram tab opens in full view; the popup doesn't
     expect(within(popup).getByRole('link', { name: 'Open in API Repository' })).toHaveAttribute(
       'href',
       '/queries/films',

@@ -2947,7 +2947,7 @@ table.cat-table td.cat-details-col {
 .btn.icon.cat-details:hover {
   color: var(--accent);
 }
-/* the API Catalog's Details: an API's Flow tab over the whole page (FlowPopup) - a slim head, the board the rest */
+/* the API Catalog's Details: an API's Flow Diagram tab over the whole page (FlowPopup) - a slim head, the board the rest */
 .flow-popup {
   position: fixed;
   inset: 12px;
@@ -3099,7 +3099,7 @@ table.cat-table td.cat-details-col {
   color: var(--ink-3);
 }
 
-/* A query's Flow tab (flow.tsx): its lanes side by side - who calls, ways in, what applies, the API, reads, feeds -
+/* A query's Flow Diagram tab (flow.tsx): its lanes side by side - who calls, ways in, what applies, the API, reads, feeds -
    each a column of compact boxes (a link where a screen changes it), and quiet lines between them drawn under the
    boxes. It scrolls sideways in its own box when the panel is narrow. */
 /* the live numbers: a line over the lanes, and each box's own at its foot */
@@ -3214,7 +3214,7 @@ body.flow-full main {
   padding-bottom: 14px;
 }
 
-/* The Flow tab's board (flowGraph.tsx): lanes on a canvas that zooms, the Inspector beside it. Each lane's colour is
+/* The Flow Diagram tab's board (flowGraph.tsx): lanes on a canvas that zooms, the Inspector beside it. Each lane's colour is
    --lane, set by its .fg-c-* class. */
 .fg-c-roles {
   --lane: light-dark(oklch(0.55 0.17 295), oklch(0.74 0.14 295));

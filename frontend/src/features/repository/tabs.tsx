@@ -277,11 +277,11 @@ function SqlIcon({ id }: { id: SqlPart }) {
 }
 
 /** A version's SQL, in sections down the left: its parameters, its result columns, the query itself, its plan (SQL
- * queries only) and the tables it reads. It opens on Parameters. */
+ * queries only) and the tables it reads. It opens on Query flow. */
 export function SqlTab({ query, v }: { query: Query; v: QueryVersion }) {
   const parts = SQL_PARTS.filter((p) => p.id !== 'plan' || v.query_type === 'sql');
-  const [asked, setShown] = useState<SqlPart>('parameters');
-  const shown = parts.some((p) => p.id === asked) ? asked : 'parameters';
+  const [asked, setShown] = useState<SqlPart>('flow');
+  const shown = parts.some((p) => p.id === asked) ? asked : 'flow';
   const counts: Partial<Record<SqlPart, number>> = {
     parameters: Object.keys(v.parameters).length,
     ...(v.result_columns && !v.result_columns.error ? { columns: v.result_columns.columns.length } : {}),

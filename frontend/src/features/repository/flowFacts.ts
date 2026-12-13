@@ -5,7 +5,7 @@ import { writes } from '@/features/integrations/callSnippet';
 import { FORMATS } from './queryTabs';
 import type { Via } from './reach';
 
-// What the Flow tab's Inspector lists under a box (flowModel.ts FlowNode.facts): the settings and figures the Console
+// What the Flow Diagram tab's Inspector lists under a box (flowModel.ts FlowNode.facts): the settings and figures the Console
 // shows elsewhere - a key's limits and grants (API Keys), the endpoint (Connect), the cache (Cache), a connection's
 // address and load (Connections) - gathered for the box picked. Text only, so the Inspector lays it out.
 
