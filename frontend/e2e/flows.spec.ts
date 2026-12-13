@@ -308,6 +308,28 @@ test('API Catalog: Filters narrow the table, kept in the URL', async ({ page }) 
   await expect(page).not.toHaveURL(/collection=/);
 });
 
+test('MCP server: a tool opened to its arguments, and the tools one key gets', async ({ page }) => {
+  await open(page, '/mcp?tab=tools', 'MCP server');
+  const strip = page.locator('dl.mcp-strip');
+  await expect(strip.locator('.mcp-url')).toHaveText(/^http:\/\/.+:\d+\/mcp\/$/);
+  await expect(strip).toContainText('up to 200 rows');
+  const rows = page.locator('#mcp-tools tbody tr');
+  await expect(rows.first()).toBeVisible();
+  const all = await rows.count();
+  await page.getByRole('button', { name: /example_film_lookup/ }).click();
+  const args = page.getByRole('region', { name: 'Arguments of example_film_lookup' });
+  await expect(args.getByRole('row', { name: /film_id/ })).toContainText('required');
+  await expect(page.getByRole('region', { name: 'Result of example_film_lookup' })).toContainText(
+    'Open in API Repository',
+  );
+  await page.getByLabel('See as').selectOption('key:example-partner');
+  await expect(page).toHaveURL(/as=key%3Aexample-partner|as=key:example-partner/);
+  await expect(page.getByText(/What tools\/list returns to an agent using key/)).toBeVisible();
+  await expect(page.getByRole('button', { name: /example_film_lookup/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /example_kpi_overdue/ })).toHaveCount(0);
+  expect(await rows.count()).toBeLessThan(all);
+});
+
 test('Access map: the table drill-down and View in Access map', async ({ page }) => {
   await openInSection(page, '/access-map', 'Access', /Access map/);
   await page.getByLabel('Connection', { exact: true }).selectOption('examples');

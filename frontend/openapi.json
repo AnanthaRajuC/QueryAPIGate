@@ -3243,6 +3243,67 @@
         ],
         "type": "object"
       },
+      "McpServer": {
+        "properties": {
+          "auth_server": {
+            "description": "The tokens' issuer, with OAuth on.",
+            "nullable": true,
+            "type": "string"
+          },
+          "max_rows": {
+            "description": "QUERYAPIGATE_MCP_MAX_ROWS: the most rows a result holds.",
+            "type": "integer"
+          },
+          "oauth": {
+            "description": "Whether agents may sign in with an OAuth token as well as an API key.",
+            "type": "boolean"
+          },
+          "port": {
+            "description": "QUERYAPIGATE_MCP_PORT.",
+            "type": "integer"
+          },
+          "resource_url": {
+            "description": "QUERYAPIGATE_MCP_RESOURCE_URL: the server's public URL, when set.",
+            "nullable": true,
+            "type": "string"
+          },
+          "role": {
+            "description": "The role an OAuth caller's grants come from, unless the role claim names another.",
+            "nullable": true,
+            "type": "string"
+          },
+          "role_claim": {
+            "nullable": true,
+            "type": "string"
+          },
+          "scope": {
+            "description": "The scope a token must carry.",
+            "nullable": true,
+            "type": "string"
+          },
+          "workspace_claim": {
+            "nullable": true,
+            "type": "string"
+          },
+          "writes": {
+            "description": "QUERYAPIGATE_ALLOW_WRITES: whether a tool can write.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "port",
+          "resource_url",
+          "oauth",
+          "auth_server",
+          "scope",
+          "role",
+          "role_claim",
+          "workspace_claim",
+          "max_rows",
+          "writes"
+        ],
+        "type": "object"
+      },
       "McpStatus": {
         "properties": {
           "port": {
@@ -3250,11 +3311,17 @@
           },
           "reachable": {
             "type": "boolean"
+          },
+          "version": {
+            "description": "The version `queryapigate mcp` names on its /health - null when nothing answers, or what answers isn't it.",
+            "nullable": true,
+            "type": "string"
           }
         },
         "required": [
           "reachable",
-          "port"
+          "port",
+          "version"
         ],
         "type": "object"
       },
@@ -3263,8 +3330,40 @@
           "items": {
             "items": {
               "properties": {
+                "approval": {
+                  "description": "A write a person approves before it runs.",
+                  "type": "boolean"
+                },
+                "columns": {
+                  "description": "Its result's columns, when they are known.",
+                  "items": {
+                    "properties": {
+                      "description": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "type": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "type",
+                      "description"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
                 "description": {
                   "type": "string"
+                },
+                "destructive": {
+                  "description": "A write that may change or delete rows.",
+                  "type": "boolean"
                 },
                 "kind": {
                   "enum": [
@@ -3276,11 +3375,44 @@
                 "name": {
                   "type": "string"
                 },
+                "parameters": {
+                  "description": "Its arguments, in order, as the agent is told.",
+                  "items": {
+                    "properties": {
+                      "description": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "required": {
+                        "type": "boolean"
+                      },
+                      "type": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "type",
+                      "required",
+                      "description"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
                 "params": {
                   "items": {
                     "type": "string"
                   },
                   "type": "array"
+                },
+                "query": {
+                  "description": "The saved query it runs; null for a built-in tool.",
+                  "nullable": true,
+                  "type": "string"
                 },
                 "read_only": {
                   "type": "boolean"
@@ -3290,8 +3422,13 @@
                 "name",
                 "description",
                 "kind",
+                "query",
                 "params",
-                "read_only"
+                "parameters",
+                "columns",
+                "read_only",
+                "destructive",
+                "approval"
               ],
               "type": "object"
             },
@@ -7498,6 +7635,77 @@
           }
         },
         "summary": "Change some of its grants, its expiry, or active (false revokes it)",
+        "tags": [
+          "Management API v1"
+        ]
+      }
+    },
+    "/api/v1/api-keys/{name}/mcp-tools": {
+      "get": {
+        "operationId": "api_key_mcp_tools",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpToolList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not an administrator (admin_only), or not one whose role may (role_forbidden)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not found"
+          }
+        },
+        "summary": "What tools/list returns to an agent using this key",
         "tags": [
           "Management API v1"
         ]
@@ -12836,6 +13044,67 @@
         "x-experimental": true
       }
     },
+    "/api/v1/mcp/server": {
+      "get": {
+        "operationId": "mcp_server_settings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpServer"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not an administrator (admin_only), or not one whose role may (role_forbidden)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not found"
+          }
+        },
+        "summary": "How the MCP server is set up: port, public URL, how agents sign in, its row cap",
+        "tags": [
+          "Management API v1"
+        ]
+      }
+    },
     "/api/v1/mcp/status": {
       "get": {
         "operationId": "mcp_status",
@@ -15290,6 +15559,77 @@
           }
         },
         "summary": "Change some of its grants (keys created from it are not touched)",
+        "tags": [
+          "Management API v1"
+        ]
+      }
+    },
+    "/api/v1/roles/{name}/mcp-tools": {
+      "get": {
+        "operationId": "role_mcp_tools",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpToolList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not an administrator (admin_only), or not one whose role may (role_forbidden)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not found"
+          }
+        },
+        "summary": "What tools/list returns to an agent signed in with this role",
         "tags": [
           "Management API v1"
         ]

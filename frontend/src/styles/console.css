@@ -2459,6 +2459,203 @@ tr.mcp-ov-sub td:first-child {
   padding-left: 28px;
 }
 
+/* Above the MCP screen's tabs (McpPage.tsx): the server as a strip of facts - its URL, the process (checked when
+   asked), how agents sign in, the row cap, writes - each a small label over its value. */
+.mcp-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px 30px;
+  margin: 0 0 14px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.mcp-fact {
+  min-width: 0;
+}
+.mcp-fact dt {
+  margin-bottom: 4px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+.mcp-fact dd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink);
+}
+.mcp-fact .dot.unknown {
+  background: var(--ink-3);
+}
+.mcp-fact .dot.checking {
+  background: var(--warn);
+}
+.mcp-url {
+  overflow: hidden;
+  max-width: 34ch;
+  font: 500 12.5px var(--mono);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.mcp-skew {
+  color: var(--warn);
+}
+.mcp-strip-link {
+  align-self: center;
+  margin-left: auto;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+/* The Overview's head: the window, then the totals as tiles, then why calls failed (codes with their counts). */
+.mcp-ov-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: -12px;
+}
+.mcp-ov-head h3 {
+  margin: 0;
+  font: 600 14px var(--sans);
+  color: var(--ink);
+}
+.mcp-ov-tiles {
+  margin: 0;
+}
+.mcp-ov-reasons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12.5px;
+}
+.mcp-ov-reasons li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* The Tools tab (McpTools.tsx): See as, each tool's row opening to what an agent is told of it - its arguments as a
+   small table, its result's columns as name-type pairs. */
+.mcp-seeas {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.mcp-seeas select {
+  max-width: 16rem;
+}
+.mcp-tools-table td {
+  vertical-align: top;
+}
+.mcp-tools-table tr.mcp-open td {
+  border-bottom-color: transparent;
+}
+.mcp-runs {
+  margin: 3px 0 0 20px;
+  font-size: 11.5px;
+}
+.tag.mcp-writes {
+  border-color: var(--warn);
+  background: transparent;
+  color: var(--warn);
+}
+tr.mcp-tool-row > td {
+  padding: 4px 18px 16px 34px;
+  background: var(--surface-2);
+}
+.mcp-tool-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 14px 30px;
+}
+.mcp-tool-detail h4 {
+  margin: 10px 0 6px;
+  font: 600 12.5px var(--sans);
+  color: var(--ink);
+}
+.mcp-tool-detail p {
+  margin: 0 0 8px;
+  font-size: 12.5px;
+}
+table.mcp-args td {
+  padding: 5px 10px 5px 0;
+  border: 0;
+  background: none;
+  font-size: 12.5px;
+}
+.mcp-cols {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+  font-size: 12.5px;
+}
+@media (max-width: 900px) {
+  .mcp-tool-detail {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* The Connect tab (McpConnect.tsx): numbered steps, each a heading and what to do - a choice, a snippet to copy. */
+.mcp-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  margin: 4px 18px 20px;
+  padding-left: 22px;
+}
+.mcp-steps li::marker {
+  font-weight: 600;
+  color: var(--ink-3);
+}
+.mcp-steps h4 {
+  margin: 0 0 6px;
+  font: 600 13.5px var(--sans);
+  color: var(--ink);
+}
+.mcp-steps p {
+  margin: 6px 0;
+  max-width: 80ch;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.mcp-steps a,
+.mcp-tab .mcp-intro a {
+  color: var(--ink-2);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.mcp-steps .seg {
+  margin: 2px 0 4px;
+}
+.mcp-snippet {
+  position: relative;
+}
+.mcp-snippet .curlbox {
+  margin: 0;
+  padding-right: 70px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.mcp-snippet > .btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+
 /* Administrators: a ring with each name's initial (its colour from the name), the role as a pill, workspaces as rings
    with their names - or rings alone past two - and the status as a pill. */
 .adm-initial {

@@ -562,17 +562,60 @@ class SettingsAndMcpTests(V1TestCase):
         self.create('films', publish=True)
         with mock.patch.dict(os.environ, {'QUERYAPIGATE_MCP_PORT': '1'}):  # nothing listens on port 1
             status = self.call('get', '/api/v1/mcp/status', '/api/v1/mcp/status', 200).get_json()
-        self.assertEqual(status, {'reachable': False, 'port': 1})
+        self.assertEqual(status, {'reachable': False, 'port': 1, 'version': None})
         tools = {t['name']: t for t in self.call('get', '/api/v1/mcp/tools', '/api/v1/mcp/tools',
                                                  200).get_json()['items']}
         self.assertEqual(tools['execute_sql']['kind'], 'ad-hoc')
         self.assertEqual((tools['films']['kind'], tools['films']['read_only']), ('saved query', True))
 
+    def test_mcp_tools_carry_parameters_columns_and_the_query_they_run(self):
+        self.create('films_by_id', sql='SELECT film_id, title FROM film WHERE film_id = :id', publish=True)
+        tools = {t['name']: t for t in self.call('get', '/api/v1/mcp/tools', '/api/v1/mcp/tools',
+                                                 200).get_json()['items']}
+        films = tools['films_by_id']
+        self.assertEqual(films['query'], 'films_by_id')
+        self.assertEqual([(p['name'], p['required']) for p in films['parameters']], [('id', True)])
+        self.assertFalse(films['destructive'] or films['approval'])
+        self.assertIsNone(tools['execute_sql']['query'])
+        sql = {p['name']: p for p in tools['execute_sql']['parameters']}
+        self.assertEqual((sql['sql']['type'], sql['sql']['required']), ('string', True))
+        self.assertEqual((sql['page_size']['type'], sql['page_size']['required']), ('integer', False))
+
+    def test_mcp_server_says_how_agents_connect_never_a_secret(self):
+        with mock.patch.dict(os.environ, {'QUERYAPIGATE_MCP_PORT': '5123', 'QUERYAPIGATE_MCP_MAX_ROWS': '50'}):
+            plain = self.call('get', '/api/v1/mcp/server', '/api/v1/mcp/server', 200).get_json()
+        self.assertEqual((plain['port'], plain['max_rows'], plain['oauth'], plain['auth_server']),
+                         (5123, 50, False, None))
+        oauth = {'QUERYAPIGATE_MCP_RESOURCE_URL': 'https://data.example.com/mcp',
+                 'QUERYAPIGATE_MCP_AUTH_SERVER': 'https://id.example.com', 'QUERYAPIGATE_MCP_ROLE': 'analyst'}
+        with mock.patch.dict(os.environ, oauth):
+            on = self.call('get', '/api/v1/mcp/server', '/api/v1/mcp/server', 200).get_json()
+        self.assertTrue(on['oauth'])
+        self.assertEqual((on['resource_url'], on['auth_server'], on['scope'], on['role']),
+                         ('https://data.example.com/mcp', 'https://id.example.com', 'queryapigate.mcp', 'analyst'))
+
+    def test_the_mcp_tools_one_key_or_role_is_listed(self):
+        self.create('films', publish=True)
+        self.create('rentals', sql='SELECT 1 AS n', publish=True)
+        self.call('post', '/api/v1/api-keys', '/api/v1/api-keys', 201,
+                  json={'name': 'films-only', 'connections': [], 'queries': ['films']})
+        self.call('post', '/api/v1/roles', '/api/v1/roles', 201, json={'name': 'browser', 'connections': ['lite']})
+        key = [t['name'] for t in self.call('get', '/api/v1/api-keys/films-only/mcp-tools',
+                                            '/api/v1/api-keys/{name}/mcp-tools', 200).get_json()['items']]
+        self.assertEqual(key, ['films'])  # no connection grant: no built-in tools either
+        role = {t['name'] for t in self.call('get', '/api/v1/roles/browser/mcp-tools', '/api/v1/roles/{name}/mcp-tools',
+                                             200).get_json()['items']}
+        self.assertTrue({'films', 'rentals', 'execute_sql', 'list_tables'} <= role)
+        self.call('get', '/api/v1/api-keys/nobody/mcp-tools', '/api/v1/api-keys/{name}/mcp-tools', 404)
+        self.call('get', '/api/v1/roles/nobody/mcp-tools', '/api/v1/roles/{name}/mcp-tools', 404)
+
     def test_all_three_are_admin_only(self):
         secret = self.call('post', '/api/v1/api-keys', '/api/v1/api-keys', 201,
                            json={'name': 'k', 'connections': ['lite']}).get_json()['secret']
-        for path in ('/api/v1/settings', '/api/v1/mcp/status', '/api/v1/mcp/tools'):
+        for path in ('/api/v1/settings', '/api/v1/mcp/status', '/api/v1/mcp/tools', '/api/v1/mcp/server'):
             self.call('get', path, path, 403, headers={'X-API-Key': secret})
+        self.call('get', '/api/v1/api-keys/k/mcp-tools', '/api/v1/api-keys/{name}/mcp-tools', 403,
+                  headers={'X-API-Key': secret})
 
 
 class SummaryFlowAndCacheTests(V1TestCase):

@@ -1,30 +1,42 @@
 import { useQuery } from '@tanstack/react-query';
 import { Fragment, useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 
 import { api, unwrap, type Schemas } from '@/api/client';
 import { useAllQueries, useCollections } from '@/app/data';
 import { Loading } from '@/app/feedback';
+import { StatTile } from '@/components/StatTile';
 import { Time } from '@/components/Time';
 
-// The MCP server at a glance (its Overview tab): the tools agents can see, by collection, with who is granted each
-// collection; which collections agents used most over the last 24 hours; the published queries taken off MCP; and the
-// agents calling each tool. All from what the Console already reads - the tools list, collections, saved queries, and
-// the agent usage report (GET /api/v1/usage/agents) - nothing new on the server.
+import { WINDOWS } from './mcpApi';
+
+// The MCP server at a glance (its Overview tab): over a window (24 hours, 7 or 30 days - ?hours= in the URL) the calls
+// agents made, how many failed or were refused and why, the rows they read and the results masking changed; the tools
+// agents can see, by collection, with who is granted each collection; which collections agents used most; the
+// published queries taken off MCP; and the agents calling each tool. From the tools list, collections, saved queries
+// and the agent usage report (GET /api/v1/usage/agents).
 
 type Tool = Schemas['McpToolList']['items'][number];
 type Agent = Schemas['AgentUsage'];
 
-/** Usage is counted over the agent usage report's default window. */
-const HOURS = 24;
 /** What an ad-hoc run is, as a tool: the agent usage report counts execute_sql calls. */
 const ADHOC_TOOL = 'execute_sql';
 
 export function McpOverview({ tools, toolsPending }: { tools: Tool[] | undefined; toolsPending: boolean }) {
+  const [params, setParams] = useSearchParams();
+  const asked = Number(params.get('hours'));
+  const span = WINDOWS.find((w) => w.hours === asked) ?? WINDOWS[0]!;
+  const HOURS = span.hours;
+  const setWindow = (hours: number) => {
+    const next = new URLSearchParams(params);
+    if (hours === WINDOWS[0]!.hours) next.delete('hours');
+    else next.set('hours', String(hours));
+    setParams(next, { replace: true });
+  };
   const collections = useCollections();
   const queries = useAllQueries();
   const usage = useQuery({
-    queryKey: ['usage', 'agents', 'mcp-overview'],
+    queryKey: ['usage', 'agents', 'mcp-overview', HOURS],
     queryFn: async () =>
       unwrap(await api.GET('/api/v1/usage/agents', { params: { query: { hours: HOURS } } })),
     retry: false,
@@ -63,6 +75,13 @@ export function McpOverview({ tools, toolsPending }: { tools: Tool[] | undefined
   if (adhoc) byCollection['Ad-hoc SQL'] = adhoc;
   const ranked = Object.entries(byCollection).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   const total = agents.reduce((n, a) => n + a.calls, 0);
+  const sum = (f: (a: Agent) => number) => agents.reduce((n, a) => n + f(a), 0);
+  const failed = sum((a) => a.errors);
+  const writes = sum((a) => Object.values(a.writes ?? {}).reduce((n, c) => n + c, 0));
+  const reasons: Record<string, number> = {};
+  for (const a of agents)
+    for (const [code, n] of Object.entries(a.refusals)) reasons[code] = (reasons[code] ?? 0) + n;
+  const refusals = Object.entries(reasons).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 
   // published queries that are no tool: taken off MCP
   const offMcp = (queries.data ?? []).filter((q) => q.published_version !== null && !exposed.has(q.name));
@@ -90,6 +109,66 @@ export function McpOverview({ tools, toolsPending }: { tools: Tool[] | undefined
       role="tabpanel"
       aria-labelledby="mcp-tab-overview"
     >
+      <div className="mcp-ov-head">
+        <h3 id="mcp-ov-calls">Agents&apos; calls, last {span.label}</h3>
+        <span className="spacer" />
+        <div className="seg" role="group" aria-label="Window">
+          {WINDOWS.map((w) => (
+            <button
+              key={w.hours}
+              type="button"
+              aria-pressed={w.hours === HOURS}
+              className={w.hours === HOURS ? 'on' : undefined}
+              onClick={() => setWindow(w.hours)}
+            >
+              {w.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      {usage.isSuccess && (
+        <div className="stat-tiles mcp-ov-tiles" role="group" aria-labelledby="mcp-ov-calls">
+          <StatTile
+            label="Calls"
+            value={total.toLocaleString()}
+            sub={`by ${agents.length} ${agents.length === 1 ? 'agent' : 'agents'}`}
+          />
+          <StatTile
+            label="Failed or refused"
+            value={failed.toLocaleString()}
+            warn={failed > 0}
+            sub={total ? `${Math.round((100 * failed) / total)}% of calls` : 'none'}
+          />
+          <StatTile
+            label="Rows read"
+            value={sum((a) => a.rows).toLocaleString()}
+            sub="all results together"
+          />
+          <StatTile
+            label="Masked results"
+            value={sum((a) => a.masked_calls).toLocaleString()}
+            sub="calls masking changed"
+          />
+          <StatTile label="Ad-hoc SQL" value={adhoc.toLocaleString()} sub="execute_sql calls" />
+          <StatTile label="Write requests" value={writes.toLocaleString()} sub="asked through write tools" />
+        </div>
+      )}
+      {refusals.length > 0 && (
+        <section className="mcp-ov-block" aria-labelledby="mcp-ov-refused">
+          <h3 id="mcp-ov-refused">Why calls failed or were refused</h3>
+          <ul className="mcp-ov-reasons">
+            {refusals.map(([code, n]) => (
+              <li key={code}>
+                <span className="mono">{code}</span> <span className="count">{n}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="mcp-ov-foot">
+            <Link to="/agents">Agents</Link> has which agent, and each statement.
+          </p>
+        </section>
+      )}
+
       <div className="mcp-ov-row">
         <section className="mcp-ov-block mcp-ov-wide" aria-labelledby="mcp-ov-tools">
           <h3 id="mcp-ov-tools">Tools by collection</h3>
@@ -150,13 +229,13 @@ export function McpOverview({ tools, toolsPending }: { tools: Tool[] | undefined
         </section>
 
         <section className="mcp-ov-block mcp-ov-narrow" aria-labelledby="mcp-ov-used">
-          <h3 id="mcp-ov-used">Most used, last {HOURS} hours</h3>
+          <h3 id="mcp-ov-used">Most used, last {span.label}</h3>
           {usage.isPending ? (
             <Loading />
           ) : usage.isError ? (
             <p className="hint">{usage.error.message}</p>
           ) : !total ? (
-            <p className="hint">No MCP calls in the last {HOURS} hours.</p>
+            <p className="hint">No MCP calls in the last {span.label}.</p>
           ) : (
             <>
               <p className="mcp-ov-total">
@@ -232,13 +311,13 @@ export function McpOverview({ tools, toolsPending }: { tools: Tool[] | undefined
       </section>
 
       <section className="mcp-ov-block" aria-labelledby="mcp-ov-agents">
-        <h3 id="mcp-ov-agents">Agents using each tool, last {HOURS} hours</h3>
+        <h3 id="mcp-ov-agents">Agents using each tool, last {span.label}</h3>
         {usage.isPending ? (
           <Loading />
         ) : usage.isError ? (
           <p className="hint">{usage.error.message}</p>
         ) : !toolRows.length ? (
-          <p className="hint">No agent has called a tool in the last {HOURS} hours.</p>
+          <p className="hint">No agent has called a tool in the last {span.label}.</p>
         ) : (
           <AgentsByTool rows={toolRows} />
         )}

@@ -1229,18 +1229,56 @@ SCHEMAS = {
         'properties': {'items': {'type': 'array', 'items': _ref('SettingsSection')}},
     },
     'McpStatus': {
-        'type': 'object', 'required': ['reachable', 'port'],
-        'properties': {'reachable': {'type': 'boolean'}, 'port': {'type': 'integer'}},
+        'type': 'object', 'required': ['reachable', 'port', 'version'],
+        'properties': {'reachable': {'type': 'boolean'}, 'port': {'type': 'integer'},
+                       'version': {'type': 'string', 'nullable': True,
+                                   'description': "The version `queryapigate mcp` names on its /health - null when "
+                                                  "nothing answers, or what answers isn't it."}},
+    },
+    'McpServer': {
+        'type': 'object',
+        'required': ['port', 'resource_url', 'oauth', 'auth_server', 'scope', 'role', 'role_claim', 'workspace_claim',
+                     'max_rows', 'writes'],
+        'properties': {
+            'port': {'type': 'integer', 'description': 'QUERYAPIGATE_MCP_PORT.'},
+            'resource_url': {'type': 'string', 'nullable': True,
+                             'description': "QUERYAPIGATE_MCP_RESOURCE_URL: the server's public URL, when set."},
+            'oauth': {'type': 'boolean', 'description': 'Whether agents may sign in with an OAuth token as well as '
+                                                        'an API key.'},
+            'auth_server': {'type': 'string', 'nullable': True, 'description': "The tokens' issuer, with OAuth on."},
+            'scope': {'type': 'string', 'nullable': True, 'description': 'The scope a token must carry.'},
+            'role': {'type': 'string', 'nullable': True, 'description': "The role an OAuth caller's grants come "
+                                                                       "from, unless the role claim names another."},
+            'role_claim': {'type': 'string', 'nullable': True},
+            'workspace_claim': {'type': 'string', 'nullable': True},
+            'max_rows': {'type': 'integer', 'description': 'QUERYAPIGATE_MCP_MAX_ROWS: the most rows a result holds.'},
+            'writes': {'type': 'boolean', 'description': 'QUERYAPIGATE_ALLOW_WRITES: whether a tool can write.'},
+        },
     },
     'McpToolList': {
         'type': 'object', 'required': ['items'],
         'properties': {'items': {'type': 'array', 'items': {
-            'type': 'object', 'required': ['name', 'description', 'kind', 'params', 'read_only'],
+            'type': 'object',
+            'required': ['name', 'description', 'kind', 'query', 'params', 'parameters', 'columns', 'read_only',
+                         'destructive', 'approval'],
             'properties': {
                 'name': {'type': 'string'}, 'description': {'type': 'string'},
                 'kind': {'type': 'string', 'enum': ['ad-hoc', 'saved query']},
+                'query': {'type': 'string', 'nullable': True,
+                          'description': 'The saved query it runs; null for a built-in tool.'},
                 'params': {'type': 'array', 'items': {'type': 'string'}},
+                'parameters': {'type': 'array', 'description': 'Its arguments, in order, as the agent is told.',
+                               'items': {'type': 'object', 'required': ['name', 'type', 'required', 'description'],
+                                         'properties': {'name': {'type': 'string'}, 'type': {'type': 'string'},
+                                                        'required': {'type': 'boolean'},
+                                                        'description': {'type': 'string', 'nullable': True}}}},
+                'columns': {'type': 'array', 'description': "Its result's columns, when they are known.",
+                            'items': {'type': 'object', 'required': ['name', 'type', 'description'],
+                                      'properties': {'name': {'type': 'string'}, 'type': {'type': 'string'},
+                                                     'description': {'type': 'string', 'nullable': True}}}},
                 'read_only': {'type': 'boolean'},
+                'destructive': {'type': 'boolean', 'description': 'A write that may change or delete rows.'},
+                'approval': {'type': 'boolean', 'description': 'A write a person approves before it runs.'},
             }}}},
     },
     'GeneratedQueries': {
@@ -2186,6 +2224,18 @@ PATHS = {
     },
     '/api/v1/mcp/tools': {
         'get': _op('What tools/list returns for an unrestricted caller', {'200': _ok(_ref('McpToolList'))}),
+    },
+    '/api/v1/mcp/server': {
+        'get': _op("How the MCP server is set up: port, public URL, how agents sign in, its row cap",
+                   {'200': _ok(_ref('McpServer'))}),
+    },
+    '/api/v1/api-keys/{name}/mcp-tools': {
+        'get': _op('What tools/list returns to an agent using this key', {'200': _ok(_ref('McpToolList'))},
+                   parameters=[_NAME]),
+    },
+    '/api/v1/roles/{name}/mcp-tools': {
+        'get': _op('What tools/list returns to an agent signed in with this role', {'200': _ok(_ref('McpToolList'))},
+                   parameters=[_NAME]),
     },
     '/api/v1/api-keys': {
         'get': _op('List API keys (grants, status, expiry, last use, usage - never secrets)',

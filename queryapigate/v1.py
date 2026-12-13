@@ -1343,6 +1343,24 @@ def mcp_tools():
     return jsonify({'items': mcp.tools()}), 200
 
 
+@bp.route('/mcp/server', methods=['GET'])
+def mcp_server_settings():
+    """How the MCP server is set up - port, public URL, how agents sign in, its row cap - never a secret."""
+    return jsonify(mcp.server()), 200
+
+
+@bp.route('/api-keys/<name>/mcp-tools', methods=['GET'])
+def api_key_mcp_tools(name):
+    """What `tools/list` returns to an agent using this key, by its grants."""
+    return jsonify({'items': mcp.tools_for_key(name)}), 200
+
+
+@bp.route('/roles/<name>/mcp-tools', methods=['GET'])
+def role_mcp_tools(name):
+    """What `tools/list` returns to an agent signed in with this role."""
+    return jsonify({'items': mcp.tools_for_role(name)}), 200
+
+
 # --------------------------------------------------------------------------------------
 # The response cache
 # --------------------------------------------------------------------------------------
