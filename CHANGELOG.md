@@ -123,6 +123,14 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   a caller with `access.write`: the queries move first, which makes the collection, then each key or role picked
   gains it, keeping what it had. The summary adds the queries' connections and who it is granted to, and says when
   a chosen query is a draft or no one is granted it yet.
+- A query's **Flow** tab (and the API Catalog's flow popup) is a board: every box the same size, its lane's colour
+  down its edge, on a canvas that zooms (**−**, **+**, **Fit**, with a dotted **Grid** to switch off) and scrolls when
+  the lanes are wider than the page. Lines curve between the lanes and name what they carry where it helps (`sqlite`,
+  `60 s`, `off` from a policy that isn't on). A box is now picked rather than followed: the **Inspector** beside the
+  board shows what it is, whether a policy is applied to this API or available but off, what it is joined to (each
+  one a click away), and **Open in API Keys →** (or Roles, Caching, Connections...) to change it there. With nothing
+  picked, it shows the last 24 hours and how to read the board. **Live** is a switch: paused, the lines keep their
+  numbers without the dots. Policies are shown on or off, not switched here - they are changed where they live.
 
 - **CI:** the upgrade fixtures from 0.59.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.59.0.
