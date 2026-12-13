@@ -2703,6 +2703,46 @@ table.cat-table td.cat-details-col {
 .flow-popup-version {
   margin: 0 0 8px;
 }
+/* a query's Run tab: the result's views as tabs down the left (SideTabs), its actions listed under them */
+.res-tabbed {
+  padding: 12px;
+  gap: 20px;
+}
+.res-side {
+  position: sticky;
+  top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.res-side .vtabs {
+  position: static;
+}
+.res-actions {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.res-view {
+  min-width: 0;
+}
+.res-view .table-wrap,
+.res-view .res-pre {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.res-headers {
+  overflow: auto;
+}
+.res-headers td {
+  font-size: 11.5px;
+  padding: 5px 10px;
+}
+.res-headers td:first-child {
+  white-space: nowrap;
+}
+.res-headers td:last-child {
+  overflow-wrap: anywhere;
+}
 .cat-desc {
   display: inline-block;
   max-width: 360px;

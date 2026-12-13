@@ -315,6 +315,51 @@ describe('API Repository - detail and publishing', () => {
     expect(document.querySelector('table.rs')).not.toBeNull();
   });
 
+  it("lists a run's views down the left - rows, headers, chart - with its actions under them", async () => {
+    fakeBackend({
+      ...baseRoutes(),
+      'GET /q/films': () =>
+        jsonResponse(
+          [
+            { title: 'Alpha', rentals: 3 },
+            { title: 'Beta', rentals: 5 },
+          ],
+          200,
+          { 'X-Page': '1', 'X-Page-Size': '10', 'X-Has-More': 'false' },
+        ),
+    });
+    const user = userEvent.setup(); // with a clipboard stub
+    renderAt('/queries/films');
+    await openRun();
+    await user.type(await screen.findByLabelText('film_id'), '7');
+    await user.click(within(detail()).getByRole('button', { name: 'Run' }));
+    expect(await screen.findByText('Alpha')).toBeInTheDocument();
+    const views = screen.getByRole('tablist', { name: 'Result' });
+    expect(
+      within(views)
+        .getAllByRole('tab')
+        .map((t) => t.textContent),
+    ).toEqual(['Rows 2', expect.stringMatching(/^Headers \d+$/), 'Chart']);
+    expect(within(views).getByRole('tab', { name: 'Rows 2' })).toHaveAttribute('aria-selected', 'true');
+    const actions = screen.getByRole('group', { name: 'Result actions' });
+    expect(
+      within(actions)
+        .getAllByRole('button')
+        .map((b) => b.textContent),
+    ).toEqual(['Copy', 'Download', 'Copy as TSV']);
+    // one view at a time
+    await user.click(within(views).getByRole('tab', { name: /Headers/ }));
+    const headers = screen.getByRole('tabpanel', { name: /Headers/ });
+    expect(within(headers).getByText('x-page-size')).toBeInTheDocument();
+    expect(document.querySelector('table.rs')).toBeNull();
+    await user.click(within(views).getByRole('tab', { name: 'Chart' }));
+    expect(screen.getByLabelText('Value column')).toBeInTheDocument();
+    await user.click(within(actions).getByRole('button', { name: 'Copy as TSV' }));
+    expect(await navigator.clipboard.readText()).toBe('title\trentals\nAlpha\t3\nBeta\t5');
+    // Headers is a tab now, not a button in the bar
+    expect(within(detail()).queryByRole('button', { name: 'Headers' })).toBeNull();
+  });
+
   it("sends a list parameter's comma-separated items as its name repeated", async () => {
     const { calls } = fakeBackend({
       ...baseRoutes(),
