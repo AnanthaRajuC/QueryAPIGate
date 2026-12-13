@@ -131,6 +131,9 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   one a click away), and **Open in API Keys →** (or Roles, Caching, Connections...) to change it there. With nothing
   picked, it shows the last 24 hours and how to read the board. **Live** is a switch: paused, the lines keep their
   numbers without the dots. Policies are shown on or off, not switched here - they are changed where they live.
+  The tab opens in full view, the sidebar collapsed (Esc or its button leaves it), and the board takes the rest of
+  the screen: the flow is fitted to it both ways and centred, a wide one spreading its boxes down the height it
+  would otherwise leave empty.
 
 - **CI:** the upgrade fixtures from 0.59.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.59.0.

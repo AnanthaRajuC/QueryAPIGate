@@ -358,9 +358,8 @@ await page.locator('[data-subtab="flow"]').click(); // everything the API touche
 await page.waitForSelector('section[aria-label="Tables"] .flow-node');
 // the cache's hit share and the database's queries a second, live: two reads of /metrics, 5 s apart
 await page.waitForSelector('section[aria-label="Cache"] .flow-node:has-text("hits")', { timeout: 20_000 });
-// in full view: the sidebar, the list and the query's head out of the way - wide enough for every lane at 90% - with
-// its rate limits picked, so the Inspector shows them
-await page.getByRole('button', { name: 'Full view' }).click();
+// it opens in full view: the sidebar, the list and the query's head out of the way, the board filling the rest - wide
+// enough for every lane at 90%, with its rate limits picked so the Inspector shows them
 await page.setViewportSize({ width: 2340, height: 1240 });
 await wait(900);
 await page.locator('.flow-node[data-id="rate"]').click();
