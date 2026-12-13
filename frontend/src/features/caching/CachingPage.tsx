@@ -1,8 +1,8 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { api, apiFetch, unwrap, unwrapEmpty, type Schemas } from '@/api/client';
+import { api, apiFetch, unwrapEmpty } from '@/api/client';
 import { useAllQueries, useSettings } from '@/app/data';
 import { useFeedback } from '@/app/feedback';
 import { useMetricsSeries } from '@/app/metrics';
@@ -15,11 +15,13 @@ import { useQueryActivityMap } from '@/features/access/activity';
 import { metricGauge } from '@/lib/metrics';
 import { PageTitle } from '@/components/PageTitle';
 
+import { useCacheEntries, type CacheEntry } from './api';
+
 // The classic Caching screen (ui.py #tab-caching, renderCaching, renderCacheEntriesPanel, showCacheEntry): how the
 // cache_ttl response cache performs, which saved queries declare a cache_ttl, and what is cached right now -
 // each entry's body viewable exactly as a caller receives it on a hit.
 
-type Entry = Schemas['CacheEntryList']['items'][number];
+type Entry = CacheEntry;
 type SavedQuery = NonNullable<ReturnType<typeof useAllQueries>['data']>[number];
 
 const CACHED_COLUMNS: Column<SavedQuery>[] = [
@@ -44,14 +46,6 @@ const ENTRY_COLUMNS: Column<Entry>[] = [
 ];
 
 const entryText = (e: Entry) => [e.meta?.name, e.key, e.meta?.connection, e.meta?.format, e.content_type];
-
-function useCacheEntries() {
-  return useQuery({
-    queryKey: ['cache', 'entries'],
-    queryFn: async () => unwrap(await api.GET('/api/v1/cache/entries')).items,
-    retry: false,
-  });
-}
 
 export function CachingPage() {
   const navigate = useNavigate();
@@ -297,7 +291,7 @@ const failed = (message: string): ResultData => ({
 });
 
 /** The exact cached body, through the same result renderer the API Designer uses. */
-function EntryBody({ entry }: { entry: Entry }) {
+export function EntryBody({ entry }: { entry: Entry }) {
   const { showError } = useFeedback();
   const name = entry.meta?.name || 'cache-entry';
   const format = entry.meta?.format || 'json';

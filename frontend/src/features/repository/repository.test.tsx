@@ -748,7 +748,7 @@ describe('API Repository - detail and publishing', () => {
         }),
     });
     renderAt('/queries/films', { tab: 'cache' });
-    await loadedDetail();
+    await userEvent.click(within(await loadedDetail()).getByRole('tab', { name: 'Where it’s kept' }));
     await waitFor(() => expect(document.getElementById('cache-store')).toHaveTextContent(says));
     expect(within(document.getElementById('cache-store')!).getByRole('link', { name: link })).toHaveAttribute(
       'href',
@@ -767,7 +767,7 @@ describe('API Repository - detail and publishing', () => {
     expect(await within(detail()).findByRole('heading', { name: 'API keys 1' })).toBeInTheDocument();
   });
 
-  it('opens Connect on the CLI view for the old CLI tab, and switches views', async () => {
+  it('opens Connect on the CLI section for the old CLI tab, and switches sections', async () => {
     fakeBackend({
       ...baseRoutes(),
       'GET /api/v1/queries/films': () =>
@@ -779,17 +779,14 @@ describe('API Repository - detail and publishing', () => {
       'true',
     );
     const views = within(detail()).getByRole('tablist', { name: 'Connect with' });
-    expect(within(views).getByRole('tab', { name: 'CLI' })).toHaveAttribute('aria-selected', 'true');
+    expect(within(views).getByRole('tab', { name: 'CLI export' })).toHaveAttribute('aria-selected', 'true');
     expect(within(detail()).getByRole('tabpanel')).toHaveTextContent('queryapigate export');
     await userEvent.click(within(views).getByRole('tab', { name: 'curl' }));
     expect(within(detail()).getByRole('tabpanel')).toHaveTextContent('X-API-Key');
-    // a tab chosen by hand opens on its default view
+    // a tab chosen by hand opens on its first section, the endpoint
     await userEvent.click(within(detail()).getByRole('tab', { name: 'SQL' }));
     await userEvent.click(within(detail()).getByRole('tab', { name: 'Connect' }));
-    expect(within(views.ownerDocument.body).getByRole('tab', { name: 'curl' })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
+    expect(within(detail()).getByRole('tab', { name: 'Endpoint' })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('toggles MCP exposure in place from the MCP tab, conditionally on the loaded version', async () => {
@@ -965,6 +962,7 @@ describe('API Repository - detail and publishing', () => {
     });
     renderAt('/queries/films');
     await userEvent.click(await screen.findByRole('tab', { name: 'Lifecycle' }));
+    await userEvent.click(within(detail()).getByRole('tab', { name: 'Retire' }));
     expect(within(detail()).queryByLabelText('Sunset')).not.toBeInTheDocument();
     await userEvent.click(within(detail()).getByRole('checkbox', { name: 'Deprecated' }));
     fireEvent.change(within(detail()).getByLabelText('Since'), { target: { value: '2026-12-01' } });
@@ -1011,6 +1009,7 @@ describe('API Repository - detail and publishing', () => {
     await waitFor(() => expect(detail().querySelector('.d-deprecated')).not.toBeNull());
     expect(detail().querySelector('.d-deprecated')).toHaveTextContent('Deprecated · sunset 2099-01-01');
     await userEvent.click(await screen.findByRole('tab', { name: 'Lifecycle' }));
+    await userEvent.click(within(detail()).getByRole('tab', { name: 'Retire' }));
     expect(within(detail()).getByRole('checkbox', { name: 'Deprecated' })).toBeChecked();
     expect(within(detail()).getByText(/Called in the last 7 days by: partner/)).toBeInTheDocument();
   });

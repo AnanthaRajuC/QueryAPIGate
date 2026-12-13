@@ -20,18 +20,11 @@ import {
 } from './api';
 import { MoveForm, QueryForm } from './forms';
 import { queryReach } from './reach';
-import {
-  AccessTab,
-  CacheTab,
-  LifecycleTab,
-  LimitsTab,
-  ConnectTab,
-  HistoryTab,
-  RunTab,
-  SqlTab,
-  type AccessPart,
-  type ConnectView,
-} from './tabs';
+import { AccessTab, HistoryTab, RunTab, SqlTab, type AccessPart } from './tabs';
+import { CacheTab } from './cacheTab';
+import { ConnectTab, type ConnectView } from './connectTab';
+import { LifecycleTab } from './lifecycleTab';
+import { LimitsTab } from './limitsTab';
 import { FlowTab } from './flow';
 import { QueryMetricsTab } from './metrics';
 import { StatStrip } from './stats';
@@ -48,7 +41,7 @@ type TabId =
   'run' | 'sql' | 'history' | 'metrics' | 'access' | 'flow' | 'cache' | 'limits' | 'lifecycle' | 'connect';
 
 /** Where a tab name opens - the ten tabs, and the eleven there used to be (a link from Home, or one saved before):
- * API Keys and Roles are sections of Access now, Curl, CLI and MCP the views of Connect. Cache, Limits and Lifecycle
+ * API Keys and Roles are sections of Access now, Curl, CLI and MCP sections of Connect. Cache, Limits and Lifecycle
  * were one tab, Cache & limits, whose name - `cache` - opens Cache. */
 const OPENS: Record<string, { tab: TabId; part?: AccessPart | ConnectView }> = {
   run: { tab: 'run' },
@@ -304,8 +297,17 @@ function Detail({ query, etag }: { query: Query; etag: string | null }) {
           <FlowTab query={query} v={v} reach={reach} keys={keys.data ?? {}} roles={roles.data ?? {}} />
         )}
         {tab === 'cache' && <CacheTab query={query} v={v} etag={etag} />}
-        {tab === 'limits' && <LimitsTab query={query} v={v} etag={etag} />}
-        {tab === 'lifecycle' && <LifecycleTab query={query} v={v} etag={etag} />}
+        {tab === 'limits' && (
+          <LimitsTab
+            query={query}
+            v={v}
+            etag={etag}
+            reach={reach}
+            keys={keys.data ?? {}}
+            roles={roles.data ?? {}}
+          />
+        )}
+        {tab === 'lifecycle' && <LifecycleTab query={query} v={v} etag={etag} onVersion={setVersionNumber} />}
         {tab === 'connect' && (
           <ConnectTab query={query} v={v} etag={etag} view={part as ConnectView | undefined} />
         )}
