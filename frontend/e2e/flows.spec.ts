@@ -212,7 +212,8 @@ test('API Designer Build: totals over a join, an optional filter, run and saved 
   const total = (rows: Row[]) => rows.reduce((n, r) => n + r.count, 0);
   expect(total(pg)).toBeGreaterThan(0);
   expect(total(pg)).toBeLessThan(total(all));
-  page.on('dialog', (dialog) => dialog.accept());
+  // off its page first: the page still reads its metrics, and would get 404s once it's gone
+  await openInSection(page, '/designer', 'API', /API Designer/);
   await api(page, 'DELETE', '/api/v1/queries/e2e_rentals_by_category');
 });
 
