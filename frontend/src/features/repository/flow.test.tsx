@@ -115,41 +115,61 @@ const openFlow = async () => {
   return within(await screen.findByRole('group', { name: 'Everything films touches' }));
 };
 const lane = (flow: ReturnType<typeof within>, name: string) => within(flow.getByRole('region', { name }));
+const inspector = () => within(screen.getByRole('complementary', { name: 'Inspector' }));
+// a box is picked to be inspected; the Inspector links to where it is changed
+const opens = async (box: HTMLElement) => {
+  await userEvent.click(box);
+  return inspector().getByRole('link', { name: /^Open in / });
+};
 
 describe('a query’s Flow tab', () => {
-  it('shows everything the API touches, left to right, each box a link to where it is changed', async () => {
+  it('shows everything the API touches, left to right, each box inspected with a link to where it is changed', async () => {
     fakeBackend(routes());
     renderAt('/queries/films');
     const flow = await openFlow();
     const who = lane(flow, 'Who calls');
-    expect(who.getByRole('link', { name: /partner/ })).toHaveAttribute('href', '/api-keys/partner');
-    expect(lane(flow, 'Roles').getByRole('link', { name: /analyst/ })).toHaveAttribute('href', '/roles');
-    expect(who.getByRole('link', { name: /Administrators/ })).toBeInTheDocument();
-    expect(await who.findByRole('link', { name: /1 agent/ })).toHaveTextContent('claude-desktop');
+    expect(await opens(who.getByRole('button', { name: /partner/ }))).toHaveAttribute(
+      'href',
+      '/api-keys/partner',
+    );
+    expect(await opens(lane(flow, 'Roles').getByRole('button', { name: /analyst/ }))).toHaveAttribute(
+      'href',
+      '/roles',
+    );
+    expect(who.getByRole('button', { name: /Administrators/ })).toBeInTheDocument();
+    expect(await who.findByRole('button', { name: /1 agent/ })).toHaveTextContent('claude-desktop');
     const ways = lane(flow, 'Ways in');
     expect(ways.getByText('/q/films')).toBeInTheDocument();
-    expect(ways.getByRole('link', { name: /MCP tool/ })).toHaveAttribute('href', '/mcp?tab=tools');
-    expect(await ways.findByRole('link', { name: /nightly-films/ })).toHaveTextContent('csv → archive');
+    expect(await opens(ways.getByRole('button', { name: /MCP tool/ }))).toHaveAttribute(
+      'href',
+      '/mcp?tab=tools',
+    );
+    expect(await ways.findByRole('button', { name: /nightly-films/ })).toHaveTextContent('csv → archive');
     const applies = lane(flow, 'What applies');
-    expect(applies.getByRole('link', { name: /Rate limits/ })).toHaveTextContent('1 of 2 callers');
-    expect(applies.getByRole('link', { name: /Rate limits/ })).toHaveTextContent('60/minute');
+    expect(applies.getByRole('button', { name: /Rate limits/ })).toHaveTextContent('1 of 2 callers');
+    expect(applies.getByRole('button', { name: /Rate limits/ })).toHaveTextContent('60/minute');
     expect(applies.getByText(/1 rule on the query/)).toBeInTheDocument();
     // its cache in a lane of its own, between it and its database
     expect(applies.queryByText('Cached 60 s')).toBeNull();
-    expect(lane(flow, 'Cache').getByRole('link', { name: /Cached 60 s/ })).toHaveAttribute(
+    expect(await opens(lane(flow, 'Cache').getByRole('button', { name: /Cached 60 s/ }))).toHaveAttribute(
       'href',
       '/caching',
     );
-    expect(applies.getByRole('link', { name: /Writes need approval/ })).toHaveAttribute('href', '/approvals');
+    expect(await opens(applies.getByRole('button', { name: /Writes need approval/ }))).toHaveAttribute(
+      'href',
+      '/approvals',
+    );
     expect(applies.getByText('Any address')).toBeInTheDocument(); // no IP allow-list: said, quietly
     expect(lane(flow, 'The API').getByText('films')).toBeInTheDocument();
     // with an export, the databases and the destinations it feeds share a column, each under its own heading
     const reads = lane(flow, 'Database · feeds');
     const databases = within(reads.getByRole('group', { name: 'Databases' }));
-    expect(databases.getByRole('link', { name: /lite/ })).toHaveTextContent('sqlite connection');
+    expect(databases.getByRole('button', { name: /lite/ })).toHaveTextContent('sqlite connection');
     expect(await lane(flow, 'Tables').findByText('film')).toBeInTheDocument(); // FROM film
     expect(
-      within(reads.getByRole('group', { name: 'Feeds' })).getByRole('link', { name: /archive/ }),
+      await opens(
+        within(reads.getByRole('group', { name: 'Feeds' })).getByRole('button', { name: /archive/ }),
+      ),
     ).toHaveAttribute('href', '/destinations');
     // and the lines between the lanes
     await waitFor(() => expect(document.querySelectorAll('.flow-lines path').length).toBeGreaterThan(0));
@@ -167,16 +187,53 @@ describe('a query’s Flow tab', () => {
     expect(history.search.get('query')).toBe('films');
     expect(history.search.get('limit')).toBe('1000');
     expect(history.search.get('since')).toMatch(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/);
-    expect(lane(flow, 'Who calls').getByRole('link', { name: /partner/ })).toHaveTextContent('3 runs');
-    expect(lane(flow, 'Ways in').getByText('/q/films').closest('div')).toHaveTextContent('3 runs');
-    expect(lane(flow, 'Ways in').getByRole('link', { name: /MCP tool/ })).toHaveTextContent('1 run');
-    expect(lane(flow, 'Ways in').getByRole('link', { name: /nightly-films/ })).toHaveTextContent('1 run');
-    const self = lane(flow, 'The API').getByText('films').closest('div')!;
+    expect(lane(flow, 'Who calls').getByRole('button', { name: /partner/ })).toHaveTextContent('3 runs');
+    expect(lane(flow, 'Ways in').getByText('/q/films').closest('.flow-node')).toHaveTextContent('3 runs');
+    expect(lane(flow, 'Ways in').getByRole('button', { name: /MCP tool/ })).toHaveTextContent('1 run');
+    expect(lane(flow, 'Ways in').getByRole('button', { name: /nightly-films/ })).toHaveTextContent('1 run');
+    const self = lane(flow, 'The API').getByText('films').closest('.flow-node')!;
     expect(self).toHaveTextContent('5 runs · 1 error · p95 400 ms');
     expect(self.querySelector('.flow-stat.warn')).not.toBeNull();
-    expect(lane(flow, 'Database · feeds').getByRole('link', { name: /archive/ })).toHaveTextContent(
+    expect(lane(flow, 'Database · feeds').getByRole('button', { name: /archive/ })).toHaveTextContent(
       '1 write',
     );
+  });
+
+  it('inspects a box: what it is, what it joins, and where to change it - and the board zooms and fits', async () => {
+    fakeBackend(routes());
+    renderAt('/queries/films');
+    const flow = await openFlow();
+    // nothing picked: the last 24 hours and how to read the board
+    expect(inspector().getByText('Last 24 hours')).toBeInTheDocument();
+    expect(inspector().getByText('Reading the flow')).toBeInTheDocument();
+    const partner = lane(flow, 'Who calls').getByRole('button', { name: /partner/ });
+    await userEvent.click(partner);
+    expect(partner).toHaveAttribute('aria-pressed', 'true');
+    expect(inspector().getByText('partner', { selector: '.fg-picked-name' })).toBeInTheDocument();
+    expect(inspector().getByRole('link', { name: 'Open in API Keys →' })).toHaveAttribute(
+      'href',
+      '/api-keys/partner',
+    );
+    // what it joins, one click from being inspected in turn
+    await userEvent.click(inspector().getByRole('button', { name: /\/q\/films/ }));
+    expect(partner).toHaveAttribute('aria-pressed', 'false');
+    expect(inspector().getByText('/q/films', { selector: '.fg-picked-name' })).toBeInTheDocument();
+    // a policy is shown as on or off, and changed where it lives - not from here
+    await userEvent.click(lane(flow, 'What applies').getByRole('button', { name: /Any address/ }));
+    expect(inspector().getByText('Available, currently off')).toBeInTheDocument();
+    expect(inspector().queryByRole('switch')).toBeNull();
+    await userEvent.click(inspector().getByRole('button', { name: 'Clear the selection' }));
+    expect(inspector().getByText('Reading the flow')).toBeInTheDocument();
+
+    const tools = within(screen.getByRole('toolbar', { name: 'Board' }));
+    const shown = tools.getByText(/^\d+%$/).textContent;
+    await userEvent.click(tools.getByRole('button', { name: 'Zoom in' }));
+    expect(tools.getByText(/^\d+%$/).textContent).toBe(`${parseInt(shown!) + 10}%`);
+    const grid = tools.getByRole('button', { name: 'Grid' });
+    expect(grid).toHaveAttribute('aria-pressed', 'true');
+    await userEvent.click(grid);
+    expect(grid).toHaveAttribute('aria-pressed', 'false');
+    expect(document.querySelector('.fg-canvas.grid')).toBeNull();
   });
 
   it("says it's live while the server's runs stream in, and when they can't be reached", async () => {
@@ -196,7 +253,12 @@ describe('a query’s Flow tab', () => {
     fakeBackend({ ...routes(), 'GET /events': () => live });
     const view = renderAt('/queries/films');
     await openFlow();
-    expect(await screen.findByTitle(/A dot is a run on its way/)).toHaveTextContent('Live');
+    const live_ = await screen.findByTitle(/A dot is a run on its way/);
+    expect(live_).toHaveTextContent('Live');
+    // paused: the lines keep their numbers, without dots
+    await userEvent.click(live_);
+    expect(live_).toHaveAttribute('aria-pressed', 'false');
+    expect(live_).toHaveAttribute('title', expect.stringMatching(/^Paused/));
     view.unmount();
 
     fakeBackend({
@@ -235,11 +297,11 @@ describe('a query’s Flow tab', () => {
     });
     renderAt('/queries/films');
     const flow = await openFlow();
-    const cache = lane(flow, 'Cache').getByRole('link', { name: /Cached 60 s/ });
+    const cache = lane(flow, 'Cache').getByRole('button', { name: /Cached 60 s/ });
     await waitFor(() => expect(cache).toHaveTextContent('90% hits, 5 min'), { timeout: 8000 });
     expect(cache).toHaveAttribute('title', expect.stringMatching(/answered from the cache a second now/));
     const database = within(flow.getByRole('region', { name: /^Database/ }));
-    expect(database.getByRole('link', { name: /lite/ })).toHaveTextContent('queries/s');
+    expect(database.getByRole('button', { name: /lite/ })).toHaveTextContent('queries/s');
   }, 10_000);
 
   it('takes its runs and errors from every run counted, and says when history kept fewer', async () => {
@@ -255,9 +317,9 @@ describe('a query’s Flow tab', () => {
     expect(
       calls.some((c) => c.path === '/api/v1/queries/films/stats' && c.search.get('version') === null),
     ).toBe(true);
-    const self = lane(flow, 'The API').getByText('films').closest('div')!;
+    const self = lane(flow, 'The API').getByText('films').closest('.flow-node')!;
     expect(self).toHaveTextContent('120 runs · 3 errors · p95 400 ms');
-    expect(lane(flow, 'Who calls').getByRole('link', { name: /partner/ })).toHaveTextContent('3 runs');
+    expect(lane(flow, 'Who calls').getByRole('button', { name: /partner/ })).toHaveTextContent('3 runs');
   });
 
   it('draws roles first, a line to the users signed in with them, and a dashed one to keys made from them', async () => {
@@ -278,20 +340,20 @@ describe('a query’s Flow tab', () => {
     const flow = await openFlow();
     const lanes = flow.getAllByRole('region').map((r) => r.getAttribute('aria-label'));
     expect(lanes.slice(0, 2)).toEqual(['Roles', 'Who calls']);
-    expect(lane(flow, 'Roles').getByRole('link', { name: /analyst/ })).toHaveTextContent(
+    expect(lane(flow, 'Roles').getByRole('button', { name: /analyst/ })).toHaveTextContent(
       '1 key made from it',
     );
     const who = lane(flow, 'Who calls');
-    const partner = within(who.getByRole('group', { name: 'API keys' })).getByRole('link', {
+    const partner = within(who.getByRole('group', { name: 'API keys' })).getByRole('button', {
       name: /partner/,
     });
     // the line says where it came from, so the box doesn't; on hover, why it isn't a live link
     expect(partner).not.toHaveTextContent('From role');
     expect(partner.getAttribute('title')).toMatch(/changing the role doesn't change this key/);
     const others = within(who.getByRole('group', { name: 'Others' }));
-    expect(others.getByRole('link', { name: /Signed-in users/ })).toBeInTheDocument();
-    expect(others.getByRole('link', { name: /Administrators/ })).toBeInTheDocument();
-    expect(await others.findByRole('link', { name: /1 agent/ })).toBeInTheDocument();
+    expect(others.getByRole('button', { name: /Signed-in users/ })).toBeInTheDocument();
+    expect(others.getByRole('button', { name: /Administrators/ })).toBeInTheDocument();
+    expect(await others.findByRole('button', { name: /1 agent/ })).toBeInTheDocument();
     // analyst -> signed-in users, solid; analyst -> partner, dashed - and nothing else into Who calls from Roles
     await waitFor(() => expect(document.querySelectorAll('.flow-lines path.copy')).toHaveLength(1));
     expect(screen.getByText(/a copy of its grants, made once/)).toBeInTheDocument();
@@ -306,7 +368,7 @@ describe('a query’s Flow tab', () => {
     });
     renderAt('/queries/films');
     const flow = await openFlow();
-    expect(lane(flow, 'Who calls').getByRole('link', { name: /partner/ })).toHaveTextContent(
+    expect(lane(flow, 'Who calls').getByRole('button', { name: /partner/ })).toHaveTextContent(
       'From role gone',
     );
   });

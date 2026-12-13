@@ -120,15 +120,25 @@ describe('API Catalog', () => {
     // the served version's flow (films has a draft v2 too), the same boxes as the Flow tab, without full view
     expect(within(popup).getByText(/Version 1, the one served/)).toBeInTheDocument();
     const flow = within(await within(popup).findByRole('group', { name: 'Everything films touches' }));
+    await userEvent.click(
+      within(flow.getByRole('region', { name: 'Who calls' })).getByRole('button', { name: /partner/ }),
+    );
     expect(
-      within(flow.getByRole('region', { name: 'Who calls' })).getByRole('link', { name: /partner/ }),
+      within(within(popup).getByRole('complementary', { name: 'Inspector' })).getByRole('link', {
+        name: 'Open in API Keys →',
+      }),
     ).toHaveAttribute('href', '/api-keys/partner');
     expect(within(popup).queryByRole('button', { name: 'Full view' })).toBeNull();
     expect(within(popup).getByRole('link', { name: 'Open in API Repository' })).toHaveAttribute(
       'href',
       '/queries/films',
     );
-    expect(within(popup).getByRole('button', { name: 'Close' })).toHaveFocus();
+    await userEvent.click(within(popup).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog', { name: 'films' })).toBeNull();
+    await userEvent.click(eye);
+    expect(
+      within(screen.getByRole('dialog', { name: 'films' })).getByRole('button', { name: 'Close' }),
+    ).toHaveFocus();
     await userEvent.keyboard('{Escape}');
     expect(screen.queryByRole('dialog', { name: 'films' })).toBeNull();
     expect(eye).toHaveFocus();
