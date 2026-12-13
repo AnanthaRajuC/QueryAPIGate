@@ -613,8 +613,9 @@ await page.getByRole('button', { name: 'Runs' }).first().click();
 await page.waitForSelector('#export-runs tbody tr');
 await shot('guide-44-export-runs', 700);
 
-await go('/agents', 'table.grid tbody tr');
-await page.locator('table.grid tbody tr button').first().click();
+// Agents: the tiles, each agent with who it signs in as and how its failures split, rentals-assistant opened to its
+// Overview - its key, what it read, and its calls across the window
+await go('/agents?agent=rentals-assistant', '.agent-activity svg');
 await wait(700);
 await shot('guide-47-agents', 1000);
 

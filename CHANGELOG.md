@@ -131,6 +131,15 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   **Connect a client** is four steps - run it, give the agent an identity (a key, or OAuth sign-in when it is set up,
   naming the issuer, scope and role), add it to a client, check it - with snippets for Claude Code, an mcpServers
   file, VS Code and curl. The URL now ends in `/mcp/`: `/mcp` answers with a redirect a client may not follow.
+- The Console's **Agents** screen is rebuilt. The window is a choice of the last hour, 24 hours, 7 or 30 days, kept in
+  the URL with the agent opened (`?window=`, `?agent=`). Tiles total the window: agents (and how many use a shared or
+  full-rights credential), calls, failed or refused, refused by a grant, rows read, writes waiting for a person. Each
+  agent's row says who it signs in as - its own API key, a signed-in user, the shared admin key, an administrator's
+  token, or no credential, the last three flagged - and splits its failures into refused by its grant, called wrong,
+  stopped by a limit and failed. An agent opens to side tabs: **Overview** (its key's state and how many tools it is
+  listed, with **See them** on the MCP server screen; its calls, rows, masked results and a chart of its calls across
+  the window), **Tools used**, **Ad-hoc SQL**, **Failed or refused** (each code, what it means and what to do),
+  **Writes asked** and **Latest calls** (from run history).
 - API Repository's examples line, when only some are loaded, says how many scenarios are in and offers **Load the
   rest** (it said "an interrupted load" and **Finish loading**); `queryapigate examples status` names the complete
   scenarios.
