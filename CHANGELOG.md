@@ -133,7 +133,10 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   numbers without the dots. Policies are shown on or off, not switched here - they are changed where they live.
   The tab opens in full view, the sidebar collapsed (Esc or its button leaves it), and the board takes the rest of
   the screen: the flow is fitted to it both ways and centred, a wide one spreading its boxes down the height it
-  would otherwise leave empty.
+  would otherwise leave empty. The Inspector can be hidden to a rail, giving the board its width (a dot on the rail
+  says a box is picked), and a **minimap** at the board's bottom left shows the whole flow, each box in its lane's
+  colour and the part in view framed - a click or a drag on it moves the view. Both can be folded, and stay as they
+  were left on that browser.
 
 - **CI:** the upgrade fixtures from 0.59.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.59.0.
