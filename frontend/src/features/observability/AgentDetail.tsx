@@ -274,7 +274,10 @@ function Writes({ agent }: { agent: Agent }) {
         ))}
       </ul>
       <p className="dim">
-        Each write an agent asks for waits for a person. <Link to="/approvals">Approvals</Link> has them.
+        Each write an agent asks for waits for a person.{' '}
+        <Link to={`/approvals?status=all&agent=${encodeURIComponent(agent.agent)}`}>
+          See its requests on Approvals
+        </Link>
       </p>
     </>
   );

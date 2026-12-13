@@ -6475,6 +6475,13 @@
       },
       "WriteRequestList": {
         "properties": {
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "How many of the workspace's requests (kept 30 days) are in each status, whatever the status filter: pending, approved, running, done, failed, rejected, expired.",
+            "type": "object"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/WriteRequest"
@@ -6489,7 +6496,8 @@
         },
         "required": [
           "items",
-          "next_cursor"
+          "next_cursor",
+          "counts"
         ],
         "type": "object"
       }

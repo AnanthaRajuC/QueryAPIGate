@@ -6324,3 +6324,208 @@ table.agent-calls td {
   padding: 0;
   list-style: none;
 }
+
+/* Approvals (ApprovalsPage, ApprovalDetail): tiles for what needs a person now, status tabs with counts, a row per
+   write request - waiting ones marked, the time left flagged when it is short - and the opened request's state line,
+   facts, the SQL with its arguments in place, and what happened when. */
+.approvals-tiles {
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  margin-bottom: 16px;
+}
+.approvals-bar {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.approvals-bar .seg .n {
+  margin-left: 2px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink-3);
+}
+.approvals-bar .seg button.on .n {
+  color: var(--ink-2);
+}
+.approvals-chips {
+  margin: 0;
+}
+.approvals-table tr.approval-waiting > td:first-child {
+  box-shadow: inset 3px 0 0 var(--warn);
+}
+.approval-warn {
+  font-size: 12px;
+  color: var(--warn);
+  white-space: nowrap;
+}
+.approval-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 340px;
+}
+.approval-chip {
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface-2);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 220px;
+}
+.approval-soon {
+  color: var(--warn);
+  font-weight: 600;
+}
+.tag.approval-status {
+  background: transparent;
+}
+.tag.approval-status.wait {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+.tag.approval-status.go {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.tag.approval-status.ok {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.tag.approval-status.bad {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+.tag.approval-status.off {
+  color: var(--ink-3);
+}
+.approval-state {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-left-width: 4px;
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 13px;
+}
+.approval-state.wait {
+  border-left-color: var(--warn);
+}
+.approval-state.wait.soon {
+  border-color: var(--warn);
+}
+.approval-state.go,
+.approval-state.ok {
+  border-left-color: var(--accent);
+}
+.approval-state.bad {
+  border-left-color: var(--danger);
+}
+.approval-who {
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 13px;
+}
+.approval-who.warn {
+  border-color: var(--warn);
+}
+.approval-who p {
+  margin: 4px 0 0;
+}
+.approval-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.approval-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px 20px;
+  margin: 0;
+}
+.approval-facts dt {
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+.approval-facts dd {
+  margin: 2px 0 0;
+}
+.approval-sql-seg {
+  margin-bottom: 8px;
+}
+.approval-sql {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-2);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.approval-sql mark {
+  padding: 0 3px;
+  border-radius: 3px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.approval-sql mark.missing {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.approval-args th {
+  font-size: 11.5px;
+}
+.approval-timeline {
+  margin: 0;
+  padding: 0 0 0 4px;
+  list-style: none;
+}
+.approval-timeline li {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  justify-content: space-between;
+  padding: 3px 0 3px 18px;
+  font-size: 13px;
+}
+.approval-timeline li::before {
+  position: absolute;
+  top: 9px;
+  left: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ink-3);
+  content: '';
+}
+.approval-timeline li:not(:last-child)::after {
+  position: absolute;
+  top: 19px;
+  bottom: -5px;
+  left: 3.5px;
+  width: 1px;
+  background: var(--line);
+  content: '';
+}
+.approval-timeline li.go::before,
+.approval-timeline li.ok::before {
+  background: var(--accent);
+}
+.approval-timeline li.bad::before {
+  background: var(--danger);
+}
+.approval-sql-seg {
+  width: fit-content;
+}
+.approvals-table .approval-tool {
+  font-weight: 600;
+  color: var(--ink);
+}

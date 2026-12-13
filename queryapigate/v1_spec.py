@@ -442,10 +442,14 @@ SCHEMAS = {
         },
     },
     'WriteRequestList': {
-        'type': 'object', 'required': ['items', 'next_cursor'],
+        'type': 'object', 'required': ['items', 'next_cursor', 'counts'],
         'properties': {'items': {'type': 'array', 'items': _ref('WriteRequest')},
                        'next_cursor': {'type': 'string', 'nullable': True,
-                                       'description': 'Send as cursor for the next page; null on the last.'}},
+                                       'description': 'Send as cursor for the next page; null on the last.'},
+                       'counts': {'type': 'object', 'additionalProperties': {'type': 'integer'},
+                                  'description': "How many of the workspace's requests (kept 30 days) are in each "
+                                                 'status, whatever the status filter: pending, approved, running, '
+                                                 'done, failed, rejected, expired.'}},
     },
     'EncryptionKeys': {
         'type': 'object', 'required': ['keys', 'values', 'by_key', 'under_old_keys', 'undecryptable'],

@@ -1139,7 +1139,8 @@ def list_write_requests():
     from . import agentwrites
     found, next_cursor = agentwrites.list_requests(request.args.get('status'), request.args.get('limit'),
                                                    request.args.get('cursor'))
-    return jsonify({'items': [agentwrites.public(r) for r in found], 'next_cursor': next_cursor}), 200
+    return jsonify({'items': [agentwrites.public(r) for r in found], 'next_cursor': next_cursor,
+                    'counts': agentwrites.counts()}), 200
 
 
 @bp.route('/write-requests/<request_id>', methods=['GET'])
