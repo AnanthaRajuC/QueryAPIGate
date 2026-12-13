@@ -421,6 +421,17 @@ await page.waitForSelector('#result-columns table');
 await wait(500);
 await shot('saved-query-columns', 900);
 
+// A query's flow, from its SQL: its tables and the columns read from each, its join and parameters, the query and its
+// result columns traced to where they come from - one pointed at, lighting the way it is made
+await go('/queries/example_top_films', '.subtabs');
+await page.locator('[data-subtab="sql"]').click();
+await page.locator('#sql-tab-flow').click();
+await page.waitForSelector('[data-qf="o:1"]');
+await wait(400);
+await page.locator('[data-qf="o:1"]').focus(); // focus lights it as pointing does, and stays while shot() moves the mouse
+await wait(400);
+await shot('saved-query-flow-sql', 980, 1900);
+
 await go('/catalog', '.cat-table tbody tr'); // API Catalog: every saved query as a row
 await shot('api-catalog', 860);
 

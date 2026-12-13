@@ -170,6 +170,19 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   saved query's version and settings; the cache's TTL, where it's kept, its hits and what it holds now; the
   connection's address, load and the saved queries on it; and a table's joins. The **Rate limits** box counts the
   query's own limits: it said "No rate limit" when only the query had one.
+- The **Query flow** (a query's SQL and Access tabs) draws what the SQL does, not just which tables it names: lanes
+  left to right of its tables, each with the columns it is read for; its CTEs, with what each reads; its joins, with
+  their `ON` conditions; its parameters, each with where it is used (`WHERE f.category = :category`, `LIMIT :top_n`)
+  and its type; the query, with its shape (subquery, filters, groups, window, sorts, LIMIT); and then its result
+  columns - each traced to the table columns it comes from, or to what computes it (`= COUNT(*)`) - on the SQL tab,
+  or the keys and roles that can call it on the Access tab. Pointing at a box, or a table's column, lights the way
+  its data travels and dims the rest: a result column lights the columns it is made from. Each join is drawn to the
+  table its condition names, where it used to be drawn to the table before it in the `FROM`, and the tables come in
+  the order the joins take them. The lines are drawn again when the panel's size changes. The Flow board's table
+  boxes list the columns read from them too. Behind it, `GET /api/v1/queries/{name}/versions/{n}/flow` answers
+  `columns`, `parameters`, `outputs`, `ctes`, `reads` and `clauses` as well (sqlglot, best effort, cached per
+  statement; tested on sqlglot 25.2 and 30). The diagram had also lost its layout to the Flow board's styles, its
+  tables piled on one another.
 
 - **CI:** the upgrade fixtures from 0.59.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.59.0.

@@ -196,9 +196,12 @@ history and audit entries still name it - but a later `load` brings the examples
   `payment.rental_id`/`staff_id`, `staff.store_id` and `address.customer_id` are all real foreign keys, not just
   similarly-named columns. `category` has a primary key and no foreign key into it from anywhere - a deliberate
   contrast, a plain lookup table rather than something joined into the example queries.
-- **Query flow diagram** (API Repository → `example_all_rentals` → Access → Query flow): a real node-link diagram of all
+- **Query flow diagram** (API Repository → `example_all_rentals` → SQL → Query flow): a real node-link diagram of all
   six tables and five joins that query's SQL actually touches (`rental` → `film`/`customer`/`payment` →
-  `staff` → `store`), built from real SQL parsing, not a text-search guess.
+  `staff` → `store`), each table with the columns read from it, each join with its condition, and the result
+  columns traced back to them - built from real SQL parsing, not a text-search guess. Point at `customer` in Result
+  columns: it lights `customer.first_name` and `last_name`, the two it is made from. `example_top_films` shows a
+  subquery, a window and where its two parameters are used.
 - **Table-scoped autocomplete**: in the API Designer against the `examples` connection, type `r.` or `f.` after
   `FROM rental r JOIN film f ON f.film_id = r.film_id` - a popup of that table's real columns.
 - **Real SQL pretty-printing**: the SQL tab of any of these queries (its Query section) shows a real,

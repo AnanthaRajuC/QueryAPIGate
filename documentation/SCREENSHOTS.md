@@ -210,6 +210,17 @@ SQL editor, the demo video and the architecture.
 
 <table>
 <tr>
+<td width="100%">
+<a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/saved-query-flow-sql.png">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/saved-query-flow-sql.png" alt="A saved query's SQL tab with Query flow open: lanes left to right - Tables, rental and film, each with the columns the query reads from it; Joins and parameters, the join of rental and film on f.film_id = r.film_id, and the parameters top_n and category, each with its type and where it is used (WHERE rank &lt;= :top_n, WHERE f.category = :category); The query, with its shape - subquery, filters, groups, window, sorts; and Result columns, each with its type and where it comes from (from film.title) or what computes it (= COUNT(*)). The category result column is pointed at: it, the query, the join and film are lit, film's category column highlighted, and the rest dimmed">
+</a>
+<br><sub>Query flow: the tables and the columns read from each, the joins and where each parameter is used, and every result column traced back to its source - point at one to light the way it is made</sub>
+</td>
+</tr>
+</table>
+
+<table>
+<tr>
 <td width="33%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/alerts.png">
 <img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/alerts.png" alt="Alerts screen with a tab per check and its count - key expiry, unused keys, failing connections, query errors, slow queries, rate limits, delivery, agents, sign-in, open access, audit log, secrets, instances and run history - a severity row, search and an Affects filter, and a table grouped by severity: a critical failing connection and warnings for the shared admin key being used, an expiring key, keys over their rate limit, a failing query and a write awaiting approval, each with its check, what it affects, since when, and buttons to open it or dismiss it">
