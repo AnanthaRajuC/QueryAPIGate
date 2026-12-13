@@ -2609,6 +2609,80 @@ tr.mcp-ov-sub td:first-child {
 .cat-toolbar .search {
   width: 280px;
 }
+/* API Catalog's filters (catalogFilters.ts): a panel of selects, and those set as chips under the toolbar */
+.cat-filter-btn {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+.cat-filter-btn svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+}
+.cat-filter-btn.on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+/* the panel opens to the right of its button, at the toolbar's left, where the room is */
+.popover:has(> .cat-filters) {
+  right: auto;
+  left: 0;
+  width: max-content;
+}
+.cat-filters {
+  display: grid;
+  grid-template-columns: repeat(2, 210px);
+  gap: 10px 14px;
+  padding: 12px 14px;
+}
+.cat-filter {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.cat-filters select {
+  width: 100%;
+  font-size: 12.5px;
+}
+.cat-filters .btn-text {
+  grid-column: 1 / -1;
+  justify-self: start;
+  font-size: 12px;
+}
+.cat-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin: -4px 0 12px;
+  padding: 0;
+  list-style: none;
+}
+.cat-chip {
+  display: inline-flex;
+  gap: 2px;
+  align-items: center;
+  padding: 1px 2px 1px 10px;
+  border: 1px solid color-mix(in oklab, var(--accent) 45%, var(--line));
+  border-radius: 999px;
+  background: var(--accent-soft);
+  font-size: 12px;
+}
+.cat-chip .btn.icon {
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  padding: 0;
+}
+.cat-chips .btn-text {
+  font-size: 12px;
+}
 .cat-columns {
   display: flex;
   flex-direction: column;

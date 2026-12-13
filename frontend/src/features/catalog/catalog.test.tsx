@@ -110,6 +110,68 @@ describe('API Catalog', () => {
     expect(headers(await table())).toContain('Endpoint');
   });
 
+  it('filters by status, collection and more - shown as chips, each removable, and counted per option', async () => {
+    fakeBackend(routes());
+    renderAt('/catalog');
+    const t = await table();
+    await userEvent.click(screen.getByRole('button', { name: 'Filters' }));
+    const panel = screen.getByRole('dialog', { name: 'Filters' });
+    // each option counts the APIs it leaves; one connection, no examples: those filters aren't offered
+    const status = within(panel).getByRole('combobox', { name: 'Status' });
+    expect(within(status).getByRole('option', { name: 'Published (1)' })).toBeEnabled();
+    expect(within(status).getByRole('option', { name: 'Draft - never published (0)' })).toBeDisabled();
+    expect(within(panel).queryByRole('combobox', { name: 'Connection' })).toBeNull();
+    expect(within(panel).queryByRole('combobox', { name: 'Examples' })).toBeNull();
+    await userEvent.selectOptions(status, 'Published');
+    expect(within(t).queryByRole('link', { name: 'films' })).toBeNull();
+    expect(screen.getByText('1 of 2 APIs')).toBeInTheDocument();
+    const chips = screen.getByRole('list', { name: 'Filters set' });
+    expect(chips).toHaveTextContent('Status: Published');
+    expect(screen.getByRole('button', { name: 'Filters, 1 set' })).toBeInTheDocument();
+    // with status set, the collection counts are of the published APIs
+    const collection = within(screen.getByRole('dialog', { name: 'Filters, 1 set' })).getByRole('combobox', {
+      name: 'Collection',
+    });
+    expect(within(collection).getByRole('option', { name: 'catalog (0)' })).toBeDisabled();
+    await userEvent.selectOptions(collection, '-');
+    expect(chips).toHaveTextContent('Collection: Not in a collection');
+    expect(screen.getByText('1 of 2 APIs')).toBeInTheDocument();
+    await userEvent.click(within(chips).getByRole('button', { name: 'Remove Status: Published' }));
+    expect(chips).not.toHaveTextContent('Status');
+    expect(within(t).getByRole('link', { name: 'rentals' })).toBeInTheDocument();
+    // the no-match row clears the search and the filters together
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Search APIs' }), 'films');
+    expect(t).toHaveTextContent('Nothing filtered here matches “films”.');
+    await userEvent.click(within(t).getByRole('button', { name: 'Clear the search and filters' }));
+    expect(screen.getByText('2 APIs')).toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Filters set' })).toBeNull();
+  });
+
+  it('starts from the filters in its URL, so a filtered catalog can be shared', async () => {
+    fakeBackend(routes());
+    renderAt('/catalog?mcp=Off+MCP&collection=-&sort=x');
+    const t = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>('.cat-table');
+      if (!el?.textContent?.includes('rentals')) throw new Error('not yet');
+      return el;
+    });
+    expect(within(t).queryByRole('link', { name: 'films' })).toBeNull();
+    const chips = screen.getByRole('list', { name: 'Filters set' });
+    expect(chips).toHaveTextContent('Collection: Not in a collection');
+    expect(chips).toHaveTextContent('MCP: Off MCP');
+    await userEvent.click(within(chips).getByRole('button', { name: 'Clear filters' }));
+    expect(await within(t).findByRole('link', { name: 'films' })).toBeInTheDocument();
+  });
+
+  it('says when no API matches the filters, and clears them', async () => {
+    fakeBackend(routes());
+    renderAt('/catalog?status=Draft');
+    const message = await screen.findByText(/No API matches these filters\./);
+    expect(screen.getByText('0 of 2 APIs')).toBeInTheDocument();
+    await userEvent.click(within(message).getByRole('button', { name: 'Clear the filters' }));
+    expect(await screen.findByText('2 APIs')).toBeInTheDocument();
+  });
+
   it("opens an API's flow in a popup from its Details eye, and closes it back to the eye", async () => {
     fakeBackend(routes());
     renderAt('/catalog');

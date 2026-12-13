@@ -281,6 +281,33 @@ test("API Catalog: a row's Details opens its flow in a popup", async ({ page }) 
   await expect(popup).toBeHidden();
 });
 
+test('API Catalog: Filters narrow the table, kept in the URL', async ({ page }) => {
+  await openInSection(page, '/catalog', 'API', /API Catalog/);
+  const rows = page.locator('.cat-table tbody tr');
+  await expect(rows.first()).toBeVisible();
+  const all = await rows.count();
+  await page.getByRole('button', { name: 'Filters', exact: true }).click();
+  const panel = page.getByRole('dialog', { name: 'Filters' });
+  // the panel holds its selects, inside the window
+  const screen = page.viewportSize()!;
+  const box = (await panel.boundingBox())!;
+  const select = (await panel.getByLabel('Collection', { exact: true }).boundingBox())!;
+  expect(box.x + box.width).toBeLessThanOrEqual(screen.width);
+  expect(select.x + select.width).toBeLessThanOrEqual(box.x + box.width);
+  await panel.getByLabel('Collection', { exact: true }).selectOption('examples-reporting');
+  await expect(page).toHaveURL(/[?&]collection=examples-reporting/);
+  const chips = page.getByRole('list', { name: 'Filters set' });
+  await expect(chips).toContainText('Collection: examples-reporting');
+  await expect(rows.filter({ has: page.getByRole('link', { name: 'example_top_films' }) })).toHaveCount(1);
+  expect(await rows.count()).toBeLessThan(all);
+  // a reload keeps them
+  await page.reload();
+  await expect(chips).toContainText('Collection: examples-reporting');
+  await chips.getByRole('button', { name: 'Remove Collection: examples-reporting' }).click();
+  await expect(rows).toHaveCount(all);
+  await expect(page).not.toHaveURL(/collection=/);
+});
+
 test('Access map: the table drill-down and View in Access map', async ({ page }) => {
   await openInSection(page, '/access-map', 'Access', /Access map/);
   await page.getByLabel('Connection', { exact: true }).selectOption('examples');
