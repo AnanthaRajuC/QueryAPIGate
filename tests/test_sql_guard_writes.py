@@ -6,10 +6,12 @@ import os
 import tempfile
 import unittest
 from unittest import mock
+from urllib.parse import urlsplit
 
 import duckdb
 
-from queryapigate import create_app, sqltools
+from queryapigate import create_app, history, sqltools
+from tests import TEST_DATABASE_URL
 from tests.helpers import create_key, secret_of, write_connections
 
 ADMIN = {'X-API-Key': 'admin-key'}
@@ -85,6 +87,24 @@ class RuleTests(unittest.TestCase):
         sqltools.validate_sql(sql, 'postgres', allow_writes=True, allowed_write_ops=['delete'])
 
 
+    def test_a_with_that_writes_is_never_paged(self):
+        # a LIMIT after its INSERT is a syntax error, or - after INSERT ... SELECT - a cap on the rows written
+        for sql in ('WITH p AS (INSERT INTO person (name) VALUES (:name) RETURNING id) '
+                    'INSERT INTO contact (person_id, value) SELECT id, :value FROM p RETURNING id',
+                    'WITH src AS (SELECT n FROM staging) INSERT INTO t SELECT n FROM src',
+                    'WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d',
+                    'with u as (update t set n = 1 returning n) select count(*) from u'):
+            for dialect in ('postgres', 'sqlite', 'duckdb', None):
+                with self.subTest(sql=sql[:40], dialect=dialect):
+                    self.assertFalse(sqltools.is_paginated(sql, dialect))
+        # reads are paged as before - a write keyword in a literal or a name doesn't count
+        for sql in ('SELECT * FROM t', 'WITH x AS (SELECT 1 AS n) SELECT * FROM x',
+                    "WITH x AS (SELECT 'insert into t' AS note) SELECT * FROM x",
+                    'with "update" as (select 1) select 1'):
+            with self.subTest(sql=sql):
+                self.assertTrue(sqltools.is_paginated(sql, 'postgres'))
+
+
 class DuckDbTests(unittest.TestCase):
     """End to end on a DuckDB file - the engine that ran these."""
 
@@ -126,6 +146,94 @@ class DuckDbTests(unittest.TestCase):
             self.assertEqual(self.run_sql('WITH x AS (SELECT 3 AS n) INSERT INTO t SELECT n FROM x',
                                           headers=key).status_code, 200)
         self.assertEqual(self.count(), 3)
+
+
+    def test_a_saved_with_insert_writes_every_row_it_selects(self):
+        # 25 rows: more than the page window the runner used to append, which capped them at 11
+        with mock.patch.dict(os.environ, {'QUERYAPIGATE_ALLOW_WRITES': '1'}):
+            res = self.client.post('/api/v1/queries', headers=ADMIN, json={
+                'name': 'load_range',
+                'sql': 'WITH src AS (SELECT range AS n FROM range(25)) INSERT INTO t SELECT n FROM src',
+                'parameters': {}, 'connection_name': 'duck', 'description': 'x', 'publish': True})
+            self.assertEqual(res.status_code, 201, res.get_data(as_text=True))
+            for page in ('', '?page=2'):
+                with self.subTest(page=page):
+                    res = self.client.post('/q/load_range' + page, headers=ADMIN, json={})
+                    self.assertEqual(res.status_code, 200, res.get_data(as_text=True))
+        self.assertEqual(self.count(), 2 + 25 + 25)
+
+
+@unittest.skipUnless(TEST_DATABASE_URL, 'set QUERYAPIGATE_TEST_DATABASE_URL to run')
+class PostgresParentAndChildrenTests(unittest.TestCase):
+    """A form's parent row and its children in one saved query, end to end on a real PostgreSQL: a writable CTE
+    inserts the person and hands its id to the contacts' INSERT - one statement, so all of it or none."""
+    SCHEMA = 'qag_parent_children'
+
+    def setUp(self):
+        import psycopg2
+        self.raw = psycopg2.connect(TEST_DATABASE_URL)
+        self.raw.autocommit = True
+        self.addCleanup(self.raw.close)
+        with self.raw.cursor() as cursor:
+            cursor.execute(f'DROP SCHEMA IF EXISTS {self.SCHEMA} CASCADE; CREATE SCHEMA {self.SCHEMA}; '
+                           f'CREATE TABLE {self.SCHEMA}.person (id serial PRIMARY KEY, full_name text NOT NULL); '
+                           f'CREATE TABLE {self.SCHEMA}.contact (id serial PRIMARY KEY, '
+                           f'person_id int NOT NULL REFERENCES {self.SCHEMA}.person (id), '
+                           "kind text NOT NULL CHECK (kind IN ('email', 'phone')), value text NOT NULL)")
+        self.addCleanup(self.drop)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        patcher = mock.patch.dict(os.environ, {'QUERYAPIGATE_HOME': self.tmp.name, 'QUERYAPIGATE_API_KEY': 'admin-key',
+                                               'QUERYAPIGATE_ALLOW_WRITES': '1'})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        url = urlsplit(TEST_DATABASE_URL)
+        write_connections({'pg': {'db': 'postgres', 'host': url.hostname, 'port': url.port or 5432,
+                                  'user': url.username, 'password': url.password or '',
+                                  'database': url.path.lstrip('/'), 'active': True}})
+        self.client = create_app().test_client()
+        self.addCleanup(history.flush)
+        res = self.client.post('/api/v1/queries', headers=ADMIN, json={
+            'name': 'register_person', 'connection_name': 'pg', 'description': 'x', 'publish': True,
+            'sql': f'WITH p AS (INSERT INTO {self.SCHEMA}.person (full_name) VALUES (:full_name) RETURNING id) '
+                   f'INSERT INTO {self.SCHEMA}.contact (person_id, kind, value) '
+                   'SELECT p.id, c.kind, c.value FROM p, unnest(ARRAY[:kinds], ARRAY[:vals]) AS c(kind, value) '
+                   'RETURNING person_id, kind, value',
+            'parameters': {'full_name': {'type': 'str', 'required': True},
+                           'kinds': {'type': 'list', 'items': 'str'}, 'vals': {'type': 'list', 'items': 'str'}}})
+        self.assertEqual(res.status_code, 201, res.get_data(as_text=True))
+
+    def drop(self):
+        with self.raw.cursor() as cursor:
+            cursor.execute(f'DROP SCHEMA IF EXISTS {self.SCHEMA} CASCADE')
+
+    def rows(self):
+        with self.raw.cursor() as cursor:
+            cursor.execute(f'SELECT p.full_name, c.kind, c.value FROM {self.SCHEMA}.person p '
+                           f'JOIN {self.SCHEMA}.contact c ON c.person_id = p.id ORDER BY c.id')
+            return cursor.fetchall()
+
+    def register(self, full_name, contacts):
+        return self.client.post('/q/register_person', headers=ADMIN, json={'params': {
+            'full_name': full_name, 'kinds': [k for k, _ in contacts], 'vals': [v for _, v in contacts]}})
+
+    def test_the_person_and_their_contacts_in_one_call(self):
+        contacts = [('email', f'asha{n}@example.com') for n in range(15)] + [('phone', '+91 98450 00000')]
+        res = self.register('Asha Rao', contacts)
+        self.assertEqual(res.status_code, 200, res.get_data(as_text=True))
+        self.assertEqual(len(self.rows()), 16)  # every contact, not a page of them
+        self.assertEqual(self.rows()[-1], ('Asha Rao', 'phone', '+91 98450 00000'))
+        # the response is a page of what RETURNING gave - the rows written stay all of them
+        returned = [(row['kind'], row['value']) for row in res.get_json()]
+        self.assertTrue(returned)
+        self.assertEqual(returned, contacts[:len(returned)])
+
+    def test_a_child_the_database_refuses_leaves_no_parent(self):
+        res = self.register('Ben Ito', [('email', 'ben@example.com'), ('fax', '123')])
+        self.assertEqual((res.status_code, res.get_json()['code']), (500, 'query_failed'))
+        with self.raw.cursor() as cursor:
+            cursor.execute(f'SELECT count(*) FROM {self.SCHEMA}.person')
+            self.assertEqual(cursor.fetchone()[0], 0)
 
 
 if __name__ == '__main__':

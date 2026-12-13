@@ -46,7 +46,6 @@ _TRAILING_WINDOW_RES = (
 _SAFE_TEXT_RE = re.compile(r'^[\w\s.,:@%+/\-]*$')
 
 READ_ONLY_STATEMENTS = ('select', 'with', 'show', 'describe', 'desc', 'explain', 'values', 'table')
-PAGINATED_STATEMENTS = ('select', 'with')
 
 
 def _literals_re(dialect):
@@ -125,8 +124,15 @@ def is_paginated(sql, dialect=None):
     """Whether the runner should append its own LIMIT/OFFSET. Always False for a generic 'jdbc' connection:
     that syntax is not portable across arbitrary vendors (Oracle and SQL Server use OFFSET/FETCH, not
     LIMIT), so paging for those connections instead falls back to fetching the window and slicing it in
-    Python - correct for any vendor, just not server-side-optimal. See runners._JDBC."""
-    return dialect != 'jdbc' and first_keyword(sql, dialect) in PAGINATED_STATEMENTS
+    Python - correct for any vendor, just not server-side-optimal. See runners._JDBC.
+
+    Never a WITH that writes, either - `WITH p AS (INSERT ... RETURNING id) INSERT INTO child ...` (a parent row and
+    its children in one statement): a LIMIT after its INSERT is a syntax error. A SELECT is checked by its keyword
+    alone, so the reads' hot path does no more than before."""
+    if dialect == 'jdbc':
+        return False
+    keyword = first_keyword(sql, dialect)
+    return keyword == 'select' or (keyword == 'with' and not write_operations(sql, dialect))
 
 
 def validate_sql(sql, dialect=None, allow_writes=None, allowed_write_ops=None, allowed_tables=None,

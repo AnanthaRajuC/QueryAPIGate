@@ -257,6 +257,12 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ### Fixed
 
+- **A write that starts with `WITH` was paged like a read.** The runner appended its page window (`LIMIT 11 OFFSET
+  0`) to any statement starting with `WITH`, including one that writes. A writable CTE ending in `RETURNING` - a
+  parent row and its children in one statement - failed with a syntax error. `WITH src AS (...) INSERT INTO t
+  SELECT ... FROM src` ran but wrote only the first page's rows, and with `?page=2` it skipped the rows before them
+  (DuckDB, SQLite, PostgreSQL). A `WITH` that writes now runs as written, without a page window; reads are paged as
+  before. See [A parent row and its children in one call](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/API.md#a-parent-row-and-its-children-in-one-call).
 - The Console said **Read-only** for a key or role that may write through a query its `queries` grant names with
   `"allow_writes": true` (the server allowed the write). A query's Access tab now says **Writes this query**. API
   Keys and Roles say **Read-only, writes 2 queries**, and the names show on hover. A key's page and the Access map
