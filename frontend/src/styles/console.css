@@ -4806,3 +4806,117 @@ table.busiest .bar-cell {
 .tp-columns .mono {
   white-space: nowrap;
 }
+
+/* New collection (NewCollection.tsx): existing names to add to, the queries table, and the keys and roles to grant */
+.nc-bad {
+  color: var(--danger);
+}
+.nc-warn {
+  color: var(--warn);
+}
+.nc-existing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.nc-chip {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font: 11.5px var(--mono);
+  cursor: pointer;
+}
+.nc-chip:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+.nc-chip.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.nc-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.nc-toolbar .grant-filter {
+  flex: 1 1 260px;
+  max-width: 420px;
+  margin: 0;
+}
+.nc-table {
+  max-height: 460px;
+  overflow: auto;
+}
+.nc-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.nc-table td {
+  vertical-align: top;
+}
+.nc-table td:nth-child(n + 3) {
+  white-space: nowrap;
+}
+.nc-table .nc-pick {
+  width: 34px;
+}
+.nc-table tr.on td {
+  background: var(--accent-soft);
+}
+.nc-query {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  cursor: pointer;
+}
+.nc-desc {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 12px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.nc-grants {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 18px;
+}
+.nc-grants h3 {
+  margin: 0 0 8px;
+  font: 600 12px var(--sans);
+  color: var(--ink-3);
+}
+.nc-grant-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 320px;
+  overflow: auto;
+}
+.nc-grant {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+}
+.nc-grant input {
+  flex: none;
+}
+.nc-grant .mono {
+  flex: none;
+  white-space: nowrap;
+}
+.nc-grant .hint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

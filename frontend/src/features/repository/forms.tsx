@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
 
-import { ApiError, api, apiJson, unwrap } from '@/api/client';
+import { api, unwrap } from '@/api/client';
 import { useAllQueries, useCan, useCollections, useConnections, type CollectionsInfo } from '@/app/data';
 import { Field, FormActions, useFeedback } from '@/app/feedback';
 import { MaskRulesField } from '@/features/access/MaskRules';
@@ -22,29 +22,13 @@ import {
   type QueryVersion,
   type QueryVersionInput,
 } from './api';
+import { reportError } from './shared';
 
 // The classic API Repository drawers (ui.py openQueryForm, openMoveForm, openNewCollectionForm,
 // openRenameCollectionForm) - same fields, labels and hints. One addition: "Save as draft", because a version is
 // now a draft until it is published (ADR 0001). The primary Save publishes at once, exactly as Save always did.
-// New API and New collection are screens of their own (NewApiPage, NewCollectionPage: `page`), their fields in
-// sections beside a summary, like New API key; a new version, a move and a rename stay in the drawer.
-
-const COLLECTION_RE = /^[a-z0-9][a-z0-9._-]{0,62}$/;
-
-function reportError(showError: ReturnType<typeof useFeedback>['showError'], error: unknown) {
-  if (error instanceof ApiError) {
-    if (error.code === 'precondition_failed') {
-      showError(
-        'This query changed since you opened the form - close it, check the latest version and try again.',
-        { status: 412 },
-      );
-      return;
-    }
-    showError(error.message, { status: error.status, errors: error.details });
-    return;
-  }
-  showError((error as Error).message);
-}
+// New API is a screen of its own (NewApiPage: `page`), its fields in sections beside a summary, like New API key - and
+// so is New collection (NewCollection.tsx); a new version, a move and a rename stay in the drawer.
 
 // ---- New API / New version ----
 
@@ -723,213 +707,6 @@ export function MoveForm({ query, etag }: { query: Query; etag: string | null })
           Move
         </button>
       </FormActions>
-    </form>
-  );
-}
-
-// ---- New collection ----
-
-/** `page`: laid out for its own screen (NewCollectionPage) instead of the drawer. */
-export function NewCollectionForm({ page = false }: { page?: boolean }) {
-  const client = useQueryClient();
-  const navigate = useNavigate();
-  const { closeDrawer, showError, toast } = useFeedback();
-  const queries = useAllQueries();
-  const info = useCollections();
-  const [name, setName] = useState('');
-  const [picked, setPicked] = useState<Set<string>>(new Set());
-  const [busy, setBusy] = useState(false);
-  const [find, setFind] = useState('');
-  const rows = [...(queries.data ?? [])].sort(
-    (a, b) => (a.collection ? 1 : 0) - (b.collection ? 1 : 0) || (a.name < b.name ? -1 : 1),
-  );
-  const trimmed = name.trim();
-  const existing = Boolean(info.data?.collections[trimmed]);
-  const hint = !trimmed
-    ? 'Lowercase letters, digits, “.”, “_” and “-”.'
-    : !COLLECTION_RE.test(trimmed)
-      ? 'Not a valid name — use lowercase letters, digits, “.”, “_” and “-”, starting with a letter or digit.'
-      : existing
-        ? `“${trimmed}” already exists — the ticked queries will be added to it.`
-        : '';
-  const chosen = [...picked];
-  const valid = COLLECTION_RE.test(trimmed) && chosen.length > 0;
-  const moves: Moves = valid
-    ? chosen.map((q) => [queries.data?.find((x) => x.name === q)?.collection ?? null, trimmed])
-    : [];
-  const blocked = useBlockedByAccess(moves, info.data);
-
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!valid || blocked) return;
-    setBusy(true);
-    let done = 0;
-    for (const q of chosen) {
-      try {
-        await apiJson(`/api/v1/queries/${encodeURIComponent(q)}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ collection: trimmed }),
-        });
-        done++;
-      } catch (err) {
-        reportError(showError, err);
-        break;
-      }
-    }
-    setBusy(false);
-    if (done === chosen.length) {
-      showError('');
-      closeDrawer();
-      toast(`Created ${trimmed} with ${done}${done === 1 ? ' query' : ' queries'}`);
-      if (page) navigate(`/queries/${encodeURIComponent(chosen[0]!)}`);
-    } else if (done) {
-      showError(
-        `Moved ${done} of ${chosen.length} queries into ${trimmed} before it stopped — the rest are unchanged.`,
-      );
-    }
-    if (done) {
-      void client.invalidateQueries({ queryKey: ['queries'] });
-      void client.invalidateQueries({ queryKey: ['collections'] });
-    }
-  };
-
-  const intro = (
-    <div className="hint">
-      A collection exists only while a query is in it, so choose its first queries now. Moving them is not a
-      new version.
-    </div>
-  );
-  const nameField = (
-    <>
-      <Field id="nc-name" label="Name">
-        <input
-          id="nc-name"
-          placeholder="e.g. reporting"
-          autoComplete="off"
-          spellCheck={false}
-          autoFocus
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-        />
-      </Field>
-      <div className="hint">{hint}</div>
-    </>
-  );
-  const needle = find.trim().toLowerCase();
-  const shown = needle ? rows.filter((q) => q.name.toLowerCase().includes(needle)) : rows;
-  const queryList = (
-    <div className="field">
-      {/* on its own screen, the section's heading says it */}
-      <label className={page ? 'visually-hidden' : undefined}>Queries to file under it</label>
-      {page && rows.length > 8 && (
-        <input
-          className="grant-filter"
-          aria-label="Filter queries"
-          placeholder={`Filter ${rows.length} saved queries…`}
-          autoComplete="off"
-          spellCheck={false}
-          value={find}
-          onChange={(e) => setFind(e.target.value)}
-        />
-      )}
-      <div className="tags" style={{ flexDirection: 'column', gap: 6 }}>
-        {rows.length ? (
-          shown.map((q) => (
-            <label key={q.name} className="switch" style={{ fontWeight: 400 }}>
-              <input
-                type="checkbox"
-                checked={picked.has(q.name)}
-                onChange={(e) =>
-                  setPicked((all) => {
-                    const next = new Set(all);
-                    if (e.target.checked) next.add(q.name);
-                    else next.delete(q.name);
-                    return next;
-                  })
-                }
-              />
-              {q.name}
-              {q.collection ? <span className="dim">{` (now in ${q.collection})`}</span> : null}
-            </label>
-          ))
-        ) : (
-          <span className="hint">
-            No saved queries yet — create one first; a collection exists only while a query is in it.
-          </span>
-        )}
-        {rows.length > 0 && !shown.length && <span className="hint">No saved query matches “{find}”.</span>}
-      </div>
-    </div>
-  );
-  const impact = valid && <Impact moves={moves} info={info.data} />;
-  const createButton = (
-    <button type="submit" className="btn primary" disabled={busy || !valid || blocked}>
-      Create collection
-    </button>
-  );
-
-  if (!page) {
-    return (
-      <form className="form" noValidate onSubmit={submit}>
-        {intro}
-        {nameField}
-        {queryList}
-        {impact}
-        <FormActions onCancel={closeDrawer}>{createButton}</FormActions>
-      </form>
-    );
-  }
-
-  // its own screen: the same fields in sections, beside what it will hold
-  const leaving = [
-    ...new Set(
-      chosen
-        .map((q) => queries.data?.find((x) => x.name === q)?.collection)
-        .filter((c): c is string => Boolean(c) && c !== trimmed),
-    ),
-  ].sort();
-  const facts: [string, ReactNode][] = [
-    ['Name', trimmed ? <span className="mono">{trimmed}</span> : '—'],
-    ['Queries', chosen.length ? `${chosen.length}: ${[...chosen].sort().join(', ')}` : 'None chosen yet'],
-    ['Moved from', leaving.length ? leaving.join(', ') : 'No other collection'],
-  ];
-  const cautions: string[] = [];
-  if (existing) cautions.push(`${trimmed} exists already: the chosen queries are added to it.`);
-  if (leaving.length) cautions.push('Keys granted the collections they leave lose these queries.');
-  return (
-    <form className="newkey" noValidate onSubmit={submit} aria-label="New collection">
-      <div className="newkey-main">
-        <Section title="Collection" sub="A collection exists only while a query is in it.">
-          {nameField}
-        </Section>
-        <Section title="Queries to file under it" sub="Moving a query into it is not a new version.">
-          {queryList}
-        </Section>
-        {impact && (
-          <Section
-            title="Who gains or loses access"
-            sub="Keys and roles granted a collection reach its queries."
-          >
-            {impact}
-          </Section>
-        )}
-      </div>
-      <aside className="panel newkey-side" aria-label="Summary">
-        <div className="panel-bar">
-          <h2>Summary</h2>
-        </div>
-        <dl className="newkey-facts" id="newcollection-summary">
-          <SummaryFacts lines={facts} />
-        </dl>
-        <Cautions cautions={cautions} />
-        <div className="newkey-actions">
-          <Link to="/queries" className="btn ghost">
-            Cancel
-          </Link>
-          {createButton}
-        </div>
-      </aside>
     </form>
   );
 }

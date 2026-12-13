@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { fakeBackend, jsonResponse } from '@/test/fakeBackend';
-import { baseRoutes, ETAG, FILMS, version } from '@/test/fixtures';
+import { apiKey, baseRoutes, ETAG, FILMS, role, version } from '@/test/fixtures';
 import { renderAt } from '@/test/renderApp';
 
 // CodeMirror needs layout APIs jsdom lacks; a textarea with the same contract stands in for it.
@@ -1225,7 +1225,9 @@ describe('API Repository - collections and the example APIs', () => {
       await screen.findByRole('form', { name: 'New collection' });
       await userEvent.type(drawer().getByLabelText('Name'), 'catalog');
       await userEvent.click(await drawer().findByRole('checkbox', { name: 'rentals' }));
-      const create = () => drawer().getByRole('button', { name: 'Create collection' });
+      // catalog exists: the queries are added to it
+      const create = () => drawer().getByRole('button', { name: /^(Create|Add to) collection$/ });
+      expect(create()).toHaveTextContent('Add to collection');
       await waitFor(() => expect(create()).toHaveProperty('disabled', refused));
       expect(said()).toBe(refused);
       await userEvent.type(drawer().getByLabelText('Name'), '-2'); // a collection no one is granted
@@ -1262,6 +1264,81 @@ describe('API Repository - collections and the example APIs', () => {
     expect(await screen.findByText('Created reports with 1 query')).toBeInTheDocument();
     // the toast can render before the navigation commits, so wait for the form to go
     await waitFor(() => expect(screen.queryByRole('form', { name: 'New collection' })).toBeNull());
+  });
+
+  it('finds the queries to file by search or by where they are now, and picks a whole filtered list at once', async () => {
+    fakeBackend(baseRoutes());
+    renderAt('/queries/new/collection');
+    const form = await screen.findByRole('form', { name: 'New collection' });
+    const table = await within(form).findByRole('table');
+    const names = () =>
+      within(table)
+        .queryAllByRole('checkbox')
+        .slice(1)
+        .map((c) => c.getAttribute('aria-label'));
+    await waitFor(() => expect(names()).toEqual(['films', 'rentals']));
+    // each row says where the query is now, and whether it is served
+    expect(within(table).getByRole('row', { name: /films/ })).toHaveTextContent('catalog');
+    await userEvent.click(within(form).getByRole('radio', { name: 'In no collection' }));
+    expect(names()).toEqual(['rentals']);
+    await userEvent.click(within(form).getByRole('radio', { name: 'All' }));
+    await userEvent.type(within(form).getByRole('searchbox', { name: 'Filter queries' }), 'catalog');
+    expect(names()).toEqual(['films']); // by its collection, too
+    await userEvent.clear(within(form).getByRole('searchbox', { name: 'Filter queries' }));
+    await userEvent.click(within(table).getByRole('checkbox', { name: 'Choose the queries shown' }));
+    expect(within(form).getByText('2 of 2 chosen')).toBeInTheDocument();
+    await userEvent.click(within(form).getByRole('radio', { name: /Chosen/ }));
+    expect(names()).toEqual(['films', 'rentals']);
+    await userEvent.click(within(table).getByRole('checkbox', { name: 'Clear the queries shown' }));
+    expect(names()).toEqual([]);
+    expect(within(table).getByText('None chosen yet.')).toBeInTheDocument();
+    // a collection that exists, picked from its chip: its own queries leave the list
+    await userEvent.click(within(form).getByRole('radio', { name: 'All' }));
+    await userEvent.click(within(form).getByRole('button', { name: 'catalog' }));
+    expect(within(form).getByLabelText('Name')).toHaveValue('catalog');
+    expect(names()).toEqual(['rentals']);
+    expect(within(form).getByText('Already in catalog: films.')).toBeInTheDocument();
+    expect(within(form).getByRole('button', { name: 'Add to collection' })).toBeDisabled();
+  });
+
+  it('grants the keys and roles picked once its queries are in it', async () => {
+    const { calls } = fakeBackend({
+      ...baseRoutes(),
+      'PATCH /api/v1/queries/rentals': () => ({ name: 'rentals', collection: 'reports' }),
+      'GET /api/v1/queries/rentals': () => jsonResponse({ ...FILMS, name: 'rentals' }, 200, { ETag: ETAG }),
+      'PATCH /api/v1/api-keys/partner': () => apiKey('partner', { collections: ['catalog', 'reports'] }),
+      'PATCH /api/v1/roles/analyst': () => role('analyst', { collections: ['reports'] }),
+    });
+    renderAt('/queries/new/collection');
+    const form = await screen.findByRole('form', { name: 'New collection' });
+    await userEvent.type(within(form).getByLabelText('Name'), 'reports');
+    await userEvent.click(await within(form).findByRole('checkbox', { name: 'rentals' }));
+    const summaryList = document.getElementById('newcollection-summary')!;
+    expect(summaryList).toHaveTextContent(/Granted to\s*No one yet/);
+    expect(within(form).getByRole('list', { name: 'Worth a second look' })).toHaveTextContent(
+      'only administrators can call it',
+    );
+    const keys = within(form).getByRole('group', { name: 'API keys' });
+    await userEvent.click(await within(keys).findByRole('checkbox', { name: 'Grant key partner' }));
+    await userEvent.click(
+      within(within(form).getByRole('group', { name: 'Roles' })).getByRole('checkbox', {
+        name: 'Grant role analyst',
+      }),
+    );
+    expect(summaryList).toHaveTextContent('key partner, role analyst');
+    await userEvent.click(within(form).getByRole('button', { name: 'Create collection' }));
+    expect(
+      await screen.findByText('Created reports with 1 query, granted to 2 keys and roles'),
+    ).toBeInTheDocument();
+    // the query first - the collection exists only then - and each grant keeps what the key or role had
+    const patches = calls.filter((c) => c.method === 'PATCH');
+    expect(patches.map((c) => c.path)).toEqual([
+      '/api/v1/queries/rentals',
+      '/api/v1/api-keys/partner',
+      '/api/v1/roles/analyst',
+    ]);
+    expect(patches[1]!.body).toEqual({ collections: ['catalog', 'reports'] });
+    expect(patches[2]!.body).toEqual({ collections: ['reports'] });
   });
 
   it('renames a collection through /api/v1/collections', async () => {
