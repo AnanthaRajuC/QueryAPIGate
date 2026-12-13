@@ -115,6 +115,14 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   column is numeric) are tabs down the left, one shown at a time, Rows and Headers with their count; **Copy**,
   **Download** and **Copy as TSV** are listed under them. They were a row of buttons above the rows. The API
   Designer's results are unchanged.
+- **New collection** (Console, API Repository) is rebuilt. Its queries are picked from a table - each with its
+  description, connection, the collection it is in now and whether it is published - searched by name, description,
+  tag, connection or collection, filtered to All, In no collection or Chosen, with a box to choose every query shown.
+  The collections that exist are listed under the name, to add to one instead (the button then says **Add to
+  collection**). A new **Who can call it** section grants the collection to API keys and roles in the same step, for
+  a caller with `access.write`: the queries move first, which makes the collection, then each key or role picked
+  gains it, keeping what it had. The summary adds the queries' connections and who it is granted to, and says when
+  a chosen query is a draft or no one is granted it yet.
 
 - **CI:** the upgrade fixtures from 0.59.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.59.0.

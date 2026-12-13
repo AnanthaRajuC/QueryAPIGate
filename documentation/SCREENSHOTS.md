@@ -147,13 +147,19 @@ SQL editor, the demo video and the architecture.
 
 <table>
 <tr>
-<td width="50%">
+<td width="33%">
+<a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/new-collection.png">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/new-collection.png" alt="The New collection screen: a name, with the collections that exist as chips to add to instead; its queries picked from a table - each with its description, connection, the collection it is in now and whether it is published - with a search box, All, In no collection and Chosen filters and a box to choose all shown; Who can call it, listing the API keys and roles to grant it, one key and one role ticked; who gains or loses access from the move; and a summary beside them of the name, queries, connections, the collections they leave and who it is granted to">
+</a>
+<br><sub>New collection: pick its queries from a searchable table and grant it to keys and roles in the same step</sub>
+</td>
+<td width="33%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/collections-move.png">
 <img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/collections-move.png" alt="The Move to a collection drawer: choosing a collection previews which API keys will gain access to the query and which will lose it, and which roles will include it">
 </a>
 <br><sub>Collections: grant a key a whole group of queries - and see exactly which keys gain or lose access before a query moves</sub>
 </td>
-<td width="50%">
+<td width="33%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/caching.png">
 <img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/caching.png" alt="Caching screen: response cache backend, entry count, hit rate, hits and misses, and the list of saved queries with a cache_ttl set, each with a 30-day activity sparkline">
 </a>

@@ -380,6 +380,20 @@ await page.waitForSelector('#limits-save');
 await wait(500);
 await shot('query-limits', 900);
 
+// New collection: a name, its first queries picked from a table, and a key granted it at once - not created
+await go('/queries/new/collection', '#nc-name');
+await page.fill('#nc-name', 'store-ops');
+await page.getByRole('checkbox', { name: 'example_kpi_overdue', exact: true }).check();
+await page.getByRole('checkbox', { name: 'example_recent_rentals', exact: true }).check();
+await page.getByRole('checkbox', { name: 'Grant key example-dashboard' }).check();
+await page.getByRole('checkbox', { name: 'Grant role example-dashboard' }).check();
+await page.evaluate(() => {
+  document.querySelector('.nc-table')?.scrollTo(0, 0);
+  document.querySelector('.page-head')?.scrollIntoView({ block: 'start' });
+});
+await wait(600);
+await shot('new-collection', 1240);
+
 // A query's result columns and their types (ADR 0034), a section down the left of its SQL tab: what
 // /openapi.json and MCP tell callers
 await go('/queries/example_film_lookup', '.subtabs');
