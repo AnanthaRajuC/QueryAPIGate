@@ -236,6 +236,46 @@ describe('a query’s Flow tab', () => {
     expect(document.querySelector('.fg-canvas.grid')).toBeNull();
   });
 
+  it('hides the Inspector to a rail and folds the minimap, each kept on this browser', async () => {
+    localStorage.removeItem('queryapigate-ui-flow-inspector-hidden');
+    localStorage.removeItem('queryapigate-ui-flow-minimap-hidden');
+    fakeBackend(routes());
+    const view = renderAt('/queries/films');
+    const flow = await openFlow();
+    // the minimap: the whole flow, the part in view framed
+    expect(screen.getByRole('img', { name: /The whole flow, the part in view framed/ })).toBeInTheDocument();
+    expect(document.querySelectorAll('.fg-mini rect:not(.fg-mini-view)').length).toBe(
+      document.querySelectorAll('.flow-node').length,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Hide the minimap' }));
+    expect(screen.queryByRole('img', { name: /The whole flow/ })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Show the minimap' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+    expect(localStorage.getItem('queryapigate-ui-flow-minimap-hidden')).toBe('1');
+
+    await userEvent.click(inspector().getByRole('button', { name: 'Hide the Inspector' }));
+    expect(inspector().queryByText('Reading the flow')).toBeNull();
+    expect(localStorage.getItem('queryapigate-ui-flow-inspector-hidden')).toBe('1');
+    // picked while it's hidden: the rail says so, and it stays a rail
+    await userEvent.click(lane(flow, 'Who calls').getByRole('button', { name: /partner/ }));
+    const show = inspector().getByRole('button', { name: 'Show the Inspector: partner is picked' });
+    view.unmount();
+
+    // as it was left, the next time
+    fakeBackend(routes());
+    renderAt('/queries/films');
+    await openFlow();
+    expect(screen.getByRole('button', { name: 'Show the minimap' })).toBeInTheDocument();
+    expect(show).not.toBeInTheDocument();
+    await userEvent.click(inspector().getByRole('button', { name: 'Show the Inspector' }));
+    expect(inspector().getByText('Reading the flow')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Show the minimap' }));
+    expect(localStorage.getItem('queryapigate-ui-flow-inspector-hidden')).toBe('0');
+    expect(localStorage.getItem('queryapigate-ui-flow-minimap-hidden')).toBe('0');
+  });
+
   it("says it's live while the server's runs stream in, and when they can't be reached", async () => {
     const live = new Response(
       new ReadableStream({

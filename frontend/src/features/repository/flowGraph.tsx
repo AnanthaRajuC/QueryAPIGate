@@ -4,6 +4,7 @@ import {
   useState,
   type CSSProperties,
   type MouseEvent,
+  type PointerEvent,
   type ReactNode,
 } from 'react';
 import { Link } from 'react-router';
@@ -37,6 +38,31 @@ const FULL_MAX_FIT = 1.25;
 const MAX_GAP_Y = 120;
 
 type Spot = { x: number; y: number };
+/** The part of the board in view: its scroll position and size, in screen pixels. */
+type View = { left: number; top: number; w: number; h: number };
+
+// the Inspector hidden to a rail and the minimap folded: each kept on this browser
+const INSPECTOR_HIDDEN_KEY = 'queryapigate-ui-flow-inspector-hidden';
+const MINIMAP_HIDDEN_KEY = 'queryapigate-ui-flow-minimap-hidden';
+// the minimap's largest size, in screen pixels
+const MINI_W = 180;
+const MINI_H = 110;
+
+function readHidden(key: string) {
+  try {
+    return localStorage.getItem(key) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function saveHidden(key: string, hidden: boolean) {
+  try {
+    localStorage.setItem(key, hidden ? '1' : '0');
+  } catch {
+    // private window or blocked storage: it lasts until the page reloads
+  }
+}
 type Edge = { id: string; d: string; copy: boolean; off: boolean; label?: string; mx: number; my: number };
 
 /** Where every lane, group and box sits, and the board's size: lanes side by side, each one's boxes centred on the
@@ -145,6 +171,9 @@ function edgesOf(lanes: FlowLane[], spots: Record<string, Spot>, middle: number)
 
 /** Line icons (24 x 24, stroked): each box's by what it is, each lane's by what it holds. */
 const ICONS: Record<string, string> = {
+  // a panel on the right, an arrow out of it (hide) or into it (show)
+  panelClose: 'M4 4h16v16H4zM15 4v16M7 9l3 3-3 3',
+  panelOpen: 'M4 4h16v16H4zM15 4v16M10 9l-3 3 3 3',
   users:
     'M16 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1M9.5 10a3 3 0 1 0 0-6 3 3 0 0 0 0 6M21 19v-1a4 4 0 0 0-3-3.9M15.5 4.1a3 3 0 0 1 0 5.8',
   user: 'M19 20v-1.5a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4V20M12 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7',
@@ -312,6 +341,17 @@ export function FlowGraph({
   }
   const [grid, setGrid] = useState(true);
   const [picked, setPicked] = useState<string | null>(null);
+  const [inspectorHidden, setInspectorHidden] = useState(() => readHidden(INSPECTOR_HIDDEN_KEY));
+  const [miniHidden, setMiniHidden] = useState(() => readHidden(MINIMAP_HIDDEN_KEY));
+  const [view, setView] = useState<View>({ left: 0, top: 0, w: 0, h: 0 });
+  const toggleInspector = (hidden: boolean) => {
+    setInspectorHidden(hidden);
+    saveHidden(INSPECTOR_HIDDEN_KEY, hidden);
+  };
+  const toggleMini = (hidden: boolean) => {
+    setMiniHidden(hidden);
+    saveHidden(MINIMAP_HIDDEN_KEY, hidden);
+  };
   const base = layout(lanes);
   const all = lanes.flatMap((l) => l.nodes.map((n) => ({ node: n, lane: l })));
   const chosen = all.find((x) => x.node.id === picked) ?? null;
@@ -324,6 +364,7 @@ export function FlowGraph({
       const box = el.getBoundingClientRect();
       const ratio = el.offsetWidth ? box.width / el.offsetWidth : 1;
       setRoom({ w: el.clientWidth, h: Math.floor((window.innerHeight - box.top) / ratio) - FULL_BELOW });
+      setView(viewOf(el));
     };
     const observer = new ResizeObserver(measure);
     observer.observe(el);
@@ -359,14 +400,23 @@ export function FlowGraph({
     if (!(e.target as HTMLElement).closest('.flow-node')) setPicked(null);
   };
 
+  // the minimap: a click or a drag on it brings that part of the board to the middle of the view
+  const goTo = (wx: number, wy: number) => {
+    const el = scroller.current;
+    if (!el) return;
+    el.scrollTo({ left: wx * scale + offX - el.clientWidth / 2, top: wy * scale - el.clientHeight / 2 });
+    setView(viewOf(el));
+  };
+
   return (
-    <div className="fg">
+    <div className={'fg' + (inspectorHidden ? ' inspector-hidden' : '')}>
       <div className="fg-main">
         <div
           className={'fg-canvas' + (grid ? ' grid' : '')}
           ref={scroller}
           style={{ height: full ? canvasHeight : Math.round(height * scale) + 16 }}
           onClick={deselect}
+          onScroll={(e) => setView(viewOf(e.currentTarget))}
         >
           <div className="fg-sizer" style={{ width: width * scale + 2 * offX, height: height * scale }}>
             <div
@@ -452,6 +502,19 @@ export function FlowGraph({
             </div>
           </div>
         </div>
+        <Minimap
+          lanes={lanes}
+          spots={spots}
+          width={width}
+          height={height}
+          scale={scale}
+          offX={offX}
+          view={view}
+          picked={picked}
+          hidden={miniHidden}
+          onHidden={toggleMini}
+          onGo={goTo}
+        />
         <div className="fg-tools" role="toolbar" aria-label="Board">
           <button type="button" aria-label="Zoom out" onClick={() => zoom(-0.1)}>
             −
@@ -476,38 +539,170 @@ export function FlowGraph({
           </button>
         </div>
       </div>
-      <aside
-        className="fg-inspector"
-        aria-label="Inspector"
-        style={full ? { maxHeight: canvasHeight } : undefined}
-      >
-        <div className="fg-inspector-head">
-          <h3>Inspector</h3>
-          <span className="fg-tag">{chosen ? chosen.lane.title : 'Flow'}</span>
-          {chosen ? (
+      {inspectorHidden ? (
+        <aside
+          className="fg-inspector hidden"
+          aria-label="Inspector"
+          style={full ? { height: canvasHeight, maxHeight: canvasHeight } : undefined}
+        >
+          <button
+            type="button"
+            className="fg-rail-open"
+            aria-expanded={false}
+            aria-label={chosen ? `Show the Inspector: ${chosen.node.title} is picked` : 'Show the Inspector'}
+            title="Show the Inspector"
+            onClick={() => toggleInspector(false)}
+          >
+            <Icon name="panelOpen" />
+            <span className="fg-rail-label">Inspector</span>
+            {chosen ? <i className="fg-rail-dot" aria-hidden="true" /> : null}
+          </button>
+        </aside>
+      ) : (
+        <aside
+          className="fg-inspector"
+          aria-label="Inspector"
+          style={full ? { maxHeight: canvasHeight } : undefined}
+        >
+          <div className="fg-inspector-head">
+            <h3>Inspector</h3>
+            <span className="fg-tag">{chosen ? chosen.lane.title : 'Flow'}</span>
+            {chosen ? (
+              <button
+                type="button"
+                className="btn ghost icon"
+                aria-label="Clear the selection"
+                onClick={() => setPicked(null)}
+              >
+                ×
+              </button>
+            ) : null}
             <button
               type="button"
-              className="btn ghost icon"
-              aria-label="Clear the selection"
-              onClick={() => setPicked(null)}
+              className="btn ghost icon fg-hide"
+              aria-expanded={true}
+              aria-label="Hide the Inspector"
+              title="Hide the Inspector, to give the board its room"
+              onClick={() => toggleInspector(true)}
             >
-              ×
+              <Icon name="panelClose" />
             </button>
-          ) : null}
-        </div>
-        {chosen ? (
-          <Inspected
-            node={chosen.node}
-            lane={chosen.lane.title}
-            near={[...(near[chosen.node.id] ?? [])]
-              .map((id) => all.find((x) => x.node.id === id))
-              .filter((x): x is (typeof all)[number] => Boolean(x))}
-            onSelect={setPicked}
-          />
-        ) : (
-          <div className="fg-inspector-body">{overview}</div>
-        )}
-      </aside>
+          </div>
+          {chosen ? (
+            <Inspected
+              node={chosen.node}
+              lane={chosen.lane.title}
+              near={[...(near[chosen.node.id] ?? [])]
+                .map((id) => all.find((x) => x.node.id === id))
+                .filter((x): x is (typeof all)[number] => Boolean(x))}
+              onSelect={setPicked}
+            />
+          ) : (
+            <div className="fg-inspector-body">{overview}</div>
+          )}
+        </aside>
+      )}
+    </div>
+  );
+}
+
+function viewOf(el: HTMLElement): View {
+  return { left: el.scrollLeft, top: el.scrollTop, w: el.clientWidth, h: el.clientHeight };
+}
+
+/** The whole board small, each box in its lane's colour, the part in view framed: a click or a drag moves the view. */
+function Minimap({
+  lanes,
+  spots,
+  width,
+  height,
+  scale,
+  offX,
+  view,
+  picked,
+  hidden,
+  onHidden,
+  onGo,
+}: {
+  lanes: FlowLane[];
+  spots: Record<string, Spot>;
+  width: number;
+  height: number;
+  scale: number;
+  offX: number;
+  view: View;
+  picked: string | null;
+  hidden: boolean;
+  onHidden: (hidden: boolean) => void;
+  onGo: (wx: number, wy: number) => void;
+}) {
+  const k = Math.min(MINI_W / width, MINI_H / height);
+  // the view, in the board's own pixels, kept inside it
+  const vx = Math.max(0, (view.left - offX) / scale);
+  const vy = Math.max(0, view.top / scale);
+  const vw = Math.min(width - vx, view.w / scale);
+  const vh = Math.min(height - vy, view.h / scale);
+  const go = (e: PointerEvent<SVGSVGElement>) => {
+    const box = e.currentTarget.getBoundingClientRect();
+    if (!box.width || !box.height) return;
+    onGo(((e.clientX - box.left) / box.width) * width, ((e.clientY - box.top) / box.height) * height);
+  };
+  return (
+    <div className={'fg-mini' + (hidden ? ' hidden' : '')}>
+      <div className="fg-mini-head">
+        <span>Minimap</span>
+        <button
+          type="button"
+          aria-expanded={!hidden}
+          aria-label={hidden ? 'Show the minimap' : 'Hide the minimap'}
+          onClick={() => onHidden(!hidden)}
+        >
+          {hidden ? '+' : '−'}
+        </button>
+      </div>
+      {hidden ? null : (
+        <svg
+          viewBox={`0 0 ${width} ${height}`}
+          width={Math.round(width * k)}
+          height={Math.round(height * k)}
+          role="img"
+          aria-label="The whole flow, the part in view framed: click or drag to move the view"
+          onPointerDown={(e) => {
+            e.currentTarget.setPointerCapture?.(e.pointerId);
+            go(e);
+          }}
+          onPointerMove={(e) => {
+            if (e.buttons & 1) go(e);
+          }}
+        >
+          {lanes.map((lane) => {
+            const key = laneKey(lane.title);
+            return (
+              <g key={lane.title} className={`fg-c-${key}`}>
+                {lane.nodes.map((n) => {
+                  const at = spots[n.id];
+                  return at ? (
+                    <rect
+                      key={n.id}
+                      x={at.x}
+                      y={at.y}
+                      width={W}
+                      height={H}
+                      rx={10}
+                      className={
+                        [n.tone === 'muted' ? 'muted' : '', picked === n.id ? 'picked' : '']
+                          .join(' ')
+                          .trim() || undefined
+                      }
+                    />
+                  ) : null;
+                })}
+              </g>
+            );
+          })}
+          {view.w ? <rect className="fg-mini-view" x={vx} y={vy} width={vw} height={vh} /> : null}
+        </svg>
+      )}
     </div>
   );
 }
