@@ -223,14 +223,17 @@ listed as a tool with `readOnlyHint: false` and `destructiveHint: true`. `execut
 - **`max_affected_rows`** (default 1) - the write runs in a transaction, rolled back when it changed more rows
   (`too_many_rows_affected`, nothing changed). On MySQL, keep these queries on InnoDB tables: a MyISAM table can't be
   rolled back.
-- What it returns (`RETURNING`) is masked like any read. Every request is kept 30 days (`GET /api/v1/write-requests`);
+- What it returns (`RETURNING`) is masked like any read. Every request is kept 30 days (`GET /api/v1/write-requests`, with `counts`: how many are in each status);
   the run is in history with `request` and `approved_by`; approvals and rejections are in the audit log.
 - `QUERYAPIGATE_CONSOLE_URL` (`https://data.example.com`) makes `approve_at` a full link; without it, it's the Console
   path.
 - **In the Console:** **Observability → Approvals**, with a count of the writes waiting on the tab, and on
-  **Observability** in the sidebar while no alert is open; the link an agent is given opens its request there - the
-  agent, the SQL, the exact arguments, the row ceiling, when it expires - with **Approve** and **Reject** (and a
-  reason). The `writes_awaiting_approval` alert says when writes are waiting, and the Agents screen counts each
+  **Observability** in the sidebar while no alert is open. Tabs by status with their counts (`?status=`), narrowed to
+  one agent or tool (`?agent=`, `?query=`); each row has the agent (flagged when it is the shared admin key or an
+  administrator's token), the tool and what it changes, the arguments, and the time left or what became of it. The
+  link an agent is given opens its request there - where it stands, who asked, what it changes and the row ceiling,
+  the SQL with the arguments read in place, each argument against its rule, what happened when - with **Approve** and
+  **Reject** (and a reason). The `writes_awaiting_approval` alert says when writes are waiting, and the Agents screen counts each
   agent's write requests by how they ended.
 - **Four eyes:** a write is never approved by the credential that asked for it (`own_write`) - give agents their own
   keys. An agent with 100 writes waiting is refused more (`too_many_pending_writes`).

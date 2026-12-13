@@ -63,6 +63,8 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ### Added
 
+- `GET /api/v1/write-requests` adds `counts`: how many of the workspace's write requests are in each status - pending,
+  approved, running, done, failed, rejected, expired - whatever the list is filtered to.
 - **API templates** (Console, API, Templates): eight common shapes of an API - a paginated list (a keyset cursor on
   the primary key), a lookup by id, a search with optional filters, a KPI tile (cached a minute), a time series
   (totals per day between two dates, cached five minutes), a partner feed (personal columns masked, 60 runs a minute,
@@ -131,6 +133,15 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   **Connect a client** is four steps - run it, give the agent an identity (a key, or OAuth sign-in when it is set up,
   naming the issuer, scope and role), add it to a client, check it - with snippets for Claude Code, an mcpServers
   file, VS Code and curl. The URL now ends in `/mcp/`: `/mcp` answers with a redirect a client may not follow.
+- The Console's **Approvals** screen is rebuilt. Tabs by status, each with its count (`?status=`, Waiting by
+  default), narrowed to one agent or tool (`?agent=`, `?query=`, from the Agents screen's **Writes asked**), a filter
+  and sortable columns; tiles for what needs a person now - writes waiting and the oldest's wait, those expiring
+  within 5 minutes - and how the rest ended. Each row has the agent (flagged when it is the shared admin key or an
+  administrator's token), the tool and what it changes (`UPDATE tickets · helpdesk`), the arguments, and the time it
+  has left or what became of it; the list refreshes every 15 seconds while it shows writes waiting. An opened request
+  says where it stands, who asked (with links to its key and to what it did over MCP), what it changes and its row
+  ceiling, its SQL with the arguments read in place (or as saved), each argument against its parameter's rule, what
+  happened when, what it returned, and the agent's other requests.
 - The Console's **Agents** screen is rebuilt. The window is a choice of the last hour, 24 hours, 7 or 30 days, kept in
   the URL with the agent opened (`?window=`, `?agent=`). Tiles total the window: agents (and how many use a shared or
   full-rights credential), calls, failed or refused, refused by a grant, rows read, writes waiting for a person. Each

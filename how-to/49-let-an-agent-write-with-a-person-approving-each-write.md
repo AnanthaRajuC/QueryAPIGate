@@ -85,8 +85,10 @@ close_ticket {"id": 2}
 ```
 
 Nothing has changed yet. The agent shows its user the link; it opens on the Console's **Approvals** screen
-(Observability → Approvals, with a count on the tab and on Observability in the sidebar): who asked, the query, the SQL, **the exact arguments**, at
-most how many rows, when it expires - **Approve**, or **Reject** with a reason the agent is told. Owners and admins
+(Observability → Approvals, with a count on the tab and on Observability in the sidebar): how long it has left, who
+asked, the query and what it changes, at most how many rows, the SQL with **the exact arguments** read in place (or as
+saved), each argument against its parameter's rule - **Approve**, or **Reject** with a reason the agent is told. The
+list has a tab per status with its count, and the request's own page says what became of it once decided. Owners and admins
 can decide (`writes.approve`); here, maria:
 
 ```bash
@@ -94,9 +96,9 @@ curl -X POST http://localhost:5098/api/v1/write-requests/wr_4cfa357ce998/approve
 # {"id": "wr_4cfa357ce998", "status": "approved", "decided_by": "maria", "decided_via": "token", ...}
 ```
 
-[![The Approvals screen with a write request open: support-bot asked to run close_ticket (version 1) on helpdesk, changing at most 1 row; the SQL UPDATE tickets SET status = 'closed' WHERE id = :id; exactly these arguments: id 2; when it was asked and when it expires; a Reason box, and Approve, Reject and Close](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-49-approval.png)](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-49-approval.png)
+[![The Approvals screen with a write request open: waiting for a person, with the time it has left; support-bot, an API key, asked; the tool close_ticket version 1, which updates tickets on helpdesk, at most 1 row; the SQL UPDATE tickets SET status = 'closed' WHERE id = 2 with the argument marked; the argument id 2 against its rule, an integer of at least 1; when it was asked and when it expires; a Reason box, and Approve, Reject and Close](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-49-approval.png)](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-49-approval.png)
 
-*The write waiting on the Approvals screen - the SQL, the exact arguments, Approve or Reject.*
+*The write waiting on the Approvals screen - the SQL with the exact arguments in place, Approve or Reject.*
 
 ## Step 5: It runs - that write, once
 
