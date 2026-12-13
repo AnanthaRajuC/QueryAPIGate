@@ -131,7 +131,10 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   one a click away), and **Open in API Keys →** (or Roles, Caching, Connections...) to change it there. With nothing
   picked, it shows the last 24 hours and how to read the board. **Live** is a switch: paused, the lines keep their
   numbers without the dots. Policies are shown on or off, not switched here - they are changed where they live.
-  The tab opens in full view, the sidebar collapsed (Esc or its button leaves it), and the board takes the rest of
+  The tab opens in full view, the sidebar collapsed (Esc or its button leaves it). There, the query's tabs move up
+  into the top bar after its name - the breadcrumbs make way and the search box moves right, in the Metrics tab's
+  full view too - and the line of numbers over the board goes: they are in the Inspector, with what they leave out,
+  and **Live** and leaving full view are at the end of the board's toolbar. The board takes the rest of
   the screen: the flow is fitted to it both ways and centred, a wide one spreading its boxes down the height it
   would otherwise leave empty. The Inspector can be hidden to a rail, giving the board its width (a dot on the rail
   says a box is picked), and a **minimap** at the board's bottom left shows the whole flow, each box in its lane's
