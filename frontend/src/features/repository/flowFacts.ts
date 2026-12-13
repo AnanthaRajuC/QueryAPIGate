@@ -4,6 +4,7 @@ import { writes } from '@/features/integrations/callSnippet';
 
 import { FORMATS } from './queryTabs';
 import type { Via } from './reach';
+import { writeQueries } from '@/features/access/writeAccess';
 
 // What the Flow Diagram tab's Inspector lists under a box (flowModel.ts FlowNode.facts): the settings and figures the Console
 // shows elsewhere - a key's limits and grants (API Keys), the endpoint (Connect), the cache (Cache), a connection's
@@ -40,7 +41,7 @@ const maskOf = (mask: Schemas['MaskRule'][] | null | undefined) =>
   (mask ?? []).map((m) => `${m.column} ${m.action}`);
 
 /** A key's or role's limits, and what it may reach and do - as API Keys and Roles show them. */
-export function grantFacts(g: RoleEntry, serverRate?: string | null): Facts {
+export function grantFacts(g: RoleEntry, serverRate?: string | null, query?: string): Facts {
   const scope = (x: '*' | (string | { name: string })[] | string[], all: string) =>
     x === '*'
       ? all
@@ -67,7 +68,16 @@ export function grantFacts(g: RoleEntry, serverRate?: string | null): Facts {
         ['Collections', list(g.collections, 'none')],
         ['Queries', scope(g.queries, 'all')],
         ['Tables', g.allowed_tables?.length ? g.allowed_tables.join(', ') : 'any'],
-        ['Writes', g.allow_writes ? `allowed: ${ops}` : 'read only'],
+        [
+          'Writes',
+          g.allow_writes
+            ? `allowed: ${ops}`
+            : query !== undefined && writeQueries(g).includes(query)
+              ? `through this query: ${ops}`
+              : writeQueries(g).length
+                ? `only through ${writeQueries(g).join(', ')}`
+                : 'read only',
+        ],
         ['IP allow-list', g.allowed_ips?.length ? g.allowed_ips.join(', ') : 'any address'],
         ['Masking', list(maskOf(g.mask), 'none')],
       ],
@@ -76,7 +86,7 @@ export function grantFacts(g: RoleEntry, serverRate?: string | null): Facts {
 }
 
 /** An API key: its state, how it reaches this API, its use - then its limits and grants. */
-export function keyFacts(k: ApiKeyEntry, via: Via[], serverRate?: string | null): Facts {
+export function keyFacts(k: ApiKeyEntry, via: Via[], serverRate?: string | null, query?: string): Facts {
   const quota = k.usage_this_period;
   return kept([
     {
@@ -96,7 +106,7 @@ export function keyFacts(k: ApiKeyEntry, via: Via[], serverRate?: string | null)
         ['Last used', when(k.last_used_at, 'never')],
       ],
     },
-    ...grantFacts(k, serverRate),
+    ...grantFacts(k, serverRate, query),
     {
       title: 'Use since the server started',
       rows: [
@@ -131,6 +141,7 @@ export function roleFacts(
   r: RoleEntry & { created_at?: string | null },
   madeKeys: string[],
   via: Via[],
+  query?: string,
 ): Facts {
   return kept([
     {
@@ -147,7 +158,7 @@ export function roleFacts(
         ['Created', when(r.created_at)],
       ],
     },
-    ...grantFacts(r),
+    ...grantFacts(r, undefined, query),
   ]);
 }
 

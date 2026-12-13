@@ -14,6 +14,7 @@ import { useKeyQueryActivity } from './activity';
 import { rateLimitText } from './rateLimit';
 import { PageTitle } from '@/components/PageTitle';
 import { parseOffset } from '@/lib/time';
+import { writeAccess, writeQueries } from './writeAccess';
 
 // A single API key in full (reached from the Details button on the API keys table, /api-keys/:name): its limits on
 // top, then in tabs the APIs (saved queries) and databases it can reach, the tables and write surface it is allowed,
@@ -154,7 +155,7 @@ export function ApiKeyDetailPage() {
 
       <dl className="meta">
         <Fact term="status">{status}</Fact>
-        <Fact term="access">{k.allow_writes ? 'Read / write' : 'Read-only'}</Fact>
+        <Fact term="access">{writeAccess(k).text}</Fact>
         <Fact term="created">
           <Time value={k.created_at} />
         </Fact>
@@ -341,11 +342,14 @@ export function ApiKeyDetailPage() {
               No table allow-list — this key may read every table on the connections it reaches.
             </div>
           )}
-          {k.allow_writes ? (
-            <div style={{ padding: '0 14px 12px' }}>
+          {k.allow_writes || writeQueries(k).length ? (
+            <div style={{ padding: '0 14px 12px', display: 'flex', flexWrap: 'wrap', gap: 6 }}>
               <span className="tag">
                 writes: {k.allowed_write_ops?.length ? k.allowed_write_ops.join(', ') : 'all operations'}
               </span>
+              {writeQueries(k).length ? (
+                <span className="tag">writes only through: {writeQueries(k).join(', ')}</span>
+              ) : null}
             </div>
           ) : null}
           {k.mask?.length ? (

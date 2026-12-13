@@ -17,6 +17,7 @@ import { ManagedTag } from '@/components/Managed';
 import { NoMatches, SortHeader, TableFilter } from '@/components/TableControls';
 import { useTableControls, type Column } from '@/components/useTableControls';
 import { PageTitle } from '@/components/PageTitle';
+import { writeAccess } from './writeAccess';
 
 // The classic API keys screen (ui.py #tab-apikeys, renderApiKeys), on /api/v1/api-keys.
 
@@ -92,7 +93,7 @@ function keyText({ name, k }: KeyRow) {
     k.active ? null : 'revoked',
     k.previous_expires_at ? 'rotating' : null,
     k.mask?.length ? 'masked' : null,
-    k.allow_writes ? 'read/write' : 'read-only',
+    writeAccess(k).text.toLowerCase(),
   ];
 }
 

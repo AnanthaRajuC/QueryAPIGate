@@ -213,6 +213,7 @@ export function FlowTab({
             roles[r.name]!,
             reach.keys.filter((k) => madeFrom(k.name) === r.name).map((k) => k.name),
             r.via,
+            query.name,
           )
         : undefined,
     };
@@ -247,7 +248,7 @@ export function FlowTab({
       tone: k.active === false ? 'warn' : undefined,
       stat: runs(counts.byKey[k.name]),
       to: `/api-keys/${encodeURIComponent(k.name)}`,
-      facts: keys[k.name] ? keyFacts(keys[k.name]!, k.via, serverRate) : undefined,
+      facts: keys[k.name] ? keyFacts(keys[k.name]!, k.via, serverRate, query.name) : undefined,
     };
   });
   who.push(...keyNodes.slice(0, MAX_CALLERS));

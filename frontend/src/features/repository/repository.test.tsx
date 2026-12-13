@@ -640,6 +640,41 @@ describe('API Repository - detail and publishing', () => {
     expect(within(detail()).getByRole('heading', { name: /^Query flow/ })).toBeInTheDocument();
   });
 
+  it('says a key or role writes this query when its queries grant allows writes through it alone', async () => {
+    fakeBackend({
+      ...baseRoutes(),
+      'GET /api/v1/api-keys': () => ({
+        items: [
+          apiKey('writer', { connections: [], queries: [{ name: 'films', allow_writes: true }] }),
+          apiKey('elsewhere', {
+            connections: [],
+            queries: ['films', { name: 'rentals', allow_writes: true }],
+            allowed_write_ops: ['update'],
+          }),
+          apiKey('everywhere', { connections: ['lite'], allow_writes: true }),
+        ],
+      }),
+      'GET /api/v1/roles': () => ({
+        items: [role('desk', { connections: [], queries: [{ name: 'films', allow_writes: true }] })],
+      }),
+    });
+    renderAt('/queries/films');
+    await userEvent.click(within(await loadedDetail()).getByRole('tab', { name: 'Access' }));
+    const keys = within(detail()).getByRole('tabpanel');
+    const row = (name: string) => keys.querySelector(`tr[data-name="${name}"]`) as HTMLElement;
+    await waitFor(() => expect(row('writer')).not.toBeNull());
+    expect(row('writer')).toHaveTextContent('Writes this query');
+    expect(within(row('writer')).getByText('Writes this query').closest('td')).not.toHaveClass('dim');
+    // it writes through rentals, not this one
+    expect(row('elsewhere')).toHaveTextContent('Read-only');
+    expect(row('everywhere')).toHaveTextContent('Read/write');
+    expect(within(row('writer')).getByTitle('named, with writes')).toHaveTextContent('Q');
+    await userEvent.click(within(detail()).getByRole('tab', { name: 'Roles 1' }));
+    expect(within(detail()).getByRole('tabpanel').querySelector('tr[data-name="desk"]')).toHaveTextContent(
+      'Writes this query',
+    );
+  });
+
   it("lists the SQL tab's sections down the left, opening on Query flow", async () => {
     fakeBackend(baseRoutes());
     renderAt('/queries/films');

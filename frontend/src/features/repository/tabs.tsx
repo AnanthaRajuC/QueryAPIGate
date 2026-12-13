@@ -780,7 +780,15 @@ export function HistoryTab({
 
 // ---- API Keys and Roles ----
 
-export function KeysTab({ reach, keys }: { reach: Reach; keys: Record<string, ApiKeyEntry> }) {
+export function KeysTab({
+  query,
+  reach,
+  keys,
+}: {
+  query: string;
+  reach: Reach;
+  keys: Record<string, ApiKeyEntry>;
+}) {
   const drawers = useAccessDrawers();
   if (!reach.keys.length)
     return <Empty>No API key reaches this query yet - only administrators can run it.</Empty>;
@@ -814,7 +822,7 @@ export function KeysTab({ reach, keys }: { reach: Reach; keys: Record<string, Ap
                 <td>
                   <ReachDot via={k.via} />
                 </td>
-                <AccessCell entry={full} />
+                <AccessCell entry={full} query={query} />
                 <td className={full.rate_limit ? 'mono' : 'mono dim'} style={{ whiteSpace: 'nowrap' }}>
                   {full.rate_limit || 'server default'}
                 </td>
@@ -845,10 +853,12 @@ export function KeysTab({ reach, keys }: { reach: Reach; keys: Record<string, Ap
 }
 
 export function RolesTab({
+  query,
   reach,
   keys,
   roles,
 }: {
+  query: string;
   reach: Reach;
   keys: Record<string, ApiKeyEntry>;
   roles: Record<string, RoleEntry>;
@@ -881,7 +891,7 @@ export function RolesTab({
                 <td>
                   <ReachDot via={r.via} role />
                 </td>
-                <AccessCell entry={full} />
+                <AccessCell entry={full} query={query} />
                 <td className={full.rate_limit ? 'mono' : 'mono dim'} style={{ whiteSpace: 'nowrap' }}>
                   {full.rate_limit || 'server default'}
                 </td>
@@ -968,7 +978,7 @@ export function AccessTab({
                 API keys <span className="count">{reach.keys.length}</span>
               </h4>
               <KeysBar query={query} reach={reach} />
-              <KeysTab reach={reach} keys={keys} />
+              <KeysTab query={query.name} reach={reach} keys={keys} />
             </>
           )}
           {shown === 'roles' && (
@@ -982,7 +992,7 @@ export function AccessTab({
                   after. Users who sign in with it (QUERYAPIGATE_JWT_ROLE) get its grants as they are now.
                 </p>
               )}
-              <RolesTab reach={reach} keys={keys} roles={roles} />
+              <RolesTab query={query.name} reach={reach} keys={keys} roles={roles} />
             </>
           )}
           {shown === 'flow' && <QueryFlowPanel query={query} v={v} reach={reach} />}

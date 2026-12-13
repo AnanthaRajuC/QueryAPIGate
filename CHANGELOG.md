@@ -255,6 +255,14 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 - **CI:** the upgrade fixtures from 0.59.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.59.0.
 
+### Fixed
+
+- The Console said **Read-only** for a key or role that may write through a query its `queries` grant names with
+  `"allow_writes": true` (the server allowed the write). A query's Access tab now says **Writes this query**. API
+  Keys and Roles say **Read-only, writes 2 queries**, and the names show on hover. A key's page and the Access map
+  say the same, and the Flow Diagram Inspector's Writes row says **through this query**. The Reach letter's hover
+  reads **named, with writes**, and sorting by Access puts these keys between read-only and read/write.
+
 ## [0.59.0] - 2026-12-12
 
 Workspaces graduate: from this release they're stable, under the compatibility promise - after a third review of their
