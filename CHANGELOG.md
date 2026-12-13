@@ -162,6 +162,14 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
     JavaScript or Java, as Integrations gives it), *CLI export* and *MCP* (the tool it becomes, with its arguments).
     curl and CLI fill parameters in from the query's own examples and defaults, as Integrations does, instead of
     `<name>` placeholders; a call to a version that isn't published names it with `?version=`.
+- The **Flow** tab's Inspector says more of the box picked - what the screens that change it show, in titled lists,
+  the first two open and the rest folded a click away: an API key's status, how it reaches the API, its limits, what
+  it reaches and may do, and its use and quota; a role's grants and the keys made from it; the REST endpoint (method,
+  URL, formats, paging, parameters) and the MCP tool (its kind, arguments and the agents that called it); an export's
+  destination, path and parameters; each caller's rate limit, IP allow-list, masking and row and time limits; the
+  saved query's version and settings; the cache's TTL, where it's kept, its hits and what it holds now; the
+  connection's address, load and the saved queries on it; and a table's joins. The **Rate limits** box counts the
+  query's own limits: it said "No rate limit" when only the query had one.
 
 - **CI:** the upgrade fixtures from 0.59.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.59.0.
