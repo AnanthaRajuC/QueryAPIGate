@@ -110,10 +110,22 @@ SQL editor, the demo video and the architecture.
 </td>
 <td width="50%">
 <a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-catalog.png">
-<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-catalog.png" alt="API Catalog: every saved query as a row of one wide table - identifier, an eye under Details that opens its flow in a popup, status, description, tags, collection and who it is granted to, and more columns to the right - with a search box, a Columns chooser, Download CSV and Download JSON, and a summary row under the columns">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-catalog.png" alt="API Catalog: every saved query as a row of one wide table - identifier, an eye under Details that opens its flow in a popup, status, description, tags, collection and who it is granted to, and more columns to the right - with a search box, Filters, a Columns chooser, Download CSV and Download JSON, and a summary row under the columns">
 </a>
 <br><sub>API Catalog: every API in one searchable table, with the columns you choose, each one's flow a click away, and a CSV or JSON of what is shown</sub>
 </td>
+</tr>
+</table>
+
+<table>
+<tr>
+<td width="50%">
+<a href="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-catalog-filters.png">
+<img src="https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/api-catalog-filters.png" alt="API Catalog's Filters open: Status set to Published (3) and Collection to examples-reporting (3), with Connection, Type, Tag, MCP, Checks, Last used and Examples beside them, each option counting the APIs it would leave, and Clear filters; under the toolbar the two filters set as removable chips, and the table down to 3 of 13 APIs">
+</a>
+<br><sub>API Catalog's Filters: status, collection, connection, tag, MCP, checks and last use - each option counted, the filters set as chips and kept in the URL, to share a filtered catalog</sub>
+</td>
+<td width="50%"></td>
 </tr>
 </table>
 

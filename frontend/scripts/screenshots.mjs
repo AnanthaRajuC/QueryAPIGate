@@ -434,6 +434,11 @@ await shot('saved-query-flow-sql', 980, 1900);
 
 await go('/catalog', '.cat-table tbody tr'); // API Catalog: every saved query as a row
 await shot('api-catalog', 860);
+// its Filters: two set (chips under the toolbar, kept in the URL), the panel open with each option's count
+await go('/catalog?status=Published&collection=examples-reporting', '.cat-chips');
+await page.getByRole('button', { name: 'Filters, 2 set' }).click();
+await wait(300);
+await shot('api-catalog-filters', 640);
 
 // API templates: the gallery - its Events kind - then one built from a table, its choices beside the SQL and
 // parameters they make

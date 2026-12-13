@@ -99,6 +99,13 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   want. It shows the SQL it writes and runs it as any other; **Edit as SQL** goes on in the editor, and Build asks
   before replacing SQL written by hand. **Save as API** keeps each parameter as Build made it: typed, required or
   optional, and described.
+- **Filters** in the API Catalog (Console), beside its search: narrow the table by status (published, draft pending,
+  never published), collection (or none), connection, type, tag (or none), on or off MCP, checks (all passed, one
+  failed, or a given one failed), when it was last used (the last 7 or 30 days, not in 30 days, never) and, with the
+  examples loaded, with or without them. Each option counts the APIs it would leave given the others, and those that
+  would leave none can't be picked. The filters set show as chips under the toolbar, each removable, and are kept in
+  the page's URL (`/console/catalog?status=Draft&tag=finance`), so a filtered catalog can be shared or bookmarked.
+  The count, the summary row and the CSV and JSON downloads follow what is shown.
 
 ### Changed
 
