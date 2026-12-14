@@ -76,7 +76,10 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   each step's values linked to the step or list they come from, draws a lane per step in Query flow, checks each
   reading step's plan, and shows a write request's steps in Approvals. On H2 and DB2 the new id comes from
   `SELECT id FROM FINAL TABLE (INSERT ...)`, on SQL Server from `OUTPUT INSERTED.id`, on Oracle from a sequence step;
-  a generic JDBC connection's items go one by one. See [Query steps](documentation/API.md#query-steps) and the guide
+  a generic JDBC connection's items go one by one. Its typed result columns (ADR 0034) are the result step's,
+  described without running a step - a write's `RETURNING` as the `SELECT` it equals - so `/openapi.json`, MCP and
+  `/catalog` type its rows, and `column_types` may be given. See [Query steps](documentation/API.md#query-steps) and
+  the guide
   [Save a record and its children in one call](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/how-to/71-save-a-record-and-its-children-in-one-call.md).
 - `GET /api/v1/write-requests` adds `counts`: how many of the workspace's write requests are in each status - pending,
   approved, running, done, failed, rejected, expired - whatever the list is filtered to.

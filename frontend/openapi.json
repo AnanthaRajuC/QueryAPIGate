@@ -5297,7 +5297,7 @@
             "type": "string"
           },
           "steps": {
-            "description": "In place of sql (ADR 0040, experimental): up to 16 statements on connection_name, run in order in one transaction. Not with cache_ttl, keyset, agent_writes or column_types.",
+            "description": "In place of sql (ADR 0040, experimental): up to 16 statements on connection_name, run in order in one transaction. Not with cache_ttl or keyset.",
             "items": {
               "$ref": "#/components/schemas/QueryStep"
             },

@@ -252,7 +252,7 @@ The questions this ADR was proposed with, as decided on 2026-12-14:
 | Answer with every step's rows | Not in phases 1 and 2: the `result` step's rows. `"result": "*"` may come when use shows the need; it is additive. |
 | A stricter isolation level per version | No: the database's default. |
 | 16 steps | Kept. |
-| Columns of a step that only `RETURNING` gives | Read at save from the SQL's explicit column list. Types come later, from ADR 0034. |
+| Columns of a step that only `RETURNING` gives | Read at save from the SQL's explicit column list. Their types (ADR 0034): the result step is described as the `SELECT` its `RETURNING` equals, never run (built after phase 3). |
 
 ## Spike results (2026-12-14)
 

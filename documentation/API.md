@@ -2566,9 +2566,12 @@ In every case nothing is changed.
   steps transaction checks foreign keys (`PRAGMA foreign_keys=ON`), which SQLite otherwise leaves off. MySQL enforces a
   foreign key written at table level, `FOREIGN KEY (person_id) REFERENCES person(id)`, and ignores one written inside a
   column's definition.
-- **Not with** `cache_ttl`, `keyset` or `column_types`, and not streamed, paged by cursor, live or exported. A steps
+- **Not with** `cache_ttl` or `keyset`, and not streamed, paged by cursor, live or exported. A steps
   query needs its `connection_name` - not ClickHouse, Trino or MongoDB - and uses only bound `:name` values, not
   `{name}` text placeholders.
+- **Typed result columns** are the result step's, described without running a step - a write's `RETURNING` as the
+  `SELECT` it equals ([Typed result columns](#typed-result-columns)) - so `/openapi.json`, MCP's output schema and
+  `/catalog` type a steps query's rows as any query's, and `column_types` fills what the describe left `unknown`.
 - **Over MCP** a steps query is a tool, as any saved query is. One whose steps all read answers with its first page of
   rows. One with a step that writes runs only as an agent's write
   ([write tools](MCP.md#write-tools-agents-that-write-approved-by-a-person)): its author sets `agent_writes`, each
@@ -3248,6 +3251,14 @@ database is down, the statement errors - never fails the save: `result_columns.e
 types: its statement becomes a temporary view, in an in-memory database that attaches the file read-only, and the
 view's declared types are read - plain columns get theirs, a `CAST` does on newer SQLite (3.45 does, 3.34 doesn't), an
 expression stays `unknown`, and SQLite doesn't enforce them unless the table is `STRICT`.
+
+**A query with [steps](#query-steps)** answers with its result step's rows, so that step is what is described, its
+dotted values (`:person.id`) bound to `NULL`. One that reads is described as it is. One that writes is never run:
+what it gives back is described as the `SELECT` it equals - `INSERT ... RETURNING id, full_name` as
+`SELECT id, full_name FROM <the table>`, as are SQL Server's `OUTPUT INSERTED.id` and H2's and DB2's
+`SELECT id FROM FINAL TABLE (INSERT ...)`. A result step that writes and gives back nothing has no columns, and one
+whose `RETURNING` reads another table (`UPDATE ... FROM`) isn't described. MySQL's `SELECT LAST_INSERT_ID() AS id` is
+a read, described as it is.
 
 **`column_types`** in a definition fills what a describe couldn't type - a MongoDB query's columns, an SQLite
 expression's: `{"total": "decimal"}`. It may only fill `unknown`: one the database contradicts refuses the save, with
