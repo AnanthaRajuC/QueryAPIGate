@@ -3510,3 +3510,23 @@ stored procedure or a trigger. Otherwise it takes several calls, and a failed ch
 **Who it helps:** anyone capturing forms with related tables, on any database with transactions, without moving the
 logic into procedures or triggers. **Notes:** builds on agent writes' transactions (ADR 0008); five open questions.
 The ADR keeps a reference of the ways to insert today.
+
+## 114. Administrator data scopes
+
+**Status: proposed in [ADR 0041](documentation/adr/0041-administrator-data-scopes.md) (2026-12-14), not built.** An
+administrator's data role reaches every connection of each workspace where they hold it: a developer meant for the
+`orders` database can also query `hr`. Today the only limits are a workspace per boundary or the database's own users.
+
+- **A scope per administrator and workspace:** `connections` (by name, deny by default), optional `tables` (checked
+  like a key's `allowed_tables`) and `writes`. Not for owners, nor the shared key.
+- **Reach from the grant fields, never from `admin`:** the `admin` short-circuit leaves `can_use()` and its siblings;
+  unscoped administrators keep full reach through `ALL_CONNECTIONS`.
+- **Every `/api/v1` operation gets a scope rule** (`checked`, `filtered`, `refused`, `unscoped`), with a test that fails
+  while one is missing. Changing connections and applying configuration files are refused while scoped.
+- **No granting beyond the scope:** keys and roles a scoped admin makes stay within it; saved SQL is checked against
+  its tables when saved.
+- **In phases, experimental:** the server, then the Console's editable Data access tab, then masking on a scope.
+
+**Who it helps:** teams that want IAM-style limits on who may query which database, without a workspace per
+boundary. **Notes:** six open questions; needs a security review before it graduates.
+
