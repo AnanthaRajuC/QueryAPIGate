@@ -207,11 +207,13 @@ describe('Events templates - the screens', () => {
     renderAt('/templates/event-counts');
     const sql = await screen.findByLabelText('SQL');
     expect(sql).toHaveTextContent('AS day, event_type, COUNT(*) AS events');
+    await userEvent.click(screen.getByRole('tab', { name: 'Per' })); // the choices are tabs
     await userEvent.click(screen.getByRole('radio', { name: 'Hour' }));
     expect(sql).toHaveTextContent("strftime('%Y-%m-%d %H:00', occurred_at) AS hour"); // lite is SQLite
+    await userEvent.click(screen.getByRole('tab', { name: 'Of each kind' }));
     await userEvent.selectOptions(screen.getByLabelText('Of each kind'), 'Every event together');
     expect(screen.getByLabelText('SQL')).toHaveTextContent(/AS hour, COUNT\(\*\) AS events/);
-    expect(screen.getByRole('heading', { name: '2 · Counted by' })).toBeInTheDocument();
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toContain('2Counted by');
   });
 
   it('says what an async report needs on, and opens New webhook filled in once it is saved', async () => {
@@ -234,6 +236,7 @@ describe('Events templates - the screens', () => {
     expect(side).toHaveTextContent('QUERYAPIGATE_WEBHOOKS Webhooks');
     expect(side).not.toHaveTextContent('Webhooks: off');
     expect(side).toHaveTextContent('Webhookjob.finished');
+    await userEvent.click(screen.getByRole('tab', { name: 'Tell your system' }));
     expect(screen.getByRole('checkbox', { name: 'Make a webhook once it’s saved' })).toBeChecked();
     await userEvent.click(screen.getByRole('button', { name: 'Open in New API →' }));
 
@@ -276,6 +279,7 @@ describe('Events templates - the screens', () => {
     });
     renderAt('/templates/live-status');
     expect(await screen.findByLabelText('What an app subscribes to')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: 'Tell a backend too' }));
     expect(screen.getByRole('checkbox', { name: 'Make a webhook once it’s saved' })).not.toBeChecked();
     await userEvent.click(screen.getByRole('button', { name: 'Open in New API →' }));
     const form = await screen.findByRole('form', { name: 'New API' });

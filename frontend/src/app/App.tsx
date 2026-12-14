@@ -99,6 +99,12 @@ const WorkspacesPage = lazy(() =>
 const AdministratorsPage = lazy(() =>
   import('@/features/administrators/AdministratorsPage').then((m) => ({ default: m.AdministratorsPage })),
 );
+const NewAdministratorPage = lazy(() =>
+  import('@/features/administrators/NewAdministratorPage').then((m) => ({ default: m.NewAdministratorPage })),
+);
+const NewWorkspacePage = lazy(() =>
+  import('@/features/workspaces/NewWorkspacePage').then((m) => ({ default: m.NewWorkspacePage })),
+);
 
 const ExportsPage = lazy(() =>
   import('@/features/exports/ExportsPage').then((m) => ({ default: m.ExportsPage })),
@@ -443,10 +449,26 @@ export function App() {
             }
           />
           <Route
+            path="workspaces/new"
+            element={
+              <Suspense fallback={<Loading />}>
+                <NewWorkspacePage />
+              </Suspense>
+            }
+          />
+          <Route
             path="administrators"
             element={
               <Suspense fallback={<Loading />}>
                 <AdministratorsPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="administrators/new"
+            element={
+              <Suspense fallback={<Loading />}>
+                <NewAdministratorPage />
               </Suspense>
             }
           />

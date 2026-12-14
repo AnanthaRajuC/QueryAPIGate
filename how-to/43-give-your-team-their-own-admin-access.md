@@ -46,8 +46,25 @@ curl http://127.0.0.1:5000/api/v1/me -H 'X-API-Key: qagadm_9-2f...'
 | `developer` | people who write the APIs | saved queries and collections, SQL on every connection - no keys, no connection changes |
 | `auditor` | security, compliance | read everything that describes the server (audit log, history, keys, connections) - no SQL at all |
 
-In the Console: **Access → Administrators → New administrator**. Their first token, valid for 90 days, is shown
-once - hand it over the way you'd hand over a password. Or with the API:
+In the Console: **Access → Administrators → New administrator** opens a screen of its own, in tabs: their account,
+a server-wide role (or none - *workspaces only*), a role in each [workspace](60-give-each-team-its-own-workspace.md),
+what those roles let them do area by area, the databases they can run SQL on, and their first token - 90 days by
+default, its label and expiry yours to set. The token is shown once - hand it over the way you'd hand over a password.
+Or with the API:
+
+[![The New administrator screen on its What they can do tab: grace, with no server-wide role, an auditor in catalogue and a developer in payments - a table of areas (Run SQL, saved queries, connections, API keys and roles, exports, webhooks, cache, approvals, audit log, configuration file, settings, administrators, workspaces, re-encrypt secrets) and what each role allows there; the summary beside it says she runs SQL in payments only](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-43-new-administrator.png)](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-43-new-administrator.png)
+
+*New administrator: what their roles let them do, workspace by workspace.*
+
+**Data access** lists the connections each of their workspaces holds that they can run SQL on. An administrator's data
+role reaches every connection of a workspace it's held in - there is no per-connection or per-table limit for an
+administrator. To keep someone to some databases, put those connections in a workspace of their own and give them a
+role there alone (or narrow what each connection's database user can read). API keys and roles - for apps and
+partners - can be limited to connections ([guide 13](13-set-up-a-scoped-api-key.md)) and tables ([guide 16](16-restrict-a-key-to-tables.md)).
+
+[![The New administrator screen on its Data access tab: in payments, orders-db and any connection added later, every table its database user can read; a note on keeping someone to some databases](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-43-new-administrator-data.png)](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-43-new-administrator-data.png)
+
+*New administrator → Data access.*
 
 [![The Administrators screen: alice (Owner), bob (Developer) and carol (Auditor), and three example members with only a workspace role in example-stores - each with a ring of their initial, their email, their role, their workspaces, Active, when they were created and last seen, a token count, and Tokens and more actions, with a New administrator button](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-43-administrators.png)](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-43-administrators.png)
 

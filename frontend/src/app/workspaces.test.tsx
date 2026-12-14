@@ -221,6 +221,7 @@ describe('the Workspaces screen', () => {
         items: [{ admin: 'bea', role: 'admin', created_at: '2026-10-16 09:00:00', added_by: 'admin' }],
       }),
       'POST /api/v1/workspaces': () => jsonResponse(workspace('team-c'), 201),
+      'PUT /api/v1/workspaces/team-c/members/carl': () => ({ admin: 'carl', role: 'owner' }),
       'PUT /api/v1/workspaces/team-b/members/carl': () => ({
         admin: 'carl',
         role: 'developer',
@@ -256,12 +257,29 @@ describe('the Workspaces screen', () => {
     expect(calls.find((c) => c.method === 'PUT')!.path).toBe('/api/v1/workspaces/team-b/members/carl');
     expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({ role: 'developer' });
 
+    // New workspace: a screen of its own - the workspace, its members, what they can do, then where to go
     await userEvent.click(screen.getByRole('button', { name: 'New workspace' }));
-    const drawer = document.getElementById('drawer')!;
-    await userEvent.type(within(drawer).getByLabelText('Name'), 'team-c');
-    await userEvent.click(within(drawer).getByRole('button', { name: 'Create workspace' }));
+    const created = await screen.findByRole('form', { name: 'New workspace' });
+    await userEvent.type(within(created).getByLabelText('Name'), 'team-c');
+    await userEvent.type(within(created).getByLabelText('Description'), 'CRM team');
+    await userEvent.click(within(created).getByRole('tab', { name: /^Members/ }));
+    // workspace-only administrators get a role here; a server-wide one already reaches it
+    await userEvent.selectOptions(await within(created).findByLabelText('Role of carl'), 'owner');
+    expect(within(created).queryByLabelText('Role of dora')).toBeNull();
+    expect(document.getElementById('w-server-wide')).toHaveTextContent('dora (Owner)');
+    const summary = within(created).getByRole('complementary', { name: 'Summary' });
+    expect(summary).toHaveTextContent('Memberscarl (Owner)');
+    expect(summary).not.toHaveTextContent('No owner of its own');
+    await userEvent.click(within(created).getByRole('button', { name: 'Create workspace' }));
     await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true));
-    expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ name: 'team-c', description: null });
+    expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ name: 'team-c', description: 'CRM team' });
+    await waitFor(() =>
+      expect(calls.find((c) => c.path === '/api/v1/workspaces/team-c/members/carl')?.body).toEqual({
+        role: 'owner',
+      }),
+    );
+    // back to Workspaces, the new one selected
+    expect(await screen.findByRole('button', { name: 'New workspace' })).toBeInTheDocument();
   });
 
   it('lets a workspace’s own owner type a name: they can’t list the administrators', async () => {
@@ -278,6 +296,7 @@ describe('the Workspaces screen', () => {
       'GET /api/v1/workspaces/team-b/members': () => ({
         items: [{ admin: 'bea', role: 'owner', created_at: '2026-10-16 09:00:00', added_by: 'admin' }],
       }),
+      'PUT /api/v1/workspaces/team-c/members/carl': () => ({ admin: 'carl', role: 'owner' }),
       'PUT /api/v1/workspaces/team-b/members/carl': () => ({
         admin: 'carl',
         role: 'developer',

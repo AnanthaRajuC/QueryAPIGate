@@ -7,7 +7,8 @@ import { useAllQueries, useCan, useCollections, useConnections, type Collections
 import { Field, FormActions, useFeedback } from '@/app/feedback';
 import { MaskRulesField } from '@/features/access/MaskRules';
 import { maskPayload, type MaskRule } from '@/features/access/maskRules';
-import { Cautions, Section, SummaryFacts } from '@/features/access/newForm';
+import { Cautions, FormTabs, SummaryFacts } from '@/features/access/newForm';
+import { useFormTabs } from '@/features/access/newFormTabs';
 import { SchemaField, useSchema } from '@/components/SchemaBrowser';
 import { SqlEditor, type SqlEditorHandle } from '@/components/SqlEditor';
 import { sqlParams } from '@/lib/sql';
@@ -98,6 +99,8 @@ export function QueryForm({
   const { closeDrawer, showError, toast } = useFeedback();
   const connections = useConnections();
   const queries = useAllQueries();
+  // on its own screen, the sections are tabs (newForm.tsx)
+  const { tab, setTab, reveal } = useFormTabs('api');
   const collectionsInfo = useCollections();
   const save = useSaveQuery();
   const editor = useRef<SqlEditorHandle>(null);
@@ -156,6 +159,7 @@ export function QueryForm({
           showError('query_parameters is not valid JSON: ' + (e as Error).message, {
             errors: { query_parameters: (e as Error).message },
           });
+          reveal('q-params');
           return;
         }
       }
@@ -180,6 +184,7 @@ export function QueryForm({
           showError('The query must be valid JSON: ' + (e as Error).message, {
             errors: { sql_query: (e as Error).message },
           });
+          if (page) setTab('runs');
           return;
         }
         if (!doc || typeof doc !== 'object' || Array.isArray(doc) || !doc.collection) {
@@ -502,28 +507,69 @@ export function QueryForm({
   return (
     <form className="newkey" noValidate onSubmit={submit(true)} aria-label="New API">
       <div className="newkey-main">
-        <Section title="API" sub="Its name is its endpoint, GET /q/<name>.">
-          {nameField}
-          {authorAndConnection}
-          {descriptionField}
-        </Section>
-        <Section title="What it runs" sub="Each :name in it is a parameter its callers pass.">
-          {sqlField}
-          {schemaField}
-        </Section>
-        <Section title="Parameters" sub="Their types and limits, checked before the query runs.">
-          {paramsField}
-        </Section>
-        <Section title="Collection and tags" sub="A key granted the collection can call it.">
-          {collectionField}
-          {tagsField}
-        </Section>
-        {!isMongo && (
-          <Section title="Results" sub="How its rows page, and what they show of personal data.">
-            {keysetField}
-            {maskField}
-          </Section>
-        )}
+        <FormTabs
+          label="New API"
+          active={tab}
+          onSelect={setTab}
+          tabs={[
+            {
+              id: 'api',
+              title: 'API',
+              sub: 'Its name is its endpoint, GET /q/<name>.',
+              body: (
+                <>
+                  {nameField}
+                  {authorAndConnection}
+                  {descriptionField}
+                </>
+              ),
+            },
+            {
+              id: 'runs',
+              title: 'What it runs',
+              sub: 'Each :name in it is a parameter its callers pass.',
+              body: (
+                <>
+                  {sqlField}
+                  {schemaField}
+                </>
+              ),
+            },
+            {
+              id: 'parameters',
+              title: 'Parameters',
+              sub: 'Their types and limits, checked before the query runs.',
+              badge: refs.length || undefined,
+              body: paramsField,
+            },
+            {
+              id: 'collection',
+              title: 'Collection and tags',
+              sub: 'A key granted the collection can call it.',
+              body: (
+                <>
+                  {collectionField}
+                  {tagsField}
+                </>
+              ),
+            },
+            ...(isMongo
+              ? []
+              : [
+                  {
+                    id: 'results',
+                    title: 'Results',
+                    sub: 'How its rows page, and what they show of personal data.',
+                    body: (
+                      <>
+                        {keysetField}
+                        {maskField}
+                      </>
+                    ),
+                  },
+                ]),
+          ]}
+        />
       </div>
       <aside className="panel newkey-side" aria-label="Summary">
         <div className="panel-bar">

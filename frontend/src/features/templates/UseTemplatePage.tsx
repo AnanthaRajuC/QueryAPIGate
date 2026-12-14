@@ -3,7 +3,8 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 
 import { useCan, useConnections, useSettings } from '@/app/data';
 import { Loading } from '@/app/feedback';
-import { Section } from '@/features/access/newForm';
+import { FormTabs, Section } from '@/features/access/newForm';
+import { useFormTabs } from '@/features/access/newFormTabs';
 import type { QueryStarter } from '@/features/repository/forms';
 import { PageTitle } from '@/components/PageTitle';
 import { useSchema } from '@/components/SchemaBrowser';
@@ -30,7 +31,7 @@ import {
   type Template,
 } from './templates';
 
-// Use a template (/templates/<id>): where it reads, then the template's few choices; beside them, the SQL and
+// Use a template (/templates/<id>): where it reads, then the template's few choices, a tab each; beside them, the SQL and
 // parameters they make. Nothing is saved here: "Open in New API" fills in New API, which saves as usual.
 
 /** Connections a template can build SQL for: every kind but MongoDB. */
@@ -174,16 +175,15 @@ function Builder({
   );
 }
 
+const whereSub = (template: Template) =>
+  template.joins
+    ? 'The connection and table the API runs on, and the tables related to it.'
+    : 'The connection and table the API runs on.';
+
+/** Before a table is known - a connection with none, or its tables still being read - the one tab there is. */
 function WhereSection({ template, children }: { template: Template; children: ReactNode }) {
   return (
-    <Section
-      title="1 · Where it reads"
-      sub={
-        template.joins
-          ? 'The connection and table the API runs on, and the tables related to it.'
-          : 'The connection and table the API runs on.'
-      }
-    >
+    <Section title="Where it reads" sub={whereSub(template)}>
       {children}
     </Section>
   );
@@ -233,6 +233,19 @@ function Choose({
     template.problem?.(table, c) ?? (c.columns.length ? undefined : 'Pick at least one column.');
   const built = problem ? null : template.build(dialect, table, c);
   const sub = (ask: Ask) => template.labels?.[ask] ?? SUBS[ask];
+  const { tab, setTab } = useFormTabs('where');
+  /** How many columns a pick-many choice has picked, beside its tab's title. */
+  const picks = (ask: Ask) => {
+    const n =
+      ask === 'columns'
+        ? c.columns.length
+        : ask === 'filters'
+          ? c.filters.length
+          : ask === 'mask'
+            ? c.masked.length
+            : null;
+    return n === null ? undefined : n;
+  };
 
   /** A column as a select shows it: by its table when there are joins. */
   const named = (col: SourceColumn) => (joined ? `${col.alias}.${col.name}` : col.name);
@@ -413,28 +426,45 @@ function Choose({
   return (
     <div className="newkey tp-use">
       <div className="newkey-main">
-        <WhereSection template={template}>
-          {top}
-          {template.joins && (
-            <Joins
-              src={src}
-              tables={tables}
-              onAdd={(join) => setC((prev) => addJoin(table, prev, join))}
-              onRemove={(alias) => setC((prev) => removeJoin(table, prev, alias))}
-              onLeft={(alias, left) =>
-                setC((prev) => ({
-                  ...prev,
-                  joins: prev.joins.map((j) => (j.alias === alias ? { ...j, left } : j)),
-                }))
-              }
-            />
-          )}
-        </WhereSection>
-        {template.asks.map((ask, i) => (
-          <Section key={ask} title={`${i + 2} · ${sub(ask)[0]}`} sub={sub(ask)[1]}>
-            {field(ask)}
-          </Section>
-        ))}
+        <FormTabs
+          label={`Use ${template.name}`}
+          active={tab}
+          onSelect={setTab}
+          tabs={[
+            {
+              id: 'where',
+              title: 'Where it reads',
+              sub: whereSub(template),
+              badge: c.joins.length ? `+${c.joins.length}` : undefined,
+              body: (
+                <>
+                  {top}
+                  {template.joins && (
+                    <Joins
+                      src={src}
+                      tables={tables}
+                      onAdd={(join) => setC((prev) => addJoin(table, prev, join))}
+                      onRemove={(alias) => setC((prev) => removeJoin(table, prev, alias))}
+                      onLeft={(alias, left) =>
+                        setC((prev) => ({
+                          ...prev,
+                          joins: prev.joins.map((j) => (j.alias === alias ? { ...j, left } : j)),
+                        }))
+                      }
+                    />
+                  )}
+                </>
+              ),
+            },
+            ...template.asks.map((ask) => ({
+              id: ask,
+              title: sub(ask)[0],
+              sub: sub(ask)[1],
+              badge: picks(ask),
+              body: field(ask),
+            })),
+          ]}
+        />
       </div>
       <aside className="panel newkey-side tp-side" aria-label="What it makes">
         <div className="panel-bar">

@@ -8,26 +8,15 @@ import { Field, useFeedback } from '@/app/feedback';
 import { PageTitle } from '@/components/PageTitle';
 
 import { SecretReveal } from './forms';
-import {
-  CallerLimitFields,
-  grantsPayload,
-  initialGrants,
-  MaskFields,
-  NetworkFields,
-  RateFields,
-  ReachFields,
-  ScopeNode,
-  useGrantChoices,
-  WriteFields,
-  type GrantState,
-} from './grants';
-import { Cautions, Section, SummaryFacts } from './newForm';
+import { grantsPayload, initialGrants, ScopeNode, useGrantChoices, type GrantState } from './grants';
+import { Cautions, FormTabs, SummaryFacts, type FormTab } from './newForm';
+import { grantTabs, useFormTabs } from './newFormTabs';
 import { summarize } from './summary';
 import { rateLimitText } from './rateLimit';
 
 // New API key, as a screen of its own (/api-keys/new) - the drawer it replaces had outgrown its width: every grant a
-// key can carry, one after another. Here they're in sections - what it reaches, writes and tables, masking, limits,
-// network - beside a summary of what the key will be able to do, kept up to date as the form changes, with Create
+// key can carry, one after another. Here they're in tabs - the key, what it reaches, writes and tables, masking,
+// limits, network - beside a summary of what the key will be able to do, kept up to date as the form changes, with Create
 // under it. `?role=` starts it from that role (the Roles table's "New key from this"). Once created, the secret is
 // shown here, once. Editing a key stays in its drawer.
 
@@ -50,6 +39,7 @@ export function NewApiKeyPage() {
   const [role, setRole] = useState(params.get('role') ?? '');
   const [grants, setGrants] = useState<GrantState>(() => initialGrants());
   const [created, setCreated] = useState<Created | null>(null);
+  const { tab, setTab, reveal } = useFormTabs('key');
   const fromRole = role ? roles.data?.[role] : undefined;
 
   const save = useMutation({
@@ -79,7 +69,7 @@ export function NewApiKeyPage() {
     e.preventDefault();
     if (!keyName.trim()) {
       showError('An API key name is required.', { errors: { name: 'This field is required' } });
-      document.getElementById('k-name')?.focus();
+      reveal('k-name');
       return;
     }
     save.mutate();
@@ -91,6 +81,7 @@ export function NewApiKeyPage() {
     setExpires('');
     setRole('');
     setGrants(initialGrants());
+    setTab('key');
   };
 
   const head = (
@@ -133,106 +124,90 @@ export function NewApiKeyPage() {
   }
 
   const { lines, cautions } = summarize(grantsPayload(grants, connectionNames, queryNames));
+  const keyTab = {
+    id: 'key',
+    title: 'Key',
+    sub: 'Its name is what logs, history and the audit log show for its calls.',
+    body: (
+      <>
+        <div className="newkey-row">
+          <Field id="k-name" label="Name" hint={NAME_HINT}>
+            <input
+              id="k-name"
+              value={keyName}
+              placeholder="reporting"
+              autoComplete="off"
+              spellCheck={false}
+              required
+              autoFocus
+              onChange={(e) => setKeyName(e.target.value)}
+            />
+          </Field>
+          <Field id="k-expires" label="Expires" hint="Valid through the end of this date. Blank: never.">
+            <input id="k-expires" type="date" value={expires} onChange={(e) => setExpires(e.target.value)} />
+          </Field>
+        </div>
+        {roleNames.length ? (
+          <Field
+            id="k-role"
+            label="Start from"
+            hint="A role’s grants are copied onto the key once, now. Changing or deleting the role later never changes this key."
+          >
+            <select id="k-role" value={role} onChange={(e) => setRole(e.target.value)}>
+              <option value="">Custom - choose its grants below</option>
+              {roleNames.map((r) => (
+                <option key={r} value={r}>
+                  Role: {r}
+                </option>
+              ))}
+            </select>
+          </Field>
+        ) : null}
+      </>
+    ),
+  };
+  const tabs: FormTab[] = role
+    ? [
+        keyTab,
+        {
+          id: 'role',
+          title: `Role ${role}`,
+          sub: 'Its grants, copied onto the key as it is created.',
+          body: fromRole ? (
+            <>
+              <ScopeNode entry={fromRole} collections={collections.data?.collections} />
+              <dl className="newkey-facts">
+                <div>
+                  <dt>Writes</dt>
+                  <dd>{fromRole.allow_writes ? 'Allowed' : 'None'}</dd>
+                </div>
+                <div>
+                  <dt>Rate limit</dt>
+                  <dd>{rateLimitText(fromRole)}</dd>
+                </div>
+                <div>
+                  <dt>From</dt>
+                  <dd>{fromRole.allowed_ips?.length ? fromRole.allowed_ips.join(', ') : 'Any address'}</dd>
+                </div>
+              </dl>
+              <Link to="/roles" className="hint">
+                See or change the role on Roles
+              </Link>
+            </>
+          ) : roles.isPending ? (
+            <span className="hint">Loading the role…</span>
+          ) : (
+            <span className="hint">There is no role named {role}. Choose another, or Custom.</span>
+          ),
+        },
+      ]
+    : [keyTab, ...grantTabs('k', grants, setGrants)];
   return (
     <>
       {head}
       <form className="newkey" noValidate onSubmit={submit} aria-label="New API key">
         <div className="newkey-main">
-          <Section title="Key" sub="Its name is what logs, history and the audit log show for its calls.">
-            <div className="newkey-row">
-              <Field id="k-name" label="Name" hint={NAME_HINT}>
-                <input
-                  id="k-name"
-                  value={keyName}
-                  placeholder="reporting"
-                  autoComplete="off"
-                  spellCheck={false}
-                  required
-                  autoFocus
-                  onChange={(e) => setKeyName(e.target.value)}
-                />
-              </Field>
-              <Field id="k-expires" label="Expires" hint="Valid through the end of this date. Blank: never.">
-                <input
-                  id="k-expires"
-                  type="date"
-                  value={expires}
-                  onChange={(e) => setExpires(e.target.value)}
-                />
-              </Field>
-            </div>
-            {roleNames.length ? (
-              <Field
-                id="k-role"
-                label="Start from"
-                hint="A role’s grants are copied onto the key once, now. Changing or deleting the role later never changes this key."
-              >
-                <select id="k-role" value={role} onChange={(e) => setRole(e.target.value)}>
-                  <option value="">Custom - choose its grants below</option>
-                  {roleNames.map((r) => (
-                    <option key={r} value={r}>
-                      Role: {r}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            ) : null}
-          </Section>
-
-          {role ? (
-            <Section title={`What role ${role} grants`} sub="Copied onto the key as it is created.">
-              {fromRole ? (
-                <>
-                  <ScopeNode entry={fromRole} collections={collections.data?.collections} />
-                  <dl className="newkey-facts">
-                    <div>
-                      <dt>Writes</dt>
-                      <dd>{fromRole.allow_writes ? 'Allowed' : 'None'}</dd>
-                    </div>
-                    <div>
-                      <dt>Rate limit</dt>
-                      <dd>{rateLimitText(fromRole)}</dd>
-                    </div>
-                    <div>
-                      <dt>From</dt>
-                      <dd>
-                        {fromRole.allowed_ips?.length ? fromRole.allowed_ips.join(', ') : 'Any address'}
-                      </dd>
-                    </div>
-                  </dl>
-                  <Link to="/roles" className="hint">
-                    See or change the role on Roles
-                  </Link>
-                </>
-              ) : roles.isPending ? (
-                <span className="hint">Loading the role…</span>
-              ) : (
-                <span className="hint">There is no role named {role}. Choose another, or Custom.</span>
-              )}
-            </Section>
-          ) : (
-            <>
-              <Section
-                title="What it can reach"
-                sub="A connection lets it run ad-hoc SQL there; a saved query or collection, only that."
-              >
-                <ReachFields prefix="k" state={grants} onChange={setGrants} />
-              </Section>
-              <Section title="Writes and tables" sub="Writes are also capped by QUERYAPIGATE_ALLOW_WRITES.">
-                <WriteFields prefix="k" state={grants} onChange={setGrants} />
-              </Section>
-              <Section title="Masking" sub="What its results show of personal data.">
-                <MaskFields prefix="k" state={grants} onChange={setGrants} />
-              </Section>
-              <Section title="Limits" sub="Its own, within the server’s. Blank: none of its own.">
-                <RateFields prefix="k" state={grants} onChange={setGrants} />
-                <CallerLimitFields prefix="k" state={grants} onChange={setGrants} />
-              </Section>
-              <Section title="Network">
-                <NetworkFields prefix="k" state={grants} onChange={setGrants} />
-              </Section>
-            </>
-          )}
+          <FormTabs label="New API key" tabs={tabs} active={tab} onSelect={setTab} />
         </div>
 
         <aside className="panel newkey-side" aria-label="Summary">

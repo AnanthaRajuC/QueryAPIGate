@@ -6,13 +6,20 @@ import { ADMIN_KEY, api, expect, openInSection, test } from './fixtures';
 test('a developer, created in the Console, signs in with their own token', async ({ page }) => {
   await openInSection(page, '/administrators', 'Access', /Administrators/);
   await page.locator('#new-administrator').click();
-  const drawer = page.locator('#drawer');
-  await drawer.getByLabel('Name').fill('e2e-dev');
-  await drawer.getByLabel('Role').selectOption('developer');
-  await drawer.getByRole('button', { name: 'Create' }).click();
-  const secret = await drawer.locator('#k-secret').inputValue();
+  // a screen of its own, its sections in tabs
+  await expect(page).toHaveURL(/\/console\/administrators\/new$/);
+  const form = page.getByRole('form', { name: 'New administrator' });
+  await form.getByLabel('Name').fill('e2e-dev');
+  await form.getByRole('tab', { name: /^Server-wide role/ }).click();
+  await form.getByRole('radio', { name: /^Developer/ }).check();
+  await form.getByRole('tab', { name: /^Data access/ }).click();
+  await expect(form.getByRole('table', { name: 'Databases they can query' })).toContainText('examples');
+  await expect(page.locator('#newadmin-summary')).toContainText('Server-wideDeveloper');
+  await form.getByRole('button', { name: 'Create administrator' }).click();
+  const created = page.getByRole('region', { name: 'Administrator created' });
+  const secret = await created.locator('#k-secret').inputValue();
   expect(secret).toMatch(/^qagadm_/);
-  await drawer.getByRole('button', { name: 'Done' }).click();
+  await created.getByRole('button', { name: 'Done' }).click();
   await expect(page.locator('#administrators-table tr[data-name="e2e-dev"]')).toContainText('Developer');
 
   try {

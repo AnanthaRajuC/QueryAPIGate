@@ -450,6 +450,7 @@ await go('/templates/search?connection=examples&table=rental', '.tp-sql');
 await page
   .getByRole('combobox', { name: 'Add a related table' })
   .selectOption({ label: 'film · by rental.film_id' });
+await page.getByRole('tab', { name: /^What a caller may filter on/ }).click(); // its choices are tabs
 await page
   .getByRole('group', { name: 'Filters' })
   .getByRole('checkbox', { name: 'rental.customer_id' })
@@ -562,6 +563,7 @@ await go('/roles', 'table.grid tbody tr');
 await page.getByRole('button', { name: 'New role' }).first().click();
 await page.waitForSelector('#r-name');
 await page.fill('#r-name', 'partner');
+await page.getByRole('tab', { name: 'Limits' }).click(); // its sections are tabs
 await page.fill('#r-rate-limit', '100/minute');
 await blur();
 await page
@@ -578,6 +580,7 @@ await page.fill('#k-name', 'acme-reporting');
 await page.fill('#k-expires', day(90));
 await blur();
 await shot('guide-19-new-api-key', 900);
+await page.getByRole('tab', { name: 'Limits' }).click();
 await page.fill('#k-max-concurrent', '2');
 await page.fill('#k-query-timeout', '30');
 await page.fill('#k-max-rows', '5000');
@@ -586,6 +589,7 @@ await page.locator('#k-max-concurrent').evaluate((el) => el.scrollIntoView({ blo
 await blur();
 await wait(300);
 await shot('guide-52-key-limits', 900);
+await page.getByRole('tab', { name: 'Masking' }).click();
 await page.getByRole('button', { name: 'Add a masking rule' }).click();
 await page.getByLabel('Masked column 1').fill('customer.email');
 await page.getByLabel('Masking action 1').selectOption('mask');
@@ -696,6 +700,37 @@ await go('/workspaces', '#workspaces-table tr[data-name="payments"]');
 await page.locator('#workspaces-table tr[data-name="payments"]').click();
 await page.waitForSelector('#workspace-members tr[data-name="bea"]');
 await shot('workspaces', 820);
+
+// New workspace (guide 60): its members tab, a workspace-only administrator made its owner
+await call('POST', '/api/v1/administrators', { name: 'farah', role: null, email: 'farah@corp.example' });
+await go('/workspaces/new', '#w-name');
+await page.fill('#w-name', 'risk');
+await page.fill('#w-description', 'Fraud and risk analytics');
+await page.getByRole('tab', { name: /^Members/ }).click();
+await page.getByLabel('Role of farah').selectOption('owner');
+await page.getByLabel('Role of dmitri').selectOption('developer');
+await blur();
+await wait(300);
+await shot('guide-60-new-workspace', 900);
+
+// New administrator (guide 43): no server-wide role, a role in two workspaces - what that lets them do, area by area
+await go('/administrators/new', '#a-name');
+await page.fill('#a-name', 'grace');
+await page.fill('#a-email', 'grace@corp.example');
+await page.getByRole('tab', { name: /^Server-wide role/ }).click();
+await page.getByRole('radio', { name: /^None - workspaces only/ }).check();
+await page.getByRole('tab', { name: /^Workspaces/ }).click();
+await page.getByLabel('Role in payments').selectOption('developer');
+await page.getByLabel('Role in catalogue').selectOption('auditor');
+await page.getByRole('tab', { name: 'What they can do' }).click();
+await blur();
+await wait(300);
+await shot('guide-43-new-administrator', 1000);
+await page.getByRole('tab', { name: /^Data access/ }).click();
+await page.waitForSelector('table[aria-label="Databases they can query"] .mono');
+await blur();
+await wait(300);
+await shot('guide-43-new-administrator-data', 900);
 
 // Signed out: the sign-in page, in a tab with no key - the operating system's light and dark.
 for (const [name, colorScheme] of [

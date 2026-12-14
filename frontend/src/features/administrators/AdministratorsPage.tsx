@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
-import { Link } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 
 import { ApiError, api, unwrap, unwrapEmpty, unwrapWithEtag, type Schemas } from '@/api/client';
 import { useAdministrators, useCan, useMe } from '@/app/data';
@@ -134,9 +134,9 @@ export function AdministratorsPage() {
   const can = useCan();
   const owner = Boolean(me.data) && can('admins.read');
   const list = useAdministrators(owner);
-  const { openDrawer } = useFeedback();
-
-  const newAdmin = () => openDrawer({ title: 'New administrator', content: <AdministratorForm /> });
+  const navigate = useNavigate();
+  // a screen of its own (NewAdministratorPage): their role, workspaces, data access and first token at once
+  const newAdmin = () => navigate('/administrators/new');
 
   let body: React.ReactNode;
   if (me.isPending) {
@@ -467,26 +467,19 @@ function OwnAccount({ name, role }: { name: string; role: string | null }) {
   );
 }
 
-/** New administrator - and its first token, shown once - or edit one's role, email and active. */
-function AdministratorForm({ name }: { name?: string }) {
+/** Edit an administrator's role, email, active and SSO link. A new one has a screen of its own
+ * (NewAdministratorPage), and their workspace roles are set on Workspaces. */
+function AdministratorForm({ name }: { name: string }) {
   const detail = useQuery({
     queryKey: ['administrators', 'detail', name],
     queryFn: async () =>
-      unwrapWithEtag(await api.GET('/api/v1/administrators/{name}', { params: { path: { name: name! } } })),
-    enabled: Boolean(name),
+      unwrapWithEtag(await api.GET('/api/v1/administrators/{name}', { params: { path: { name } } })),
     retry: false,
     gcTime: 0,
   });
-  if (name && detail.isPending) return <Loading />;
-  if (name && detail.isError) return <div className="hint">{detail.error.message}</div>;
-  return (
-    <AdministratorFields
-      key={name ?? ''}
-      name={name}
-      existing={detail.data?.data}
-      etag={detail.data?.etag ?? null}
-    />
-  );
+  if (detail.isPending) return <Loading />;
+  if (detail.isError) return <div className="hint">{detail.error.message}</div>;
+  return <AdministratorFields key={name} name={name} existing={detail.data.data} etag={detail.data.etag} />;
 }
 
 function AdministratorFields({
@@ -494,99 +487,54 @@ function AdministratorFields({
   existing,
   etag,
 }: {
-  name?: string;
-  existing?: Administrator;
+  name: string;
+  existing: Administrator;
   etag: string | null;
 }) {
-  const isEdit = Boolean(name);
-  const { closeDrawer, openDrawer, showError, toast } = useFeedback();
+  const { closeDrawer, toast } = useFeedback();
   const report = useReport();
   const client = useQueryClient();
-  const [adminName, setAdminName] = useState(name ?? '');
-  const [role, setRole] = useState<string>(existing?.role ?? 'developer');
-  const [email, setEmail] = useState(existing?.email ?? '');
-  const [active, setActive] = useState(existing ? existing.active : true);
+  // '' - no server-wide role: only the roles their workspace memberships give them
+  const [role, setRole] = useState<string>(existing.role ?? '');
+  const [email, setEmail] = useState(existing.email ?? '');
+  const [active, setActive] = useState(existing.active);
   const session = useSession();
-  const linkedSso = existing?.sso?.status === 'linked';
-  const [sso, setSso] = useState<'none' | 'pending' | 'linked'>(existing?.sso?.status ?? 'none');
+  const linkedSso = existing.sso?.status === 'linked';
+  const [sso, setSso] = useState<'none' | 'pending' | 'linked'>(existing.sso?.status ?? 'none');
 
   const save = useMutation({
     mutationFn: async () => {
-      const fields = { role: role as Administrator['role'], email: email.trim() || null };
-      if (isEdit) {
-        unwrap(
-          await api.PATCH('/api/v1/administrators/{name}', {
-            params: { path: { name: name! }, header: etag ? { 'If-Match': etag } : {} },
-            body: {
-              ...(linkedSso ? { email: fields.email } : fields), // a linked one's role is their groups'
-              active,
-              ...(sso !== (existing?.sso?.status ?? 'none')
-                ? { sso: sso === 'pending' ? 'pending' : null }
-                : {}),
-            },
-          }),
-        );
-        return null;
-      }
-      const created = unwrap(
-        await api.POST('/api/v1/administrators', { body: { name: adminName.trim(), ...fields } }),
-      );
-      return unwrap(
-        await api.POST('/api/v1/administrators/{name}/tokens', {
-          params: { path: { name: created.name } },
-          body: { label: 'first token', expires_at: inDays(TOKEN_DAYS) },
+      const fields = { role: (role || null) as Administrator['role'], email: email.trim() || null };
+      unwrap(
+        await api.PATCH('/api/v1/administrators/{name}', {
+          params: { path: { name }, header: etag ? { 'If-Match': etag } : {} },
+          body: {
+            ...(linkedSso ? { email: fields.email } : fields), // a linked one's role is their groups'
+            active,
+            ...(sso !== (existing.sso?.status ?? 'none')
+              ? { sso: sso === 'pending' ? 'pending' : null }
+              : {}),
+          },
         }),
       );
     },
-    onSuccess: (token) => {
-      showError('');
+    onSuccess: () => {
       void client.invalidateQueries({ queryKey: ['administrators'] });
-      if (!token) {
-        closeDrawer();
-        toast('Updated ' + name);
-        return;
-      }
-      openDrawer({
-        title: 'Administrator created',
-        kicker: token.admin,
-        content: (
-          <SecretReveal
-            secret={token.secret}
-            label={`Admin token for ${token.admin} (expires ${token.expires_at})`}
-            hint={TOKEN_HINT}
-          />
-        ),
-      });
+      closeDrawer();
+      toast('Updated ' + name);
     },
     onError: report,
   });
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!isEdit && !adminName.trim()) {
-      showError('A name is required.', { errors: { name: 'This field is required' } });
-      return;
-    }
     save.mutate();
   };
 
   return (
     <form className="form" noValidate onSubmit={submit}>
-      <Field
-        id="a-name"
-        label="Name"
-        hint={isEdit ? undefined : 'A person (alice) or a pipeline (ci-deploy). Shown in the audit log.'}
-      >
-        <input
-          id="a-name"
-          value={adminName}
-          placeholder="alice"
-          autoComplete="off"
-          spellCheck={false}
-          disabled={isEdit}
-          autoFocus={!isEdit}
-          onChange={(e) => setAdminName(e.target.value)}
-        />
+      <Field id="a-name" label="Name">
+        <input id="a-name" value={name} disabled />
       </Field>
       <Field
         id="a-role"
@@ -594,7 +542,9 @@ function AdministratorFields({
         hint={
           linkedSso
             ? 'From their groups at the identity provider, at every sign-in - change it there.'
-            : ROLES.find((r) => r.value === role)?.text
+            : role
+              ? ROLES.find((r) => r.value === role)?.text
+              : 'Only the roles their workspaces give them - set on Workspaces.'
         }
       >
         <select id="a-role" value={role} disabled={linkedSso} onChange={(e) => setRole(e.target.value)}>
@@ -603,6 +553,7 @@ function AdministratorFields({
               {r.label}
             </option>
           ))}
+          <option value="">Workspaces only</option>
         </select>
       </Field>
       <Field id="a-email" label="Email" hint="Optional.">
@@ -614,18 +565,11 @@ function AdministratorFields({
           onChange={(e) => setEmail(e.target.value)}
         />
       </Field>
-      {isEdit && (
-        <label className="switch">
-          <input
-            id="a-active"
-            type="checkbox"
-            checked={active}
-            onChange={(e) => setActive(e.target.checked)}
-          />
-          Active<span className="hint">— unchecking stops every token of theirs immediately</span>
-        </label>
-      )}
-      {isEdit && session.data?.sso && (
+      <label className="switch">
+        <input id="a-active" type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />
+        Active<span className="hint">— unchecking stops every token of theirs immediately</span>
+      </label>
+      {session.data?.sso && (
         <Field
           id="a-sso"
           label="Sign-in through SSO"
@@ -642,14 +586,9 @@ function AdministratorFields({
           </select>
         </Field>
       )}
-      {!isEdit && (
-        <div className="hint">
-          Their first admin token, valid for {TOKEN_DAYS} days, is shown once after you create them.
-        </div>
-      )}
       <FormActions onCancel={closeDrawer}>
         <button type="submit" className="btn primary" disabled={save.isPending}>
-          {isEdit ? 'Save' : 'Create'}
+          Save
         </button>
       </FormActions>
     </form>

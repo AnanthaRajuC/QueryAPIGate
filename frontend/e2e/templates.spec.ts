@@ -3,6 +3,11 @@ import { api, expect, openInSection, test } from './fixtures';
 // API templates against a real server: the SQL a template builds must save, publish and answer on a real database -
 // the example connection's SQLite file.
 
+/** Show one of the template's choices: they are tabs, one shown at a time. */
+async function tab(page: import('@playwright/test').Page, title: string) {
+  await page.getByRole('tab', { name: new RegExp(`^${title}`) }).click();
+}
+
 async function useTemplate(
   page: import('@playwright/test').Page,
   template: string,
@@ -39,6 +44,7 @@ test('a paginated list from a template pages with a cursor', async ({ page }) =>
 
 test('a time series from a template counts rows per day between two dates', async ({ page }) => {
   await useTemplate(page, 'Time series', 'rental', 'rental_per_day', async () => {
+    await tab(page, 'Per day of');
     await page.getByRole('combobox', { name: 'Per day of' }).selectOption('rental_date');
   });
   const res = await api(page, 'GET', '/q/rental_per_day?date_from=2000-01-01&date_to=2100-01-01');
@@ -56,6 +62,7 @@ test('a search joined to its related tables filters on a joined column and pages
     const add = page.getByRole('combobox', { name: 'Add a related table' });
     await add.selectOption({ label: 'film · by rental.film_id' });
     await add.selectOption({ label: 'customer · by rental.customer_id' });
+    await tab(page, 'What a caller may filter on');
     const filters = page.getByRole('group', { name: 'Filters' });
     await filters.getByRole('checkbox', { name: 'rental.film_id' }).uncheck();
     await filters.getByRole('checkbox', { name: 'rental.customer_id' }).uncheck();
@@ -87,6 +94,7 @@ test('a partner feed masks a joined table’s personal columns', async ({ page }
     await page
       .getByRole('combobox', { name: 'Add a related table' })
       .selectOption({ label: 'customer · by rental.customer_id' });
+    await tab(page, 'Masked for the partner');
     await expect(
       page.getByRole('group', { name: 'Masked columns' }).getByRole('checkbox', { name: 'customer.email' }),
     ).toBeChecked();
@@ -112,7 +120,9 @@ test('an event feed answers what came after the largest id seen, oldest first', 
 
 test('event counts per hour, by a kind, on the real dates', async ({ page }) => {
   await useTemplate(page, 'Event counts', 'rental', 'rental_per_hour', async () => {
+    await tab(page, 'Per');
     await page.getByRole('radio', { name: 'Hour' }).click();
+    await tab(page, 'Of each kind');
     await page.getByRole('combobox', { name: 'Of each kind' }).selectOption('film_id');
   });
   const res = await api(page, 'GET', '/q/rental_per_hour?date_from=2000-01-01&date_to=2100-01-01');
@@ -125,7 +135,9 @@ test('event counts per hour, by a kind, on the real dates', async ({ page }) => 
 
 test("latest per entity keeps each customer's newest rental", async ({ page }) => {
   await useTemplate(page, 'Latest per entity', 'rental', 'rental_latest', async () => {
+    await tab(page, 'Whose event it is');
     await page.getByRole('combobox', { name: 'Whose event it is' }).selectOption('customer_id');
+    await tab(page, 'Newest by');
     await page.getByRole('combobox', { name: 'Newest by' }).selectOption('rental_date');
   });
   type Row = { rental_id: number; customer_id: number; rental_date: string };
@@ -146,6 +158,7 @@ test('an async report, once saved, opens New webhook for its job.finished events
     'payment',
     'payment_report',
     async () => {
+      await tab(page, 'Of each kind');
       await page.getByRole('combobox', { name: 'Of each kind' }).selectOption('staff_id');
       await expect(page.getByRole('complementary', { name: 'What it makes' })).toContainText(
         'QUERYAPIGATE_JOBS',

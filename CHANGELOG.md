@@ -122,6 +122,22 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ### Changed
 
+- **The Console's New screens show their sections as tabs**, one at a time, rather than one under another: New API
+  key, New role, New API and Use template. Each tab is numbered, says what it holds, and ends with Back and Next; the
+  summary stays beside them, with Create. A template's tabs count the columns picked, and a field left blank on
+  another tab - a name, the parameters' JSON - is shown on its tab when Create is pressed.
+- **New administrator is a screen of its own** (`/administrators/new`), not a side panel, and sets up their whole
+  access at once: their account; a server-wide role or none (*workspaces only*); a role in each workspace; **What they
+  can do**, area by area for each workspace; **Data access**, the connections their roles let them run SQL on, in each
+  workspace; and their first token - its label and expiry, or none, and an SSO link at their next sign-in. A summary
+  beside the tabs cautions what is broad (an owner, a server-wide role that runs SQL everywhere, a token that never
+  expires). Their workspace roles are given after they are created; one that fails is listed, and the rest stand.
+  Editing an administrator stays in its side panel, which now offers **Workspaces only** - saving the edit of an
+  administrator with no server-wide role made them a server-wide developer.
+- **New workspace is a screen of its own** (`/workspaces/new`): its name and description; its **Members**, each
+  administrator limited to workspaces given a role there (those with a server-wide role are named as reaching it
+  already); **What members can do**, each role's areas inside it; and **Then** - back to Workspaces, open it, or open
+  it and connect its first database.
 - The Console's **MCP server** screen is rebuilt. Above its tabs, a strip: the URL clients connect to (with
   **Copy**), the process - **Check now** asks its `/health`, and says *Running, v...* (and when that differs from the
   Console's server), *Something else answers*, or *Not reachable* - how agents sign in, how many rows a result holds,

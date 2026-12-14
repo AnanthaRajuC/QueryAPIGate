@@ -364,7 +364,7 @@ export function ClaimBoundField({
 }: {
   checked: boolean;
   onChange: (on: boolean) => void;
-  where: 'above' | 'below';
+  where: 'above' | 'below' | 'in the next tabs';
 }) {
   return (
     <>

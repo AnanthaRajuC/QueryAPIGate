@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 
 import { ApiError, api, unwrap, unwrapEmpty, type Schemas } from '@/api/client';
 import { useAdministrators, useCan, useMe, useWorkspaces, type Workspace } from '@/app/data';
@@ -53,7 +53,7 @@ export function WorkspacesPage() {
   const me = useMe();
   const can = useCan();
   const list = useWorkspaces(Boolean(me.data));
-  const { openDrawer } = useFeedback();
+  const navigate = useNavigate();
   const [selected, setSelected] = useState<string | null>(null);
   const owner = Boolean(me.data) && can('workspaces.write');
   const [params] = useSearchParams();
@@ -82,7 +82,7 @@ export function WorkspacesPage() {
             id="new-workspace"
             type="button"
             className="btn primary"
-            onClick={() => openDrawer({ title: 'New workspace', content: <WorkspaceForm /> })}
+            onClick={() => navigate('/workspaces/new')}
           >
             New workspace
           </button>
@@ -213,64 +213,42 @@ function WorkspaceTable({
   );
 }
 
-function WorkspaceForm({ existing }: { existing?: Workspace }) {
-  const { closeDrawer, showError, toast } = useFeedback();
+/** Edit a workspace's description - its name stays. A new one has a screen of its own (NewWorkspacePage). */
+function WorkspaceForm({ existing }: { existing: Workspace }) {
+  const { closeDrawer, toast } = useFeedback();
   const report = useReport();
   const client = useQueryClient();
-  const [name, setName] = useState(existing?.name ?? '');
-  const [description, setDescription] = useState(existing?.description ?? '');
+  const [description, setDescription] = useState(existing.description ?? '');
   const save = useMutation({
-    mutationFn: async () => {
-      const text = description.trim() || null;
-      if (existing)
-        return unwrap(
-          await api.PATCH('/api/v1/workspaces/{name}', {
-            params: { path: { name: existing.name } },
-            body: { description: text },
-          }),
-        );
-      return unwrap(await api.POST('/api/v1/workspaces', { body: { name: name.trim(), description: text } }));
-    },
+    mutationFn: async () =>
+      unwrap(
+        await api.PATCH('/api/v1/workspaces/{name}', {
+          params: { path: { name: existing.name } },
+          body: { description: description.trim() || null },
+        }),
+      ),
     onSuccess: (workspace) => {
-      showError('');
       void client.invalidateQueries({ queryKey: ['workspaces'] });
       closeDrawer();
-      toast(existing ? `Updated ${workspace.name}` : `Created workspace ${workspace.name}`);
+      toast(`Updated ${workspace.name}`);
     },
     onError: report,
   });
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!existing && !name.trim()) {
-      showError('A name is required.', { errors: { name: 'This field is required' } });
-      return;
-    }
     save.mutate();
   };
   return (
     <form className="form" noValidate onSubmit={submit}>
-      <Field
-        id="w-name"
-        label="Name"
-        hint={existing ? undefined : "Letters, digits, '.', '_' or '-' - e.g. team-a."}
-      >
-        <input
-          id="w-name"
-          value={name}
-          placeholder="team-a"
-          autoComplete="off"
-          spellCheck={false}
-          disabled={Boolean(existing)}
-          autoFocus={!existing}
-          onChange={(e) => setName(e.target.value)}
-        />
+      <Field id="w-name" label="Name">
+        <input id="w-name" value={existing.name} disabled />
       </Field>
       <Field id="w-description" label="Description">
         <input id="w-description" value={description} onChange={(e) => setDescription(e.target.value)} />
       </Field>
       <FormActions onCancel={closeDrawer}>
         <button type="submit" className="btn primary" disabled={save.isPending}>
-          {existing ? 'Save' : 'Create workspace'}
+          Save
         </button>
       </FormActions>
     </form>
@@ -425,7 +403,8 @@ function Members({ name }: { name: string }) {
           </button>
           {admins.data && !admins.data.some((a) => !members.data?.some((m) => m.admin === a.name)) && (
             <span className="dim">
-              Every administrator is a member. <Link to="/administrators">Add an administrator</Link> first.
+              Every administrator is a member. <Link to="/administrators/new">Add an administrator</Link>{' '}
+              first.
             </span>
           )}
         </form>
