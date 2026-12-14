@@ -1078,6 +1078,22 @@ def close():
         _local.target = None
 
 
+def _create_tables(conn):
+    """Run the SQLite schema script (every statement IF NOT EXISTS, so running it again is safe). Processes starting
+    at once on a new home each run it: while one creates a table, another's statement can fail with "database schema
+    has changed" (SQLITE_SCHEMA), and that process exited. Like _wal(), try again until the busy timeout would have
+    run out."""
+    deadline = time.monotonic() + _BUSY_SECONDS
+    while True:
+        try:
+            conn.executescript(_SCHEMA)
+            return
+        except sqlite3.OperationalError as error:
+            if error.sqlite_errorcode & 0xff != sqlite3.SQLITE_SCHEMA or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.01)
+
+
 def init_schema():
     """Create every table (IF NOT EXISTS) and record the schema version - idempotent, safe to call from
     `queryapigate init` and (as a no-op after the first time) app startup. On Postgres it runs inside
@@ -1096,7 +1112,7 @@ def init_schema():
     # before the upgrade commits, and on again for everything after it. (A no-op inside a transaction, so it's here.)
     conn.execute('PRAGMA foreign_keys=OFF')
     try:
-        conn.executescript(_SCHEMA)
+        _create_tables(conn)
         with transaction() as conn:  # BEGIN IMMEDIATE: another process starting at once can't upgrade alongside
             _refuse_newer(conn)
             _upgrade(conn, postgres=False)

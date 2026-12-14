@@ -170,6 +170,34 @@ class WalSwitchTests(unittest.TestCase):
             db._wal(conn)
         self.assertEqual(conn.execute.call_count, 1)
 
+    # Then each runs the schema script: one creating a table can fail another's statement with "database schema has
+    # changed" - 1 process of 4 in this class's last test, twice on CI (2026-12-13 and 12-14)
+
+    def schema_changed(self):
+        error = sqlite3.OperationalError('database schema has changed')
+        error.sqlite_errorcode = sqlite3.SQLITE_SCHEMA
+        return error
+
+    def test_a_schema_change_under_the_script_runs_it_again(self):
+        conn = mock.Mock()
+        conn.executescript.side_effect = [self.schema_changed(), self.schema_changed(), None]
+        db._create_tables(conn)
+        self.assertEqual(conn.executescript.call_count, 3)
+        self.assertEqual({c.args for c in conn.executescript.call_args_list}, {(db._SCHEMA,)})
+
+    def test_the_script_only_until_the_busy_timeout_would_have_run_out(self):
+        conn = mock.Mock()
+        conn.executescript.side_effect = self.schema_changed()
+        with mock.patch.object(db, '_BUSY_SECONDS', 0.05), self.assertRaises(sqlite3.OperationalError):
+            db._create_tables(conn)
+
+    def test_any_other_error_in_the_script_is_raised_at_once(self):
+        conn = mock.Mock()
+        conn.executescript.side_effect = self.busy()
+        with self.assertRaises(sqlite3.OperationalError):
+            db._create_tables(conn)
+        self.assertEqual(conn.executescript.call_count, 1)
+
     @unittest.skipIf(TEST_DATABASE_URL, 'starts processes on a SQLite home')
     def test_processes_starting_at_once_on_a_new_home_all_start(self):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

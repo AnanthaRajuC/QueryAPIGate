@@ -300,6 +300,9 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   Keys and Roles say **Read-only, writes 2 queries**, and the names show on hover. A key's page and the Access map
   say the same, and the Flow Diagram Inspector's Writes row says **through this query**. The Reach letter's hover
   reads **named, with writes**, and sorting by Access puts these keys between read-only and read/write.
+- **Processes starting at once on a new SQLite home** - `queryapigate serve` beside `queryapigate events`, say -
+  could fail one at start with `database schema has changed`, while another created the tables. Creating them is
+  now tried again until the busy timeout would have run out, as the switch to WAL already is.
 
 ## [0.59.0] - 2026-12-12
 
