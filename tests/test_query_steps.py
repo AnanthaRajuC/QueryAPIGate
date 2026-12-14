@@ -17,13 +17,18 @@ from tests.helpers import create_key, secret_of, write_connections
 ADMIN = {'X-API-Key': 'admin-key'}
 CONTACTS = {'type': 'list', 'min_items': 0, 'max_items': 1000,
             'items': {'kind': {'type': 'str', 'enum': ['phone', 'address']},
-                      'value': {'type': 'str', 'max_length': 200}}}
+                      'detail': {'type': 'str', 'max_length': 200}}}
 PARAMETERS = {'full_name': 'str', 'email': {'type': 'str', 'pattern': '[^@]+@[^@]+'}, 'contacts': CONTACTS}
 INSERT_PERSON = 'INSERT INTO qag_steps_person (full_name, email) VALUES (:full_name, :email)'
-INSERT_CONTACT = ('INSERT INTO qag_steps_contact (person_id, kind, value) '
-                  'VALUES (:person.id, :contact.kind, :contact.value)')
+INSERT_CONTACT = ('INSERT INTO qag_steps_contact (person_id, kind, detail) '
+                  'VALUES (:person.id, :contact.kind, :contact.detail)')
 SAVED = ('SELECT p.id, p.full_name, COUNT(c.kind) AS contacts FROM qag_steps_person p '
          'LEFT JOIN qag_steps_contact c ON c.person_id = p.id WHERE p.id = :person.id GROUP BY p.id, p.full_name')
+
+
+def first_row(res):
+    """A result's first row, its column names in lower case: H2 gives unquoted names in capitals."""
+    return {name.lower(): value for name, value in res.get_json()[0].items()}
 
 
 def plain(details, statements):
@@ -39,6 +44,7 @@ class StepsScenarios:
     db = None
     auto_id = 'INTEGER PRIMARY KEY'
     returning = True  # whether INSERT ... RETURNING gives the new id; else a step asks for it (last_id)
+    batched = True  # whether a plain INSERT ... VALUES step's items go as one multi-row INSERT
     last_id = None
 
     def target(self):
@@ -53,8 +59,8 @@ class StepsScenarios:
         patcher.start()
         self.addCleanup(patcher.stop)
         self.details = self.target()
+        write_connections({'crm': {**self.details, 'active': True}})  # first: H2 and JDBC read it for their classpath
         plain(self.details, self.ddl())
-        write_connections({'crm': {**self.details, 'active': True}})
         self.app = create_app()
         self.client = self.app.test_client()
         self.save('register_person', self.person_steps())
@@ -67,15 +73,18 @@ class StepsScenarios:
                 'email VARCHAR(100) NOT NULL)',
                 # table-level: MySQL ignores a REFERENCES written in a column's definition
                 'CREATE TABLE qag_steps_contact (person_id INTEGER NOT NULL, kind VARCHAR(20) NOT NULL, '
-                "value VARCHAR(200) NOT NULL CHECK (value <> 'boom'), "
+                "detail VARCHAR(200) NOT NULL CHECK (detail <> 'boom'), "
                 'FOREIGN KEY (person_id) REFERENCES qag_steps_person(id))']
 
-    def person_steps(self, contacts=None):
+    def first_steps(self):
+        """The steps that insert the person and give its new id, as `person` - however this database gives it."""
         if self.returning:
-            first = [{'name': 'person', 'sql': INSERT_PERSON + ' RETURNING id', 'returns': 'one'}]
-        else:
-            first = [{'name': 'insert_person', 'sql': INSERT_PERSON, 'returns': 'none'},
-                     {'name': 'person', 'sql': self.last_id, 'returns': 'one'}]
+            return [{'name': 'person', 'sql': INSERT_PERSON + ' RETURNING id', 'returns': 'one'}]
+        return [{'name': 'insert_person', 'sql': INSERT_PERSON, 'returns': 'none'},
+                {'name': 'person', 'sql': self.last_id, 'returns': 'one'}]
+
+    def person_steps(self, contacts=None):
+        first = self.first_steps()
         return first + [{'name': 'contacts', 'sql': INSERT_CONTACT, 'for_each': 'contacts', 'as': 'contact',
                          'returns': 'none', **(contacts or {})},
                         {'name': 'saved', 'sql': SAVED, 'returns': 'one'}]
@@ -92,12 +101,12 @@ class StepsScenarios:
 
     def call(self, name='register_person', headers=ADMIN, contacts=None, **params):
         values = {'full_name': 'Ada', 'email': 'ada@example.com',
-                  'contacts': [{'kind': 'phone', 'value': '555'}, {'kind': 'address', 'value': '1 Main St'}]
+                  'contacts': [{'kind': 'phone', 'detail': '555'}, {'kind': 'address', 'detail': '1 Main St'}]
                   if contacts is None else contacts, **params}
         return self.client.post(f'/q/{name}', json={'params': values}, headers=headers)
 
     def counts(self):
-        row = self.client.get('/q/counts', headers=ADMIN).get_json()[0]
+        row = first_row(self.client.get('/q/counts', headers=ADMIN))
         return int(row['people']), int(row['contacts'])
 
     def last_run(self, name='register_person'):
@@ -109,7 +118,8 @@ class StepsScenarios:
     def test_a_person_and_their_contacts_in_one_call(self):
         res = self.call()
         self.assertEqual(res.status_code, 200, res.get_data(as_text=True))
-        [row] = res.get_json()
+        self.assertEqual(len(res.get_json()), 1)
+        row = first_row(res)
         self.assertEqual((row['full_name'], int(row['contacts'])), ('Ada', 2))
         self.assertEqual(self.counts(), (1, 2))
         run = self.last_run()
@@ -119,25 +129,28 @@ class StepsScenarios:
 
     def test_a_child_the_database_refuses_leaves_nothing(self):
         self.call()  # one person and two contacts already there
-        res = self.call(contacts=[{'kind': 'phone', 'value': '1'}, {'kind': 'phone', 'value': 'boom'}])
+        res = self.call(contacts=[{'kind': 'phone', 'detail': '1'}, {'kind': 'phone', 'detail': 'boom'}])
         self.assertEqual(res.status_code, 500, res.get_data(as_text=True))
         body = res.get_json()
         self.assertEqual((body['code'], body['step']), ('query_failed', 'contacts'))
-        self.assertNotIn('item', body)  # sent as one INSERT: the step, not the item
+        if self.batched:
+            self.assertNotIn('item', body)  # sent as one INSERT: the step, not the item
+        else:
+            self.assertEqual(body['item'], 1)
         self.assertEqual(self.counts(), (1, 2))
         run = self.last_run()
         self.assertEqual((run['status'], run['step']), ('error', 'contacts'))
 
     def test_item_by_item_the_failing_item_is_named(self):
         self.save('register_capped', self.person_steps({'returns': 'many'}))  # rows to give back: one by one
-        res = self.call('register_capped', contacts=[{'kind': 'phone', 'value': '1'}, {'kind': 'phone',
-                                                                                       'value': 'boom'}])
+        res = self.call('register_capped', contacts=[{'kind': 'phone', 'detail': '1'}, {'kind': 'phone',
+                                                                                       'detail': 'boom'}])
         self.assertEqual(res.status_code, 500, res.get_data(as_text=True))
         self.assertEqual((res.get_json()['step'], res.get_json()['item']), ('contacts', 1))
         self.assertEqual(self.counts(), (0, 0))
 
     def test_an_item_breaking_a_rule_is_a_400_before_anything_runs(self):
-        res = self.call(contacts=[{'kind': 'phone', 'value': '1'}, {'kind': 'fax', 'value': '2'}])
+        res = self.call(contacts=[{'kind': 'phone', 'detail': '1'}, {'kind': 'fax', 'detail': '2'}])
         self.assertEqual(res.status_code, 400)
         self.assertIn('contacts[1].kind must be one of: phone, address', res.get_json()['error'])
         self.assertEqual(self.counts(), (0, 0))
@@ -145,11 +158,11 @@ class StepsScenarios:
     def test_no_items_runs_the_step_no_times(self):
         res = self.call(contacts=[])
         self.assertEqual(res.status_code, 200, res.get_data(as_text=True))
-        self.assertEqual(int(res.get_json()[0]['contacts']), 0)
+        self.assertEqual(int(first_row(res)['contacts']), 0)
         self.assertEqual(self.counts(), (1, 0))
 
     def test_many_items_in_batches(self):
-        many = [{'kind': 'phone', 'value': str(i)} for i in range(1000)]
+        many = [{'kind': 'phone', 'detail': str(i)} for i in range(1000)]
         res = self.call(contacts=many)
         self.assertEqual(res.status_code, 200, res.get_data(as_text=True))
         self.assertEqual(self.counts(), (1, 1000))
@@ -191,7 +204,7 @@ class SQLiteSteps(StepsScenarios, unittest.TestCase):
     # ---- what the other databases share: checked once, here ----
 
     def test_sqlite_checks_foreign_keys_in_steps(self):
-        orphan = [{'name': 'orphan', 'sql': "INSERT INTO qag_steps_contact (person_id, kind, value) "
+        orphan = [{'name': 'orphan', 'sql': "INSERT INTO qag_steps_contact (person_id, kind, detail) "
                                             "VALUES (:pid, 'phone', '1')", 'returns': 'none'}]
         self.save('orphan', orphan, parameters={'pid': 'int'})
         res = self.client.post('/q/orphan', json={'params': {'pid': 999}}, headers=ADMIN)
@@ -241,7 +254,7 @@ class SQLiteSteps(StepsScenarios, unittest.TestCase):
         self.addCleanup(setattr, jobs, 'AUTO_START', True)
         with mock.patch.dict(os.environ, {'QUERYAPIGATE_JOBS': '1'}):
             res = self.client.post('/q/register_person', json={'params': {
-                'full_name': 'Ada', 'email': 'a@b.c', 'contacts': [{'kind': 'phone', 'value': '1'}]}},
+                'full_name': 'Ada', 'email': 'a@b.c', 'contacts': [{'kind': 'phone', 'detail': '1'}]}},
                 headers={**ADMIN, 'Prefer': 'respond-async'})
             self.assertEqual(res.status_code, 202, res.get_data(as_text=True))
             while jobs.run_next(self.app):
@@ -278,7 +291,7 @@ class SQLiteSteps(StepsScenarios, unittest.TestCase):
         contacts = next(step for step in flow['steps'] if step['name'] == 'contacts')
         self.assertEqual((contacts['writes'], contacts['for_each'], contacts['as']), ('INSERT', 'contacts', 'contact'))
         self.assertEqual([use['name'] for use in contacts['parameters']],
-                         ['person.id', 'contact.kind', 'contact.value'])
+                         ['person.id', 'contact.kind', 'contact.detail'])
         saved = next(step for step in flow['steps'] if step['name'] == 'saved')
         self.assertIsNone(saved['writes'])
         self.assertEqual(saved['gives'], ['contacts', 'full_name', 'id'])
@@ -344,8 +357,8 @@ class StepsOverMCP(unittest.TestCase):
         return mcp_server.handle_call(self.app, self.agent, '', '10.0.0.1', tool, arguments)
 
     def person(self, tool='file_person', email='ada@example.com', **extra):
-        return self.call(tool, full_name='Ada', email=email, contacts=[{'kind': 'phone', 'value': '555'},
-                                                                       {'kind': 'address', 'value': '1 Main St'}],
+        return self.call(tool, full_name='Ada', email=email, contacts=[{'kind': 'phone', 'detail': '555'},
+                                                                       {'kind': 'address', 'detail': '1 Main St'}],
                          **extra)
 
     def counts(self):
@@ -539,6 +552,21 @@ class DottedValues(unittest.TestCase):
         self.assertEqual(steps.columns_of('SELECT LAST_INSERT_ID() AS id', 'mysql'), {'id'})
         self.assertEqual(steps.columns_of('INSERT INTO p (a) VALUES (1) RETURNING *', 'sqlite'), set())
 
+    def test_a_new_row_from_a_jdbc_database_is_read(self):
+        delta = "SELECT id AS new_id, full_name FROM FINAL TABLE (INSERT INTO p (n, note) VALUES (:n, 'a (b)'))"
+        for dialect in ('h2', 'jdbc'):
+            with self.subTest(dialect=dialect):
+                self.assertEqual(steps.columns_of(delta, dialect), {'new_id', 'full_name'})
+                self.assertEqual(steps.columns_of('INSERT INTO p (n) OUTPUT INSERTED.id VALUES (:n)', dialect), {'id'})
+                self.assertEqual(steps.columns_of('SELECT person_seq.NEXTVAL AS id FROM dual', dialect), {'id'})
+        self.assertEqual(steps.column({'ID': 7}, 'id'), 7)  # H2, Oracle and DB2 give unquoted names in capitals
+        self.assertEqual(steps.column({'id': 1, 'ID': 2}, 'ID'), 2)  # the exact name first
+        self.assertTrue(steps.has_column({'ID'}, 'id'))
+
+    def test_a_generic_jdbc_insert_is_never_batched(self):
+        self.assertIsNone(steps.batch_parts('INSERT INTO c (a) VALUES (:x)', 'jdbc'))  # Oracle has no multi-row VALUES
+        self.assertIsNotNone(steps.batch_parts('INSERT INTO c (a) VALUES (:x)', 'h2'))
+
     def test_which_inserts_are_batched(self):
         self.assertEqual(steps.batch_parts('INSERT INTO c (a, b) VALUES (:x, f(:y))', 'postgres'),
                          ('INSERT INTO c (a, b) VALUES ', '(:x, f(:y))'))
@@ -610,6 +638,62 @@ class MySQLSteps(_ServerSteps, unittest.TestCase):
 
 class MariaDBSteps(_ServerSteps, unittest.TestCase):
     db, env_var, auto_id = 'mysql', 'QUERYAPIGATE_IT_MARIADB', 'INT AUTO_INCREMENT PRIMARY KEY'
+
+
+class H2Steps(_ServerSteps, unittest.TestCase):
+    """H2 (phase 3): the new id comes from a select over the insert's data change delta table - one statement, a
+    write, whose ID column a later step reads as :person.id."""
+    db, env_var, auto_id = 'h2', 'QUERYAPIGATE_IT_H2', 'INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY'
+    returning = True  # the step that inserts the person is `person` itself
+
+    def first_steps(self):
+        return [{'name': 'person', 'sql': f'SELECT id FROM FINAL TABLE ({INSERT_PERSON})', 'returns': 'one'}]
+
+    def test_the_new_id_comes_back_in_capitals_and_is_found(self):
+        res = self.call()
+        self.assertEqual(res.status_code, 200, res.get_data(as_text=True))
+        self.assertEqual(int(res.get_json()[0]['CONTACTS']), 2)  # as H2 names it; :person.id found ID all the same
+
+    def test_each_step_that_reads_has_its_plan_checked(self):
+        res = self.client.post('/api/v1/queries/register_person/versions/1/plan', headers=ADMIN)
+        self.assertEqual(res.status_code, 200, res.get_data(as_text=True))
+        self.assertIn('Plans are checked on PostgreSQL and MySQL', res.get_json()['error'])
+
+    def test_agents_cannot_write_through_it_but_can_read(self):
+        res = self.save('agent_person', self.person_steps(), expect=400, agent_writes='insert')
+        self.assertIn(f"Agents can't write on '{self.db}' connections", res.get_json()['error'])
+        self.save('people_list', [{'name': 'people', 'sql': 'SELECT full_name FROM qag_steps_person',
+                                   'returns': 'many'}], parameters={})
+        from queryapigate import apikeys, mcp_server
+        with mock.patch.dict(os.environ, {'QUERYAPIGATE_ALLOW_WRITES': '1'}):
+            tools = {tool['name'] for tool in mcp_server.list_tools_for(apikeys.OPEN)}
+        self.assertIn('people_list', tools)
+        self.assertNotIn('register_person', tools)  # it writes, and no author marked it
+
+    def test_query_flow_has_a_lane_per_step_though_its_sql_isnt_analyzed(self):
+        flow = self.client.get('/api/v1/queries/register_person/versions/1/flow', headers=ADMIN).get_json()
+        self.assertIsNone(flow['error'])
+        self.assertEqual([(step['name'], step['writes']) for step in flow['steps']],
+                         [('person', 'INSERT'), ('contacts', 'INSERT'), ('saved', None)])
+        self.assertIn({'from': 'person', 'column': 'id', 'to': 'contacts'}, flow['links'])
+
+
+class JdbcSteps(H2Steps):
+    """A generic JDBC connection (phase 3), here H2 through its own driver jar: its items go one by one - Oracle, say,
+    has no multi-row VALUES - and its statements have no timeout of their own."""
+    db = 'jdbc'
+
+    def target(self):
+        from queryapigate import config
+        details = super().target()
+        host = details.get('host') or 'localhost'
+        if details.get('port'):
+            host = f"{host}:{details['port']}"
+        return {'db': 'jdbc', 'jar': config.h2_jar(), 'driver_class': 'org.h2.Driver',
+                'jdbc_url': f"jdbc:h2:tcp://{host}/~/{details['database']}", 'user': details.get('user'),
+                'password': details.get('password')}
+
+    batched = False
 
 
 if __name__ == '__main__':

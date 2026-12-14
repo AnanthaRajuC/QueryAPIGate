@@ -2462,7 +2462,8 @@ and on a `jdbc` or `h2` connection a change to any table re-runs every live quer
 A saved query version can hold **steps** in place of one `sql`: up to 16 statements on its connection, run in order in
 one transaction, and committed only if every step succeeds. Callers see one API, `POST /q/{name}`, as for any saved
 query. A form that saves a record and the rows that point at it - a person and their contacts, an order and its
-lines - is then atomic on PostgreSQL, MySQL, MariaDB, SQLite and DuckDB, written as plain `INSERT`s.
+lines - is then atomic on PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, H2 and other JDBC databases, written as plain
+`INSERT`s.
 
 ~~~json
 {
@@ -2521,6 +2522,18 @@ id comes from a step of its own, on the same connection and in the same transact
 
 On SQLite before 3.35, `SELECT last_insert_rowid() AS id` does the same.
 
+**The new id on H2 and other JDBC databases.** One statement can insert and give the id back as rows - read when the
+version is saved, as `RETURNING` is:
+
+| Database | The step that inserts the person and gives `person.id` |
+|---|---|
+| H2, DB2 | `SELECT id FROM FINAL TABLE (INSERT INTO person (full_name) VALUES (:full_name))` |
+| SQL Server | `INSERT INTO person (full_name) OUTPUT INSERTED.id VALUES (:full_name)` |
+| Oracle, or any with a sequence | a step `SELECT person_seq.NEXTVAL AS id FROM dual`, then the insert with `:person.id` |
+
+Each is checked as the insert it is: a caller without writes is refused it. H2, Oracle and DB2 give an unquoted
+column's name in capitals (`ID`); `:person.id` finds it all the same.
+
 **What a call does, and what it answers:**
 
 | What failed | Answer |
@@ -2544,13 +2557,18 @@ In every case nothing is changed.
   whole transaction runs once), one entry in run history listing each step's `name`, `rows` and `ms`, and a trace span
   per step. It can run as an [async job](#async-jobs), and live queries are told about each step's write.
 - **Its own connection only:** `?connection_name=` naming another is refused (`connection_fixed`).
+- **On H2 and JDBC connections** autocommit is off for the call's transaction. A generic `jdbc` connection sends a
+  `for_each` step's items one by one - Oracle, say, has no multi-row `VALUES` - and, as for any of its statements,
+  holds them to no time limit of its own: the call stops between steps once the limit has passed. Agents can't write
+  through them over MCP (as for one statement), and their plans aren't checked; Query flow lists their steps, what
+  each writes and the links between them, without the SQL analysis.
 - **Isolation** is the database's default (READ COMMITTED on PostgreSQL, REPEATABLE READ on MySQL). On SQLite, a
   steps transaction checks foreign keys (`PRAGMA foreign_keys=ON`), which SQLite otherwise leaves off. MySQL enforces a
   foreign key written at table level, `FOREIGN KEY (person_id) REFERENCES person(id)`, and ignores one written inside a
   column's definition.
 - **Not with** `cache_ttl`, `keyset` or `column_types`, and not streamed, paged by cursor, live or exported. A steps
-  query needs its `connection_name`, on PostgreSQL, MySQL, MariaDB, SQLite or DuckDB, and uses only bound `:name`
-  values, not `{name}` text placeholders.
+  query needs its `connection_name` - not ClickHouse, Trino or MongoDB - and uses only bound `:name` values, not
+  `{name}` text placeholders.
 - **Over MCP** a steps query is a tool, as any saved query is. One whose steps all read answers with its first page of
   rows. One with a step that writes runs only as an agent's write
   ([write tools](MCP.md#write-tools-agents-that-write-approved-by-a-person)): its author sets `agent_writes`, each
@@ -3596,7 +3614,7 @@ An error with no more specific code gets the one for its status: `invalid_reques
 | `sql_required` | 400 | No SQL given |
 | `connection_required` | 400 | No connection named, and the saved query has none |
 | `connection_fixed` | 400 | A [query with steps](#query-steps) runs on its own connection only - not on another named in the call |
-| `steps_unsupported` | 400 | A [query with steps](#query-steps) is on a connection whose database can't run them (PostgreSQL, MySQL, MariaDB, SQLite and DuckDB can) |
+| `steps_unsupported` | 400 | A [query with steps](#query-steps) is on a connection whose database can't run them (PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, H2 and JDBC can) |
 | `not_exportable` | 400 | A [query with steps](#query-steps) can't be the query of an export |
 | `collection_required` | 400 | No collection named |
 | `table_required` | 400 | `/table_ddl` without `table` |

@@ -75,6 +75,10 @@ def _validate_agent_steps(data, mode, ceiling, query_steps):
     - when it has none, to 1, or to its list's max_items for a for_each step (steps.with_agent_ceilings())."""
     if ceiling is not None:
         raise ApiError('With steps, max_affected_rows is set on each step, not on the query', code='invalid_body')
+    connection = store.read_connections().get(data.get('connection_name') or '')
+    if connection is not None and connection.get('db') not in AGENT_WRITE_DIALECTS:
+        raise ApiError(f"Agents can't write on '{connection.get('db')}' connections - only "
+                       f"{', '.join(AGENT_WRITE_DIALECTS)}", code='invalid_body')
     allowed = ('insert',) if mode == 'insert' else AGENT_WRITE_STATEMENTS
     writing = [step for step in query_steps if not sqltools.is_read_only(steps.flatten(step['sql']))]
     if not writing:
@@ -86,10 +90,6 @@ def _validate_agent_steps(data, mode, ceiling, query_steps):
             what, where = ('an INSERT', ' in insert mode') if mode == 'insert' else ('an INSERT, UPDATE or DELETE', '')
             raise ApiError(f"Step '{step['name']}' of an agent-writable query{where} must read, or be {what} and "
                            'nothing else', code='invalid_body')
-    connection = store.read_connections().get(data.get('connection_name') or '')
-    if connection is not None and connection.get('db') not in AGENT_WRITE_DIALECTS:
-        raise ApiError(f"Agents can't write on '{connection.get('db')}' connections - only "
-                       f"{', '.join(AGENT_WRITE_DIALECTS)}", code='invalid_body')
     return {'agent_writes': mode}
 
 
@@ -301,8 +301,8 @@ def _steps_dialect(connection_name):
     except ApiError:
         return None
     if dialect not in steps.DIALECTS:
-        raise ApiError(f"Steps run on PostgreSQL, MySQL, MariaDB, SQLite and DuckDB connections - '{connection_name}' "
-                       f"is {dialect}", code='invalid_body')
+        raise ApiError(f"Steps run on PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, H2 and JDBC connections - "
+                       f"'{connection_name}' is {dialect}", code='invalid_body')
     return dialect
 
 

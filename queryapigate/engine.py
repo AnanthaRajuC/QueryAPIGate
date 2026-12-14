@@ -465,7 +465,8 @@ def check_steps(saved, connection_name, allow_writes=True, allowed_write_ops=Non
     details = _sql_connection(connection_name)
     dialect = details['db']
     if dialect not in STEPS_RUNNERS:
-        raise ApiError(f"Steps run on PostgreSQL, MySQL, MariaDB, SQLite and DuckDB connections - not on '{dialect}'",
+        raise ApiError(f"Steps run on PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, H2 and JDBC connections - not on "
+                       f"'{dialect}'",
                        400, code='steps_unsupported')
     default_catalog, default_schema = _table_defaults(details)
     sqls = []

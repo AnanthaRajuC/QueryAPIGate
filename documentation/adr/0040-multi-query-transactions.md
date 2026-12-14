@@ -155,7 +155,7 @@ all back:
   and with them off a child pointing at no parent is accepted. Other SQLite writes, agent writes among them, keep
   today's behaviour.
 - **First on** PostgreSQL, MySQL/MariaDB, SQLite and DuckDB, the databases `WRITE_RUNNERS` already covers. Saving
-  steps on ClickHouse, Trino or MongoDB is refused; JDBC connections come in a later phase.
+  steps on ClickHouse, Trino or MongoDB is refused; H2 and generic JDBC connections came in phase 3.
 
 ### 6. What applies, as for any saved query
 
@@ -193,7 +193,8 @@ History shows a run's steps; Approvals shows a write request's.
 ### 8. Experimental, in phases
 
 Listed in `experimental.py` as `query_steps`. Phases 1 and 2 were built on one branch and ship together, in one
-release, so the first release with steps has them over MCP and in the Console too; phase 3 comes when it is asked for.
+release, so the first release with steps has them over MCP and in the Console too; phase 3 followed on its own
+branch.
 
 1. Steps, `returns`, values from earlier steps, lists of objects, `for_each` (batched where it can be); served on
    `/q/` and as async jobs, on PostgreSQL, MySQL/MariaDB, SQLite and DuckDB. Created through the API and `config`;
@@ -201,7 +202,14 @@ release, so the first release with steps has them over MCP and in the Console to
    values in the query string.
 2. MCP tools and approval, the Console's steps editor and Query flow, and plan checks per step. `"result": "*"` (every
    step's rows) waits until use shows the need.
-3. JDBC connections.
+3. H2 and generic JDBC connections. Autocommit is off for the call's transaction and on again before the connection
+   goes back to the pool. The new id comes from one statement where the database has one - `SELECT ... FROM FINAL
+   TABLE (INSERT ...)` on H2 and DB2, `OUTPUT INSERTED.id` on SQL Server, read at save as `RETURNING` is - or from a
+   sequence step (Oracle). A column named in capitals (`ID`) is found as `:person.id`. A generic `jdbc` connection's
+   items go one by one, since Oracle has no multi-row `VALUES` and batch update counts differ between drivers; its
+   statements have no time limit of their own, as today, so the call stops between steps. H2 holds each to the limit.
+   Agents still can't write on either (ADR 0008), and plans aren't checked on them. Tested in CI on H2, and on H2
+   through its own driver jar as a generic `jdbc` connection.
 
 No store schema change: a version keeps its fields as JSON (`saved_query_versions.fields_json`), and `steps` and
 `result` are fields like `sql_query`.
