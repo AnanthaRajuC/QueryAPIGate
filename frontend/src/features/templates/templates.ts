@@ -1,4 +1,5 @@
 import type { QueryVersionInput } from '@/features/repository/api';
+import type { QueryStep } from '@/features/repository/stepsModel';
 import type { MaskRule } from '@/features/access/maskRules';
 
 // API templates: common shapes of a saved query, each built from a connection's table and a few choices, then opened
@@ -8,12 +9,15 @@ import type { MaskRule } from '@/features/access/maskRules';
 // columns and the row count never changes - or one picked by hand, said to be unchecked.
 // The Events ones read a table of events - a feed, a timeline, counts, each thing's latest - or set up the server's
 // own: an async job or a live query, and a webhook New webhook opens filled in once the API is saved.
+// The Insert ones write: a row and the id it was given, a record and its children in one transaction, many rows at
+// once - each as steps (ADR 0040), which give a new row's id back however the database does.
 // The example scenarios (EXAMPLE_SCENARIOS) are whole setups on the sample database, loaded by the server.
 
-export type Category = 'read' | 'events' | 'agents' | 'delivery';
+export type Category = 'read' | 'insert' | 'events' | 'agents' | 'delivery';
 
 export const CATEGORIES: { id: Category; label: string }[] = [
   { id: 'read', label: 'Read' },
+  { id: 'insert', label: 'Insert' },
   { id: 'events', label: 'Events' },
   { id: 'agents', label: 'For agents' },
   { id: 'delivery', label: 'Delivery' },
@@ -81,7 +85,8 @@ export type Ask =
   | 'entity'
   | 'group'
   | 'bucket'
-  | 'notify';
+  | 'notify'
+  | 'child';
 
 export interface Choices {
   /** Related tables, in the order they were added. */
@@ -108,6 +113,16 @@ export interface Choices {
   bucket: 'hour' | 'day';
   /** Async report, live status: make a webhook once it's saved. */
   notify: boolean;
+  /** A record and its children: the table whose foreign key points to this one, and the columns each child gives. */
+  child: ChildTable | null;
+  childColumns: string[];
+}
+
+/** A table whose foreign key `column` points to `to` of the table a template writes. */
+export interface ChildTable {
+  table: Table;
+  column: string;
+  to: string;
 }
 
 /** A webhook to make once the API is saved: New webhook opens with these, only this query's events. */
@@ -121,8 +136,12 @@ export interface WebhookStarter {
 export interface Built {
   name: string;
   description: string;
+  /** One statement - or '' when the API is `steps`, run in one transaction (ADR 0040). */
   sql: string;
-  parameters: Record<string, ParamRule>;
+  steps?: QueryStep[];
+  /** The step whose rows a call answers with, when not the last. */
+  result?: string;
+  parameters: Record<string, ParamRule | ListRule>;
   tags: string[];
   keyset?: string[];
   mask?: MaskRule[];
@@ -149,6 +168,16 @@ export interface ParamRule {
   description?: string;
 }
 
+/** A list of objects (ADR 0040): each item's fields, checked before anything runs - what a for_each step runs for. */
+export interface ListRule {
+  type: 'list';
+  items: Record<string, ParamRule>;
+  min_items: number;
+  max_items: number;
+  required: boolean;
+  description: string;
+}
+
 export interface Template {
   id: string;
   name: string;
@@ -164,8 +193,8 @@ export interface Template {
   labels?: Partial<Record<Ask, [string, string]>>;
   /** The server settings it needs on, for these choices. */
   needs?: (c: Choices) => Need[];
-  /** Why these choices can't make an API yet, if they can't. */
-  problem?: (table: Table, c: Choices) => string | undefined;
+  /** Why these choices can't make an API yet, if they can't - on this connection's kind of database. */
+  problem?: (table: Table, c: Choices, dialect?: string) => string | undefined;
   build: (dialect: string | undefined, table: Table, c: Choices) => Built;
 }
 
@@ -466,6 +495,132 @@ export function removeJoin(base: Table, c: Choices, alias: string): Choices {
   };
 }
 
+// ---- Inserting rows (ADR 0040 steps) ----
+
+/** The kinds of connection steps run on (steps.DIALECTS); MariaDB connections are 'mysql'. */
+const STEPS_DIALECTS = new Set(['postgres', 'mysql', 'sqlite', 'duckdb', 'h2', 'jdbc']);
+const NO_STEPS =
+  'Inserts run as steps, on PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, H2 and JDBC connections - not on this one.';
+/** Those that give an inserted row's columns back with RETURNING. */
+const RETURNING = new Set(['postgres', 'sqlite', 'duckdb']);
+/** Writes are off on a server until this is on - and a key needs write access too. */
+const WRITES: Need[] = [{ env: 'QUERYAPIGATE_ALLOW_WRITES', what: 'Writes' }];
+/** Items a list of rows takes at most in one call. */
+const MAX_ROWS = 1000;
+
+/** The key the database makes for a new row, as far as the schema says: a single whole-number primary key. */
+export function generatedKey(table: Table) {
+  const pk = table.columns.filter((c) => c.primary_key);
+  return pk.length === 1 && isWhole(pk[0]!) ? pk[0]!.name : undefined;
+}
+
+/** The columns an insert gives by default: all but the key the database makes. */
+export const writable = (table: Table) =>
+  table.columns.filter((c) => c.name !== generatedKey(table)).map((c) => c.name);
+
+/** The tables whose foreign key points to `base` (not `base` itself): the children a record can be inserted with. */
+export function childTables(base: Table, tables: Table[]): ChildTable[] {
+  const found: ChildTable[] = [];
+  tables.forEach((table) => {
+    if (table === base || (table.name === base.name && (table.schema ?? null) === (base.schema ?? null)))
+      return;
+    table.columns.forEach((col) => {
+      const fk = col.foreign_key;
+      if (typeof fk?.table !== 'string' || fk.table !== base.name) return;
+      const to = typeof fk.column === 'string' && fk.column ? fk.column : primaryKey(base)[0];
+      if (to && base.columns.some((c) => c.name === to)) found.push({ table, column: col.name, to });
+    });
+  });
+  return found;
+}
+
+/** A child's columns an item gives by default: all but its generated key and the one that points to the parent. */
+export const childWritable = (child: ChildTable) =>
+  writable(child.table).filter((name) => name !== child.column);
+
+/** A value's rule: typed as its column, required when the column takes no NULL. */
+const valueRule = (col: Column, description: string): ParamRule => ({
+  type: paramType(col.type),
+  ...(col.nullable === false ? { required: true } : { required: false }),
+  description,
+});
+
+const insertSql = (dialect: string | undefined, table: Table, columns: string[], values: string[]) =>
+  lines(
+    `INSERT INTO ${tableRef(dialect, table)} (${columns.map((n) => ident(dialect, n)).join(', ')})`,
+    `VALUES (${values.join(', ')})`,
+  );
+
+/** Steps that insert one row and give back its `back` columns, the way the database does - RETURNING, FINAL TABLE,
+ * or LAST_INSERT_ID() and a read in the same transaction - as one row of the step `name`. `back` is null when this
+ * connection can't give them back: no key to find the row by, or a JDBC database the template can't tell. */
+function insertOne(
+  dialect: string | undefined,
+  table: Table,
+  columns: string[],
+  values: string[],
+  name: string,
+  back: string[],
+): { steps: QueryStep[]; back: string[] | null } {
+  const insert = insertSql(dialect, table, columns, values);
+  const list = back.map((n) => ident(dialect, n)).join(', ');
+  if (!back.length) return { steps: [{ name, sql: insert, returns: 'none' }], back: [] };
+  if (RETURNING.has(dialect ?? ''))
+    return { steps: [{ name, sql: `${insert}\nRETURNING ${list}`, returns: 'one' }], back };
+  if (dialect === 'h2') {
+    const inner = insert.replace(/\n/g, '\n  ');
+    return {
+      steps: [{ name, sql: `SELECT ${list}\nFROM FINAL TABLE (\n  ${inner}\n)`, returns: 'one' }],
+      back,
+    };
+  }
+  // the key the row is found by: the one it was given, or the one MySQL made
+  const pk = primaryKey(table);
+  const gen = generatedKey(table);
+  const given = pk.length > 0 && pk.every((k) => columns.includes(k));
+  const where = given
+    ? pk.map((k) => `${ident(dialect, k)} = ${values[columns.indexOf(k)]}`).join(' AND ')
+    : dialect === 'mysql' && gen
+      ? `${ident(dialect, gen)} = LAST_INSERT_ID()`
+      : '';
+  if (!where) return { steps: [{ name, sql: insert, returns: 'none' }], back: null };
+  return {
+    steps: [
+      { name: `insert_${name}`, sql: insert, returns: 'none' },
+      { name, sql: `SELECT ${list}\nFROM ${tableRef(dialect, table)}\nWHERE ${where}`, returns: 'one' },
+    ],
+    back,
+  };
+}
+
+/** Whether an insert of these columns can give the new row's columns back on this connection (insertOne). */
+function canGiveBack(dialect: string | undefined, table: Table, columns: string[]) {
+  if (RETURNING.has(dialect ?? '') || dialect === 'h2') return true;
+  const pk = primaryKey(table);
+  if (pk.length > 0 && pk.every((k) => columns.includes(k))) return true;
+  return dialect === 'mysql' && Boolean(generatedKey(table));
+}
+
+/** Why a JDBC connection's insert can't give a new key back, and how to write one that does. */
+const jdbcKeyNote = (table: Table, key: string) =>
+  `On a JDBC connection the template can't tell how your database gives ${table.name}'s new ${key} back - ` +
+  'write that step yourself: OUTPUT INSERTED.' +
+  key +
+  ' on SQL Server, SELECT ' +
+  key +
+  ' FROM FINAL TABLE (INSERT ...) on DB2, a sequence step on Oracle.';
+
+/** A parameter name for each column, none taken twice. */
+function namesFor(columns: string[], taken: string[] = []) {
+  const used = new Set(taken);
+  return columns.map((col) => {
+    let name = paramName(col);
+    while (used.has(name)) name = `${name}_2`;
+    used.add(name);
+    return name;
+  });
+}
+
 // ---- The templates ----
 
 const NO_KEY = 'Pick a column to order by: this table has no primary key to page on.';
@@ -671,6 +826,209 @@ export const TEMPLATES: Template[] = [
         notes: [
           'Then, in Access, make a role granted the “partner” collection, and a key from it to hand over.',
           ...joinNotes(src),
+        ],
+      };
+    },
+  },
+  {
+    id: 'insert-row',
+    name: 'Insert a row',
+    line: 'Adds one row from the values a caller gives, and answers with the key the database gave it.',
+    category: 'insert',
+    chips: ['insert', 'new id', 'steps'],
+    flow: ['Key', 'API', 'Database'],
+    asks: ['columns'],
+    joins: false,
+    labels: {
+      columns: ['What a caller gives', 'A value for each of these columns; the rest take their default.'],
+    },
+    needs: () => WRITES,
+    problem: (_table, _c, dialect) => (dialect && !STEPS_DIALECTS.has(dialect) ? NO_STEPS : undefined),
+    build(dialect, table, c) {
+      const columns = table.columns.filter((col) => c.columns.includes(col.name));
+      const names = namesFor(columns.map((col) => col.name));
+      const row = paramName(table.name);
+      const pk = primaryKey(table);
+      const made = insertOne(
+        dialect,
+        table,
+        columns.map((col) => col.name),
+        names.map((n) => `:${n}`),
+        row,
+        pk,
+      );
+      const parameters = Object.fromEntries(
+        columns.map((col, i) => [names[i]!, valueRule(col, `The new row's ${col.name}`)]),
+      );
+      const gives = made.back?.length ? made.back.join(', ') : '';
+      return {
+        name: queryName(table, 'create'),
+        description: gives
+          ? `Adds a row to ${table.name} and gives back its ${gives}`
+          : `Adds a row to ${table.name}`,
+        sql: '',
+        steps: made.steps,
+        parameters,
+        tags: ['insert'],
+        extra: {},
+        notes: [
+          ...(!pk.length ? [`${table.name} has no primary key: a call answers with no rows.`] : []),
+          ...(made.back === null ? [jdbcKeyNote(table, pk.join(', '))] : []),
+          'It writes: give it to keys with write access only, and set a rate limit before callers find it.',
+        ],
+      };
+    },
+  },
+  {
+    id: 'parent-children',
+    name: 'A record and its children',
+    line: 'An order and its lines, a customer and addresses: the record, then each child with its new id, in one transaction.',
+    category: 'insert',
+    chips: ['insert', 'for each', 'one transaction'],
+    flow: ['Key', 'API', 'Steps', 'Database'],
+    asks: ['columns', 'child'],
+    joins: false,
+    labels: {
+      columns: ['What the record gives', 'A value for each of these columns; the rest take their default.'],
+    },
+    needs: () => WRITES,
+    problem(table, c, dialect) {
+      if (dialect && !STEPS_DIALECTS.has(dialect)) return NO_STEPS;
+      if (!c.child)
+        return `No table refers to ${table.name} with a foreign key: there are no children to insert.`;
+      if (!c.childColumns.length) return `Pick at least one column each ${c.child.table.name} gives.`;
+      const to = c.child.to;
+      if (c.columns.includes(to) || canGiveBack(dialect, table, c.columns)) return undefined;
+      return dialect === 'jdbc'
+        ? `On a JDBC connection the template can't tell how the database gives ${table.name}'s new ${to} back: ` +
+            `pick ${to} in What the record gives, for the caller to give it - or write that step yourself in New API.`
+        : `This connection can't give a new ${table.name}'s ${to} back here: pick ${to} in What the record gives, ` +
+            'for the caller to give it.';
+    },
+    build(dialect, table, c) {
+      const child = c.child!;
+      const columns = table.columns.filter((col) => c.columns.includes(col.name));
+      const names = namesFor(columns.map((col) => col.name));
+      const parent = paramName(table.name);
+      const givenTo = columns.findIndex((col) => col.name === child.to);
+      const made = insertOne(
+        dialect,
+        table,
+        columns.map((col) => col.name),
+        names.map((n) => `:${n}`),
+        parent,
+        givenTo >= 0 ? primaryKey(table) : [...new Set([...primaryKey(table), child.to])],
+      );
+      // the children's list: named for their table, unless a value or a step already is
+      const steps = made.steps.map((s) => s.name);
+      let list = paramName(child.table.name);
+      if ([...names, ...steps].includes(list)) list = `${list}_items`;
+      const item = [...steps, list].includes('item') ? 'each' : 'item';
+      const childCols = child.table.columns.filter((col) => c.childColumns.includes(col.name));
+      const fields = namesFor(childCols.map((col) => col.name));
+      const linkTo = givenTo >= 0 ? `:${names[givenTo]}` : `:${parent}.${child.to}`;
+      const insertChildren: QueryStep = {
+        name: `${paramName(child.table.name)}_rows`,
+        sql: insertSql(
+          dialect,
+          child.table,
+          [child.column, ...childCols.map((col) => col.name)],
+          [linkTo, ...fields.map((f) => `:${item}.${f}`)],
+        ),
+        returns: 'none',
+        for_each: list,
+        as: item,
+      };
+      const parameters: Record<string, ParamRule | ListRule> = {
+        ...Object.fromEntries(
+          columns.map((col, i) => [names[i]!, valueRule(col, `The new row's ${col.name}`)]),
+        ),
+        [list]: {
+          type: 'list',
+          items: Object.fromEntries(childCols.map((col, i) => [fields[i]!, valueRule(col, col.name)])),
+          min_items: 0,
+          max_items: MAX_ROWS,
+          required: false,
+          description: `The ${child.table.name} rows to add with it`,
+        },
+      };
+      const answers = made.steps[made.steps.length - 1]!;
+      const back = made.back?.length ? made.back.join(', ') : '';
+      return {
+        name: queryName(table, `with_${paramName(child.table.name)}`),
+        description: `Adds a row to ${table.name} and its ${child.table.name} rows in one transaction${back ? `, giving back its ${back}` : ''}`,
+        sql: '',
+        steps: [...made.steps, insertChildren],
+        result: answers.returns === 'one' ? answers.name : undefined,
+        parameters,
+        tags: ['insert'],
+        extra: {},
+        notes: [
+          `Each ${child.table.name} row is one item of ${list}, with its ${child.column} set to the new ${table.name}'s ${child.to}: all of them are written, or none.`,
+          ...(dialect === 'jdbc'
+            ? []
+            : [`The ${child.table.name} rows go in as one batched INSERT, not one a row.`]),
+          'It writes: give it to keys with write access only, and set a rate limit before callers find it.',
+        ],
+      };
+    },
+  },
+  {
+    id: 'bulk-insert',
+    name: 'Bulk insert',
+    line: 'Many rows in one call, as one batched INSERT in one transaction: all of them are written, or none.',
+    category: 'insert',
+    chips: ['insert', 'batch', 'one transaction'],
+    flow: ['Key', 'API', 'Steps', 'Database'],
+    asks: ['columns'],
+    joins: false,
+    labels: {
+      columns: [
+        'What each row gives',
+        'A field of each row for each of these columns; the rest take their default.',
+      ],
+    },
+    needs: () => WRITES,
+    problem: (_table, _c, dialect) => (dialect && !STEPS_DIALECTS.has(dialect) ? NO_STEPS : undefined),
+    build(dialect, table, c) {
+      const columns = table.columns.filter((col) => c.columns.includes(col.name));
+      const fields = namesFor(columns.map((col) => col.name));
+      return {
+        name: queryName(table, 'bulk_insert'),
+        description: `Adds many rows to ${table.name} in one transaction`,
+        sql: '',
+        steps: [
+          {
+            name: 'insert_rows',
+            sql: insertSql(
+              dialect,
+              table,
+              columns.map((col) => col.name),
+              fields.map((f) => `:row.${f}`),
+            ),
+            returns: 'none',
+            for_each: 'rows',
+            as: 'row',
+          },
+        ],
+        parameters: {
+          rows: {
+            type: 'list',
+            items: Object.fromEntries(columns.map((col, i) => [fields[i]!, valueRule(col, col.name)])),
+            min_items: 1,
+            max_items: MAX_ROWS,
+            required: true,
+            description: `The ${table.name} rows to add, at most ${MAX_ROWS.toLocaleString('en')} a call`,
+          },
+        },
+        tags: ['insert'],
+        extra: {},
+        notes: [
+          'A call answers with no rows: it worked when it answers 200.',
+          dialect === 'jdbc'
+            ? 'On a JDBC connection each row is its own INSERT, still in one transaction.'
+            : 'The rows go in as one batched INSERT per call.',
+          'It writes: give it to keys with write access only, and set a rate limit before callers find it.',
         ],
       };
     },
@@ -1075,13 +1433,14 @@ export const TEMPLATES: Template[] = [
 export const templateById = (id: string | undefined) => TEMPLATES.find((t) => t.id === id);
 
 /** A template's choices before anyone changes them, for this table. */
-export function initialChoices(template: Template, table: Table): Choices {
+export function initialChoices(template: Template, table: Table, tables: Table[] = []): Choices {
   const pk = primaryKey(table);
+  const child = template.id === 'parent-children' ? (childTables(table, tables)[0] ?? null) : null;
   const others = table.columns.filter((c) => !c.primary_key);
   const firstDate = table.columns.find(isDate)?.name ?? '';
   return {
     joins: [],
-    columns: table.columns.map((c) => c.name),
+    columns: template.category === 'insert' ? writable(table) : table.columns.map((c) => c.name),
     key: pk[0] ?? table.columns[0]?.name ?? '',
     filters: template.id === 'search' ? others.slice(0, 2).map((c) => c.name) : [],
     order:
@@ -1099,6 +1458,8 @@ export function initialChoices(template: Template, table: Table): Choices {
     group: table.columns.find((c) => !c.primary_key && KIND.test(c.name))?.name ?? '',
     bucket: 'day',
     notify: template.id === 'async-report',
+    child,
+    childColumns: child ? childWritable(child) : [],
     ...(template.id === 'event-timeline' && { order: firstDate, descending: Boolean(firstDate) }),
   };
 }

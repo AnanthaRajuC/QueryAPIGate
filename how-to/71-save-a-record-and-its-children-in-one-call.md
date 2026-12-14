@@ -193,6 +193,8 @@ PostgreSQL:
   [write tools](../documentation/MCP.md#write-tools-agents-that-write-approved-by-a-person).
 - **Edit the steps in the Console**: New version, then What it runs - Steps. Each step lists the values it uses,
   linked to the step or list they come from.
+- **Start from a template next time**: API, Templates, Insert - **A record and its children** builds these steps
+  from a table and the one whose foreign key points to it, the new key given back the way your database does.
 
 ## Clean up
 

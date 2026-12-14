@@ -111,6 +111,14 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   at `/live/<name>`). Either can make a webhook: once the API is saved, New webhook opens filled in with its
   `job.finished` or `live.changed` events, only this API's. The screen says which settings they need -
   `QUERYAPIGATE_JOBS`, `QUERYAPIGATE_LIVE_QUERIES`, `QUERYAPIGATE_WEBHOOKS` - and which are off on this server.
+- **Insert templates** (Console, API, Templates): three that write, as query steps - **insert a row** (the values a
+  caller gives, answered with the key the database gave it), **a record and its children** (the row, then each row of
+  a table whose foreign key points to it, from a list of objects, linked by the new key, in one transaction) and
+  **bulk insert** (many rows from one list, as one batched INSERT). Each gives a new row's key back the way its database
+  does: `RETURNING` on PostgreSQL, SQLite and DuckDB, `FINAL TABLE` on H2, `LAST_INSERT_ID()` read in the same
+  transaction on MySQL and MariaDB; on a generic JDBC connection the caller gives the key, or the screen says how to
+  write that step. The screen shows each step, and that they need `QUERYAPIGATE_ALLOW_WRITES`; New API opens with the
+  steps filled in.
 - **Build a query without SQL** (Console, API Designer): **Build**, beside SQL, puts a query together from choices
   as the templates do - a table and the tables its foreign keys reach (or one joined by hand), its columns or its
   totals (count, count distinct, sum, average, lowest, highest, grouped by any columns), filters (is, is not, more or
