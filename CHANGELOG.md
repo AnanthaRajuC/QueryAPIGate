@@ -285,6 +285,7 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 - **CI:** the upgrade fixtures from 0.59.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.59.0.
+- **The image:** the data plane is built with Rust 1.100.1 (from 1.100.0), in the image and in CI.
 
 ### Fixed
 
