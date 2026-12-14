@@ -1,0 +1,1 @@
+--8<-- "documentation/adr/0041-administrator-data-scopes.md"

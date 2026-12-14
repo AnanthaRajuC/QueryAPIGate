@@ -133,6 +133,7 @@ describe('API keys', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'New API key' }));
     const drawer = await screen.findByRole('form', { name: 'New API key' }); // a screen of its own, not a drawer
     await userEvent.type(within(drawer).getByLabelText('Name'), 'partner');
+    await userEvent.click(within(drawer).getByRole('tab', { name: 'Masking' })); // the sections are tabs
     await userEvent.click(within(drawer).getByRole('button', { name: 'Add a masking rule' }));
     await userEvent.type(within(drawer).getByLabelText('Masked column 1'), 'customers.email');
     await userEvent.click(within(drawer).getByRole('button', { name: 'Add a masking rule' }));
@@ -159,9 +160,12 @@ describe('API keys', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'New API key' }));
     const drawer = await screen.findByRole('form', { name: 'New API key' }); // a screen of its own, not a drawer
     await userEvent.type(within(drawer).getByLabelText('Name'), 'reporting');
+    await userEvent.click(within(drawer).getByRole('button', { name: 'Next: What it can reach →' }));
     await userEvent.click(within(drawer).getByLabelText('All connections'));
     await userEvent.click(await within(drawer).findByRole('checkbox', { name: 'lite' }));
+    await userEvent.click(within(drawer).getByRole('tab', { name: 'Limits' }));
     await userEvent.type(within(drawer).getByLabelText('Rate limit'), '10/minute');
+    await userEvent.click(within(drawer).getByRole('tab', { name: 'Network' }));
     await userEvent.type(within(drawer).getByLabelText('Allowed IPs'), '10.0.0.1, 10.0.0.2');
     await userEvent.click(within(drawer).getByRole('button', { name: 'Create key' }));
     await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true));
@@ -205,9 +209,12 @@ describe('API keys', () => {
       'It reaches every connection, and any added later.',
     );
     await userEvent.type(within(form).getByLabelText('Name'), 'reporting');
+    await userEvent.click(within(form).getByRole('tab', { name: 'What it can reach' }));
     await userEvent.click(within(form).getByLabelText('All connections'));
     await userEvent.click(await within(form).findByRole('checkbox', { name: 'lite' }));
+    await userEvent.click(within(form).getByRole('tab', { name: 'Writes and tables' }));
     await userEvent.click(within(form).getByLabelText(/^Allow writes/));
+    await userEvent.click(within(form).getByRole('tab', { name: 'Limits' }));
     await userEvent.type(within(form).getByLabelText('Rate limit'), '10/minute');
     expect(summary).toHaveTextContent('Namereporting');
     expect(summary).toHaveTextContent('Connectionslite');
@@ -316,8 +323,9 @@ describe('API keys', () => {
     await userEvent.type(within(drawer).getByLabelText('Name'), 'k');
     await waitFor(() => expect(within(drawer).getByLabelText('Start from')).toBeInTheDocument());
     await userEvent.selectOptions(within(drawer).getByLabelText('Start from'), 'analyst');
-    // the role's grants, shown in place of the fields it replaces
-    expect(await screen.findByRole('heading', { name: 'What role analyst grants' })).toBeInTheDocument();
+    // the role's grants, a tab in place of the tabs it replaces
+    expect(await within(drawer).findByRole('tab', { name: 'Role analyst' })).toBeInTheDocument();
+    expect(within(drawer).queryByRole('tab', { name: 'Limits' })).toBeNull();
     expect(within(drawer).queryByLabelText('Rate limit')).toBeNull();
     await userEvent.click(within(drawer).getByRole('button', { name: 'Create key' }));
     await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true));

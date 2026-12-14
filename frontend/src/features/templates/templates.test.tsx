@@ -196,7 +196,8 @@ describe('API templates - the screens', () => {
   it('asks for a filter before a search can be made', async () => {
     fakeBackend(baseRoutes());
     renderAt('/templates/search');
-    const filters = await screen.findByRole('group', { name: 'Filters' });
+    await userEvent.click(await screen.findByRole('tab', { name: /^What a caller may filter on/ }));
+    const filters = screen.getByRole('group', { name: 'Filters' });
     const title = within(filters).getByRole('checkbox', { name: /title/ });
     // the first two columns that aren't a primary key, picked for you (this table marks none)
     expect(title).toBeChecked();

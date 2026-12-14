@@ -48,8 +48,11 @@ test('an API key: create from explicit grants, use its secret once, revoke it', 
   await expect(page).toHaveURL(/\/console\/api-keys\/new$/);
   const form = page.getByRole('form', { name: 'New API key' });
   await form.getByLabel('Name').fill('e2e-key');
+  // its sections are tabs, one shown at a time
+  await form.getByRole('tab', { name: 'What it can reach' }).click();
   await form.getByLabel('All connections').uncheck();
   await form.getByRole('checkbox', { name: 'examples', exact: true }).check();
+  await form.getByRole('tab', { name: 'Limits' }).click();
   await form.getByLabel('Rate limit').fill('30/minute');
   await expect(form.locator('#newkey-summary')).toContainText('Connectionsexamples');
   await form.getByRole('button', { name: 'Create key' }).click();
@@ -114,6 +117,7 @@ test('a role, and a key created from it', async ({ page }) => {
   const newRole = page.getByRole('form', { name: 'New role' });
   await expect(page).toHaveURL(/\/roles\/new$/);
   await newRole.getByLabel('Name').fill('e2e-role');
+  await newRole.getByRole('tab', { name: 'Network' }).click();
   await newRole.getByLabel('Allowed IPs').fill('10.0.0.0/8');
   await expect(page.locator('#newrole-summary')).toContainText('10.0.0.0/8');
   await newRole.getByRole('button', { name: 'Create role' }).click();

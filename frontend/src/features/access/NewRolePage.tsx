@@ -8,22 +8,12 @@ import { PageTitle } from '@/components/PageTitle';
 
 import { useInvalidateAccess, useReportError } from './accessHooks';
 import { ClaimBoundField, NAME_HINT } from './forms';
-import {
-  CallerLimitFields,
-  grantsPayload,
-  initialGrants,
-  MaskFields,
-  NetworkFields,
-  RateFields,
-  ReachFields,
-  useGrantChoices,
-  WriteFields,
-  type GrantState,
-} from './grants';
-import { Cautions, Section, SummaryFacts } from './newForm';
+import { grantsPayload, initialGrants, useGrantChoices, type GrantState } from './grants';
+import { Cautions, FormTabs, SummaryFacts } from './newForm';
+import { grantTabs, useFormTabs } from './newFormTabs';
 import { summarize } from './summary';
 
-// New role, as a screen of its own (/roles/new), like New API key: the grants in sections - what it reaches, writes
+// New role, as a screen of its own (/roles/new), like New API key: the grants in tabs - what it reaches, writes
 // and tables, masking, limits, network - beside a summary of what keys made from it will be able to do, with Create
 // under it. Once created, back to Roles. Editing a role stays in its drawer.
 
@@ -37,6 +27,7 @@ export function NewRolePage() {
   const [roleName, setRoleName] = useState('');
   const [grants, setGrants] = useState<GrantState>(() => initialGrants());
   const [claimBound, setClaimBound] = useState(false);
+  const { tab, setTab, reveal } = useFormTabs('role');
 
   const payload = {
     ...grantsPayload(grants, connectionNames, queryNames),
@@ -64,7 +55,7 @@ export function NewRolePage() {
     e.preventDefault();
     if (!roleName.trim()) {
       showError('A role name is required.', { errors: { name: 'This field is required' } });
-      document.getElementById('r-name')?.focus();
+      reveal('r-name');
       return;
     }
     save.mutate();
@@ -90,40 +81,36 @@ export function NewRolePage() {
       </div>
       <form className="newkey" noValidate onSubmit={submit} aria-label="New role">
         <div className="newkey-main">
-          <Section title="Role" sub="Keys created from it are named on their own; this names the template.">
-            <Field id="r-name" label="Name" hint={NAME_HINT}>
-              <input
-                id="r-name"
-                value={roleName}
-                placeholder="reporting"
-                autoComplete="off"
-                spellCheck={false}
-                required
-                autoFocus
-                onChange={(e) => setRoleName(e.target.value)}
-              />
-            </Field>
-            <ClaimBoundField checked={claimBound} onChange={setClaimBound} where="below" />
-          </Section>
-          <Section
-            title="What it can reach"
-            sub="A connection lets it run ad-hoc SQL there; a saved query or collection, only that."
-          >
-            <ReachFields prefix="r" state={grants} onChange={setGrants} />
-          </Section>
-          <Section title="Writes and tables" sub="Writes are also capped by QUERYAPIGATE_ALLOW_WRITES.">
-            <WriteFields prefix="r" state={grants} onChange={setGrants} />
-          </Section>
-          <Section title="Masking" sub="What its results show of personal data.">
-            <MaskFields prefix="r" state={grants} onChange={setGrants} />
-          </Section>
-          <Section title="Limits" sub="Its own, within the server’s. Blank: none of its own.">
-            <RateFields prefix="r" state={grants} onChange={setGrants} />
-            <CallerLimitFields prefix="r" state={grants} onChange={setGrants} />
-          </Section>
-          <Section title="Network">
-            <NetworkFields prefix="r" state={grants} onChange={setGrants} />
-          </Section>
+          <FormTabs
+            label="New role"
+            active={tab}
+            onSelect={setTab}
+            tabs={[
+              {
+                id: 'role',
+                title: 'Role',
+                sub: 'Keys created from it are named on their own; this names the template.',
+                body: (
+                  <>
+                    <Field id="r-name" label="Name" hint={NAME_HINT}>
+                      <input
+                        id="r-name"
+                        value={roleName}
+                        placeholder="reporting"
+                        autoComplete="off"
+                        spellCheck={false}
+                        required
+                        autoFocus
+                        onChange={(e) => setRoleName(e.target.value)}
+                      />
+                    </Field>
+                    <ClaimBoundField checked={claimBound} onChange={setClaimBound} where="in the next tabs" />
+                  </>
+                ),
+              },
+              ...grantTabs('r', grants, setGrants),
+            ]}
+          />
         </div>
 
         <aside className="panel newkey-side" aria-label="Summary">

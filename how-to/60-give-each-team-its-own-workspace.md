@@ -30,7 +30,13 @@ curl -X POST http://127.0.0.1:5000/api/v1/workspaces -H 'X-API-Key: demo-key' -H
 # {"name":"payments","description":"The payments team","created_at":"2026-10-16 20:16:58","created_by":"admin","members":0}
 ```
 
-Or in the Console: **Access → Workspaces → New workspace**.
+Or in the Console: **Access → Workspaces → New workspace** opens a screen of its own, in tabs: its name and
+description, its **Members** - each administrator limited to workspaces, given a role there - **What members can do**,
+each role's areas inside it, and **Then**: back to Workspaces, open it, or open it and connect its first database.
+
+[![The New workspace screen on its Members tab: risk, Fraud and risk analytics; farah as its owner and dmitri as a developer, the other workspace-only administrators not members, and alice, bob and carol named as reaching it already through their server-wide roles; the summary beside it, with Create workspace](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-60-new-workspace.png)](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-60-new-workspace.png)
+
+*Access → Workspaces → New workspace.*
 
 [![The Workspaces screen: the payments and catalogue workspaces, payments open with its members - bea as owner, dmitri as developer](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/workspaces.png)](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/workspaces.png)
 

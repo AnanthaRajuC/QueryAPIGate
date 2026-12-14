@@ -4033,6 +4033,116 @@ body.flow-full .fg-canvas,
 .grant-filter {
   max-width: 320px;
 }
+/* The sections as tabs (newForm.tsx FormTabs): a numbered tab each, the chosen one's section under them, Back and
+   Next at its foot. */
+.newkey-tabs .subtabs {
+  margin: 0;
+  padding: 0 12px;
+}
+.newkey-step {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1px solid var(--line-strong);
+  font-size: 11px;
+  color: var(--ink-3);
+}
+.newkey-tabs .subtabs button.on .newkey-step {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--surface);
+}
+.newkey-tab-sub {
+  margin: 0;
+  padding: 14px 18px 0;
+}
+.newkey-tab-sub + .newkey-body {
+  padding-top: 12px;
+}
+.newkey-steps {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 18px 14px;
+  border-top: 1px solid var(--line);
+}
+/* New administrator and New workspace (NewAdministratorPage, NewWorkspacePage): a choice as a row of cards - a role,
+   or where to go once created - and the tables of workspace roles, what each role can do, and the databases reached. */
+.newadm-roles {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+}
+.newadm-role {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.newadm-role:hover {
+  border-color: var(--line-strong);
+}
+.newadm-role.on {
+  border-color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+.newadm-role input {
+  margin-top: 2px;
+}
+.newadm-role > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
+}
+.newadm-ws,
+.newadm-can,
+.newadm-data {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 12.5px;
+}
+.newadm-ws td,
+.newadm-can td,
+.newadm-data td {
+  padding: 8px 12px;
+}
+.newadm-ws tbody tr:last-child td,
+.newadm-can tbody tr:last-child td,
+.newadm-data tbody tr:last-child td {
+  border-bottom: 0;
+}
+.newadm-ws select {
+  width: auto;
+  min-width: 150px;
+}
+.newadm-can th {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 12px;
+}
+.newadm-note {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent, var(--ink-3));
+  border-radius: 6px;
+  font-size: 12.5px;
+}
+.newadm-note p {
+  margin: 4px 0 0;
+  color: var(--ink-2);
+}
+.newadm-failed {
+  margin-top: 12px;
+}
 .newkey-side {
   position: sticky;
   top: 76px;

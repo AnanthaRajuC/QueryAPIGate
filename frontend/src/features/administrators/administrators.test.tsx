@@ -56,11 +56,16 @@ describe('Administrators', () => {
     const row = await screen.findByText('boss@corp.com');
     expect(within(row.closest('tr')!).getByText('you')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'New administrator' }));
-    const drawer = document.getElementById('drawer')!;
-    await userEvent.type(within(drawer).getByLabelText('Name'), 'alice');
-    await userEvent.selectOptions(within(drawer).getByLabelText('Role'), 'auditor');
-    await userEvent.click(within(drawer).getByRole('button', { name: 'Create' }));
-    expect(await within(drawer).findByDisplayValue('qagadm_secret')).toBeInTheDocument();
+    // a screen of its own, its sections in tabs
+    const form = await screen.findByRole('form', { name: 'New administrator' });
+    await userEvent.type(within(form).getByLabelText('Name'), 'alice');
+    await userEvent.click(within(form).getByRole('tab', { name: /^Server-wide role/ }));
+    await userEvent.click(within(form).getByRole('radio', { name: /^Auditor/ }));
+    const summary = within(form).getByRole('complementary', { name: 'Summary' });
+    expect(summary).toHaveTextContent('Server-wideAuditor');
+    expect(summary).toHaveTextContent('Runs SQL inNowhere');
+    await userEvent.click(within(form).getByRole('button', { name: 'Create administrator' }));
+    expect(await screen.findByDisplayValue('qagadm_secret')).toBeInTheDocument();
     expect(calls.find((c) => c.method === 'POST' && c.path === '/api/v1/administrators')!.body).toEqual({
       name: 'alice',
       role: 'auditor',
@@ -72,6 +77,117 @@ describe('Administrators', () => {
     };
     expect(issued.label).toBe('first token');
     expect(issued.expires_at).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(await screen.findByRole('button', { name: 'New administrator' })).toBeInTheDocument();
+  });
+
+  it('gives a new administrator roles workspace by workspace, and shows what they can do and query', async () => {
+    const { calls } = fakeBackend({
+      ...baseRoutes(),
+      'GET /api/v1/me': () => ({
+        name: 'boss',
+        role: 'owner',
+        via: 'token',
+        capabilities: [...OWNER_CAPS, 'workspaces.read', 'workspaces.write'],
+        data_access: true,
+      }),
+      'GET /api/v1/administrators': () => ({ items: [admin('boss', 'owner')] }),
+      'GET /api/v1/workspaces': () => ({
+        items: [
+          {
+            name: 'default',
+            description: null,
+            created_at: '2026-10-01 09:00:00',
+            created_by: null,
+            members: 0,
+          },
+          {
+            name: 'team-b',
+            description: 'Billing',
+            created_at: '2026-10-01 09:00:00',
+            created_by: 'boss',
+            members: 0,
+          },
+          {
+            name: 'team-c',
+            description: null,
+            created_at: '2026-10-01 09:00:00',
+            created_by: 'boss',
+            members: 0,
+          },
+        ],
+      }),
+      'GET /w/team-b/api/v1/connections': () => ({ items: [{ name: 'billing-db', db: 'postgres' }] }),
+      'GET /w/team-c/api/v1/connections': () => ({ items: [{ name: 'crm', db: 'mysql' }] }),
+      'GET /w/default/api/v1/connections': () => ({ items: [{ name: 'lite', db: 'sqlite' }] }),
+      'POST /api/v1/administrators': () => jsonResponse(admin('maria', null, { tokens: 0 }), 201),
+      'PUT /api/v1/workspaces/team-b/members/maria': () => ({ admin: 'maria', role: 'developer' }),
+      'PUT /api/v1/workspaces/team-c/members/maria': () =>
+        jsonResponse({ error: 'No workspace named team-c', code: 'workspace_not_found' }, 404),
+      'POST /api/v1/administrators/maria/tokens': () =>
+        jsonResponse({ ...token('tok_2', 'maria'), secret: 'qagadm_m' }, 201),
+    });
+    renderAt('/administrators/new');
+    const form = await screen.findByRole('form', { name: 'New administrator' });
+    await userEvent.type(within(form).getByLabelText('Name'), 'maria');
+    await userEvent.click(within(form).getByRole('button', { name: 'Next: Server-wide role →' }));
+    await userEvent.click(within(form).getByRole('radio', { name: /^None - workspaces only/ }));
+    const summary = within(form).getByRole('complementary', { name: 'Summary' });
+    expect(summary).toHaveTextContent('They can do nothing yet');
+
+    await userEvent.click(within(form).getByRole('tab', { name: /^Workspaces/ }));
+    await userEvent.selectOptions(await within(form).findByLabelText('Role in team-b'), 'developer');
+    await userEvent.selectOptions(within(form).getByLabelText('Role in team-c'), 'auditor');
+    expect(summary).toHaveTextContent('Workspacesteam-b (Developer), team-c (Auditor)');
+    expect(summary).toHaveTextContent('Runs SQL inteam-b');
+
+    // area by area, per workspace: a workspace role never reaches the server's own settings
+    await userEvent.click(within(form).getByRole('tab', { name: 'What they can do' }));
+    const can = within(form).getByRole('table', { name: 'What they can do' });
+    const row = (area: string) => within(can).getByText(area).closest('tr')!;
+    expect(row('Run SQL')).toHaveTextContent('Run SQLEvery connection—');
+    expect(row('Settings')).toHaveTextContent('Settings——');
+
+    // the databases: team-b's connections, not team-c's (an auditor runs no SQL)
+    await userEvent.click(within(form).getByRole('tab', { name: /^Data access/ }));
+    const data = within(form).getByRole('table', { name: 'Databases they can query' });
+    expect(await within(data).findByText('billing-db')).toBeInTheDocument();
+    expect(data).not.toHaveTextContent('crm');
+    expect(within(form).getByRole('note')).toHaveTextContent('To keep someone to some databases');
+
+    await userEvent.click(within(form).getByRole('button', { name: 'Create administrator' }));
+    expect(await screen.findByDisplayValue('qagadm_m')).toBeInTheDocument();
+    expect(calls.find((c) => c.method === 'POST' && c.path === '/api/v1/administrators')!.body).toEqual({
+      name: 'maria',
+      role: null,
+      email: null,
+    });
+    expect(calls.find((c) => c.path === '/api/v1/workspaces/team-b/members/maria')!.body).toEqual({
+      role: 'developer',
+    });
+    // a role that failed is said, and the rest stand
+    expect(screen.getByRole('list', { name: 'Not done' })).toHaveTextContent('Role in team-c');
+  });
+
+  it('asks for a name on the tab that holds it', async () => {
+    fakeBackend({
+      ...baseRoutes(),
+      'GET /api/v1/me': () => ({
+        name: 'boss',
+        role: 'owner',
+        via: 'token',
+        capabilities: OWNER_CAPS,
+        data_access: true,
+      }),
+      'GET /api/v1/workspaces': () => ({ items: [] }),
+    });
+    renderAt('/administrators/new');
+    const form = await screen.findByRole('form', { name: 'New administrator' });
+    await userEvent.click(within(form).getByRole('tab', { name: 'Sign-in' }));
+    await userEvent.click(within(form).getByRole('button', { name: 'Create administrator' }));
+    expect(within(form).getByRole('tab', { name: 'Account' })).toHaveAttribute('aria-selected', 'true');
+    expect(within(form).getByLabelText('Name')).toHaveFocus();
   });
 
   it('lists each one with role, workspaces, status and dates, and opens their activity from the audit log', async () => {

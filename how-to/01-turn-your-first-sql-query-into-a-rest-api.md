@@ -85,9 +85,10 @@ here is saved yet.
 
 Click **Save as API**, in the toolbar beside **Run**. It opens the **New API** screen with what you tried
 already in it: the SQL, `examples` as its connection, and `query_parameters` holding `{"rating": {"type": "str"}}` -
-each parameter typed as you ran it. **← API Designer** at the top takes you back with your query as you left it.
+each parameter typed as you ran it. Its sections are tabs - the API, what it runs, parameters, collection and tags,
+results - with **Next** at the foot of each. **← API Designer** at the top takes you back with your query as you left it.
 
-[![The New API screen opened from API Designer: Filename films_by_rating, Author and the description filled in, Default connection examples, this guide's SQL under What it runs, and the Summary on the right - GET /q/films_by_rating, examples (sqlite), :rating - with Cancel, Save as draft and Save](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-01-save-as-api.png)](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-01-save-as-api.png)
+[![The New API screen opened from API Designer, its API tab: Filename films_by_rating, Author and the description filled in, Default connection examples; tabs for What it runs, Parameters (1), Collection and tags and Results beside it, and the Summary on the right - GET /q/films_by_rating, examples (sqlite), :rating - with Cancel, Save as draft and Save](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-01-save-as-api.png)](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-01-save-as-api.png)
 
 *New API, filled in from API Designer.*
 

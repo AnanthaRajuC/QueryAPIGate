@@ -238,11 +238,13 @@ describe('API templates - joins on the screen', () => {
     expect(screen.getByLabelText('SQL')).toHaveTextContent('JOIN film ON film.film_id = rental.film_id');
     const joined = screen.getByRole('list', { name: 'Joined tables' });
     expect(joined).toHaveTextContent('JOIN film');
+    await userEvent.click(screen.getByRole('tab', { name: /^What it answers/ })); // the choices are tabs
     const columns = screen.getByRole('group', { name: 'Columns' });
     expect(within(columns).getByRole('checkbox', { name: 'film.title' })).toBeChecked();
     expect(within(columns).getByRole('checkbox', { name: 'film.film_id' })).not.toBeChecked(); // the key it joins on
     await userEvent.click(within(columns).getByRole('checkbox', { name: 'film.title' }));
     expect(screen.getByLabelText('SQL')).not.toHaveTextContent('film.title');
+    await userEvent.click(screen.getByRole('tab', { name: /^Where it reads/ }));
     await userEvent.click(screen.getByRole('button', { name: 'Remove join: film' }));
     expect(screen.getByLabelText('SQL')).toHaveTextContent(/^SELECT \* FROM rental$/);
   });
