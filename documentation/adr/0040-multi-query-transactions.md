@@ -209,7 +209,8 @@ branch.
    items go one by one, since Oracle has no multi-row `VALUES` and batch update counts differ between drivers; its
    statements have no time limit of their own, as today, so the call stops between steps. H2 holds each to the limit.
    Agents still can't write on either (ADR 0008), and plans aren't checked on them. Tested in CI on H2, and on H2
-   through its own driver jar as a generic `jdbc` connection.
+   through its own driver jar as a generic `jdbc` connection; checked on SQL Server 2022 through Microsoft's driver
+   (13.6) on 2026-12-14, with `OUTPUT INSERTED.id` (`QUERYAPIGATE_IT_SQLSERVER`, not in CI).
 
 No store schema change: a version keeps its fields as JSON (`saved_query_versions.fields_json`), and `steps` and
 `result` are fields like `sql_query`.
@@ -296,6 +297,21 @@ steps through `/q/`. Steps meet the bar set for the spike: within 1.5x of the CT
 On a local database, a round trip costs about 0.06 ms. Across a network it costs more, say 0.5 ms, and then each
 statement counts: a statement per contact puts steps near 2x the CTE, while contacts sent in one round trip keep
 them near 1.4x. That is why `for_each` is batched where it can be.
+
+**Measured as built (2026-12-14, after phase 3).** `benchmarks/steps.py` saves a person and N contacts through `/q/`,
+on the same pinned setup, p50 in ms
+([the benchmark](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/benchmarks/README.md)):
+
+| PostgreSQL 16 | N = 2 | N = 10 | N = 100 |
+|---|---|---|---|
+| Steps, contacts batched | 1.72 | 1.85 | 3.75 |
+| Steps, a statement per contact | 1.67 | 2.22 | 7.87 |
+| A writable CTE | 1.61 | 1.86 | 2.27 |
+| N + 2 separate calls | 6.28 | 20.81 | 164.63 |
+
+Steps are within 1.1x of the CTE up to 10 contacts and 1.65x at 100, where the CTE parses one JSON value inside the
+database and steps bind 300 values; batching halves their cost there. MySQL 8.4 and SQLite have the same shape: one
+steps call is 3x to 60x faster than separate calls as N grows.
 
 ## Reference: ways to insert today
 

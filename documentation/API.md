@@ -2561,7 +2561,8 @@ In every case nothing is changed.
   `for_each` step's items one by one - Oracle, say, has no multi-row `VALUES` - and, as for any of its statements,
   holds them to no time limit of its own: the call stops between steps once the limit has passed. Agents can't write
   through them over MCP (as for one statement), and their plans aren't checked; Query flow lists their steps, what
-  each writes and the links between them, without the SQL analysis.
+  each writes and the links between them, without the SQL analysis. Tested on H2, and on SQL Server 2022 through
+  Microsoft's JDBC driver.
 - **Isolation** is the database's default (READ COMMITTED on PostgreSQL, REPEATABLE READ on MySQL). On SQLite, a
   steps transaction checks foreign keys (`PRAGMA foreign_keys=ON`), which SQLite otherwise leaves off. MySQL enforces a
   foreign key written at table level, `FOREIGN KEY (person_id) REFERENCES person(id)`, and ignores one written inside a
