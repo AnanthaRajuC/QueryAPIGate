@@ -21,7 +21,7 @@ from pathlib import Path
 from . import config, duckfiles, store
 from .errors import ApiError
 from .pool import Session, close_pooled_connections
-from .sqltools import bind_parameters, inline_parameters, is_paginated, paginate
+from .sqltools import bind_parameters, inline_parameters, is_paginated, is_read_only, paginate
 
 log = logging.getLogger('queryapigate')
 
@@ -1451,3 +1451,118 @@ def _with_session(driver, details, pool, run):
 
 
 WRITE_RUNNERS = {'postgres': _write_postgres, 'mysql': _write_mysql, 'sqlite': _write_sqlite, 'duckdb': _write_duckdb}
+
+
+
+# --------------------------------------------------------------------------------------
+# Steps (ADR 0040): many statements in one transaction. `work(execute)` runs them; `execute(sql, params)` returns
+# (columns, rows, affected) as _write() does. Committed when `work` returns, rolled back on any error. Each statement
+# is held to the time limit; steps.py stops between statements once the whole call's limit has passed.
+# --------------------------------------------------------------------------------------
+
+def _in_transaction(conn, work, execute):
+    try:
+        answer = work(execute)
+    except BaseException:
+        conn.rollback()
+        raise
+    conn.commit()
+    return answer
+
+
+def _steps_postgres(details, work, timeout=None, pool=None, search_path=None):
+    import psycopg2.errors
+
+    def run(session):
+        session.conn.autocommit = False  # a real transaction; the pool's reset() restores autocommit
+        with session.conn.cursor() as cursor:
+            cursor.execute(_postgres_prefix(False, timeout, search_path).rstrip('; '))
+
+            def execute(sql, params):
+                try:
+                    return _write(cursor, sql, params, 'format', 'postgres')
+                except psycopg2.errors.QueryCanceled:
+                    raise _timed_out(timeout) from None
+            return _in_transaction(session.conn, work, execute)
+    return _with_session(_Postgres(), details, pool, run)
+
+
+def _steps_mysql(details, work, timeout=None, pool=None):
+    import mysql.connector
+
+    def run(session):
+        cursor = session.conn.cursor()
+        try:
+            _set_mysql_timeout(cursor, session, timeout)
+
+            def execute(sql, params):
+                try:
+                    return _write(cursor, sql, params, 'mysql', 'mysql')
+                except mysql.connector.Error as error:
+                    if getattr(error, 'errno', None) in _MYSQL_TIMEOUT_ERRNOS:
+                        raise _timed_out(timeout) from None
+                    raise
+            return _in_transaction(session.conn, work, execute)
+        finally:
+            cursor.close()
+    return _with_session(_MySQL(), details, pool, run)
+
+
+def _steps_duckdb(details, work, timeout=None, pool=None):
+    import duckdb
+
+    def run(session):
+        conn = session.conn
+        conn.begin()  # DuckDB commits each statement by itself otherwise
+        timer = threading.Timer(timeout, conn.interrupt) if timeout else None
+        if timer:
+            timer.daemon = True
+            timer.start()
+
+        def execute(sql, params):
+            try:
+                # DuckDB answers a data change with one "Count" row: only a write's is a count, a read keeps its rows
+                return _write(conn, sql, params, 'qmark', 'duckdb', count_row=not is_read_only(sql, 'duckdb'))
+            except duckdb.InterruptException:
+                raise _timed_out(timeout) from None
+            except duckdb.PermissionException as error:
+                raise duckfiles.not_allowed(error) from None
+        try:
+            return _in_transaction(conn, work, execute)
+        finally:
+            if timer:
+                timer.cancel()
+    return _with_session(_DuckDB(), details, pool, run)
+
+
+def _steps_sqlite(details, work, timeout=None, pool=None):
+    conn = sqlite3.connect(_resolve_db_file(details, 'SQLite'), timeout=config.CONNECT_TIMEOUT)
+    try:
+        # SQLite leaves foreign keys unchecked unless asked, and a child pointing at no parent would be kept. Set
+        # before the transaction begins: inside one, the pragma does nothing.
+        conn.execute('PRAGMA foreign_keys=ON')
+        conn.execute('BEGIN')  # a reading step too: Python's sqlite3 begins only before a data change by itself
+        expired = []
+        if timeout:
+            deadline = time.monotonic() + timeout
+
+            def check_deadline():
+                if time.monotonic() > deadline:
+                    expired.append(True)
+                    return 1
+                return 0
+            conn.set_progress_handler(check_deadline, 10000)
+
+        def execute(sql, params):
+            try:
+                return _write(conn.cursor(), sql, params, 'qmark', 'sqlite')
+            except sqlite3.OperationalError:
+                if expired:
+                    raise _timed_out(timeout) from None
+                raise
+        return _in_transaction(conn, work, execute)
+    finally:
+        conn.close()
+
+
+STEPS_RUNNERS = {'postgres': _steps_postgres, 'mysql': _steps_mysql, 'sqlite': _steps_sqlite, 'duckdb': _steps_duckdb}

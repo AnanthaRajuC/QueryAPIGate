@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 
 import type { Schemas } from '@/api/client';
 import { useHealth } from '@/app/data';
+import { itemsLabel } from '@/features/repository/paramItems';
 import { serverInstant } from '@/lib/time';
 
 // What the Approvals screen works out from write requests (ADR 0008): each status's label, tone and meaning, the tabs,
@@ -89,8 +90,9 @@ export function useInstant(): (value: string | null | undefined) => number | nul
 
 // String literals, quoted names and comments are skipped (a ":x" inside one isn't a parameter), as are "::" casts -
 // the same as the server's own reading of :name markers (sqltools._PARAM_RE).
+// In a step (ADR 0040), :person.id is a value from an earlier step's row - or :contact.kind, a field of the item.
 const TOKEN =
-  /('(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|--(?=[ \t\n]|$)[^\n]*|\/\*[\s\S]*?\*\/|::)|:([A-Za-z_]\w*)/g;
+  /('(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|--(?=[ \t\n]|$)[^\n]*|\/\*[\s\S]*?\*\/|::)|:([A-Za-z_]\w*)(\.[A-Za-z_]\w*)?/g;
 
 /** What the statement does and to which table: "UPDATE tickets", "DELETE FROM tickets", "INSERT INTO tickets". */
 export function statement(sql: string): { verb: string; table: string | null } {
@@ -115,22 +117,44 @@ export function literal(value: unknown): string {
   return `'${JSON.stringify(value).replace(/'/g, "''")}'`;
 }
 
-export type SqlPart = { text: string } | { name: string; value: string; missing: boolean };
+export type SqlPart = { text: string } | { name: string; value: string; missing: boolean; earlier?: boolean };
 
-/** The SQL in parts, each :name replaced by the argument it runs with - to read, not to run: the server binds them. */
-export function inPlace(sql: string, args: Record<string, unknown>): SqlPart[] {
+/** The SQL in parts, each :name replaced by the argument it runs with - to read, not to run: the server binds them.
+ *  `dotted`, for a step: :person.id stays as it is, a value the call makes on its way (from an earlier step's row or
+ *  the item) - not a missing argument. */
+export function inPlace(sql: string, args: Record<string, unknown>, dotted = false): SqlPart[] {
   const parts: SqlPart[] = [];
   let at = 0;
   for (const m of sql.matchAll(TOKEN)) {
     if (m[1] !== undefined) continue;
     const name = m[2]!;
+    if (m[3] !== undefined && !dotted) {
+      // :a.b in one statement is :a, then ".b"
+      if (m.index > at) parts.push({ text: sql.slice(at, m.index) });
+      parts.push(...inPlace(m[0].slice(0, 1 + name.length), args));
+      at = m.index + 1 + name.length;
+      continue;
+    }
     if (m.index > at) parts.push({ text: sql.slice(at, m.index) });
-    const missing = !(name in args);
-    parts.push({ name, value: missing ? `:${name}` : literal(args[name]), missing });
+    if (m[3] !== undefined) {
+      parts.push({ name: name + m[3], value: m[0], missing: false, earlier: true });
+    } else {
+      const missing = !(name in args);
+      parts.push({ name, value: missing ? `:${name}` : literal(args[name]), missing });
+    }
     at = m.index + m[0].length;
   }
   if (at < sql.length) parts.push({ text: sql.slice(at) });
   return parts;
+}
+
+export type RequestStep = NonNullable<WriteRequest['steps']>[number];
+
+/** What a request changes: its statement's verb and table - or, with steps (ADR 0040), each writing step's (those the
+ *  server holds to a ceiling). */
+export function changes(r: WriteRequest): { verb: string; table: string | null }[] {
+  if (r.steps) return r.steps.filter((s) => s.max_affected_rows != null).map((s) => statement(s.sql));
+  return [statement(r.sql ?? '')];
 }
 
 /** What became of a request, in a few words: what it changed, why it failed, why it was rejected or lapsed. */
@@ -158,7 +182,7 @@ export function outcome(r: WriteRequest): string {
 export function ruleText(rule: Schemas['ParameterRule'] | undefined): string {
   if (!rule) return '';
   const r = rule;
-  const bits: string[] = [r.type === 'array' && r.items ? `list of ${r.items}` : (r.type ?? '')];
+  const bits: string[] = [r.type === 'array' && r.items ? `list of ${itemsLabel(r.items)}` : (r.type ?? '')];
   if (r.enum?.length) bits.push(`one of ${r.enum.map(String).join(', ')}`);
   if (r.min !== undefined && r.max !== undefined) bits.push(`${r.min} to ${r.max}`);
   else if (r.min !== undefined) bits.push(`≥ ${r.min}`);

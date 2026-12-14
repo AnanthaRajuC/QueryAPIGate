@@ -25,8 +25,11 @@ import {
 import { useAccessDrawers } from '@/features/access/forms';
 import { presetQuery } from '@/features/accessmap/state';
 
+import { isObjectList, itemsLabel } from './paramItems';
 import { QueryFlowPanel } from './queryFlow';
 import { AccessCell, ReachDot, type Reach } from './reach';
+import { UseChip } from './StepsEditor';
+import { stepUses } from './stepsModel';
 import { Time } from '@/components/Time';
 
 // The saved-query detail tabs - Run, SQL, History and Access (the keys and roles that reach the query, and who can call
@@ -42,10 +45,12 @@ function declared(rule: ParameterRule | undefined) {
   const { type, description, required, items, ...rest } = rule;
   const parts = Object.entries(rest).map(([k, v]) => `${k}=${JSON.stringify(v)}`);
   if (required === false && !('default' in rest)) parts.unshift('required=false');
-  // A list (experimental): typed in the form comma-separated, sent as the name repeated
-  if (type === 'array') parts.unshift('comma-separated');
+  // A list (experimental): typed in the form comma-separated, sent as the name repeated - or, a list of objects (a
+  // step's for_each), a JSON array of them
+  if (isObjectList(rule)) parts.unshift(`JSON array of {${Object.keys(items as object).join(', ')}}`);
+  else if (type === 'array') parts.unshift('comma-separated');
   return {
-    type: type === 'array' ? `list of ${items ?? ''}` : (type ?? ''),
+    type: type === 'array' ? `list of ${itemsLabel(items)}` : (type ?? ''),
     constraints: parts.join('  '),
     description: description ?? '',
   };
@@ -55,6 +60,25 @@ function declared(rule: ParameterRule | undefined) {
 function queryPairs(name: string, value: string, rule: ParameterRule | undefined) {
   const items = rule?.type === 'array' ? value.split(',').map((item) => item.trim()) : [value];
   return items.map((item) => `${encodeURIComponent(name)}=${encodeURIComponent(item)}`);
+}
+
+/** A query with steps (ADR 0040) is called with a JSON body: its values typed, a list of objects as JSON. */
+function stepsBody(params: string[], values: Record<string, string>, v: QueryVersion) {
+  const body: Record<string, unknown> = {};
+  for (const p of params) {
+    const value = values[p];
+    if (!value) continue;
+    const rule = v.parameters[p];
+    if (isObjectList(rule)) {
+      try {
+        body[p] = JSON.parse(value);
+      } catch {
+        throw new Error(`${p}: not a JSON array - e.g. [{"kind": "phone", "value": "555"}]`);
+      }
+    } else if (rule?.type === 'array') body[p] = value.split(',').map((item) => item.trim());
+    else body[p] = value;
+  }
+  return { params: body };
 }
 
 /** Parameters callers supply - every placeholder except those bound from the caller's token (from_claim). */
@@ -83,14 +107,30 @@ export function RunTab({ query, v }: { query: Query; v: QueryVersion }) {
   const url = `q/${encodeURIComponent(query.name)}`;
 
   async function run(page: number, pageSize = size) {
-    const qs = params.filter((p) => values[p]).flatMap((p) => queryPairs(p, values[p]!, v.parameters[p]));
+    const withSteps = Boolean(v.steps);
+    let init: RequestInit | undefined;
+    if (withSteps) {
+      try {
+        init = {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(stepsBody(params, values, v)),
+        };
+      } catch (e) {
+        showError((e as Error).message);
+        return;
+      }
+    }
+    const qs = withSteps
+      ? []
+      : params.filter((p) => values[p]).flatMap((p) => queryPairs(p, values[p]!, v.parameters[p]));
     qs.push(`format=${format}`, `page=${page}`, `page_size=${pageSize}`);
     if (version) qs.push(`version=${version}`);
     if (connection) qs.push(`connection_name=${encodeURIComponent(connection)}`);
     showError('');
     setRunning(true);
     try {
-      const { response, elapsed } = await timedFetch(`/${url}?${qs.join('&')}`);
+      const { response, elapsed } = await timedFetch(`/${url}?${qs.join('&')}`, init);
       const data = await readResult(response, {
         page,
         size: pageSize,
@@ -130,7 +170,7 @@ export function RunTab({ query, v }: { query: Query; v: QueryVersion }) {
         }}
       >
         <div className="get-row">
-          <span className="method">GET</span>
+          <span className="method">{v.steps ? 'POST' : 'GET'}</span>
           <span className="endpoint" title={`/${url}`}>
             {`/${url}${version ? `?version=${version}` : ''}`}
           </span>
@@ -198,18 +238,32 @@ export function RunTab({ query, v }: { query: Query; v: QueryVersion }) {
                       </td>
                       <td className="mono">{decl.type}</td>
                       <td>
-                        <input
-                          id={`run-q-${p}`}
-                          className="mono"
-                          spellCheck={false}
-                          autoComplete="off"
-                          placeholder={decl.constraints}
-                          required={required}
-                          type={rule?.type === 'integer' ? 'number' : 'text'}
-                          value={values[p] ?? ''}
-                          aria-label={p}
-                          onChange={(e) => setValues((all) => ({ ...all, [p]: e.target.value }))}
-                        />
+                        {isObjectList(rule) ? (
+                          <textarea
+                            id={`run-q-${p}`}
+                            className="mono"
+                            spellCheck={false}
+                            rows={3}
+                            placeholder={decl.constraints}
+                            required={required}
+                            value={values[p] ?? ''}
+                            aria-label={p}
+                            onChange={(e) => setValues((all) => ({ ...all, [p]: e.target.value }))}
+                          />
+                        ) : (
+                          <input
+                            id={`run-q-${p}`}
+                            className="mono"
+                            spellCheck={false}
+                            autoComplete="off"
+                            placeholder={decl.constraints}
+                            required={required}
+                            type={rule?.type === 'integer' ? 'number' : 'text'}
+                            value={values[p] ?? ''}
+                            aria-label={p}
+                            onChange={(e) => setValues((all) => ({ ...all, [p]: e.target.value }))}
+                          />
+                        )}
                       </td>
                       <td>{decl.description}</td>
                     </tr>
@@ -279,6 +333,7 @@ function SqlIcon({ id }: { id: SqlPart }) {
 /** A version's SQL, in sections down the left: its parameters, its result columns, the query itself, its plan (SQL
  * queries only) and the tables it reads. It opens on Query flow. */
 export function SqlTab({ query, v }: { query: Query; v: QueryVersion }) {
+  // a query with steps (ADR 0040) has each step that reads checked
   const parts = SQL_PARTS.filter((p) => p.id !== 'plan' || v.query_type === 'sql');
   const [asked, setShown] = useState<SqlPart>('flow');
   const shown = parts.some((p) => p.id === asked) ? asked : 'flow';
@@ -352,8 +407,60 @@ function Parameters({ v }: { v: QueryVersion }) {
   );
 }
 
+/** A query with steps (ADR 0040): each statement in order, read-only - they run in one transaction, and the call
+ * answers with the result step's rows. Steps are written through the API or a configuration file for now. */
+function StepsSource({ v }: { v: QueryVersion }) {
+  const steps = v.steps ?? [];
+  const result = v.result ?? steps[steps.length - 1]?.name;
+  const uses = stepUses(steps);
+  return (
+    <>
+      <h4 className="access-h">
+        Steps <span className="count">{steps.length}</span>
+      </h4>
+      <p className="hint">
+        Run in order in one transaction: committed only if every step succeeds. The call answers with the rows
+        of <code>{result}</code>.
+      </p>
+      <ol className="query-steps">
+        {steps.map((step, i) => (
+          <li key={step.name} id={`query-step-${step.name}`}>
+            <div className="query-step-head">
+              <span className="name mono">{step.name}</span>
+              <span className="tag">returns {step.returns ?? 'many'}</span>
+              {step.for_each ? (
+                <span className="tag mono">
+                  for each {step.as ?? step.for_each} in {step.for_each}
+                </span>
+              ) : null}
+              {step.max_affected_rows ? (
+                <span className="tag">at most {step.max_affected_rows} rows</span>
+              ) : null}
+              {step.name === result ? <span className="tag ok">answers the call</span> : null}
+            </div>
+            <CodeBox sql={step.sql} />
+            {uses[i]!.length > 0 && (
+              <div className="refs step-uses" aria-label={`What ${step.name} uses`}>
+                <span className="hint">Uses:</span>
+                {uses[i]!.map((use) => (
+                  <UseChip key={use.marker} use={use} idPrefix="query-step-" />
+                ))}
+              </div>
+            )}
+          </li>
+        ))}
+      </ol>
+    </>
+  );
+}
+
 /** The query itself - formatted when it was saved on one line - with Copy SQL and the version's raw file. */
 function QuerySource({ query, v }: { query: Query; v: QueryVersion }) {
+  if (v.steps) return <StepsSource v={v} />;
+  return <SingleSource query={query} v={v} />;
+}
+
+function SingleSource({ query, v }: { query: Query; v: QueryVersion }) {
   const { toast } = useFeedback();
   const connections = useConnections();
   const dialect = connections.data?.find((c) => c.name === v.connection_name)?.db;
@@ -421,6 +528,11 @@ function PlanCheck({ query, v }: { query: Query; v: QueryVersion }) {
       },
     );
   const values = Object.entries(check?.values ?? {});
+  const bySteps = check?.steps ?? null;
+  const plans = bySteps
+    ? bySteps.filter((st) => st.plan).map((st) => ({ step: st.name, plan: st.plan }))
+    : check?.plan;
+  const unchecked = bySteps?.filter((st) => !st.checked).map((st) => st.name) ?? [];
   return (
     <div id="plan-check" className="access-panel">
       <h4 className="access-h">
@@ -446,6 +558,17 @@ function PlanCheck({ query, v }: { query: Query; v: QueryVersion }) {
             : 'EXPLAIN, not run: where the plan reads or sorts a big table - checked when a version is published, or here. A warning, never a block.'}
         </span>
       </div>
+      {bySteps && !check?.error ? (
+        <div className="hint" id="plan-steps">
+          Each step that reads is explained as the call runs it, a value from an earlier step or the item as
+          &apos;1&apos;
+          {unchecked.length ? `; not checked, as they write: ${unchecked.join(', ')}` : ''}.
+          {bySteps
+            .filter((st) => st.error)
+            .map((st) => ` ${st.name}: ${st.error}`)
+            .join('')}
+        </div>
+      ) : null}
       {check?.error ? (
         <div className="hint" id="plan-error">
           Not checked: {check.error}
@@ -459,7 +582,7 @@ function PlanCheck({ query, v }: { query: Query; v: QueryVersion }) {
           <table className="grid" id="plan-findings">
             <thead>
               <tr>
-                {['Finding', 'Table', 'Rows', 'What it means'].map((t) => (
+                {[...(bySteps ? ['Step'] : []), 'Finding', 'Table', 'Rows', 'What it means'].map((t) => (
                   <th key={t}>{t}</th>
                 ))}
               </tr>
@@ -467,6 +590,7 @@ function PlanCheck({ query, v }: { query: Query; v: QueryVersion }) {
             <tbody>
               {check.findings.map((f, i) => (
                 <tr key={i}>
+                  {bySteps ? <td className="mono">{f.step}</td> : null}
                   <td>{PLAN_KINDS[f.kind] ?? f.kind}</td>
                   <td className="mono">{f.table ?? '—'}</td>
                   <td className="mono dim">{f.rows === null ? 'unknown' : f.rows.toLocaleString()}</td>
@@ -477,7 +601,7 @@ function PlanCheck({ query, v }: { query: Query; v: QueryVersion }) {
           </table>
         </div>
       ) : null}
-      {check?.plan ? (
+      {plans && (!Array.isArray(plans) || plans.length) ? (
         <>
           <div className="toolbar" style={{ margin: '-6px 0 0' }}>
             <button type="button" className="btn sm ghost" onClick={() => setShowPlan((s) => !s)}>
@@ -485,7 +609,7 @@ function PlanCheck({ query, v }: { query: Query; v: QueryVersion }) {
             </button>
           </div>
           <pre className="code" hidden={!showPlan}>
-            {JSON.stringify(check.plan, null, 2)}
+            {JSON.stringify(plans, null, 2)}
           </pre>
         </>
       ) : null}
@@ -740,8 +864,12 @@ export function HistoryTab({
                       </span>
                     )}
                   </td>
-                  <td className="mono num">
+                  <td
+                    className="mono num"
+                    title={x.steps?.map((s) => `${s.name}: ${s.rows} rows, ${s.ms} ms`).join('\n')}
+                  >
                     {x.rows === undefined || x.rows === null ? '—' : String(x.rows)}
+                    {x.steps?.length ? <div className="dim">{x.steps.length} steps</div> : null}
                   </td>
                   <td className="mono num">
                     {x.duration_ms === undefined || x.duration_ms === null ? '' : `${x.duration_ms} ms`}
@@ -766,7 +894,10 @@ export function HistoryTab({
                       maxWidth: 320,
                     }}
                   >
-                    {x.error ? String(x.error) : '—'}
+                    {x.error
+                      ? String(x.error) +
+                        (x.step ? ` (step ${x.step}${x.item != null ? `, item ${x.item}` : ''})` : '')
+                      : '—'}
                   </td>
                 </tr>
               ))}

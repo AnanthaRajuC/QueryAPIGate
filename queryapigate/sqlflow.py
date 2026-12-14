@@ -168,6 +168,49 @@ def describe_flow(sql, dialect):
     return flow
 
 
+def describe_steps(query_steps, dialect):
+    """describe_flow() for a query with steps (ADR 0040): each step's own flow, under `steps` - with its name, what it
+    writes (`writes`: INSERT, UPDATE, DELETE ... or None for a read), the list it runs once per item for, the columns
+    it gives back (`gives`: its RETURNING or SELECT list's names), and its dotted values as written (`:person.id`) -
+    and `links`: [{'from', 'column', 'to'}], each value a step takes from an
+    earlier step's row. The top level is every step's tables together, for what reads only that; no joins or detail of
+    its own."""
+    from . import steps
+    names = [step['name'] for step in query_steps]
+    described, links, sources, tables = [], [], [], []
+    for at, step in enumerate(query_steps):
+        flat = steps.flatten(step['sql'], dialect)
+        flow = describe_flow(flat, dialect)
+        for use in flow['parameters']:
+            use['name'] = _unflatten(use['name'])
+            use['text'] = _unflatten(use['text'])
+        for output in flow['outputs']:
+            if output.get('expression'):
+                output['expression'] = _unflatten(output['expression'])
+        if flow.get('formatted'):
+            flow['formatted'] = _unflatten(flow['formatted'])
+        for name, column in steps.references(step['sql'], dialect):
+            if name in names[:at]:
+                links.append({'from': name, 'column': column, 'to': step['name']})
+        writes = None if sqltools.is_read_only(flat, dialect) else (sqltools.first_keyword(flat) or 'SQL').upper()
+        described.append({'name': step['name'], 'writes': writes, 'for_each': step.get('for_each'),
+                          'as': step.get('as') or step.get('for_each'),
+                          'gives': sorted(steps.columns_of(step['sql'], dialect) or []), **flow})
+        for source in flow['sources']:
+            if source not in sources:
+                sources.append(source)
+        tables.extend(table for table in flow['tables'] if table not in tables)
+    errors = [step['error'] for step in described if step['error']]
+    return {'tables': tables, 'sources': sources, 'joins': [], 'formatted': None, **EMPTY_DETAIL,
+            'error': errors[0] if errors and len(errors) == len(described) else None,
+            'steps': described, 'links': links}
+
+
+def _unflatten(text):
+    """:qag__person__id back to :person.id, as the step was written."""
+    return re.sub(r'\bqag__([A-Za-z_]\w*?)__([A-Za-z_]\w*)', r'\1.\2', text)
+
+
 EMPTY_DETAIL: dict[str, list] = {'columns': [], 'parameters': [], 'outputs': [], 'ctes': [], 'reads': [],
                                  'clauses': []}
 

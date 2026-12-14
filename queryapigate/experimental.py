@@ -126,6 +126,13 @@ FEATURES: dict[str, dict[str, Any]] = {
         'operations': (('post', '/api/v1/connections/{name}/import-spring-repository'),),
         'docs': ('documentation/API.md', 'Spring Data repositories, imported'),
     },
+    'query_steps': {
+        'name': 'Query steps',
+        'why': 'new (ADR 0040): a version\'s steps, their returns, for_each and dotted values, lists of objects, the '
+               'step_rows error, the run\'s steps in history, and the steps in a query flow, plan check or write '
+               'request may change before it graduates; not in Postman exports',
+        'docs': ('documentation/API.md', 'Query steps'),
+    },
 }
 
 DB_TYPES = frozenset(t for f in FEATURES.values() for t in f.get('db_types', ()))

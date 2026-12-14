@@ -226,6 +226,9 @@ def version_flow(name, version):
     data = content.get(str(version))
     if not isinstance(data, dict):
         raise ApiError(f'Version {version} not found', 404, code='version_not_found')
+    if isinstance(data.get('steps'), list):  # ADR 0040: each step's own, and what one takes from another
+        connection = store.read_connections().get(data.get('connection_name') or '')
+        return jsonify(sqlflow.describe_steps(data['steps'], connection['db'] if connection else None)), 200
     if data.get('query_type') == 'mongo' or not isinstance(data.get('sql_query'), str):
         return jsonify({'tables': [], 'sources': [], 'joins': [], 'formatted': None, **sqlflow.EMPTY_DETAIL,
                         'error': "SQL analysis isn't available for this query"}), 200

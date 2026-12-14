@@ -305,6 +305,8 @@ can be one saved query. On PostgreSQL, a writable CTE inserts the parent and han
 - MySQL, MariaDB and SQLite don't allow an `INSERT` inside a `WITH`. On a database with stored procedures, a saved
   `CALL register_person(:full_name, ...)` does the same in one call.
 - Send an [`Idempotency-Key`](#retrying-a-write-idempotency-key) with it, so a form submitted twice registers once.
+- On every database with transactions, and as plain `INSERT`s anyone can read: [query steps](#query-steps)
+  (experimental), several statements in one transaction.
 
 ### Retrying a write: `Idempotency-Key`
 
@@ -2451,6 +2453,123 @@ the last reported change.
 `queryapigate events` runs the queries itself, so it needs the main server's database drivers and network access;
 and on a `jdbc` or `h2` connection a change to any table re-runs every live query on it.
 
+## Query steps
+
+> **Experimental** ([ADR 0040](adr/0040-multi-query-transactions.md)): a version's steps, `returns`, `for_each` and
+> dotted values, lists of objects, the `step_rows` error, a run's steps in history, the steps in a query flow, plan
+> check or write request may change before it graduates. Not in Postman exports.
+
+A saved query version can hold **steps** in place of one `sql`: up to 16 statements on its connection, run in order in
+one transaction, and committed only if every step succeeds. Callers see one API, `POST /q/{name}`, as for any saved
+query. A form that saves a record and the rows that point at it - a person and their contacts, an order and its
+lines - is then atomic on PostgreSQL, MySQL, MariaDB, SQLite and DuckDB, written as plain `INSERT`s.
+
+~~~json
+{
+    "name": "register_person",
+    "connection_name": "crm",
+    "description": "Register a person and their contacts",
+    "steps": [
+        {"name": "person", "returns": "one",
+         "sql": "INSERT INTO person (full_name, email) VALUES (:full_name, :email) RETURNING id"},
+        {"name": "contacts", "for_each": "contacts", "as": "contact", "returns": "none",
+         "sql": "INSERT INTO person_contact (person_id, kind, value) VALUES (:person.id, :contact.kind, :contact.value)"},
+        {"name": "saved", "returns": "one",
+         "sql": "SELECT p.id, p.full_name, COUNT(c.kind) AS contacts FROM person p LEFT JOIN person_contact c ON c.person_id = p.id WHERE p.id = :person.id GROUP BY p.id, p.full_name"}
+    ],
+    "parameters": {
+        "full_name": {"type": "str", "required": true},
+        "email": {"type": "str", "pattern": "[^@]+@[^@]+"},
+        "contacts": {"type": "list", "min_items": 0, "max_items": 20,
+                     "items": {"kind": {"type": "str", "enum": ["phone", "address"]},
+                               "value": {"type": "str", "max_length": 200}}}
+    },
+    "publish": true
+}
+~~~
+
+`POST /q/register_person` with `{"params": {"full_name": "Asha Rao", "email": "asha@example.com", "contacts": [{"kind":
+"phone", "value": "+91 98450 00000"}]}}` answers with the `saved` step's row.
+
+**A step** has a `name` (unique in the version) and one statement in `sql`, and may have:
+
+| Field | What it does |
+|---|---|
+| `returns` | How many rows the step must give back: `one`, `many` (the default) or `none`. Another number rolls the call back with `409 step_rows`. A step whose row a later step uses is `one`. |
+| `for_each`, `as` | Runs the step once per item of a list-of-objects parameter, in order; `as` names the item in the SQL (`for_each`'s name by default). No items, no runs. |
+| `max_affected_rows` | The most rows the step may change; more, and the call is rolled back with `409 too_many_rows_affected`. |
+
+The version's `result` names the step whose rows the call answers with - the last step by default.
+
+**Values.** A step's SQL takes the call's parameters as `:full_name`, a column of an earlier `returns: one` step's row
+as `:person.id`, and the current item's field as `:contact.kind`. All are bound by the driver, never written into the
+SQL text. Each is checked when the version is saved: an earlier step must name the column in its `RETURNING` or
+`SELECT` list (`RETURNING *` can't be used this way), and an item field must be in the list's `items`. Parameter names
+can't start with `qag__`, which holds these values internally.
+
+**A list of objects** is a `list` whose `items` are field rules, each with the rules a parameter has. Each item is
+checked before anything runs: `contacts[1].kind must be one of: phone, address` is a `400`, and nothing is written.
+`min_items` can be `0` for such a list. Only a step's `for_each` takes one; a plain saved query refuses it.
+
+**The new id on MySQL.** MySQL has no `RETURNING` (MariaDB 10.5+, PostgreSQL, SQLite 3.35+ and DuckDB have), so the
+id comes from a step of its own, on the same connection and in the same transaction:
+
+~~~json
+{"name": "insert_person", "sql": "INSERT INTO person (full_name, email) VALUES (:full_name, :email)", "returns": "none"},
+{"name": "person", "sql": "SELECT LAST_INSERT_ID() AS id", "returns": "one"}
+~~~
+
+On SQLite before 3.35, `SELECT last_insert_rowid() AS id` does the same.
+
+**What a call does, and what it answers:**
+
+| What failed | Answer |
+|---|---|
+| a parameter or an item breaks a rule | `400`, before anything runs |
+| the caller may not write, or a step touches a table or a write the caller's grant doesn't allow | `403`, with `step`, before anything runs |
+| the database refuses a step (a constraint, a foreign key) | `500 query_failed`, with `step` - and `item`, when its items ran one by one |
+| a step gave back the wrong number of rows | `409 step_rows`, with `step` |
+| a step changed more rows than its `max_affected_rows` | `409 too_many_rows_affected`, with `step` |
+| the time ran out | `504 query_timeout`: each statement is held to the time limit, and the call stops between steps once the limit has passed |
+
+In every case nothing is changed.
+
+- **Batched items.** A `for_each` step that is a plain `INSERT ... VALUES (...)`, with `returns: none`, sends its
+  items as one multi-row `INSERT` - one round trip for all of them, which counts once the
+  database is across a network. If it fails, the error names the step but not the item.
+- **Checked as any saved query.** Each step is checked on each call against the server's write setting, the caller's
+  write permission (a key's `allow_writes`, or a `queries` grant with `"allow_writes": true` for this query),
+  `allowed_write_ops` and `allowed_tables`. Masking applies to the rows of the answer.
+- **One call is one run:** one rate-limit count, one [`Idempotency-Key`](#retrying-a-write-idempotency-key) (the
+  whole transaction runs once), one entry in run history listing each step's `name`, `rows` and `ms`, and a trace span
+  per step. It can run as an [async job](#async-jobs), and live queries are told about each step's write.
+- **Its own connection only:** `?connection_name=` naming another is refused (`connection_fixed`).
+- **Isolation** is the database's default (READ COMMITTED on PostgreSQL, REPEATABLE READ on MySQL). On SQLite, a
+  steps transaction checks foreign keys (`PRAGMA foreign_keys=ON`), which SQLite otherwise leaves off. MySQL enforces a
+  foreign key written at table level, `FOREIGN KEY (person_id) REFERENCES person(id)`, and ignores one written inside a
+  column's definition.
+- **Not with** `cache_ttl`, `keyset` or `column_types`, and not streamed, paged by cursor, live or exported. A steps
+  query needs its `connection_name`, on PostgreSQL, MySQL, MariaDB, SQLite or DuckDB, and uses only bound `:name`
+  values, not `{name}` text placeholders.
+- **Over MCP** a steps query is a tool, as any saved query is. One whose steps all read answers with its first page of
+  rows. One with a step that writes runs only as an agent's write
+  ([write tools](MCP.md#write-tools-agents-that-write-approved-by-a-person)): its author sets `agent_writes`, each
+  step that writes must be an `INSERT`, `UPDATE` or `DELETE` and nothing else (an `INSERT` alone for `"insert"`), and
+  the person approving sees every step, its SQL and the arguments. Each step that writes is held to its own
+  `max_affected_rows` - when it has none, to 1 row, or to its list's `max_items` for a `for_each` step; a query-level
+  `max_affected_rows` is refused. The write request has `steps` in place of `sql`, and `rows_affected` is every
+  writing step's rows together.
+- **Query flow** (`GET /api/v1/queries/{name}/versions/{version}/flow`) has each step's own flow under `steps` - with
+  `writes`, `for_each`, `as` and `gives` (the columns it gives back) - and `links`: each `:step.column` a later step
+  takes. **Plan check** (`POST .../plan`) explains each step that reads as the call runs it, a value from an earlier
+  step or an item bound to `'1'`; a step that writes isn't checked, and when every step writes it is `not_checked`.
+- **The Console** edits steps in New API and New version (What it runs: One statement or Steps): a card per step, and
+  under each the values it uses, linked to the earlier step or the list they come from. The SQL tab shows them
+  read-only, the Query flow a lane per step, the Query plan each step's check; the Run tab calls it with a JSON body (a
+  list of objects as a JSON array), and Approvals shows a write request's steps.
+
+A walkthrough: [Save a record and its children in one call](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/how-to/71-save-a-record-and-its-children-in-one-call.md).
+
 ## Async jobs
 
 > **Experimental** - new in this release ([ADR 0035](adr/0035-async-jobs-and-webhooks.md)): `Prefer: respond-async`,
@@ -3455,6 +3574,7 @@ An error with no more specific code gets the one for its status: `invalid_reques
 | Code | Status | Meaning |
 |------|--------|---------|
 | `invalid_body` | 400 | The request body isn't valid JSON, isn't an object, or has a field with a wrong value |
+| `invalid_steps` | 400 | A [query's steps](#query-steps) can't be saved: the message names the step and why |
 | `unknown_field` | 400 | The body has a field this route doesn't take |
 | `invalid_name` | 400 | A query, key, role, collection or connection name with characters it can't have |
 | `invalid_paging` | 400 | `page`/`page_size` not a positive whole number, or `page_size` over `QUERYAPIGATE_MAX_PAGE_SIZE` - or `cursor` and `page` together |
@@ -3475,6 +3595,9 @@ An error with no more specific code gets the one for its status: `invalid_reques
 | `config_managed` | 409 | With `QUERYAPIGATE_CONFIG_LOCKED`, a change to something a configuration file manages - change it in the file |
 | `sql_required` | 400 | No SQL given |
 | `connection_required` | 400 | No connection named, and the saved query has none |
+| `connection_fixed` | 400 | A [query with steps](#query-steps) runs on its own connection only - not on another named in the call |
+| `steps_unsupported` | 400 | A [query with steps](#query-steps) is on a connection whose database can't run them (PostgreSQL, MySQL, MariaDB, SQLite and DuckDB can) |
+| `not_exportable` | 400 | A [query with steps](#query-steps) can't be the query of an export |
 | `collection_required` | 400 | No collection named |
 | `table_required` | 400 | `/table_ddl` without `table` |
 | `multiple_statements` | 400 | More than one SQL statement |
@@ -3560,7 +3683,8 @@ An error with no more specific code gets the one for its status: `invalid_reques
 | `idempotency_in_progress` | 409 | A write with this `Idempotency-Key` is still running; retry when it finishes (`Retry-After: 1`) |
 | `idempotency_response_not_kept` | 409 | This `Idempotency-Key`'s write already ran, and its answer was too large to keep |
 | `query_sunset` | 410 | The saved query's `sunset` has come: it no longer answers. The message names its successor, if it has one |
-| `too_many_rows_affected` | 409 | An agent's write would have changed more rows than its query's `max_affected_rows` - rolled back, nothing changed |
+| `too_many_rows_affected` | 409 | An agent's write, or a [step](#query-steps), would have changed more rows than its `max_affected_rows` - rolled back, nothing changed |
+| `step_rows` | 409 | A [step](#query-steps) gave back another number of rows than its `returns` says - rolled back, nothing changed |
 | `last_owner` | 409 | The change would leave no active owner while `QUERYAPIGATE_API_KEY` isn't set |
 | `examples_conflict` | 409 | Loading the examples would overwrite things that aren't examples |
 | `precondition_failed` | 412 | `If-Match` names a version of the resource that is no longer current |

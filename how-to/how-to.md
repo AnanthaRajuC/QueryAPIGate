@@ -41,6 +41,8 @@ guide covers one scenario end to end, and every command and response in it was r
 69. [**Move a Spring Data repository onto saved queries**](69-move-a-spring-data-repository.md) (experimental) - a
     table's list and lookups by each index generated as a configuration file, the `findBy...` methods and `@Query`s
     imported from the Java source, list parameters for `findAllById`, and plans checked before anyone calls them.
+71. [**Save a record and its children in one call**](71-save-a-record-and-its-children-in-one-call.md) - query
+    steps (experimental): a person and their contacts in one transaction, all or nothing, on PostgreSQL or MySQL.
 
 ## Security and access control
 

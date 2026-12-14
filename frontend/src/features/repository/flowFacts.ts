@@ -5,6 +5,7 @@ import { writes } from '@/features/integrations/callSnippet';
 import { FORMATS } from './queryTabs';
 import type { Via } from './reach';
 import { writeQueries } from '@/features/access/writeAccess';
+import { itemsLabel } from './paramItems';
 
 // What the Flow Diagram tab's Inspector lists under a box (flowModel.ts FlowNode.facts): the settings and figures the Console
 // shows elsewhere - a key's limits and grants (API Keys), the endpoint (Connect), the cache (Cache), a connection's
@@ -168,7 +169,7 @@ function parameterRows(v: Version): FactRow[] {
     .filter((p) => !v.parameters[p]?.from_claim)
     .map((p) => {
       const rule = v.parameters[p];
-      const type = rule?.type === 'array' ? `list of ${rule.items ?? 'string'}` : (rule?.type ?? 'string');
+      const type = rule?.type === 'array' ? `list of ${itemsLabel(rule.items)}` : (rule?.type ?? 'string');
       const sample = rule?.example ?? rule?.default;
       return [
         p,

@@ -121,8 +121,8 @@ def _is_runnable(data):
     """Same test app._is_runnable() applies for GET /catalog - kept as a private copy here rather than an
     import from app.py, since app.py pulls in Flask app construction this module's pure helpers should stay
     free of for testability without the mcp extra."""
-    return isinstance(data.get('sql_query'), str) or (data.get('query_type') == 'mongo'
-                                                       and isinstance(data.get('mongo_collection'), str))
+    return (isinstance(data.get('sql_query'), str) or isinstance(data.get('steps'), list)
+            or (data.get('query_type') == 'mongo' and isinstance(data.get('mongo_collection'), str)))
 
 
 def is_read_only(data):
@@ -131,6 +131,9 @@ def is_read_only(data):
     becomes an MCP tool at all."""
     if data.get('query_type') == 'mongo':
         return True
+    if data.get('steps'):  # ADR 0040: every step reads
+        from . import steps
+        return not any(steps.writes(step) for step in data['steps'])
     return sqltools.is_read_only(data.get('sql_query') or '')
 
 
@@ -265,11 +268,18 @@ def write_tool(name, data):
                                              'the answer says where they approve it.'}
         how = ('A person approves each call before it runs: the first call answers with where they approve it; call '
                'again with the same arguments and approval set to the request it named.')
-    ceiling = data.get('max_affected_rows') or 1
+    if data.get('steps'):  # ADR 0040: its steps, in one transaction, each writing one held to its ceiling
+        count = len(data['steps'])
+        limit = (f'It runs {count} step{"" if count == 1 else "s"} in one transaction - all of them, or none - and '
+                 'each step that writes changes at most the rows the query allows it.')
+        if any(step.get('for_each') for step in data['steps']):
+            limit += ' A list of objects runs its step once per item.'
+    else:
+        ceiling = data.get('max_affected_rows') or 1
+        limit = f"It changes at most {ceiling} row{'' if ceiling == 1 else 's'}."
     return {
         'name': name,
-        'description': f"{data.get('description') or name}\n\nThis tool writes. {how} It changes at most "
-                       f"{ceiling} row{'' if ceiling == 1 else 's'}.",
+        'description': f"{data.get('description') or name}\n\nThis tool writes. {how} {limit}",
         'inputSchema': schema,
         'outputSchema': WRITE_OUTPUT_SCHEMA,
         'readOnlyHint': False,

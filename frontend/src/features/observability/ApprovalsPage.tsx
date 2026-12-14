@@ -16,7 +16,7 @@ import { ApprovalDetail } from './ApprovalDetail';
 import {
   outcome,
   SOON_MS,
-  statement,
+  changes,
   STATUS_LABEL,
   STATUS_TONE,
   tabOf,
@@ -193,7 +193,7 @@ export function ApprovalsPage() {
                 keys.data,
                 admins.data?.map((a) => a.name),
               );
-              const what = statement(r.sql);
+              const [what, ...more] = changes(r);
               const left = timeLeft(r.ends, now);
               const live = r.status === 'pending' || r.status === 'approved';
               return (
@@ -229,8 +229,9 @@ export function ApprovalsPage() {
                       {r.query}
                     </button>
                     <div className="dim mono" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
-                      {what.verb}
-                      {what.table ? ` ${what.table}` : ''} · {r.connection}
+                      {what?.verb}
+                      {what?.table ? ` ${what.table}` : ''}
+                      {more.length ? ` +${more.length}` : ''} · {r.connection}
                     </div>
                   </td>
                   <td>

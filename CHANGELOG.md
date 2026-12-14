@@ -34,7 +34,7 @@ its rows in the Console's Settings, and a warning in the log at startup while on
 connections, secrets and credentials from AWS (`${aws-sm:...}`, `aws-rds-iam`), semantic search (embed
 parameters), live queries (`QUERYAPIGATE_LIVE_QUERIES`), typed result columns (ADR 0034), list parameters, query plan
 checks, generated queries, Spring Data repository import, async jobs (`QUERYAPIGATE_JOBS`) and webhooks
-(`QUERYAPIGATE_WEBHOOKS`, ADR 0035). The list is `queryapigate/experimental.py`.
+(`QUERYAPIGATE_WEBHOOKS`, ADR 0035), and query steps (ADR 0040). The list is `queryapigate/experimental.py`.
 
 **Graduating.** A feature leaves that list - and comes under the promise - when it's tested for real in CI against
 what it works with; has had a security review, if it guards access or data; hasn't changed shape for a release, with
@@ -63,6 +63,19 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ### Added
 
+- **Query steps** (experimental, [ADR 0040](documentation/adr/0040-multi-query-transactions.md)): a saved query
+  version can hold up to 16 statements in place of one `sql`, run in order in one transaction and committed only if
+  every step succeeds - a person and their contacts, an order and its lines, saved in one call on PostgreSQL, MySQL,
+  MariaDB, SQLite and DuckDB. A step uses an earlier step's row (`:person.id`) and, with `for_each`, each item of a
+  list of objects (`:contact.kind`); `returns` says how many rows it must give (`409 step_rows`). A `list` parameter's
+  `items` can now be field rules, each item checked before anything runs (`contacts[1].kind ...`). Items of a plain
+  `INSERT ... VALUES` step go as one multi-row INSERT. Each step is checked against the caller's writes, write
+  operations and tables; one call is one run in history, listing its steps, with one `Idempotency-Key`; it can run as
+  an async job. Over MCP it is a tool: one that writes is an agent's write (`agent_writes`), every step shown for
+  approval and each writing step held to its own row ceiling. The Console edits steps in New API and New version,
+  each step's values linked to the step or list they come from, draws a lane per step in Query flow, checks each
+  reading step's plan, and shows a write request's steps in Approvals. See [Query steps](documentation/API.md#query-steps) and the guide
+  [Save a record and its children in one call](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/how-to/71-save-a-record-and-its-children-in-one-call.md).
 - `GET /api/v1/write-requests` adds `counts`: how many of the workspace's write requests are in each status - pending,
   approved, running, done, failed, rejected, expired - whatever the list is filtered to.
 - **API templates** (Console, API, Templates): eight common shapes of an API - a paginated list (a keyset cursor on

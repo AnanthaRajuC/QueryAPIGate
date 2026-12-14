@@ -3493,7 +3493,7 @@ servers, and dbt users (ADR 0038). **Notes:** Jinja2 already comes with Flask; t
 
 ## 113. Multi-query transactions
 
-**Status: proposed in [ADR 0040](documentation/adr/0040-multi-query-transactions.md) (2026-12-13), not built.** A
+**Status: accepted in [ADR 0040](documentation/adr/0040-multi-query-transactions.md) (2026-12-14, after a spike), phase 1 in progress.** A
 saved query is one statement and each call its own transaction, so a form that writes a record and the rows that
 point at it (a person and their contacts, an order and its lines) is atomic only through a PostgreSQL writable CTE, a
 stored procedure or a trigger. Otherwise it takes several calls, and a failed child leaves the parent behind.

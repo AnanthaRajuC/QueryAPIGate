@@ -19,6 +19,7 @@ import { shQuote } from '@/lib/sql';
 import { useQueryActions, type Query, type QueryVersion } from './api';
 import { PartIcon } from './partIcon';
 import { FORMATS } from './queryTabs';
+import { itemsLabel } from './paramItems';
 
 // A query's Connect tab, in sections down the left: the endpoint itself - method, URL, parameters, formats, paging and
 // the headers it answers with - then the call ready to paste as curl, in Python, JavaScript or Java, as the CLI's
@@ -197,7 +198,7 @@ function Endpoint({ query, v }: { query: Query; v: QueryVersion }) {
                     <td className="mono">{p}</td>
                     <td className="mono">
                       {rule?.type === 'array'
-                        ? `list of ${rule.items ?? 'string'}`
+                        ? `list of ${itemsLabel(rule.items)}`
                         : (rule?.type ?? 'string')}
                       {rule?.enum ? (
                         <div className="dim">one of {rule.enum.map(String).join(', ')}</div>

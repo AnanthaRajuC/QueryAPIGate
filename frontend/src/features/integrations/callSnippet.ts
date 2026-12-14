@@ -1,5 +1,6 @@
 import type { ParameterRule, Query, QueryVersion } from '@/features/repository/api';
 import { shQuote } from '@/lib/sql';
+import { isObjectList, itemsLabel } from '@/features/repository/paramItems';
 
 // A saved query's call, ready to paste: its URL, with a value for each parameter that the query itself gives - an
 // example, its default, the first of its choices, a number in its range - and YOUR_<NAME> where it gives none.
@@ -25,7 +26,8 @@ function sample(rule: ParameterRule | undefined): Value | Value[] | null {
   if (Array.isArray(given)) return given.length ? (given as unknown[]).map(asValue) : null;
   if (given !== undefined) return rule?.type === 'array' ? [asValue(given)] : asValue(given);
   if (rule?.type === 'array') {
-    const item = sample({ ...rule, type: rule.items ?? 'string', items: undefined });
+    if (isObjectList(rule)) return null; // a list of objects (a step's for_each): only its author knows one
+    const item = sample({ ...rule, type: itemsLabel(rule.items) as ParameterRule['type'], items: undefined });
     return item === null || Array.isArray(item)
       ? null
       : Array<Value>(Math.max(1, rule.min_items ?? 1)).fill(item);

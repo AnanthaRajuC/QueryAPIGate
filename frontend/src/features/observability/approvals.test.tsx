@@ -179,6 +179,54 @@ describe('Approvals', () => {
     });
   });
 
+  it('a request with steps shows each step, the rows it may change, and the values earlier steps give', async () => {
+    const steps = request({
+      id: 'wr_steps',
+      query: 'register_person',
+      sql: null,
+      max_affected_rows: null,
+      arguments: { full_name: 'Ada', contacts: [{ kind: 'phone', value: '555' }] },
+      steps: [
+        {
+          name: 'person',
+          sql: 'INSERT INTO person (full_name) VALUES (:full_name) RETURNING id',
+          returns: 'one',
+          max_affected_rows: 1,
+        },
+        {
+          name: 'contacts',
+          sql: 'INSERT INTO contact (person_id, kind) VALUES (:person.id, :contact.kind)',
+          returns: 'none',
+          for_each: 'contacts',
+          as: 'contact',
+          max_affected_rows: 1000,
+        },
+        { name: 'saved', sql: 'SELECT * FROM person WHERE id = :person.id', returns: 'one' },
+      ],
+    });
+    fakeBackend({
+      ...baseRoutes(),
+      'GET /api/v1/write-requests': list([steps]),
+      'GET /api/v1/write-requests/wr_steps': () => steps,
+      'GET /api/v1/queries/register_person/versions/1': () => ({ parameters: {} }),
+    });
+    renderAt('/approvals');
+    const row = await element('tr[data-request="wr_steps"]');
+    expect(row).toHaveTextContent('INSERT person +1 · helpdesk');
+    await userEvent.click(within(row).getByRole('button', { name: 'Review' }));
+    const drawer = await element('#drawer');
+    await waitFor(() => expect(drawer).toHaveTextContent('The steps - 3 in one transaction'));
+    expect(drawer).toHaveTextContent('INSERT person, INSERT contact on helpdesk');
+    expect(drawer).toHaveTextContent("each step's own ceiling");
+    expect(drawer).toHaveTextContent('changes at most 1,000 rows');
+    expect(drawer).toHaveTextContent('for each contact in contacts');
+    const [first, second] = within(drawer).getAllByLabelText('The SQL with these arguments');
+    expect(first).toHaveTextContent("VALUES ('Ada') RETURNING id");
+    expect(second).toHaveTextContent('VALUES (:person.id, :contact.kind)');
+    expect(second!.querySelectorAll('mark.missing')).toHaveLength(0);
+    expect(second!.querySelectorAll('mark.earlier')).toHaveLength(2);
+  });
+
   it('counts the writes waiting in the sidebar, for a role that may decide them', async () => {
     fakeBackend({
       ...baseRoutes(),
@@ -226,6 +274,12 @@ describe('approvalsModel', () => {
       "SELECT 'it''s'::text, ':a', /* :a */ (1, 2), :c",
     );
     expect(parts.filter((p) => 'name' in p && p.missing)).toHaveLength(1);
+    // one statement reads :a.b as :a then ".b"; a step reads it as a value from an earlier step
+    const plainParts = inPlace('SELECT :a.b', { a: 1 });
+    expect(plainParts.map((p) => ('text' in p ? p.text : p.value)).join('')).toBe('SELECT 1.b');
+    const stepParts = inPlace('SELECT :person.id, :a', { a: 1 }, true);
+    expect(stepParts.map((p) => ('text' in p ? p.text : p.value)).join('')).toBe('SELECT :person.id, 1');
+    expect(stepParts.filter((p) => 'name' in p && p.earlier)).toHaveLength(1);
     expect(literal(null)).toBe('NULL');
     expect(literal(true)).toBe('true');
   });

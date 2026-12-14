@@ -22,6 +22,16 @@ default: ``IN ()`` is no SQL) and ``max_items`` (at most, and by default, 1000) 
 binds each item on its own - ``IN (%s, %s, %s)`` - so a list is never text in the SQL either. A list is resolved to a
 tuple: a JSON array for an undeclared parameter is still refused when it's bound.
 
+A list's ``items`` can instead be an object of field rules, for a saved query's steps (ADR 0040, steps.py)::
+
+    "contacts": {"type": "list", "max_items": 20,
+                 "items": {"kind": {"type": "str", "enum": ["phone", "address"]},
+                           "value": {"type": "str", "max_length": 200}}}
+
+Each field takes the rules a parameter has (no list, ``embed`` or ``from_claim``). Each item must be a JSON object
+with no other fields; it is checked field by field, and a broken rule names the item and field
+(``contacts[1].kind``). Such a list is resolved to a tuple of dicts, and only a step's ``for_each`` uses it.
+
 Definitions are validated strictly when a query is saved. At run time they are read leniently, so older saved
 files with unusual definitions keep working.
 """
@@ -37,6 +47,7 @@ _ITEM_TYPES = ('integer', 'number', 'string')
 _RULE_KEYS = {'type', 'required', 'default', 'enum', 'min', 'max', 'min_length', 'max_length', 'pattern',
               'description', 'example', 'embed', 'from_claim', 'items', 'min_items', 'max_items'}
 MAX_LIST_ITEMS = 1000
+MAX_ITEM_FIELDS = 50
 _MAX_CLAIM_NAME_LENGTH = 200
 _NAME_RE = re.compile(r'^[A-Za-z_]\w*$')
 _MAX_PATTERN_LENGTH = 500
@@ -64,7 +75,7 @@ def _plain(spec):
     return {'type': None, 'required': True, 'has_default': False, 'default': None, 'enum': None, 'min': None,
             'max': None, 'min_length': None, 'max_length': None, 'pattern': None, 'description': None,
             'has_example': False, 'example': None, 'embed': False, 'from_claim': None, 'items': None, 'min_items': None,
-            'max_items': None, **spec}
+            'max_items': None, 'fields': None, **spec}
 
 
 def _coerce(type_name, value):
@@ -139,6 +150,8 @@ def _check_list(spec, value):
         raise _Invalid(f"must have at least {spec['min_items']} item(s)")
     if len(value) > spec['max_items']:
         raise _Invalid(f"must have at most {spec['max_items']} items")
+    if spec['items'] == 'object':
+        return tuple(_check_object(spec['fields'], each, position) for position, each in enumerate(value))
     item = {**spec, 'type': spec['items']}
     checked = []
     for position, each in enumerate(value, 1):
@@ -147,6 +160,35 @@ def _check_list(spec, value):
         except _Invalid as error:
             raise _Invalid(f'item {position} {error}') from None
     return tuple(checked)
+
+
+def _check_object(fields, value, position):
+    """One item of a list of objects, each field checked by its rules - or _Invalid naming the item and field."""
+    if not isinstance(value, dict):
+        raise _Invalid(f'[{position}] must be an object')
+    unknown = sorted(set(value) - set(fields))
+    if unknown:
+        raise _Invalid(f"[{position}] has unknown field(s): {', '.join(unknown)}")
+    item = {}
+    for name, spec in fields.items():
+        if value.get(name) is None:
+            if name not in value and spec['has_default']:
+                item[name] = spec['default']
+            elif spec['required']:
+                raise _Invalid(f"[{position}].{name} {'is required' if name not in value else 'must not be null'}")
+            else:
+                item[name] = None
+            continue
+        try:
+            item[name] = _check(spec, value[name])
+        except _Invalid as error:
+            raise _Invalid(f'[{position}].{name} {error}') from None
+    return item
+
+
+def is_object_list(spec):
+    """Whether a parsed definition is a list of objects - only a step's for_each takes one."""
+    return spec['type'] == 'array' and spec['items'] == 'object'
 
 
 def list_names(query_parameters):
@@ -175,15 +217,24 @@ def _parse_strict(spec):
     parsed = _plain({'type': type_name})
     item_type = type_name
     if type_name == 'array':
-        item_type = _TYPES.get(str(spec.get('items')).lower()) if spec.get('items') is not None else None
-        if item_type not in _ITEM_TYPES:
-            raise _Invalid("a list needs 'items': int, float or str")
+        if isinstance(spec.get('items'), dict):
+            item_type = 'object'
+            parsed['fields'] = _parse_fields(spec['items'])
+            for key in ('enum', 'min', 'max', 'min_length', 'max_length', 'pattern'):
+                if key in spec:
+                    raise _Invalid(f"'{key}' doesn't apply to a list of objects - set it on a field in 'items'")
+        else:
+            item_type = _TYPES.get(str(spec.get('items')).lower()) if spec.get('items') is not None else None
+            if item_type not in _ITEM_TYPES:
+                raise _Invalid("a list needs 'items': int, float or str, or an object of field rules")
         parsed['items'] = item_type
         for key, fallback in (('min_items', 1), ('max_items', MAX_LIST_ITEMS)):
+            # `IN ()` is no SQL, but a step's for_each over no items just runs no times
+            lowest = 0 if item_type == 'object' and key == 'min_items' else 1
             given = spec.get(key, fallback)
             if (not isinstance(given, int) or isinstance(given, bool)
-                    or not 1 <= given <= MAX_LIST_ITEMS):
-                raise _Invalid(f"'{key}' must be an integer from 1 to {MAX_LIST_ITEMS}")
+                    or not lowest <= given <= MAX_LIST_ITEMS):
+                raise _Invalid(f"'{key}' must be an integer from {lowest} to {MAX_LIST_ITEMS}")
             parsed[key] = given
         if parsed['min_items'] > parsed['max_items']:
             raise _Invalid("'min_items' must not be greater than 'max_items'")
@@ -285,6 +336,24 @@ def _parse_strict(spec):
     return parsed
 
 
+def _parse_fields(items):
+    """A list of objects' field rules, each parsed as a parameter's - not a list, embed or from_claim."""
+    if not items or len(items) > MAX_ITEM_FIELDS:
+        raise _Invalid(f"'items' must name 1 to {MAX_ITEM_FIELDS} fields")
+    fields = {}
+    for name, spec in items.items():
+        if not isinstance(name, str) or not _NAME_RE.match(name):
+            raise _Invalid(f"'items' has '{name}', which is not a valid field name (letters, digits and underscores)")
+        try:
+            parsed = _parse_strict(spec)
+        except _Invalid as error:
+            raise _Invalid(f"field '{name}' {error}") from None
+        if parsed['type'] == 'array' or parsed['embed'] or parsed['from_claim'] is not None:
+            raise _Invalid(f"field '{name}' can't be a list, embed or from_claim")
+        fields[name] = parsed
+    return fields
+
+
 def parse_definitions(query_parameters):
     """Validate the ``query_parameters`` of a query about to be saved; raises ApiError(400) listing every problem."""
     if not isinstance(query_parameters, dict):
@@ -360,13 +429,27 @@ def resolve(declared, supplied, used=None):
             errors[name] = str(error)
     if errors:
         missing_only = set(errors.values()) == {'is required'}
-        raise ApiError('Invalid parameters: ' + '; '.join(f'{n} {m}' for n, m in errors.items()), 400,
+        # a list of objects' message starts at the item, `[1].kind ...`: it reads as `contacts[1].kind ...`
+        raise ApiError('Invalid parameters: ' + '; '.join(f"{n}{'' if m.startswith('[') else ' '}{m}"
+                                                          for n, m in errors.items()), 400,
                        code='param_required' if missing_only else 'param_invalid', errors=errors)
     return values
 
 
 def json_schema(spec):
     """The OpenAPI/JSON-schema description of a parameter's type and rules - a list's value rules on its items."""
+    if spec['type'] == 'array' and spec['items'] == 'object':
+        schema = {'type': 'array', 'items': {
+            'type': 'object', 'properties': {name: json_schema(field) for name, field in spec['fields'].items()},
+            'required': [name for name, field in spec['fields'].items() if field['required']],
+            'additionalProperties': False}, 'minItems': spec['min_items'], 'maxItems': spec['max_items']}
+        if spec['description'] is not None:
+            schema['description'] = spec['description']
+        if spec['has_default']:
+            schema['default'] = list(spec['default'])
+        if spec['has_example']:
+            schema['example'] = list(spec['example'])
+        return schema
     schema = {'type': (spec['items'] if spec['type'] == 'array' else spec['type']) or 'string'}
     for rule, key in (('enum', 'enum'), ('min', 'minimum'), ('max', 'maximum'), ('min_length', 'minLength'),
                       ('max_length', 'maxLength'), ('pattern', 'pattern')):
