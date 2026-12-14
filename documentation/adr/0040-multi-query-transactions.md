@@ -127,12 +127,12 @@ it as a JSON value in a plain query can come later. Its `min_items` can be `0`.
 A step with `for_each` runs once for each item of that list parameter, in order; an empty list runs it no times.
 `max_items` caps it, as for lists today (at most `MAX_LIST_ITEMS`, 1,000).
 
-When the step is a plain `INSERT ... VALUES (...)` with nothing after the row, `returns: "none"` and no
-`max_affected_rows`, its items are sent as one multi-row `INSERT ... VALUES (...), (...)`, each row's markers renamed
+When the step is a plain `INSERT ... VALUES (...)` with nothing after the row and `returns: "none"`, its items are sent as one multi-row `INSERT ... VALUES (...), (...)`, each row's markers renamed
 per item and bound as usual. That is one round trip for all of them, on every database alike, with an exact row
 count; large lists go in chunks under the database's limit on bound values. Otherwise each item is one statement. A
 batch saves a round trip per item, which counts once the database is across a network (see
-[Spike results](#spike-results-2026-12-14)). A batched step that fails names the step but not the item.
+[Spike results](#spike-results-2026-12-14)). A batched step that fails names the step but not the item. A step's `max_affected_rows` holds all its items
+together, so it is checked once the batch has run.
 
 ### 5. Running it
 
@@ -166,8 +166,16 @@ all back:
   entry that lists its steps (name, rows, milliseconds), one `saved_query_calls_total`, and a trace span per step.
   A steps query runs only on its own connection: `?connection_name=` naming another is refused.
 - **Masking** applies to the rows the call answers with.
-- **MCP:** the query is one tool, its input schema with arrays of objects. Agent approval (ADR 0008) shows every
-  step's SQL and the values each would run with. `max_affected_rows` can be set per step.
+- **MCP:** the query is one tool, its input schema with arrays of objects. One whose steps all read is a read tool,
+  answering with its first page of rows. One that writes is an agent's write (ADR 0008): `agent_writes` set by its
+  author, each writing step an `INSERT`, `UPDATE` or `DELETE` and nothing else (an `INSERT` alone in insert mode).
+  Approval shows every step's SQL and the values each would run with. Each writing step is held to its own
+  `max_affected_rows` - when it has none, to 1 row, or for a `for_each` step to its list's `max_items` - and a
+  query-level `max_affected_rows` is refused; `rows_affected` adds up what the writing steps changed.
+- **Plan checks** explain each step that reads, as the call runs it. A value from an earlier step or an item is bound
+  to `'1'`: its type isn't known before the call, a quoted `'1'` compares with a number or a string column alike, and
+  NULL would let the planner see that nothing matches and skip the read it is meant to show. A step that writes isn't
+  checked, as one statement that writes isn't.
 - **Async jobs** (ADR 0035) can run it as a write job; like any write job, it is never retried after a lapse.
 - **Live queries** are told about each step's write.
 - **The data plane** doesn't change. Writes are served by Python already, and so are steps.
@@ -176,20 +184,23 @@ all back:
 
 ### 7. Console
 
-The API Designer edits steps as a list, each with its SQL and `returns`, and the values it uses from earlier steps
-shown as links. The SQL tab's Query flow draws one lane per step, joined where one step's column feeds another's
-value. History shows a run's steps.
+New API and New version edit steps as a list (What it runs: One statement or Steps), each with its SQL, `returns`,
+`for_each` and ceiling, and the values it uses from earlier steps shown as links. The API Designer stays a place to
+run one statement; its Save as API opens New API, where it can become the first step. The SQL tab's Query flow draws
+one lane per step, joined where one step's column feeds another's value, and its Query plan lists each step's check.
+History shows a run's steps; Approvals shows a write request's.
 
 ### 8. Experimental, in phases
 
-Listed in `experimental.py` as `query_steps`. Each phase ships, and is used, before the next starts:
+Listed in `experimental.py` as `query_steps`. Phases 1 and 2 were built on one branch and ship together, in one
+release, so the first release with steps has them over MCP and in the Console too; phase 3 comes when it is asked for.
 
 1. Steps, `returns`, values from earlier steps, lists of objects, `for_each` (batched where it can be); served on
    `/q/` and as async jobs, on PostgreSQL, MySQL/MariaDB, SQLite and DuckDB. Created through the API and `config`;
-   the Console shows steps read-only and runs them with a JSON body. A steps query isn't an MCP tool, or in a Postman
-   export (whose requests carry values in the query string), yet.
-2. MCP tools and approval, the Console's Designer and Query flow, plan checks per step, and `"result": "*"` (every
-   step's rows) if use shows the need.
+   the Console shows steps read-only and runs them with a JSON body. Not in a Postman export, whose requests carry
+   values in the query string.
+2. MCP tools and approval, the Console's steps editor and Query flow, and plan checks per step. `"result": "*"` (every
+   step's rows) waits until use shows the need.
 3. JDBC connections.
 
 No store schema change: a version keeps its fields as JSON (`saved_query_versions.fields_json`), and `steps` and
@@ -230,7 +241,7 @@ The questions this ADR was proposed with, as decided on 2026-12-14:
 | Question | Decision |
 |---|---|
 | A step that runs only when a parameter is given (`"if": "phone"`) | No: `for_each` over an empty list, or a list with `max_items: 1`. `if` can come if use shows the need. |
-| Answer with every step's rows | Not in phase 1: the `result` step's rows. `"result": "*"` may come in phase 2; it is additive. |
+| Answer with every step's rows | Not in phases 1 and 2: the `result` step's rows. `"result": "*"` may come when use shows the need; it is additive. |
 | A stricter isolation level per version | No: the database's default. |
 | 16 steps | Kept. |
 | Columns of a step that only `RETURNING` gives | Read at save from the SQL's explicit column list. Types come later, from ADR 0034. |

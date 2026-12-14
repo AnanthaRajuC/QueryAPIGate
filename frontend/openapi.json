@@ -3937,6 +3937,29 @@
             },
             "type": "array"
           },
+          "links": {
+            "description": "A query with steps: each value a step takes from an earlier step's row (:person.id).",
+            "items": {
+              "properties": {
+                "column": {
+                  "type": "string"
+                },
+                "from": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "from",
+                "column",
+                "to"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "outputs": {
             "description": "Each result column (the first 64) traced to the table columns it comes from.",
             "items": {
@@ -4021,6 +4044,54 @@
                 "table"
               ],
               "type": "object"
+            },
+            "type": "array"
+          },
+          "steps": {
+            "description": "A query with steps (ADR 0040): each step's own flow, in order. The top level then lists every step's tables, and no joins or detail of its own.",
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/QueryFlow"
+                },
+                {
+                  "properties": {
+                    "as": {
+                      "description": "The item's name in it.",
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "for_each": {
+                      "description": "The list it runs once per item for.",
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "gives": {
+                      "description": "The columns it gives back: what its RETURNING clause or result list names.",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "writes": {
+                      "description": "What it does to data - INSERT, UPDATE, DELETE...; null for a read.",
+                      "nullable": true,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "writes",
+                    "for_each",
+                    "as",
+                    "gives"
+                  ],
+                  "type": "object"
+                }
+              ]
             },
             "type": "array"
           },
@@ -4426,6 +4497,10 @@
                   "nullable": true,
                   "type": "integer"
                 },
+                "step": {
+                  "description": "A query with steps: the step it is in.",
+                  "type": "string"
+                },
                 "table": {
                   "nullable": true,
                   "type": "string"
@@ -4451,6 +4526,48 @@
           "rows": {
             "description": "A table at least this big, read whole or sorted, is a finding.",
             "type": "integer"
+          },
+          "steps": {
+            "description": "A query with steps (ADR 0040): each step's check. A step that reads is explained as the call runs it, a value from an earlier step or the item bound to '1'; a step that writes is not checked. The top level has no plan of its own.",
+            "items": {
+              "properties": {
+                "checked": {
+                  "description": "False for a step that writes.",
+                  "type": "boolean"
+                },
+                "error": {
+                  "nullable": true,
+                  "type": "string"
+                },
+                "findings": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "plan": {
+                  "nullable": true
+                },
+                "values": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              },
+              "required": [
+                "name",
+                "checked",
+                "values",
+                "findings",
+                "plan",
+                "error"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           },
           "values": {
             "additionalProperties": true,
@@ -4588,7 +4705,7 @@
             "type": "string"
           },
           "max_affected_rows": {
-            "description": "The most rows the step may change, else too_many_rows_affected.",
+            "description": "The most rows the step may change - all its items together - else too_many_rows_affected.",
             "minimum": 1,
             "type": "integer"
           },
@@ -6519,6 +6636,8 @@
             "type": "string"
           },
           "max_affected_rows": {
+            "description": "The statement's ceiling - null with steps, which have their own.",
+            "nullable": true,
             "type": "integer"
           },
           "mode": {
@@ -6542,6 +6661,8 @@
             "type": "object"
           },
           "sql": {
+            "description": "The statement - null for a query with steps.",
+            "nullable": true,
             "type": "string"
           },
           "status": {
@@ -6555,6 +6676,14 @@
               "expired"
             ],
             "type": "string"
+          },
+          "steps": {
+            "description": "A query with steps (ADR 0040): every step, in one transaction, each writing one with the max_affected_rows it is held to. Null for one statement.",
+            "items": {
+              "$ref": "#/components/schemas/QueryStep"
+            },
+            "nullable": true,
+            "type": "array"
           },
           "version": {
             "type": "integer"
@@ -6571,6 +6700,7 @@
           "mode",
           "connection",
           "sql",
+          "steps",
           "arguments",
           "max_affected_rows",
           "decided_by",

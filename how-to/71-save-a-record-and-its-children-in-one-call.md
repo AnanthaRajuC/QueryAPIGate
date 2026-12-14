@@ -170,6 +170,12 @@ The rest is the same. Two things to know about MySQL's tables:
 - **Send an `Idempotency-Key`** from the form, one per submission: a double-click or a retry saves once.
 - **Watch the failures** in run history (`status=error`, the step named) and in `queryapigate_queries_total` on
   `/metrics`, by status.
+- **Let an AI agent register people too**, over MCP: add `"agent_writes": "insert"` to the query (or `"approval"`, for
+  a person to approve each call, every step shown). Each step that writes is then held to a row ceiling - 1 row for
+  `person`, and the list's `max_items` for `contacts`. See
+  [write tools](../documentation/MCP.md#write-tools-agents-that-write-approved-by-a-person).
+- **Edit the steps in the Console**: New version, then What it runs - Steps. Each step lists the values it uses,
+  linked to the step or list they come from.
 
 ## Clean up
 

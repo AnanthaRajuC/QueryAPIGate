@@ -129,7 +129,7 @@ class StepsScenarios:
         self.assertEqual((run['status'], run['step']), ('error', 'contacts'))
 
     def test_item_by_item_the_failing_item_is_named(self):
-        self.save('register_capped', self.person_steps({'max_affected_rows': 10}))
+        self.save('register_capped', self.person_steps({'returns': 'many'}))  # rows to give back: one by one
         res = self.call('register_capped', contacts=[{'kind': 'phone', 'value': '1'}, {'kind': 'phone',
                                                                                        'value': 'boom'}])
         self.assertEqual(res.status_code, 500, res.get_data(as_text=True))
@@ -268,6 +268,22 @@ class SQLiteSteps(StepsScenarios, unittest.TestCase):
         self.assertIn('"additionalProperties": false', schema)
         self.assertIn('register_person', schema)
 
+    def test_query_flow_has_a_lane_per_step_and_the_links_between_them(self):
+        res = self.client.get('/api/v1/queries/register_person/versions/1/flow', headers=ADMIN)
+        self.assertEqual(res.status_code, 200, res.get_data(as_text=True))
+        flow = res.get_json()
+        self.assertEqual([step['name'] for step in flow['steps']], [step['name'] for step in self.person_steps()])
+        self.assertIn({'from': 'person', 'column': 'id', 'to': 'contacts'}, flow['links'])
+        self.assertIn({'from': 'person', 'column': 'id', 'to': 'saved'}, flow['links'])
+        contacts = next(step for step in flow['steps'] if step['name'] == 'contacts')
+        self.assertEqual((contacts['writes'], contacts['for_each'], contacts['as']), ('INSERT', 'contacts', 'contact'))
+        self.assertEqual([use['name'] for use in contacts['parameters']],
+                         ['person.id', 'contact.kind', 'contact.value'])
+        saved = next(step for step in flow['steps'] if step['name'] == 'saved')
+        self.assertIsNone(saved['writes'])
+        self.assertEqual(saved['gives'], ['contacts', 'full_name', 'id'])
+        self.assertEqual(set(flow['tables']), {'qag_steps_person', 'qag_steps_contact'})
+
     def test_config_export_and_apply_keep_the_steps(self):
         from queryapigate import configcode
         doc, _, _ = configcode.export(kinds=('queries',))
@@ -278,6 +294,137 @@ class SQLiteSteps(StepsScenarios, unittest.TestCase):
         import yaml
         changes = configcode.diff(configcode.load(yaml.safe_dump(doc)))['changes']
         self.assertEqual([c for c in changes if c['kind'] == 'query'], [])
+
+
+class StepsOverMCP(unittest.TestCase):
+    """A steps query as an MCP tool (ADR 0040, phase 2): one that reads answers with its rows, one that writes is an
+    agent's write (ADR 0008) - its author marked it, and each writing step is held to its ceiling."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        patcher = mock.patch.dict(os.environ, {'QUERYAPIGATE_HOME': self.tmp.name, 'QUERYAPIGATE_API_KEY': 'admin-key',
+                                               'QUERYAPIGATE_ALLOW_WRITES': '1',
+                                               'QUERYAPIGATE_HISTORY_FLUSH_INTERVAL': '0'})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.path = os.path.join(self.tmp.name, 'crm.db')
+        self.details = {'db': 'sqlite', 'database': self.path}
+        sqlite3.connect(self.path).close()
+        plain(self.details, StepsScenarios.ddl(StepsScenarios()))
+        write_connections({'crm': {**self.details, 'active': True}})
+        self.app = create_app()
+        self.client = self.app.test_client()
+        first = ([{'name': 'person', 'sql': INSERT_PERSON + ' RETURNING id', 'returns': 'one'}]
+                 if sqlite3.sqlite_version_info >= (3, 35) else
+                 [{'name': 'insert_person', 'sql': INSERT_PERSON, 'returns': 'none'},
+                  {'name': 'person', 'sql': 'SELECT last_insert_rowid() AS id', 'returns': 'one'}])
+        self.person_steps = first + [
+            {'name': 'contacts', 'sql': INSERT_CONTACT, 'for_each': 'contacts', 'as': 'contact', 'returns': 'none'},
+            {'name': 'saved', 'sql': SAVED, 'returns': 'one'}]
+        self.save('file_person', self.person_steps, agent_writes='insert')
+        self.save('propose_person', self.person_steps, agent_writes='approval')
+        self.save('register_person', self.person_steps)  # writes, but its author never said agents may
+        self.save('people', [{'name': 'people', 'sql': 'SELECT id, full_name FROM qag_steps_person ORDER BY id',
+                              'returns': 'many'}], parameters={})
+        self.save('rename_everyone', [{'name': 'rename', 'sql': 'UPDATE qag_steps_person SET full_name = :full_name',
+                                       'returns': 'none'}], parameters={'full_name': 'str'}, agent_writes='approval')
+        self.agent = secret_of(create_key(self.client, headers=ADMIN, name='agent', connections=[], queries=[
+            {'name': name, 'allow_writes': True} for name in ('file_person', 'propose_person', 'register_person',
+                                                              'people', 'rename_everyone')]))
+
+    def save(self, name, query_steps, parameters=None, **extra):
+        res = self.client.post('/api/v1/queries', headers=ADMIN, json={
+            'name': name, 'description': name, 'connection_name': 'crm', 'publish': True, 'steps': query_steps,
+            'parameters': PARAMETERS if parameters is None else parameters, **extra})
+        self.assertEqual(res.status_code, 201, res.get_data(as_text=True))
+
+    def call(self, tool, **arguments):
+        from queryapigate import mcp_server
+        return mcp_server.handle_call(self.app, self.agent, '', '10.0.0.1', tool, arguments)
+
+    def person(self, tool='file_person', email='ada@example.com', **extra):
+        return self.call(tool, full_name='Ada', email=email, contacts=[{'kind': 'phone', 'value': '555'},
+                                                                       {'kind': 'address', 'value': '1 Main St'}],
+                         **extra)
+
+    def counts(self):
+        conn = sqlite3.connect(self.path)
+        try:
+            return (conn.execute('SELECT COUNT(*) FROM qag_steps_person').fetchone()[0],
+                    conn.execute('SELECT COUNT(*) FROM qag_steps_contact').fetchone()[0])
+        finally:
+            conn.close()
+
+    def test_the_tools_an_agent_sees(self):
+        from queryapigate import apikeys, mcp_server
+        tools = {tool['name']: tool for tool in mcp_server.list_tools_for(apikeys.authenticate(self.agent))}
+        self.assertNotIn('register_person', tools)
+        self.assertTrue(tools['people']['readOnlyHint'])
+        filed = tools['file_person']
+        self.assertIn('runs 3 steps' if len(self.person_steps) == 3 else 'runs 4 steps', filed['description'])
+        self.assertIn('once per item', filed['description'])
+        contacts = filed['inputSchema']['properties']['contacts']
+        self.assertEqual((contacts['type'], contacts['items']['type'], contacts['items']['additionalProperties']),
+                         ('array', 'object', False))
+
+    def test_an_insert_runs_at_once(self):
+        done = self.person()['structuredContent']
+        self.assertEqual((done['status'], done['rows_affected'], done['rows'][0]['full_name']), ('done', 3, 'Ada'))
+        self.assertEqual(self.counts(), (1, 2))
+        history.flush()
+        [run] = self.client.get('/api/v1/queries/file_person/history', headers=ADMIN).get_json()['items']
+        self.assertEqual((run['transport'], run['rows']), ('mcp', 3))
+        self.assertEqual([step['name'] for step in run['steps']], [step['name'] for step in self.person_steps])
+
+    def test_a_write_without_agent_writes_is_not_run(self):
+        refused = self.person('register_person')
+        self.assertEqual(refused['structuredContent']['code'], 'read_only')
+        self.assertEqual(self.counts(), (0, 0))
+
+    def test_a_read_answers_its_first_page(self):
+        for email in ('a@b.c', 'b@b.c', 'c@b.c'):
+            self.person(email=email)
+        page = self.call('people', page_size=2)['structuredContent']
+        self.assertEqual((len(page['rows']), page['truncated']), (2, True))
+        self.assertEqual(self.counts(), (3, 6))
+
+    def test_a_person_approves_every_step(self):
+        asked = self.person('propose_person')['structuredContent']
+        self.assertEqual(asked['status'], 'approval_required')
+        self.assertEqual(self.counts(), (0, 0))
+        request = self.client.get(f"/api/v1/write-requests/{asked['request']}", headers=ADMIN).get_json()
+        self.assertIsNone(request['sql'])
+        ceilings = {step['name']: step.get('max_affected_rows') for step in request['steps']}
+        self.assertEqual((ceilings['person'] if len(self.person_steps) == 3 else ceilings['insert_person'],
+                          ceilings['contacts']), (1, 1000))  # one row - and, for each contact, its list's max_items
+        self.assertIsNone(ceilings['saved'])  # it reads
+        res = self.client.post(f"/api/v1/write-requests/{asked['request']}/approve", headers=ADMIN, json={})
+        self.assertEqual(res.status_code, 200, res.get_data(as_text=True))
+        done = self.person('propose_person', approval=asked['request'])['structuredContent']
+        self.assertEqual((done['status'], done['rows_affected']), ('done', 3))
+        self.assertEqual(self.counts(), (1, 2))
+
+    def test_a_step_without_its_own_ceiling_changes_one_row(self):
+        self.person(email='a@b.c')
+        self.person(email='b@b.c')
+        asked = self.call('rename_everyone', full_name='X')['structuredContent']
+        self.client.post(f"/api/v1/write-requests/{asked['request']}/approve", headers=ADMIN, json={})
+        failed = self.call('rename_everyone', full_name='X', approval=asked['request'])['structuredContent']
+        self.assertEqual(failed['code'], 'too_many_rows_affected')
+        self.assertIn("Step 'rename' would have changed 2 rows", failed['error'])
+        conn = sqlite3.connect(self.path)
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM qag_steps_person WHERE full_name = 'X'").fetchone()[0], 0)
+        conn.close()
+
+    def test_turned_off_for_mcp(self):
+        res = self.client.post('/api/v1/queries', headers=ADMIN, json={
+            'name': 'hidden', 'description': 'd', 'connection_name': 'crm', 'publish': True, 'mcp': False,
+            'steps': [{'name': 'one', 'sql': 'SELECT 1 AS n', 'returns': 'one'}]})
+        self.assertEqual(res.status_code, 201, res.get_data(as_text=True))
+        from queryapigate import apikeys, mcp_server
+        self.assertNotIn('hidden', {tool['name'] for tool in mcp_server.list_tools_for(apikeys.OPEN)})
+        self.assertEqual(self.call('hidden')['structuredContent']['code'], 'query_not_found')
 
 
 class SaveTimeChecks(unittest.TestCase):
@@ -351,9 +498,25 @@ class SaveTimeChecks(unittest.TestCase):
         self.assertEqual(res.status_code, 400)
         self.assertIn("a list of objects is for a step's for_each", res.get_json()['error'])
 
-    def test_a_steps_query_is_not_an_mcp_tool_or_a_postman_request(self):
+    def test_agent_writes_with_steps(self):
+        person = {'name': 'person', 'sql': 'INSERT INTO p (n) VALUES (:name)', 'returns': 'none'}
+        update = {'name': 'touch', 'sql': 'UPDATE p SET n = :name', 'returns': 'none'}
+        read = {'name': 'read', 'sql': 'SELECT :name AS n', 'returns': 'one'}
+        params = {'name': 'str'}
+        self.assertIn('set on each step', self.refused([person], params, agent_writes='approval',
+                                                       max_affected_rows=5))
+        self.assertIn("Step 'touch' of an agent-writable query in insert mode",
+                      self.refused([person, update], params, agent_writes='insert'))
+        self.assertIn('none of these steps does', self.refused([read], params, agent_writes='approval'))
+        drop = {'name': 'drop', 'sql': 'DROP TABLE p', 'returns': 'none'}
+        self.assertIn("Step 'drop'", self.refused([drop], {}, agent_writes='approval'))
+
+    def test_a_steps_query_is_an_mcp_tool(self):
         from queryapigate import mcp_server
-        self.assertFalse(mcp_server._is_runnable({'steps': [{'name': 'a', 'sql': 'SELECT 1'}]}))
+        self.assertTrue(mcp_server._is_runnable({'steps': [{'name': 'a', 'sql': 'SELECT 1'}]}))
+        self.assertTrue(mcp_server.is_read_only({'steps': [{'name': 'a', 'sql': 'SELECT 1'}]}))
+        self.assertFalse(mcp_server.is_read_only({'steps': [{'name': 'a', 'sql': 'SELECT 1'},
+                                                            {'name': 'b', 'sql': 'DELETE FROM p'}]}))
 
 
 class DottedValues(unittest.TestCase):
@@ -417,6 +580,22 @@ class _ServerSteps(StepsScenarios):
         if not raw:
             self.skipTest(f'{self.env_var} not set')
         return {**json.loads(raw), 'db': self.db}
+
+    def test_each_step_that_reads_has_its_plan_checked(self):
+        res = self.client.post('/api/v1/queries/register_person/versions/1/plan', headers=ADMIN)
+        self.assertEqual(res.status_code, 200, res.get_data(as_text=True))
+        check = res.get_json()
+        checked = {step['name']: step['checked'] for step in check['steps']}
+        self.assertEqual((checked['contacts'], checked['saved']), (False, True))  # it writes; it reads
+        saved = next(step for step in check['steps'] if step['name'] == 'saved')
+        self.assertIsNone(saved['error'], saved)
+        self.assertIsNotNone(saved['plan'])
+        self.assertEqual(saved['values'], {'person.id': '1'})
+        self.assertIsNone(check['error'])
+        self.save('touch_only', [{'name': 'touch', 'sql': "UPDATE qag_steps_person SET full_name = 'x' WHERE 1 = 0",
+                                  'returns': 'none'}], parameters={})
+        res = self.client.post('/api/v1/queries/touch_only/versions/1/plan', headers=ADMIN)
+        self.assertEqual((res.status_code, res.get_json()['code']), (400, 'not_checked'))
 
 
 class PostgresSteps(_ServerSteps, unittest.TestCase):

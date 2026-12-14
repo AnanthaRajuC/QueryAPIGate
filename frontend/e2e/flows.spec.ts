@@ -173,6 +173,39 @@ test('API Designer to a published API: run, save as API, draft, publish, call it
   await api(page, 'DELETE', '/api/v1/queries/e2e_film_title');
 });
 
+test('a query with steps built in New API: the statement becomes the first step, a second uses its row', async ({
+  page,
+}) => {
+  await openInSection(page, '/designer', 'API', /API Designer/);
+  await expect(page.getByRole('button', { name: 'Connection: examples' })).toBeVisible();
+  await page.locator('#run-sql').click();
+  await page.keyboard.type('SELECT film_id AS id, title FROM film WHERE film_id = :id');
+  await page.locator('#run-param-id').fill('1');
+  await page.keyboard.press('Control+Enter');
+  await expect(page.locator('.resbar').first()).toContainText('200 OK');
+  await page.getByRole('button', { name: 'Save as API' }).click();
+  const form = page.getByRole('form', { name: 'New API' });
+  await form.getByLabel('Filename').fill('e2e_film_steps');
+  await form.getByLabel('Author').fill('e2e');
+  await form.getByLabel('Description').fill('A film, then its title again from its row');
+  await form.getByRole('tab', { name: /What it runs/ }).click();
+  await form.getByRole('button', { name: /^Steps/ }).click();
+  await form.getByLabel('Name of step 1').fill('film');
+  await form.getByLabel('What step 1 returns').selectOption('one');
+  await form.getByRole('button', { name: 'Add step' }).click();
+  await form.locator('#q-step-1-sql').click();
+  await page.keyboard.type('SELECT title AS again FROM film WHERE film_id = :film.id');
+  await expect(form.getByRole('link', { name: ':film.id ← step film' })).toBeVisible();
+  await expect(page.locator('#newapi-summary')).toContainText('2 in one transaction');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page).toHaveURL(/\/console\/queries\/e2e_film_steps$/);
+  const served = await page.request.get('/q/e2e_film_steps?id=1', { headers: { 'X-API-Key': ADMIN_KEY } });
+  expect(served.status()).toBe(200);
+  expect(Object.keys(((await served.json()) as Record<string, unknown>[])[0]!)).toEqual(['again']);
+  page.on('dialog', (dialog) => dialog.accept());
+  await api(page, 'DELETE', '/api/v1/queries/e2e_film_steps');
+});
+
 test('API Designer Build: totals over a join, an optional filter, run and saved as an API', async ({
   page,
 }) => {
@@ -478,6 +511,14 @@ test('a query with steps: saved through the API, shown read-only, run with a JSO
     .click();
   await expect(page.getByRole('heading', { name: 'Steps 2' })).toBeVisible();
   await expect(page.getByText('for each label in labels')).toBeVisible();
+  await expect(page.getByRole('link', { name: ':film.id ← step film' })).toBeVisible();
+  await page
+    .getByRole('tablist', { name: 'SQL sections' })
+    .getByRole('tab', { name: 'Query flow', exact: true })
+    .click();
+  const lanes = page.getByRole('list', { name: 'Steps, in the order they run' });
+  await expect(lanes.getByRole('listitem', { name: 'Step 1: film' })).toContainText('id → labels');
+  await expect(lanes.getByRole('listitem', { name: 'Step 2: labels' })).toContainText(':film.id ← film');
 
   await page.getByRole('tab', { name: 'Run', exact: true }).click();
   await page.getByLabel('film_id').fill('1');

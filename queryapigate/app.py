@@ -68,7 +68,7 @@ from . import (
 )
 from . import params as param_rules
 from .errors import ApiError, code_for
-from .formats import FORMATTERS, STREAM_FORMATTERS, chunked_response, json_default, stream_response
+from .formats import FORMATTERS, STREAM_FORMATTERS, ResultSetDTO, chunked_response, json_default, stream_response
 
 log = logging.getLogger('queryapigate')
 bp = Blueprint('api', __name__)
@@ -1416,24 +1416,35 @@ def _run_saved(ref, body, url_params, url_lists=None):
 def run_saved_steps(saved, path, number, ref, query_name, connection_name, raw, output_format, timeout, body):
     """A steps version (ADR 0040, steps.py): every step in one transaction, answered with the result step's rows.
     Checked as any saved query's call - the caller's writes, write operations and tables, per step - with one
-    Idempotency-Key, one run in history (listing its steps) and one job when asked for. Not cached, streamed, paged,
-    live, or served over MCP."""
+    Idempotency-Key, one run in history (listing its steps) and one job when asked for. Not cached, streamed, paged or
+    live. Over MCP a tool: one that reads answers with its first page of rows, one that writes is an agent's write
+    (run_agent_write()) - asked for, approved, and each writing step held to its ceiling."""
     if connection_name != saved.get('connection_name'):
         raise ApiError('A query with steps runs on its own connection only', code='connection_fixed')
     transport = g.get('transport', 'rest')
-    if transport == 'mcp':
-        raise ApiError(f"'{query_name}' has steps, which aren't served over MCP yet", 404, code='mcp_disabled')
+    dialect = store.get_connection(connection_name)['db']
+    writes = any(steps.writes(step, dialect) for step in saved['steps'])
+    if transport == 'mcp' and saved.get('mcp') is False:
+        raise ApiError(f"'{query_name}' is not available over MCP", 404, code='mcp_disabled')
+    agent_write = transport == 'mcp' and writes
+    if agent_write:  # as _run_saved()'s: marked by its author, allowed by the caller's grant (ADR 0008)
+        from . import mcp_server
+        if not mcp_server.agent_may_write(g.permission, query_name, saved):
+            raise ApiError('Over MCP, saved queries only read - this one writes, so it is not run here', 403,
+                           code='read_only')
     if transport == 'live':
         raise ApiError("A query with steps can't be a live query", 403, code='read_only')
     if get_stream_flag():
         raise ApiError("A query with steps answers in one response: it can't be streamed", code='invalid_paging')
-    effective_allow_writes = g.permission.allow_writes or apikeys.can_write_query(g.permission, query_name)
+    # over MCP, a steps query that reads only ever reads; one that writes does so as an agent's write
+    effective_allow_writes = transport != 'mcp' and (g.permission.allow_writes
+                                                     or apikeys.can_write_query(g.permission, query_name))
     values = param_rules.resolve(saved.get('query_parameters'), raw,
                                  used=set(steps.used_parameters(saved['steps'])))
     g.recorded_parameters = history.recorded_parameters(saved, values)
     effective_mask = (saved.get('mask') or []) + (g.permission.mask or []) or None
-    dialect = store.get_connection(connection_name)['db']
-    writes = any(not sqltools.is_read_only(step['sql'], dialect) for step in saved['steps'])
+    if agent_write:
+        return run_agent_write(saved, path, number, query_name, connection_name, values, None, timeout)
     as_job = jobs.wanted()
     if (request.headers.get(idempotency.HEADER) is not None and transport == 'rest'
             and (as_job or (effective_allow_writes and writes))):
@@ -1463,6 +1474,10 @@ def run_saved_steps(saved, path, number, ref, query_name, connection_name, raw, 
     tracing.set_attributes(g.get('query_span'), queryapigate__rows=len(result.rows),
                            queryapigate__steps=len(timings), queryapigate__masked=bool(result.masked))
     limit, _, page = get_pagination()
+    if transport == 'mcp' and len(result.rows) > limit:  # an agent gets its first page and is told there is more
+        masked = result.masked
+        result = ResultSetDTO(result.raw_rows[:limit], result.columns, has_more=True)
+        result.masked = masked
     response = render(result, output_format, page, limit)
     _record_and_broadcast(path, number, {**entry, 'status': 'success', 'rows': len(result.rows),
                                          'duration_ms': elapsed_ms, 'serialization_ms': g.serialization_ms,
@@ -1515,22 +1530,37 @@ def _execute_agent_write(request, saved, path, number, connection_name, values, 
     entry = {**run_entry(connection_name), 'request': request['id'],
              **({'approved_by': request['decided_by']} if request['decided_by'] else {})}
     effective_mask = (saved.get('mask') or []) + (g.permission.mask or []) or None
+    timings = None
     try:
-        result, affected = engine.execute_agent_write(sql, connection_name, values, saved.get('max_affected_rows') or 1,
-                                                      timeout, key_name=metrics_key_name(),
-                                                      allowed_write_ops=g.permission.allowed_write_ops,
-                                                      allowed_tables=g.permission.allowed_tables,
-                                                      mask=effective_mask, query_limits=g.get('query_limits'))
+        if saved.get('steps'):  # ADR 0040: all its steps in one transaction, each writing one held to its ceiling
+            dialect = store.get_connection(connection_name)['db']
+            held = steps.with_agent_ceilings(saved, dialect)
+            result, timings = engine.execute_steps(held, connection_name, values, timeout, allow_writes=True,
+                                                   key_name=metrics_key_name(),
+                                                   allowed_write_ops=g.permission.allowed_write_ops,
+                                                   allowed_tables=g.permission.allowed_tables, mask=effective_mask,
+                                                   query_limits=g.get('query_limits'))
+            affected = sum(timing['rows'] for step, timing in zip(held['steps'], timings, strict=False)
+                           if steps.writes(step, dialect))
+        else:
+            result, affected = engine.execute_agent_write(sql, connection_name, values,
+                                                          saved.get('max_affected_rows') or 1, timeout,
+                                                          key_name=metrics_key_name(),
+                                                          allowed_write_ops=g.permission.allowed_write_ops,
+                                                          allowed_tables=g.permission.allowed_tables,
+                                                          mask=effective_mask, query_limits=g.get('query_limits'))
     except ApiError as error:
         agentwrites.finish(request['id'], error={'error': error.message, 'code': error.code or 'internal_error'})
         _record_and_broadcast(path, number,
-                              {**entry, 'status': 'error', 'error': error.message, 'code': error.code})
+                              {**entry, 'status': 'error', 'error': error.message, 'code': error.code,
+                               **{key: error.extra[key] for key in ('step', 'item') if key in error.extra}})
         raise
     limit = config.mcp_max_rows()
     rows = [dict(zip(result.columns, row, strict=False)) for row in result.rows[:limit]]
     done = agentwrites.finish(request['id'], result={'rows_affected': affected, 'rows': rows,
                                                      'truncated': len(result.rows) > limit})
     _record_and_broadcast(path, number, {**entry, 'status': 'success', 'rows': affected,
+                                         **({'steps': timings} if timings is not None else {}),
                                          **masked_entry(result.masked)})
     return _agent_write_answer(done)
 

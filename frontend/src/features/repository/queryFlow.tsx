@@ -4,6 +4,7 @@ import type { Query, QueryVersion } from './api';
 import { useQueryFlow } from './api';
 import { QF_MAX, queryFlowModel, related, type QfModel } from './queryFlowModel';
 import { AccessPill, type Reach } from './reach';
+import { StepsFlow } from './stepsFlow';
 
 // The SQL and Access tabs' "Query flow": what a version's SQL reads and where it goes, left to right - the tables
 // (each with the columns read from it), its CTEs, its joins and parameters, the query, and then its result columns
@@ -26,7 +27,7 @@ const CLAUSE_WORDS: Record<string, string> = {
 export function QueryFlowPanel({ query, v, reach }: { query: Query; v: QueryVersion; reach: Reach | null }) {
   const flow = useQueryFlow(query.name, v.version, v.query_type === 'sql');
   const model = useMemo(
-    () => (flow.data && !flow.data.error ? queryFlowModel(flow.data, v) : null),
+    () => (flow.data && !flow.data.error && !flow.data.steps ? queryFlowModel(flow.data, v) : null),
     [flow.data, v],
   );
   const note = (
@@ -46,6 +47,8 @@ export function QueryFlowPanel({ query, v, reach }: { query: Query; v: QueryVers
           <div className="hint">{flow.error.message}</div>
         ) : flow.data.error ? (
           <div className="hint">{flow.data.error}</div>
+        ) : flow.data.steps ? (
+          <StepsFlow flow={flow.data} v={v} />
         ) : !model ? (
           <div className="hint">No tables detected.</div>
         ) : (

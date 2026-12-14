@@ -28,6 +28,8 @@ import { presetQuery } from '@/features/accessmap/state';
 import { isObjectList, itemsLabel } from './paramItems';
 import { QueryFlowPanel } from './queryFlow';
 import { AccessCell, ReachDot, type Reach } from './reach';
+import { UseChip } from './StepsEditor';
+import { stepUses } from './stepsModel';
 import { Time } from '@/components/Time';
 
 // The saved-query detail tabs - Run, SQL, History and Access (the keys and roles that reach the query, and who can call
@@ -331,8 +333,8 @@ function SqlIcon({ id }: { id: SqlPart }) {
 /** A version's SQL, in sections down the left: its parameters, its result columns, the query itself, its plan (SQL
  * queries only) and the tables it reads. It opens on Query flow. */
 export function SqlTab({ query, v }: { query: Query; v: QueryVersion }) {
-  // a plan is checked for one statement: not for a query with steps (ADR 0040) yet
-  const parts = SQL_PARTS.filter((p) => p.id !== 'plan' || (v.query_type === 'sql' && !v.steps));
+  // a query with steps (ADR 0040) has each step that reads checked
+  const parts = SQL_PARTS.filter((p) => p.id !== 'plan' || v.query_type === 'sql');
   const [asked, setShown] = useState<SqlPart>('flow');
   const shown = parts.some((p) => p.id === asked) ? asked : 'flow';
   const counts: Partial<Record<SqlPart, number>> = {
@@ -410,6 +412,7 @@ function Parameters({ v }: { v: QueryVersion }) {
 function StepsSource({ v }: { v: QueryVersion }) {
   const steps = v.steps ?? [];
   const result = v.result ?? steps[steps.length - 1]?.name;
+  const uses = stepUses(steps);
   return (
     <>
       <h4 className="access-h">
@@ -420,8 +423,8 @@ function StepsSource({ v }: { v: QueryVersion }) {
         of <code>{result}</code>.
       </p>
       <ol className="query-steps">
-        {steps.map((step) => (
-          <li key={step.name}>
+        {steps.map((step, i) => (
+          <li key={step.name} id={`query-step-${step.name}`}>
             <div className="query-step-head">
               <span className="name mono">{step.name}</span>
               <span className="tag">returns {step.returns ?? 'many'}</span>
@@ -436,6 +439,14 @@ function StepsSource({ v }: { v: QueryVersion }) {
               {step.name === result ? <span className="tag ok">answers the call</span> : null}
             </div>
             <CodeBox sql={step.sql} />
+            {uses[i]!.length > 0 && (
+              <div className="refs step-uses" aria-label={`What ${step.name} uses`}>
+                <span className="hint">Uses:</span>
+                {uses[i]!.map((use) => (
+                  <UseChip key={use.marker} use={use} idPrefix="query-step-" />
+                ))}
+              </div>
+            )}
           </li>
         ))}
       </ol>
@@ -517,6 +528,11 @@ function PlanCheck({ query, v }: { query: Query; v: QueryVersion }) {
       },
     );
   const values = Object.entries(check?.values ?? {});
+  const bySteps = check?.steps ?? null;
+  const plans = bySteps
+    ? bySteps.filter((st) => st.plan).map((st) => ({ step: st.name, plan: st.plan }))
+    : check?.plan;
+  const unchecked = bySteps?.filter((st) => !st.checked).map((st) => st.name) ?? [];
   return (
     <div id="plan-check" className="access-panel">
       <h4 className="access-h">
@@ -542,6 +558,17 @@ function PlanCheck({ query, v }: { query: Query; v: QueryVersion }) {
             : 'EXPLAIN, not run: where the plan reads or sorts a big table - checked when a version is published, or here. A warning, never a block.'}
         </span>
       </div>
+      {bySteps && !check?.error ? (
+        <div className="hint" id="plan-steps">
+          Each step that reads is explained as the call runs it, a value from an earlier step or the item as
+          &apos;1&apos;
+          {unchecked.length ? `; not checked, as they write: ${unchecked.join(', ')}` : ''}.
+          {bySteps
+            .filter((st) => st.error)
+            .map((st) => ` ${st.name}: ${st.error}`)
+            .join('')}
+        </div>
+      ) : null}
       {check?.error ? (
         <div className="hint" id="plan-error">
           Not checked: {check.error}
@@ -555,7 +582,7 @@ function PlanCheck({ query, v }: { query: Query; v: QueryVersion }) {
           <table className="grid" id="plan-findings">
             <thead>
               <tr>
-                {['Finding', 'Table', 'Rows', 'What it means'].map((t) => (
+                {[...(bySteps ? ['Step'] : []), 'Finding', 'Table', 'Rows', 'What it means'].map((t) => (
                   <th key={t}>{t}</th>
                 ))}
               </tr>
@@ -563,6 +590,7 @@ function PlanCheck({ query, v }: { query: Query; v: QueryVersion }) {
             <tbody>
               {check.findings.map((f, i) => (
                 <tr key={i}>
+                  {bySteps ? <td className="mono">{f.step}</td> : null}
                   <td>{PLAN_KINDS[f.kind] ?? f.kind}</td>
                   <td className="mono">{f.table ?? '—'}</td>
                   <td className="mono dim">{f.rows === null ? 'unknown' : f.rows.toLocaleString()}</td>
@@ -573,7 +601,7 @@ function PlanCheck({ query, v }: { query: Query; v: QueryVersion }) {
           </table>
         </div>
       ) : null}
-      {check?.plan ? (
+      {plans && (!Array.isArray(plans) || plans.length) ? (
         <>
           <div className="toolbar" style={{ margin: '-6px 0 0' }}>
             <button type="button" className="btn sm ghost" onClick={() => setShowPlan((s) => !s)}>
@@ -581,7 +609,7 @@ function PlanCheck({ query, v }: { query: Query; v: QueryVersion }) {
             </button>
           </div>
           <pre className="code" hidden={!showPlan}>
-            {JSON.stringify(check.plan, null, 2)}
+            {JSON.stringify(plans, null, 2)}
           </pre>
         </>
       ) : null}

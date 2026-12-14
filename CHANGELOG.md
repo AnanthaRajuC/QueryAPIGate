@@ -71,8 +71,10 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   `items` can now be field rules, each item checked before anything runs (`contacts[1].kind ...`). Items of a plain
   `INSERT ... VALUES` step go as one multi-row INSERT. Each step is checked against the caller's writes, write
   operations and tables; one call is one run in history, listing its steps, with one `Idempotency-Key`; it can run as
-  an async job. The Console shows the steps read-only and runs them with a JSON body. Not over MCP or in the Designer
-  yet. See [Query steps](documentation/API.md#query-steps) and the guide
+  an async job. Over MCP it is a tool: one that writes is an agent's write (`agent_writes`), every step shown for
+  approval and each writing step held to its own row ceiling. The Console edits steps in New API and New version,
+  each step's values linked to the step or list they come from, draws a lane per step in Query flow, checks each
+  reading step's plan, and shows a write request's steps in Approvals. See [Query steps](documentation/API.md#query-steps) and the guide
   [Save a record and its children in one call](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/how-to/71-save-a-record-and-its-children-in-one-call.md).
 - `GET /api/v1/write-requests` adds `counts`: how many of the workspace's write requests are in each status - pending,
   approved, running, done, failed, rejected, expired - whatever the list is filtered to.

@@ -2456,8 +2456,8 @@ and on a `jdbc` or `h2` connection a change to any table re-runs every live quer
 ## Query steps
 
 > **Experimental** ([ADR 0040](adr/0040-multi-query-transactions.md)): a version's steps, `returns`, `for_each` and
-> dotted values, lists of objects, the `step_rows` error and a run's steps in history may change before it graduates.
-> Not over MCP, in Postman exports or in the Console's Designer yet.
+> dotted values, lists of objects, the `step_rows` error, a run's steps in history, the steps in a query flow, plan
+> check or write request may change before it graduates. Not in Postman exports.
 
 A saved query version can hold **steps** in place of one `sql`: up to 16 statements on its connection, run in order in
 one transaction, and committed only if every step succeeds. Callers see one API, `POST /q/{name}`, as for any saved
@@ -2534,8 +2534,8 @@ On SQLite before 3.35, `SELECT last_insert_rowid() AS id` does the same.
 
 In every case nothing is changed.
 
-- **Batched items.** A `for_each` step that is a plain `INSERT ... VALUES (...)`, with `returns: none` and no
-  `max_affected_rows`, sends its items as one multi-row `INSERT` - one round trip for all of them, which counts once the
+- **Batched items.** A `for_each` step that is a plain `INSERT ... VALUES (...)`, with `returns: none`, sends its
+  items as one multi-row `INSERT` - one round trip for all of them, which counts once the
   database is across a network. If it fails, the error names the step but not the item.
 - **Checked as any saved query.** Each step is checked on each call against the server's write setting, the caller's
   write permission (a key's `allow_writes`, or a `queries` grant with `"allow_writes": true` for this query),
@@ -2548,12 +2548,25 @@ In every case nothing is changed.
   steps transaction checks foreign keys (`PRAGMA foreign_keys=ON`), which SQLite otherwise leaves off. MySQL enforces a
   foreign key written at table level, `FOREIGN KEY (person_id) REFERENCES person(id)`, and ignores one written inside a
   column's definition.
-- **Not with** `cache_ttl`, `keyset`, `agent_writes` or `column_types`, and not streamed, paged by cursor, live,
-  exported or served over MCP. A steps query needs its `connection_name`, on PostgreSQL, MySQL, MariaDB, SQLite or
-  DuckDB, and uses only bound `:name` values, not `{name}` text placeholders.
-- **The Console** shows a version's steps read-only on its SQL tab, and its Run tab calls it with a JSON body (a list
-  of objects as a JSON array). Steps are written through `/api/v1/queries` or a [configuration file](CONFIGURATION.md)
-  for now.
+- **Not with** `cache_ttl`, `keyset` or `column_types`, and not streamed, paged by cursor, live or exported. A steps
+  query needs its `connection_name`, on PostgreSQL, MySQL, MariaDB, SQLite or DuckDB, and uses only bound `:name`
+  values, not `{name}` text placeholders.
+- **Over MCP** a steps query is a tool, as any saved query is. One whose steps all read answers with its first page of
+  rows. One with a step that writes runs only as an agent's write
+  ([write tools](MCP.md#write-tools-agents-that-write-approved-by-a-person)): its author sets `agent_writes`, each
+  step that writes must be an `INSERT`, `UPDATE` or `DELETE` and nothing else (an `INSERT` alone for `"insert"`), and
+  the person approving sees every step, its SQL and the arguments. Each step that writes is held to its own
+  `max_affected_rows` - when it has none, to 1 row, or to its list's `max_items` for a `for_each` step; a query-level
+  `max_affected_rows` is refused. The write request has `steps` in place of `sql`, and `rows_affected` is every
+  writing step's rows together.
+- **Query flow** (`GET /api/v1/queries/{name}/versions/{version}/flow`) has each step's own flow under `steps` - with
+  `writes`, `for_each`, `as` and `gives` (the columns it gives back) - and `links`: each `:step.column` a later step
+  takes. **Plan check** (`POST .../plan`) explains each step that reads as the call runs it, a value from an earlier
+  step or an item bound to `'1'`; a step that writes isn't checked, and when every step writes it is `not_checked`.
+- **The Console** edits steps in New API and New version (What it runs: One statement or Steps): a card per step, and
+  under each the values it uses, linked to the earlier step or the list they come from. The SQL tab shows them
+  read-only, the Query flow a lane per step, the Query plan each step's check; the Run tab calls it with a JSON body (a
+  list of objects as a JSON array), and Approvals shows a write request's steps.
 
 A walkthrough: [Save a record and its children in one call](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/how-to/71-save-a-record-and-its-children-in-one-call.md).
 

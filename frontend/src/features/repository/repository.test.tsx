@@ -747,7 +747,8 @@ describe('API Repository - detail and publishing', () => {
     renderAt('/queries/films');
     await userEvent.click(within(await loadedDetail()).getByRole('tab', { name: 'SQL' }));
     const list = within(detail()).getByRole('tablist', { name: 'SQL sections' });
-    expect(within(list).queryByRole('tab', { name: /Query plan/ })).toBeNull();
+    // each step that reads has its plan checked (ADR 0040)
+    expect(within(list).getByRole('tab', { name: /Query plan/ })).toBeInTheDocument();
     await userEvent.click(within(list).getByRole('tab', { name: 'Query' }));
     const panel = within(detail()).getByRole('tabpanel');
     expect(within(panel).getByRole('heading', { name: 'Steps 2' })).toBeInTheDocument();
@@ -1259,6 +1260,84 @@ describe('API Repository - the New version drawer', () => {
     expect(await screen.findByText('Saved by_id v1')).toBeInTheDocument();
     // the toast can render before the navigation commits, so wait for the form to go
     await waitFor(() => expect(screen.queryByRole('form', { name: 'New API' })).toBeNull());
+  });
+
+  it('New API saves steps: a card each, linked to the values earlier steps and items give', async () => {
+    const { calls } = fakeBackend({
+      ...baseRoutes(),
+      'POST /api/v1/queries': () =>
+        jsonResponse(
+          { ...FILMS, name: 'register', latest_version: 1, versions: [version(1, 'published')] },
+          201,
+        ),
+      'GET /api/v1/queries/register': () => jsonResponse({ ...FILMS, name: 'register' }, 200, { ETag: ETAG }),
+    });
+    renderAt('/queries/new/api');
+    const form = await screen.findByRole('form', { name: 'New API' });
+    const summary = document.getElementById('newapi-summary')!;
+    await userEvent.type(within(form).getByLabelText('Filename'), 'register');
+    await userEvent.type(within(form).getByLabelText('Author'), 'bob');
+    await userEvent.type(within(form).getByLabelText('Description'), 'A person and contacts');
+    await userEvent.selectOptions(within(form).getByLabelText('Default connection'), 'lite');
+    await userEvent.click(within(form).getByLabelText('query_parameters'));
+    await userEvent.paste(
+      JSON.stringify({ name: 'str', contacts: { type: 'list', items: { kind: { type: 'str' } } } }),
+    );
+    await userEvent.click(within(form).getByRole('tab', { name: /What it runs/ }));
+    await userEvent.click(within(form).getByRole('button', { name: /^Steps/ }));
+    expect(summary).toHaveTextContent('POST /q/register');
+    await userEvent.clear(within(form).getByLabelText('Name of step 1'));
+    await userEvent.type(within(form).getByLabelText('Name of step 1'), 'person');
+    await userEvent.selectOptions(within(form).getByLabelText('What step 1 returns'), 'one');
+    await userEvent.click(document.getElementById('q-step-0-sql')!);
+    await userEvent.paste('INSERT INTO person (name) VALUES (:name) RETURNING id');
+    await userEvent.click(within(form).getByRole('button', { name: 'Add step' }));
+    await userEvent.selectOptions(within(form).getByLabelText('The list step 2 runs for'), 'contacts');
+    await userEvent.type(within(form).getByLabelText("The item's name in step 2"), 'contact');
+    await userEvent.selectOptions(within(form).getByLabelText('What step 2 returns'), 'none');
+    await userEvent.click(document.getElementById('q-step-1-sql')!);
+    await userEvent.paste('INSERT INTO contact (person_id, kind) VALUES (:person.id, :contact.kind)');
+    const uses = within(form).getByLabelText('What step 2 uses');
+    expect(within(uses).getByRole('link', { name: /:person\.id ← step person/ })).toHaveAttribute(
+      'href',
+      '#q-step-card-person',
+    );
+    expect(uses).toHaveTextContent(':contact.kind ← each item of contacts');
+    await userEvent.click(within(form).getByRole('button', { name: 'Add step' }));
+    await userEvent.click(document.getElementById('q-step-2-sql')!);
+    await userEvent.paste('SELECT * FROM person WHERE id = :persn.id');
+    expect(within(form).getByLabelText('What step 3 uses')).toHaveTextContent('no earlier step persn');
+    await userEvent.click(within(form).getByRole('button', { name: 'Remove step 3' }));
+    expect(summary).toHaveTextContent('2 in one transaction, answered by step2');
+    expect(summary).toHaveTextContent(':name');
+    await userEvent.selectOptions(
+      within(form).getByLabelText('The step whose rows answer the call'),
+      'person',
+    );
+    await userEvent.click(within(form).getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'POST' && c.path === '/api/v1/queries')).toBe(true),
+    );
+    const body = calls.find((c) => c.method === 'POST' && c.path === '/api/v1/queries')!.body as Record<
+      string,
+      unknown
+    >;
+    expect(body).not.toHaveProperty('sql');
+    expect(body).toMatchObject({
+      name: 'register',
+      connection_name: 'lite',
+      result: 'person',
+      steps: [
+        { name: 'person', returns: 'one', sql: 'INSERT INTO person (name) VALUES (:name) RETURNING id' },
+        {
+          name: 'step2',
+          returns: 'none',
+          for_each: 'contacts',
+          as: 'contact',
+          sql: 'INSERT INTO contact (person_id, kind) VALUES (:person.id, :contact.kind)',
+        },
+      ],
+    });
   });
 
   it('says on New API when the name is taken: saving adds a version', async () => {

@@ -129,8 +129,8 @@ FEATURES: dict[str, dict[str, Any]] = {
     'query_steps': {
         'name': 'Query steps',
         'why': 'new (ADR 0040): a version\'s steps, their returns, for_each and dotted values, lists of objects, the '
-               'step_rows error and the run\'s steps in history may change before it graduates; not over MCP, in '
-               'Postman exports or the Designer yet',
+               'step_rows error, the run\'s steps in history, and the steps in a query flow, plan check or write '
+               'request may change before it graduates; not in Postman exports',
         'docs': ('documentation/API.md', 'Query steps'),
     },
 }

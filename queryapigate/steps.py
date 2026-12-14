@@ -33,7 +33,6 @@ MAX_STEP_AFFECTED_ROWS = 100_000  # as an agent write's (definitions.MAX_AGENT_A
 # Fields of a version that assume one statement that reads: refused with steps
 REFUSED_WITH_STEPS = {'cache_ttl': 'a cached answer would skip the writes',
                       'keyset': 'keyset pages one statement that reads',
-                      'agent_writes': "a steps query isn't an MCP tool yet",
                       'column_types': 'result column types are described for one statement'}
 _STEP_KEYS = ('name', 'sql', 'returns', 'for_each', 'as', 'max_affected_rows')
 _NAME_RE = re.compile(r'^[A-Za-z_]\w*$')
@@ -227,6 +226,24 @@ class StepFailed(Exception):
         self.step, self.item, self.error = step, item, error
 
 
+def writes(step, dialect=None):
+    """Whether a step changes data."""
+    return not sqltools.is_read_only(flatten(step['sql'], dialect), dialect)
+
+
+def with_agent_ceilings(saved, dialect):
+    """The version as an agent's write runs it (ADR 0008, 0040): each writing step without a max_affected_rows of
+    its own held to 1 row - or, for a for_each step, to its list's max_items."""
+    declared = param_rules.read_definitions(saved.get('query_parameters'))
+    held = []
+    for step in saved['steps']:
+        if writes(step, dialect) and not step.get('max_affected_rows'):
+            ceiling = declared[step['for_each']]['max_items'] if step.get('for_each') in declared else 1
+            step = {**step, 'max_affected_rows': ceiling}
+        held.append(step)
+    return {**saved, 'steps': held}
+
+
 def result_step(saved):
     """The name of the step whose rows a call answers with."""
     return saved.get('result') or saved['steps'][-1]['name']
@@ -299,8 +316,7 @@ def work(steps, sqls, values, result, dialect, timeout=None, span=None):
             columns, rows, affected = [], [], 0
             if step.get('for_each'):
                 items = values.get(step['for_each']) or ()
-                parts = batch_parts(sql, dialect) if (len(items) > 1 and step['returns'] == 'none'
-                                                      and not step.get('max_affected_rows')) else None
+                parts = batch_parts(sql, dialect) if len(items) > 1 and step['returns'] == 'none' else None
                 if parts is not None:
                     head, row = parts
                     names = [m.group('name') for m in sqltools._param_re(dialect).finditer(row) if m.group('name')]

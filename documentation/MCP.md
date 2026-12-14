@@ -223,6 +223,11 @@ listed as a tool with `readOnlyHint: false` and `destructiveHint: true`. `execut
 - **`max_affected_rows`** (default 1) - the write runs in a transaction, rolled back when it changed more rows
   (`too_many_rows_affected`, nothing changed). On MySQL, keep these queries on InnoDB tables: a MyISAM table can't be
   rolled back.
+- **A query with steps** ([experimental, ADR 0040](API.md#query-steps)) can be a write tool too: every step runs in
+  one transaction, each step that writes is an `INSERT`, `UPDATE` or `DELETE` and nothing else (an `INSERT` alone for
+  `"insert"`), and each is held to its own `max_affected_rows` - 1 row when it has none, or its list's `max_items` for
+  a `for_each` step. The approver sees every step, and `rows_affected` adds up what they changed. A steps query whose
+  steps all read is an ordinary tool.
 - What it returns (`RETURNING`) is masked like any read. Every request is kept 30 days (`GET /api/v1/write-requests`, with `counts`: how many are in each status);
   the run is in history with `request` and `approved_by`; approvals and rejections are in the audit log.
 - `QUERYAPIGATE_CONSOLE_URL` (`https://data.example.com`) makes `approve_at` a full link; without it, it's the Console

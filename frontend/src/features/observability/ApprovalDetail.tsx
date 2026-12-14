@@ -10,16 +10,17 @@ import { Time } from '@/components/Time';
 
 import { identify } from './agentsModel';
 import {
+  changes,
   inPlace,
   outcome,
   ruleText,
   SOON_MS,
-  statement,
   STATUS_LABEL,
   STATUS_TONE,
   timeLeft,
   useInstant,
   useNow,
+  type RequestStep,
   type WriteRequest,
 } from './approvalsModel';
 
@@ -154,8 +155,38 @@ function Who({ caller, onLeave }: { caller: string; onLeave: () => void }) {
   );
 }
 
+/** A query with steps (ADR 0040): each step in order - what it gives back, whether it runs once per item, the most rows
+ *  it may change - and its SQL as it will run. All of them run in one transaction, or none. */
+function Steps({ steps, args }: { steps: RequestStep[]; args: Args }) {
+  return (
+    <ol className="approval-steps">
+      {steps.map((s) => (
+        <li key={s.name}>
+          <div className="approval-step-head">
+            <span className="mono">{s.name}</span>
+            <span className="tag">returns {s.returns ?? 'many'}</span>
+            {s.for_each ? (
+              <span className="tag">
+                for each {s.as ?? s.for_each} in {s.for_each}
+              </span>
+            ) : null}
+            {s.max_affected_rows != null ? (
+              <span className="tag step-ceiling">
+                changes at most {n(s.max_affected_rows)} row{s.max_affected_rows === 1 ? '' : 's'}
+              </span>
+            ) : (
+              <span className="tag">reads</span>
+            )}
+          </div>
+          <AsItRuns sql={s.sql} args={args} dotted />
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 /** The SQL as it will run - each argument in place of its :name, marked. To read only: the server binds them. */
-function AsItRuns({ sql, args }: { sql: string; args: Args }) {
+function AsItRuns({ sql, args, dotted = false }: { sql: string; args: Args; dotted?: boolean }) {
   const [saved, setSaved] = useState(false);
   return (
     <>
@@ -181,11 +212,15 @@ function AsItRuns({ sql, args }: { sql: string; args: Args }) {
         <CodeBox sql={sql} />
       ) : (
         <pre className="approval-sql" aria-label="The SQL with these arguments">
-          {inPlace(sql, args).map((part, i) =>
+          {inPlace(sql, args, dotted).map((part, i) =>
             'text' in part ? (
               part.text
             ) : (
-              <mark key={i} className={part.missing ? 'missing' : undefined} title={`:${part.name}`}>
+              <mark
+                key={i}
+                className={part.missing ? 'missing' : part.earlier ? 'earlier' : undefined}
+                title={part.earlier ? `:${part.name} - from an earlier step, or the item` : `:${part.name}`}
+              >
                 {part.value}
               </mark>
             ),
@@ -380,7 +415,7 @@ export function ApprovalDetail({ id }: { id: string }) {
   if (request.isError) return <div className="hint">{request.error.message}</div>;
   const r = request.data;
   const pending = r.status === 'pending';
-  const what = statement(r.sql);
+  const what = changes(r);
   return (
     <div className="form approval-detail">
       <State r={r} />
@@ -401,8 +436,7 @@ export function ApprovalDetail({ id }: { id: string }) {
           <dt>Changes</dt>
           <dd>
             <span className="mono">
-              {what.verb}
-              {what.table ? ` ${what.table}` : ''}
+              {what.map((w) => `${w.verb}${w.table ? ` ${w.table}` : ''}`).join(', ')}
             </span>
             <span className="dim"> on {r.connection}</span>
           </dd>
@@ -410,14 +444,32 @@ export function ApprovalDetail({ id }: { id: string }) {
         <div>
           <dt>At most</dt>
           <dd>
-            {n(r.max_affected_rows)} row{r.max_affected_rows === 1 ? '' : 's'}
-            <span className="dim"> - past that, rolled back</span>
+            {r.steps ? (
+              <>
+                each step's own ceiling
+                <span className="dim"> - past one, every step is rolled back</span>
+              </>
+            ) : (
+              <>
+                {n(r.max_affected_rows ?? 1)} row{r.max_affected_rows === 1 ? '' : 's'}
+                <span className="dim"> - past that, rolled back</span>
+              </>
+            )}
           </dd>
         </div>
       </dl>
-      <Field label="The SQL">
-        <AsItRuns sql={r.sql} args={r.arguments as Args} />
-      </Field>
+      {r.steps ? (
+        <Field
+          label={`The steps - ${r.steps.length} in one transaction`}
+          hint="All of them run, or none: a step that fails rolls back the ones before it."
+        >
+          <Steps steps={r.steps} args={r.arguments as Args} />
+        </Field>
+      ) : (
+        <Field label="The SQL">
+          <AsItRuns sql={r.sql ?? ''} args={r.arguments as Args} />
+        </Field>
+      )}
       <Field label="With exactly these arguments" hint="An approval is for these alone - no other write.">
         <Arguments r={r} />
       </Field>

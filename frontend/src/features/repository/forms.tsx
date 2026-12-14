@@ -24,6 +24,8 @@ import {
   type QueryVersionInput,
 } from './api';
 import { reportError } from './shared';
+import { StepsEditor } from './StepsEditor';
+import { draftsOf, newStep, objectLists, stepParameters, stepsBody, type StepDraft } from './stepsModel';
 
 // The classic API Repository drawers (ui.py openQueryForm, openMoveForm, openNewCollectionForm,
 // openRenameCollectionForm) - same fields, labels and hints. One addition: "Save as draft", because a version is
@@ -133,6 +135,15 @@ export function QueryForm({
     const given = prefill?.parameters ?? starter?.parameters;
     return given && Object.keys(given).length ? JSON.stringify(given, null, 2) : '';
   });
+  // one statement, or steps in one transaction (ADR 0040)
+  const [shape, setShape] = useState<'one' | 'steps'>(prefill?.steps ? 'steps' : 'one');
+  const [stepDrafts, setStepDrafts] = useState<StepDraft[]>(() =>
+    prefill?.steps ? draftsOf(prefill.steps) : [newStep([])],
+  );
+  const [result, setResult] = useState(() => {
+    const last = prefill?.steps?.[prefill.steps.length - 1]?.name;
+    return prefill?.result && prefill.result !== last ? prefill.result : '';
+  });
 
   const dialect = connections.data?.find((c) => c.name === connection)?.db;
   const isMongo = dialect === 'mongo';
@@ -141,7 +152,19 @@ export function QueryForm({
     () => Object.fromEntries((schema.data?.tables ?? []).map((t) => [t.name, t.columns.map((c) => c.name)])),
     [schema.data],
   );
-  const refs = isMongo ? [] : sqlParams(sql);
+  const withSteps = shape === 'steps' && !isMongo;
+  const refs = isMongo
+    ? []
+    : withSteps
+      ? stepParameters(
+          stepDrafts.map((d) => ({
+            name: d.name.trim(),
+            sql: d.sql,
+            for_each: d.forEach || null,
+            as: d.as.trim() || null,
+          })),
+        )
+      : sqlParams(sql);
   const nextVersion = base ? base.query.latest_version + 1 : null;
   const named = queries.data?.find((q) => q.name === filename.trim());
   const moves: Moves = !base && collection.trim() ? [[named?.collection ?? null, collection.trim()]] : [];
@@ -204,14 +227,17 @@ export function QueryForm({
         if (doc.projection) body.mongo_projection = doc.projection as Record<string, never>;
         if (doc.sort) body.mongo_sort = doc.sort as Record<string, never>;
       } else {
-        body.sql = sql;
+        if (withSteps) {
+          body.steps = stepsBody(stepDrafts);
+          if (result && stepDrafts.some((d) => d.name.trim() === result)) body.result = result;
+        } else body.sql = sql;
         const rules = maskPayload(mask, undefined);
         if (rules) body.mask = rules;
         const keys = keyset
           .split(',')
           .map((k) => k.trim())
           .filter(Boolean);
-        if (keys.length) body.keyset = keys;
+        if (keys.length && !withSteps) body.keyset = keys;
       }
       // As before: saving under a name that already exists adds a version to it.
       const existing = queries.data?.find((q) => q.name === name);
@@ -303,8 +329,58 @@ export function QueryForm({
       </Field>
     </div>
   );
-  const sqlField = (
+  const shapeField = !isMongo && (
+    <div className="seg query-shape" role="group" aria-label="What it runs">
+      <button
+        type="button"
+        aria-pressed={!withSteps}
+        className={withSteps ? undefined : 'on'}
+        onClick={() => setShape('one')}
+      >
+        One statement
+      </button>
+      <button
+        type="button"
+        aria-pressed={withSteps}
+        className={withSteps ? 'on' : undefined}
+        title="Statements run in order in one transaction - a record and its children in one call"
+        onClick={() => {
+          // the statement so far becomes the first step
+          if (sql.trim() && stepDrafts.length === 1 && !stepDrafts[0]!.sql.trim())
+            setStepDrafts([{ ...stepDrafts[0]!, sql }]);
+          setShape('steps');
+        }}
+      >
+        Steps
+        <span className="tag experimental">experimental</span>
+      </button>
+    </div>
+  );
+  const stepsField = (
     <div className="field">
+      <label>
+        Steps
+        <span className="type">all in one transaction - :step.column for an earlier step&apos;s row</span>
+      </label>
+      <StepsEditor
+        steps={stepDrafts}
+        onChange={setStepDrafts}
+        result={result}
+        onResult={setResult}
+        lists={objectLists(params)}
+        dialect={dialect}
+        schema={completion}
+      />
+    </div>
+  );
+  const sqlField = withSteps ? (
+    <>
+      {shapeField}
+      {stepsField}
+    </>
+  ) : (
+    <div className="field">
+      {shapeField}
       <label htmlFor="q-sql">
         {isMongo ? 'Query' : 'SQL'}
         <span className="type">
@@ -398,7 +474,7 @@ export function QueryForm({
       />
     </Field>
   );
-  const keysetField = !isMongo && (
+  const keysetField = !isMongo && !withSteps && (
     <Field
       id="q-keyset"
       label="Cursor pagination (keyset)"
@@ -475,7 +551,16 @@ export function QueryForm({
     .filter(Boolean);
   const rules = mask.filter((m) => m.column.trim()).length;
   const facts: [string, ReactNode][] = [
-    ['Endpoint', name ? <span className="mono">GET /q/{name}</span> : '—'],
+    [
+      'Endpoint',
+      name ? (
+        <span className="mono">
+          {withSteps ? 'POST' : 'GET'} /q/{name}
+        </span>
+      ) : (
+        '—'
+      ),
+    ],
     ['Connection', connection ? `${connection}${dialect ? ` (${dialect})` : ''}` : 'Given at run time'],
     ['Parameters', refs.length ? refs.map((r) => ':' + r).join(', ') : 'None'],
     ['Collection', collection.trim() || 'None'],
@@ -488,8 +573,13 @@ export function QueryForm({
         .join(', ') || 'None',
     ],
   ];
+  if (withSteps)
+    facts.push([
+      'Steps',
+      `${stepDrafts.length} in one transaction, answered by ${result || stepDrafts[stepDrafts.length - 1]?.name.trim() || 'the last'}`,
+    ]);
   if (!isMongo) {
-    facts.push(['Pagination', keys.length ? `Cursor on ${keys.join(', ')}` : 'None set']);
+    if (!withSteps) facts.push(['Pagination', keys.length ? `Cursor on ${keys.join(', ')}` : 'None set']);
     facts.push(['Masking', rules ? `${rules} rule${rules === 1 ? '' : 's'}` : 'None of its own']);
   }
   const extra = starter?.extra;
@@ -501,7 +591,12 @@ export function QueryForm({
   const cautions: string[] = [];
   if (named)
     cautions.push(`${named.name} exists already: saving adds version ${named.latest_version + 1} to it.`);
-  if (!connection) cautions.push('No default connection: every call must name one.');
+  if (!connection)
+    cautions.push(
+      withSteps
+        ? 'Steps run on their own connection: choose a default connection.'
+        : 'No default connection: every call must name one.',
+    );
   if (starter?.note) cautions.push(starter.note);
   cautions.push(...(starter?.notes ?? []));
   return (

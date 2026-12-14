@@ -32,7 +32,7 @@ AGENT_WRITE_DIALECTS = ('postgres', 'mysql', 'sqlite', 'duckdb')  # a transactio
 MAX_AGENT_AFFECTED_ROWS = 100_000
 
 
-def validate_agent_writes(data, query_type):
+def validate_agent_writes(data, query_type, query_steps=None):
     """`agent_writes` and `max_affected_rows` as stored, or {} - refused unless the query is one statement that only
     changes data (INSERT, UPDATE or DELETE; INSERT alone for "insert"), on a connection type that can run it in a
     transaction and say how many rows it changed. Never DDL, whatever a grant would allow over REST."""
@@ -46,6 +46,8 @@ def validate_agent_writes(data, query_type):
         raise ApiError(f"agent_writes must be one of: {', '.join(AGENT_WRITE_MODES)}", code='invalid_body')
     if query_type != 'sql':
         raise ApiError('Only SQL saved queries can be agent-writable', code='invalid_body')
+    if query_steps is not None:
+        return _validate_agent_steps(data, mode, ceiling, query_steps)
     sql = data['sql_query'].strip().rstrip(';').strip()
     if ';' in sqltools._literals_re(None).sub(' ', sql):
         raise ApiError('An agent-writable query is a single statement', code='invalid_body')
@@ -65,6 +67,30 @@ def validate_agent_writes(data, query_type):
         raise ApiError(f"Agents can't write on '{connection.get('db')}' connections - only "
                        f"{', '.join(AGENT_WRITE_DIALECTS)}", code='invalid_body')
     return {'agent_writes': mode, 'max_affected_rows': ceiling}
+
+
+def _validate_agent_steps(data, mode, ceiling, query_steps):
+    """agent_writes on a query with steps (ADR 0040): each step that writes is an INSERT, UPDATE or DELETE (an INSERT
+    alone for "insert") and nothing else; at least one writes. Each writing step is held to its own max_affected_rows
+    - when it has none, to 1, or to its list's max_items for a for_each step (steps.with_agent_ceilings())."""
+    if ceiling is not None:
+        raise ApiError('With steps, max_affected_rows is set on each step, not on the query', code='invalid_body')
+    allowed = ('insert',) if mode == 'insert' else AGENT_WRITE_STATEMENTS
+    writing = [step for step in query_steps if not sqltools.is_read_only(steps.flatten(step['sql']))]
+    if not writing:
+        raise ApiError('agent_writes is for a query that writes - none of these steps does', code='invalid_body')
+    for step in writing:
+        sql = steps.flatten(step['sql']).strip().rstrip(';').strip()
+        keyword = sqltools.first_keyword(sql)
+        if keyword not in allowed or sqltools.write_operations(sql) != {keyword}:
+            what, where = ('an INSERT', ' in insert mode') if mode == 'insert' else ('an INSERT, UPDATE or DELETE', '')
+            raise ApiError(f"Step '{step['name']}' of an agent-writable query{where} must read, or be {what} and "
+                           'nothing else', code='invalid_body')
+    connection = store.read_connections().get(data.get('connection_name') or '')
+    if connection is not None and connection.get('db') not in AGENT_WRITE_DIALECTS:
+        raise ApiError(f"Agents can't write on '{connection.get('db')}' connections - only "
+                       f"{', '.join(AGENT_WRITE_DIALECTS)}", code='invalid_body')
+    return {'agent_writes': mode}
 
 
 def validate_column_descriptions(value):
@@ -175,7 +201,7 @@ def validate_definition(data):
     cache_ttl = data.get('cache_ttl')
     validate_cache_ttl(cache_ttl)
     column_descriptions = validate_column_descriptions(data.get('column_descriptions'))
-    agent_writes = validate_agent_writes(data, query_type)
+    agent_writes = validate_agent_writes(data, query_type, query_steps if has_steps else None)
     query_limits = validate_query_limits(data)
     from . import keyset, lifecycle, resultcolumns
     on_its_way_out = lifecycle.validate(data)
