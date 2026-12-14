@@ -1,21 +1,23 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router';
+import { useMemo, useState, type FormEvent } from 'react';
+import { Link, useNavigate } from 'react-router';
 
 import { timedFetch } from '@/api/client';
 import type { ApiKeyEntry, RoleEntry } from '@/app/data';
 import { useCan, useConnections } from '@/app/data';
-import { copyText, Empty, Field, Loading, useFeedback } from '@/app/feedback';
+import { useWorkspaceInUse } from '@/app/workspaceHooks';
+import { copyText, Empty, Loading, useFeedback } from '@/app/feedback';
 import { preferredPageSize, readPrefs } from '@/app/prefs';
 import { CodeBox } from '@/components/CodeBox';
+import { KeyIcon, ShieldIcon, WorkspaceIcon } from '@/components/icons';
 import { readResult, Results, type ResultData } from '@/components/Results';
-import { formatSql, PARSEABLE_DIALECTS, shQuote } from '@/lib/sql';
+import { SideTabs } from '@/components/SideTabs';
+import { formatSql, PARSEABLE_DIALECTS } from '@/lib/sql';
 
 import {
   usePlanCheck,
   useQueryActions,
   useQueryFlow,
   type HistoryEntry,
-  type QueryStats,
   type ParameterRule,
   type Query,
   type QueryVersion,
@@ -23,14 +25,17 @@ import {
 import { useAccessDrawers } from '@/features/access/forms';
 import { presetQuery } from '@/features/accessmap/state';
 
-import { AccessCell, AccessPill, ReachDot, type Reach } from './reach';
-import { RequestsPerDay } from './stats';
+import { isObjectList, itemsLabel } from './paramItems';
+import { QueryFlowPanel } from './queryFlow';
+import { AccessCell, ReachDot, type Reach } from './reach';
+import { UseChip } from './StepsEditor';
+import { stepUses } from './stepsModel';
 import { Time } from '@/components/Time';
 
-// The saved-query detail tabs - Run, SQL, History, Metrics, Access (the keys and roles that reach the query, and who
-// can call it), Cache and Connect (curl, CLI, MCP) - each part ported from its classic renderer (ui.py renderRunTab,
-// renderSqlTab, renderHistoryTab, renderCurlTab, renderQueryKeysTab, renderQueryRolesTab, the Access box + flow
-// diagram, renderCacheTab, renderQueryMetricsTab, renderCliTab), reading the Management API, not the legacy routes.
+// The saved-query detail tabs - Run, SQL, History and Access (the keys and roles that reach the query, and who can call
+// it) - each part ported from its classic renderer (ui.py renderRunTab, renderSqlTab, renderHistoryTab,
+// renderQueryKeysTab, renderQueryRolesTab, the Access box + flow diagram), reading the Management API, not the legacy
+// routes. Metrics, Flow, Cache, Limits, Lifecycle and Connect have files of their own.
 
 const preferredFormat = () => readPrefs().format;
 
@@ -40,10 +45,12 @@ function declared(rule: ParameterRule | undefined) {
   const { type, description, required, items, ...rest } = rule;
   const parts = Object.entries(rest).map(([k, v]) => `${k}=${JSON.stringify(v)}`);
   if (required === false && !('default' in rest)) parts.unshift('required=false');
-  // A list (experimental): typed in the form comma-separated, sent as the name repeated
-  if (type === 'array') parts.unshift('comma-separated');
+  // A list (experimental): typed in the form comma-separated, sent as the name repeated - or, a list of objects (a
+  // step's for_each), a JSON array of them
+  if (isObjectList(rule)) parts.unshift(`JSON array of {${Object.keys(items as object).join(', ')}}`);
+  else if (type === 'array') parts.unshift('comma-separated');
   return {
-    type: type === 'array' ? `list of ${items ?? ''}` : (type ?? ''),
+    type: type === 'array' ? `list of ${itemsLabel(items)}` : (type ?? ''),
     constraints: parts.join('  '),
     description: description ?? '',
   };
@@ -53,6 +60,25 @@ function declared(rule: ParameterRule | undefined) {
 function queryPairs(name: string, value: string, rule: ParameterRule | undefined) {
   const items = rule?.type === 'array' ? value.split(',').map((item) => item.trim()) : [value];
   return items.map((item) => `${encodeURIComponent(name)}=${encodeURIComponent(item)}`);
+}
+
+/** A query with steps (ADR 0040) is called with a JSON body: its values typed, a list of objects as JSON. */
+function stepsBody(params: string[], values: Record<string, string>, v: QueryVersion) {
+  const body: Record<string, unknown> = {};
+  for (const p of params) {
+    const value = values[p];
+    if (!value) continue;
+    const rule = v.parameters[p];
+    if (isObjectList(rule)) {
+      try {
+        body[p] = JSON.parse(value);
+      } catch {
+        throw new Error(`${p}: not a JSON array - e.g. [{"kind": "phone", "value": "555"}]`);
+      }
+    } else if (rule?.type === 'array') body[p] = value.split(',').map((item) => item.trim());
+    else body[p] = value;
+  }
+  return { params: body };
 }
 
 /** Parameters callers supply - every placeholder except those bound from the caller's token (from_claim). */
@@ -81,14 +107,30 @@ export function RunTab({ query, v }: { query: Query; v: QueryVersion }) {
   const url = `q/${encodeURIComponent(query.name)}`;
 
   async function run(page: number, pageSize = size) {
-    const qs = params.filter((p) => values[p]).flatMap((p) => queryPairs(p, values[p]!, v.parameters[p]));
+    const withSteps = Boolean(v.steps);
+    let init: RequestInit | undefined;
+    if (withSteps) {
+      try {
+        init = {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(stepsBody(params, values, v)),
+        };
+      } catch (e) {
+        showError((e as Error).message);
+        return;
+      }
+    }
+    const qs = withSteps
+      ? []
+      : params.filter((p) => values[p]).flatMap((p) => queryPairs(p, values[p]!, v.parameters[p]));
     qs.push(`format=${format}`, `page=${page}`, `page_size=${pageSize}`);
     if (version) qs.push(`version=${version}`);
     if (connection) qs.push(`connection_name=${encodeURIComponent(connection)}`);
     showError('');
     setRunning(true);
     try {
-      const { response, elapsed } = await timedFetch(`/${url}?${qs.join('&')}`);
+      const { response, elapsed } = await timedFetch(`/${url}?${qs.join('&')}`, init);
       const data = await readResult(response, {
         page,
         size: pageSize,
@@ -128,7 +170,7 @@ export function RunTab({ query, v }: { query: Query; v: QueryVersion }) {
         }}
       >
         <div className="get-row">
-          <span className="method">GET</span>
+          <span className="method">{v.steps ? 'POST' : 'GET'}</span>
           <span className="endpoint" title={`/${url}`}>
             {`/${url}${version ? `?version=${version}` : ''}`}
           </span>
@@ -196,18 +238,32 @@ export function RunTab({ query, v }: { query: Query; v: QueryVersion }) {
                       </td>
                       <td className="mono">{decl.type}</td>
                       <td>
-                        <input
-                          id={`run-q-${p}`}
-                          className="mono"
-                          spellCheck={false}
-                          autoComplete="off"
-                          placeholder={decl.constraints}
-                          required={required}
-                          type={rule?.type === 'integer' ? 'number' : 'text'}
-                          value={values[p] ?? ''}
-                          aria-label={p}
-                          onChange={(e) => setValues((all) => ({ ...all, [p]: e.target.value }))}
-                        />
+                        {isObjectList(rule) ? (
+                          <textarea
+                            id={`run-q-${p}`}
+                            className="mono"
+                            spellCheck={false}
+                            rows={3}
+                            placeholder={decl.constraints}
+                            required={required}
+                            value={values[p] ?? ''}
+                            aria-label={p}
+                            onChange={(e) => setValues((all) => ({ ...all, [p]: e.target.value }))}
+                          />
+                        ) : (
+                          <input
+                            id={`run-q-${p}`}
+                            className="mono"
+                            spellCheck={false}
+                            autoComplete="off"
+                            placeholder={decl.constraints}
+                            required={required}
+                            type={rule?.type === 'integer' ? 'number' : 'text'}
+                            value={values[p] ?? ''}
+                            aria-label={p}
+                            onChange={(e) => setValues((all) => ({ ...all, [p]: e.target.value }))}
+                          />
+                        )}
                       </td>
                       <td>{decl.description}</td>
                     </tr>
@@ -231,6 +287,7 @@ export function RunTab({ query, v }: { query: Query; v: QueryVersion }) {
           result={result}
           running={running}
           filename={query.name}
+          layout="side"
           onPage={(n) => void run(n)}
           onPageSize={(n) => {
             setSize(n);
@@ -246,25 +303,76 @@ export function RunTab({ query, v }: { query: Query; v: QueryVersion }) {
 
 // ---- SQL ----
 
+/** The SQL tab's sections, in tabs down the left (SideTabs) as Metrics and Access have. */
+type SqlPart = 'parameters' | 'columns' | 'query' | 'plan' | 'flow';
+
+const SQL_PARTS: { id: SqlPart; label: string; tag?: string }[] = [
+  { id: 'parameters', label: 'Parameters' },
+  { id: 'columns', label: 'Result columns', tag: 'experimental' },
+  { id: 'query', label: 'Query' },
+  { id: 'plan', label: 'Query plan', tag: 'experimental' },
+  { id: 'flow', label: 'Query flow' },
+];
+
+/** The icons of the SQL tab's sections: plain geometry, stroked by .vtab-icon. */
+function SqlIcon({ id }: { id: SqlPart }) {
+  const d = {
+    parameters: 'M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4',
+    columns: 'M3 4h18v16H3zM9 4v16M15 4v16M3 9h18',
+    query: 'M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 4l-3 16',
+    plan: 'M4 5h7v4H4zM13 15h7v4h-7zM7.5 9v3a2 2 0 0 0 2 2h4M4 15h5v4H4z',
+    flow: 'M3 5h6v4H3zM15 15h6v4h-6zM9 7h3a2 2 0 0 1 2 2v6a2 2 0 0 0 2 2',
+  }[id];
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d={d} />
+    </svg>
+  );
+}
+
+/** A version's SQL, in sections down the left: its parameters, its result columns, the query itself, its plan (SQL
+ * queries only) and the tables it reads. It opens on Query flow. */
 export function SqlTab({ query, v }: { query: Query; v: QueryVersion }) {
-  const { toast } = useFeedback();
-  const connections = useConnections();
-  const dialect = connections.data?.find((c) => c.name === v.connection_name)?.db;
-  const [raw, setRaw] = useState(false);
-  const source = v.query_type === 'mongo' ? JSON.stringify(v.mongo, null, 2) : (v.sql ?? '');
-  const needsFormat = v.query_type === 'sql' && !source.includes('\n');
-  const flow = useQueryFlow(query.name, v.version, v.query_type === 'sql');
-  let shown = source;
-  if (needsFormat) {
-    shown =
-      dialect && PARSEABLE_DIALECTS.includes(dialect) && flow.data?.formatted
-        ? flow.data.formatted
-        : formatSql(source);
-  }
+  // a query with steps (ADR 0040) has each step that reads checked
+  const parts = SQL_PARTS.filter((p) => p.id !== 'plan' || v.query_type === 'sql');
+  const [asked, setShown] = useState<SqlPart>('flow');
+  const shown = parts.some((p) => p.id === asked) ? asked : 'flow';
+  const counts: Partial<Record<SqlPart, number>> = {
+    parameters: Object.keys(v.parameters).length,
+    ...(v.result_columns && !v.result_columns.error ? { columns: v.result_columns.columns.length } : {}),
+  };
+  return (
+    <div className="vtabbed sql-tabbed">
+      <SideTabs
+        label="SQL sections"
+        prefix="sql"
+        tabs={parts.map((x) => ({ ...x, icon: <SqlIcon id={x.id} />, count: counts[x.id] }))}
+        active={shown}
+        onSelect={setShown}
+      />
+      <section
+        className="access-panel"
+        id={`sql-${shown}`}
+        role="tabpanel"
+        aria-labelledby={`sql-tab-${shown}`}
+      >
+        {shown === 'parameters' && <Parameters v={v} />}
+        {shown === 'columns' && <ResultColumns query={query} v={v} />}
+        {shown === 'query' && <QuerySource query={query} v={v} />}
+        {shown === 'plan' && <PlanCheck key={v.version} query={query} v={v} />}
+        {shown === 'flow' && <QueryFlowPanel query={query} v={v} reach={null} />}
+      </section>
+    </div>
+  );
+}
+
+function Parameters({ v }: { v: QueryVersion }) {
   const keys = Object.keys(v.parameters);
   return (
     <>
-      <p className="sub-h">Parameters</p>
+      <h4 className="access-h">
+        Parameters <span className="count">{keys.length}</span>
+      </h4>
       {!keys.length ? (
         <div className="hint">This version declares no query_parameters.</div>
       ) : (
@@ -295,10 +403,81 @@ export function SqlTab({ query, v }: { query: Query; v: QueryVersion }) {
           </table>
         </div>
       )}
-      <ResultColumns query={query} v={v} />
-      <p className="sub-h" style={{ marginTop: 14 }}>
-        Query
+    </>
+  );
+}
+
+/** A query with steps (ADR 0040): each statement in order, read-only - they run in one transaction, and the call
+ * answers with the result step's rows. Steps are written through the API or a configuration file for now. */
+function StepsSource({ v }: { v: QueryVersion }) {
+  const steps = v.steps ?? [];
+  const result = v.result ?? steps[steps.length - 1]?.name;
+  const uses = stepUses(steps);
+  return (
+    <>
+      <h4 className="access-h">
+        Steps <span className="count">{steps.length}</span>
+      </h4>
+      <p className="hint">
+        Run in order in one transaction: committed only if every step succeeds. The call answers with the rows
+        of <code>{result}</code>.
       </p>
+      <ol className="query-steps">
+        {steps.map((step, i) => (
+          <li key={step.name} id={`query-step-${step.name}`}>
+            <div className="query-step-head">
+              <span className="name mono">{step.name}</span>
+              <span className="tag">returns {step.returns ?? 'many'}</span>
+              {step.for_each ? (
+                <span className="tag mono">
+                  for each {step.as ?? step.for_each} in {step.for_each}
+                </span>
+              ) : null}
+              {step.max_affected_rows ? (
+                <span className="tag">at most {step.max_affected_rows} rows</span>
+              ) : null}
+              {step.name === result ? <span className="tag ok">answers the call</span> : null}
+            </div>
+            <CodeBox sql={step.sql} />
+            {uses[i]!.length > 0 && (
+              <div className="refs step-uses" aria-label={`What ${step.name} uses`}>
+                <span className="hint">Uses:</span>
+                {uses[i]!.map((use) => (
+                  <UseChip key={use.marker} use={use} idPrefix="query-step-" />
+                ))}
+              </div>
+            )}
+          </li>
+        ))}
+      </ol>
+    </>
+  );
+}
+
+/** The query itself - formatted when it was saved on one line - with Copy SQL and the version's raw file. */
+function QuerySource({ query, v }: { query: Query; v: QueryVersion }) {
+  if (v.steps) return <StepsSource v={v} />;
+  return <SingleSource query={query} v={v} />;
+}
+
+function SingleSource({ query, v }: { query: Query; v: QueryVersion }) {
+  const { toast } = useFeedback();
+  const connections = useConnections();
+  const dialect = connections.data?.find((c) => c.name === v.connection_name)?.db;
+  const [raw, setRaw] = useState(false);
+  const source = v.query_type === 'mongo' ? JSON.stringify(v.mongo, null, 2) : (v.sql ?? '');
+  const needsFormat = v.query_type === 'sql' && !source.includes('\n');
+  const flow = useQueryFlow(query.name, v.version, v.query_type === 'sql');
+  let shown = source;
+  if (needsFormat) {
+    shown =
+      dialect && PARSEABLE_DIALECTS.includes(dialect) && flow.data?.formatted
+        ? flow.data.formatted
+        : formatSql(source);
+  }
+  return (
+    <>
+      <h4 className="access-h">Query</h4>
       {needsFormat && flow.isPending && dialect && PARSEABLE_DIALECTS.includes(dialect) ? (
         <Loading />
       ) : (
@@ -315,8 +494,6 @@ export function SqlTab({ query, v }: { query: Query; v: QueryVersion }) {
       <pre className="code" hidden={!raw}>
         {JSON.stringify(v, null, 2)}
       </pre>
-      {v.query_type === 'sql' ? <PlanCheck key={v.version} query={query} v={v} /> : null}
-      <FlowPanel query={query} v={v} reach={null} />
     </>
   );
 }
@@ -351,11 +528,16 @@ function PlanCheck({ query, v }: { query: Query; v: QueryVersion }) {
       },
     );
   const values = Object.entries(check?.values ?? {});
+  const bySteps = check?.steps ?? null;
+  const plans = bySteps
+    ? bySteps.filter((st) => st.plan).map((st) => ({ step: st.name, plan: st.plan }))
+    : check?.plan;
+  const unchecked = bySteps?.filter((st) => !st.checked).map((st) => st.name) ?? [];
   return (
-    <section id="plan-check">
-      <p className="sub-h" style={{ marginTop: 14 }}>
+    <div id="plan-check" className="access-panel">
+      <h4 className="access-h">
         Query plan <span className="tag-chip">experimental</span>
-      </p>
+      </h4>
       <div className="toolbar" style={{ margin: 0 }}>
         <button
           type="button"
@@ -376,6 +558,17 @@ function PlanCheck({ query, v }: { query: Query; v: QueryVersion }) {
             : 'EXPLAIN, not run: where the plan reads or sorts a big table - checked when a version is published, or here. A warning, never a block.'}
         </span>
       </div>
+      {bySteps && !check?.error ? (
+        <div className="hint" id="plan-steps">
+          Each step that reads is explained as the call runs it, a value from an earlier step or the item as
+          &apos;1&apos;
+          {unchecked.length ? `; not checked, as they write: ${unchecked.join(', ')}` : ''}.
+          {bySteps
+            .filter((st) => st.error)
+            .map((st) => ` ${st.name}: ${st.error}`)
+            .join('')}
+        </div>
+      ) : null}
       {check?.error ? (
         <div className="hint" id="plan-error">
           Not checked: {check.error}
@@ -389,7 +582,7 @@ function PlanCheck({ query, v }: { query: Query; v: QueryVersion }) {
           <table className="grid" id="plan-findings">
             <thead>
               <tr>
-                {['Finding', 'Table', 'Rows', 'What it means'].map((t) => (
+                {[...(bySteps ? ['Step'] : []), 'Finding', 'Table', 'Rows', 'What it means'].map((t) => (
                   <th key={t}>{t}</th>
                 ))}
               </tr>
@@ -397,6 +590,7 @@ function PlanCheck({ query, v }: { query: Query; v: QueryVersion }) {
             <tbody>
               {check.findings.map((f, i) => (
                 <tr key={i}>
+                  {bySteps ? <td className="mono">{f.step}</td> : null}
                   <td>{PLAN_KINDS[f.kind] ?? f.kind}</td>
                   <td className="mono">{f.table ?? '—'}</td>
                   <td className="mono dim">{f.rows === null ? 'unknown' : f.rows.toLocaleString()}</td>
@@ -407,7 +601,7 @@ function PlanCheck({ query, v }: { query: Query; v: QueryVersion }) {
           </table>
         </div>
       ) : null}
-      {check?.plan ? (
+      {plans && (!Array.isArray(plans) || plans.length) ? (
         <>
           <div className="toolbar" style={{ margin: '-6px 0 0' }}>
             <button type="button" className="btn sm ghost" onClick={() => setShowPlan((s) => !s)}>
@@ -415,11 +609,11 @@ function PlanCheck({ query, v }: { query: Query; v: QueryVersion }) {
             </button>
           </div>
           <pre className="code" hidden={!showPlan}>
-            {JSON.stringify(check.plan, null, 2)}
+            {JSON.stringify(plans, null, 2)}
           </pre>
         </>
       ) : null}
-    </section>
+    </div>
   );
 }
 
@@ -452,10 +646,10 @@ function ResultColumns({ query, v }: { query: Query; v: QueryVersion }) {
     </button>
   );
   return (
-    <section id="result-columns">
-      <p className="sub-h" style={{ marginTop: 14 }}>
+    <div id="result-columns" className="access-panel">
+      <h4 className="access-h">
         Result columns <span className="tag-chip">experimental</span>
-      </p>
+      </h4>
       {!record ? (
         <div className="hint">Not described yet - it will be at its next run. {button}</div>
       ) : record.error ? (
@@ -500,7 +694,7 @@ function ResultColumns({ query, v }: { query: Query; v: QueryVersion }) {
           </div>
         </>
       )}
-    </section>
+    </div>
   );
 }
 
@@ -670,8 +864,12 @@ export function HistoryTab({
                       </span>
                     )}
                   </td>
-                  <td className="mono num">
+                  <td
+                    className="mono num"
+                    title={x.steps?.map((s) => `${s.name}: ${s.rows} rows, ${s.ms} ms`).join('\n')}
+                  >
                     {x.rows === undefined || x.rows === null ? '—' : String(x.rows)}
+                    {x.steps?.length ? <div className="dim">{x.steps.length} steps</div> : null}
                   </td>
                   <td className="mono num">
                     {x.duration_ms === undefined || x.duration_ms === null ? '' : `${x.duration_ms} ms`}
@@ -696,7 +894,10 @@ export function HistoryTab({
                       maxWidth: 320,
                     }}
                   >
-                    {x.error ? String(x.error) : '—'}
+                    {x.error
+                      ? String(x.error) +
+                        (x.step ? ` (step ${x.step}${x.item != null ? `, item ${x.item}` : ''})` : '')
+                      : '—'}
                   </td>
                 </tr>
               ))}
@@ -708,105 +909,20 @@ export function HistoryTab({
   );
 }
 
-// ---- Curl and CLI ----
-
-function paramValue(v: QueryVersion, p: string) {
-  const rule = v.parameters[p];
-  return rule && 'default' in rule && rule.default !== undefined ? String(rule.default) : `<${p}>`;
-}
-
-export function CurlTab({ query, v }: { query: Query; v: QueryVersion }) {
-  const { toast } = useFeedback();
-  const params = callerParams(v);
-  const version = versionSuffix(query, v);
-  const qs = params.map((p) => {
-    const value = paramValue(v, p);
-    return value.startsWith('<')
-      ? `${encodeURIComponent(p)}=${value}`
-      : `${encodeURIComponent(p)}=${encodeURIComponent(value)}`;
-  });
-  qs.push('format=json');
-  if (version) qs.push(`version=${version}`);
-  const base = new URL(
-    `/q/${encodeURIComponent(query.name)}`,
-    globalThis.location?.href ?? 'http://localhost',
-  ).href;
-  const lines = [
-    `curl ${shQuote(`${base}?${qs.join('&')}`)}`,
-    "  -H 'X-API-Key: YOUR_KEY_HERE'  # replace with your own key",
-  ];
-  const cmd = lines.join(' \\\n');
-  return (
-    <>
-      <pre className="curlbox">{cmd}</pre>
-      <div>
-        <button type="button" className="btn md" onClick={() => copyText(cmd, toast)}>
-          Copy command
-        </button>
-      </div>
-      {params.length > 0 && (
-        <div className="hint">
-          Replace the &lt;placeholder&gt; value(s) with real parameters before running it.
-        </div>
-      )}
-    </>
-  );
-}
-
-export function CliTab({ query, v }: { query: Query; v: QueryVersion }) {
-  const { toast } = useFeedback();
-  if (v.status !== 'published') {
-    return (
-      <div className="hint">
-        `queryapigate export` always runs a saved query’s published version - switch to it to see this
-        command.
-      </div>
-    );
-  }
-  const params = callerParams(v);
-  const lines = [`queryapigate export ${shQuote(query.name)}`];
-  params.forEach((p) => lines.push(`  --param ${shQuote(`${p}=${paramValue(v, p)}`)}`));
-  lines.push('  --format csv', `  --out ${shQuote(`/exports/${query.name}_{date}.csv`)}`);
-  const cmd = lines.join(' \\\n');
-  return (
-    <>
-      <pre className="curlbox">{cmd}</pre>
-      <div>
-        <button type="button" className="btn md" onClick={() => copyText(cmd, toast)}>
-          Copy command
-        </button>
-      </div>
-      <div className="hint">
-        Runs entirely against <code>QUERYAPIGATE_HOME</code> - no server needs to be running, no API key
-        needed. <code>{'{date}'}</code> and <code>{'{name}'}</code> in <code>--out</code> are filled in
-        automatically.
-      </div>
-      {params.length > 0 && (
-        <div className="hint">
-          Replace the &lt;placeholder&gt; value(s) with real parameters before running it.
-        </div>
-      )}
-      <div className="hint">
-        See{' '}
-        <a
-          href="https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/INSTALLATION_AND_SETUP.md#scheduled-exports-to-a-file"
-          target="_blank"
-          rel="noopener"
-        >
-          Scheduled exports to a file
-        </a>{' '}
-        for scheduling it with cron, systemd or a Kubernetes CronJob.
-      </div>
-    </>
-  );
-}
-
 // ---- API Keys and Roles ----
 
-export function KeysTab({ reach, keys }: { reach: Reach; keys: Record<string, ApiKeyEntry> }) {
+export function KeysTab({
+  query,
+  reach,
+  keys,
+}: {
+  query: string;
+  reach: Reach;
+  keys: Record<string, ApiKeyEntry>;
+}) {
   const drawers = useAccessDrawers();
   if (!reach.keys.length)
-    return <Empty>No API key reaches this query yet - only the admin key can run it.</Empty>;
+    return <Empty>No API key reaches this query yet - only administrators can run it.</Empty>;
   const today = new Date().toISOString().slice(0, 10);
   return (
     <div style={{ overflowX: 'auto' }}>
@@ -837,7 +953,7 @@ export function KeysTab({ reach, keys }: { reach: Reach; keys: Record<string, Ap
                 <td>
                   <ReachDot via={k.via} />
                 </td>
-                <AccessCell entry={full} />
+                <AccessCell entry={full} query={query} />
                 <td className={full.rate_limit ? 'mono' : 'mono dim'} style={{ whiteSpace: 'nowrap' }}>
                   {full.rate_limit || 'server default'}
                 </td>
@@ -868,10 +984,12 @@ export function KeysTab({ reach, keys }: { reach: Reach; keys: Record<string, Ap
 }
 
 export function RolesTab({
+  query,
   reach,
   keys,
   roles,
 }: {
+  query: string;
   reach: Reach;
   keys: Record<string, ApiKeyEntry>;
   roles: Record<string, RoleEntry>;
@@ -904,7 +1022,7 @@ export function RolesTab({
                 <td>
                   <ReachDot via={r.via} role />
                 </td>
-                <AccessCell entry={full} />
+                <AccessCell entry={full} query={query} />
                 <td className={full.rate_limit ? 'mono' : 'mono dim'} style={{ whiteSpace: 'nowrap' }}>
                   {full.rate_limit || 'server default'}
                 </td>
@@ -925,12 +1043,32 @@ export function RolesTab({
   );
 }
 
-// ---- Access: the keys and roles that reach the query, and who can call it ----
+// ---- Access: the keys and roles that reach the query, and its flow ----
 
-export type AccessPart = 'keys' | 'roles';
+export type AccessPart = 'keys' | 'roles' | 'flow';
 
-/** The Access tab: API keys, Roles, then who can call it and the query's flow - each a section with its own heading
- * (and count). `focus` scrolls to a section when the tab is opened for it (a link to the old API Keys tab). */
+/** The Access tab: API keys, Roles and the query's flow - each a section with its own heading (and count). `focus`
+ * opens a section when the tab is opened for it (a link to the old API Keys tab). */
+const ACCESS_PARTS: { id: AccessPart; label: string }[] = [
+  { id: 'keys', label: 'API keys' },
+  { id: 'roles', label: 'Roles' },
+  { id: 'flow', label: 'Query flow' },
+];
+
+/** The icons of Access's tabs: plain geometry, stroked by .vtab-icon. */
+function AccessIcon({ id }: { id: AccessPart }) {
+  if (id === 'keys') return <KeyIcon />;
+  if (id === 'roles') return <ShieldIcon />;
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M3 5h6v4H3zM15 15h6v4h-6zM9 7h3a2 2 0 0 1 2 2v6a2 2 0 0 0 2 2" />
+    </svg>
+  );
+}
+
+/** Who can reach the query, in tabs down the left (SideTabs): the API keys that reach it (and how, with the Access
+ * map a click away), the roles granted it, and its query flow - the tables it reads out to the keys and roles.
+ * `focus` opens one (a link from before, to `keys` or `roles`). */
 export function AccessTab({
   query,
   v,
@@ -946,670 +1084,94 @@ export function AccessTab({
   roles: Record<string, RoleEntry>;
   focus?: AccessPart;
 }) {
-  const keysRef = useRef<HTMLElement>(null);
-  const rolesRef = useRef<HTMLElement>(null);
-  useEffect(() => {
-    const el = focus === 'keys' ? keysRef.current : focus === 'roles' ? rolesRef.current : null;
-    el?.scrollIntoView?.({ block: 'start' });
-  }, [focus]);
+  const [shown, setShown] = useState<AccessPart>(focus ?? 'keys');
+  const counts: Partial<Record<AccessPart, number>> = { keys: reach.keys.length, roles: reach.roles.length };
   return (
-    <div className="access-sections">
-      <section ref={keysRef} aria-labelledby="access-h-keys">
-        <h4 className="access-h" id="access-h-keys">
-          API keys <span className="count">{reach.keys.length}</span>
-        </h4>
-        <KeysTab reach={reach} keys={keys} />
-      </section>
-      <section ref={rolesRef} aria-labelledby="access-h-roles">
-        <h4 className="access-h" id="access-h-roles">
-          Roles <span className="count">{reach.roles.length}</span>
-        </h4>
-        <RolesTab reach={reach} keys={keys} roles={roles} />
-      </section>
-      <section aria-labelledby="access-h-who">
-        <h4 className="access-h" id="access-h-who">
-          Who can call it
-        </h4>
-        <ReachSummary query={query} v={v} reach={reach} />
-      </section>
-    </div>
+    <>
+      <WorkspaceScope />
+      <div className="vtabbed access-tabbed">
+        <SideTabs
+          label="Access sections"
+          prefix="access"
+          tabs={ACCESS_PARTS.map((x) => ({ ...x, icon: <AccessIcon id={x.id} />, count: counts[x.id] }))}
+          active={shown}
+          onSelect={setShown}
+        />
+        <section
+          className="access-panel"
+          id={`access-${shown}`}
+          role="tabpanel"
+          aria-labelledby={`access-tab-${shown}`}
+        >
+          {shown === 'keys' && (
+            <>
+              <h4 className="access-h">
+                API keys <span className="count">{reach.keys.length}</span>
+              </h4>
+              <KeysBar query={query} reach={reach} />
+              <KeysTab query={query.name} reach={reach} keys={keys} />
+            </>
+          )}
+          {shown === 'roles' && (
+            <>
+              <h4 className="access-h">
+                Roles <span className="count">{reach.roles.length}</span>
+              </h4>
+              {reach.roles.length > 0 && (
+                <p className="hint access-roles-note">
+                  A role is a template: a key created from it copies its grants then, and stays as it is
+                  after. Users who sign in with it (QUERYAPIGATE_JWT_ROLE) get its grants as they are now.
+                </p>
+              )}
+              <RolesTab query={query.name} reach={reach} keys={keys} roles={roles} />
+            </>
+          )}
+          {shown === 'flow' && <QueryFlowPanel query={query} v={v} reach={reach} />}
+        </section>
+      </div>
+    </>
   );
 }
 
-function ReachSummary({ query, v, reach }: { query: Query; v: QueryVersion; reach: Reach }) {
+/** Access's first line, when workspaces are in use: the workspace is the outer bound on who can call the query - the
+ * keys and roles below are its own, and a key or a signed-in user from another workspace can't reach it (ADR 0023). */
+function WorkspaceScope() {
+  const { current, inUse } = useWorkspaceInUse();
+  if (!inUse) return null;
+  return (
+    <p className="access-scope" id="access-scope">
+      <WorkspaceIcon />
+      <span>
+        In the <b>{current}</b> workspace. Only its own API keys and roles can call this API; a key or a
+        signed-in user from another workspace can’t reach it.
+      </span>
+      <Link to={`/workspaces?workspace=${encodeURIComponent(current)}`}>Workspace members</Link>
+    </p>
+  );
+}
+
+/** Above the keys: what their Reach letters mean, and the Access map opened on this query. */
+function KeysBar({ query, reach }: { query: Query; reach: Reach }) {
   const navigate = useNavigate();
   return (
-    <>
-      <div className="access-box">
-        <div className="access-summary">
-          <b>{reach.keys.length}</b>
-          {` ${reach.keys.length === 1 ? 'API key' : 'API keys'}${reach.keys.length ? ' reach' : ' reaches'} this query`}
-          {reach.keys.length ? (
-            <span className="legend">
-              <span className="amap-dot">Q</span> named query <span className="amap-dot">C</span> collection{' '}
-              <span className="amap-dot conn">W</span> whole connection
-            </span>
-          ) : null}
-          {!reach.keys.length && <span className="hint">Only administrators can run it.</span>}
-          <button
-            type="button"
-            className="btn sm ghost"
-            style={{ marginLeft: 'auto' }}
-            onClick={() => {
-              presetQuery(query.name);
-              navigate('/access-map');
-            }}
-          >
-            View in Access map
-          </button>
-        </div>
-        {reach.keys.length > 0 && (
-          <div className="access-reach">
-            {reach.keys.map((k) => (
-              <AccessPill key={k.name} entry={k} />
-            ))}
-          </div>
-        )}
-        {reach.roles.length > 0 && (
-          <div className="access-roles hint">
-            {'Also granted to role' + (reach.roles.length > 1 ? 's' : '') + ': '}
-            <div className="access-reach" style={{ display: 'inline-flex', marginLeft: 4 }}>
-              {reach.roles.map((r) => (
-                <AccessPill key={r.name} entry={r} role />
-              ))}
-            </div>
-            {' - a key must be created from one of these to actually call it.'}
-          </div>
-        )}
-      </div>
-      <FlowPanel query={query} v={v} reach={reach} />
-    </>
-  );
-}
-
-const FLOW_MAX_PER_COL = 10;
-
-/** "Query flow": the tables (and joins) the SQL touches, flowing into the query and - on the Access tab - out to
- * the keys and roles that can call it. Nodes are HTML; only the connecting lines are SVG, drawn from the nodes'
- * measured positions (ui.py renderFlowDiagram). */
-function FlowPanel({ query, v, reach }: { query: Query; v: QueryVersion; reach: Reach | null }) {
-  const flow = useQueryFlow(query.name, v.version, v.query_type === 'sql');
-  return (
-    <>
-      <p className="sub-h" style={{ marginTop: 14 }}>
-        Query flow
-        <span className="hint" style={{ marginLeft: 8, fontWeight: 400 }}>
-          best effort, detected from this query’s SQL
+    <div className="access-keys-bar">
+      {reach.keys.length ? (
+        <span className="legend" aria-label="Reach">
+          Reach: <span className="amap-dot">Q</span> named query <span className="amap-dot">C</span>{' '}
+          collection <span className="amap-dot conn">W</span> whole connection
         </span>
-      </p>
-      <div className="access-box">
-        {v.query_type !== 'sql' ? (
-          <div className="hint">SQL analysis isn&apos;t available for this query</div>
-        ) : flow.isPending ? (
-          <div className="hint">Analyzing…</div>
-        ) : flow.isError ? (
-          <div className="hint">{flow.error.message}</div>
-        ) : flow.data.error ? (
-          <div className="hint">{flow.data.error}</div>
-        ) : !flow.data.tables.length ? (
-          <div className="hint">No tables detected.</div>
-        ) : (
-          <FlowDiagram tables={flow.data.tables} joins={flow.data.joins} name={query.name} reach={reach} />
-        )}
-      </div>
-    </>
-  );
-}
-
-function FlowDiagram({
-  tables: allTables,
-  joins,
-  name,
-  reach,
-}: {
-  tables: string[];
-  joins: { left: string; right: string; type: string }[];
-  name: string;
-  reach: Reach | null;
-}) {
-  const wrap = useRef<HTMLDivElement>(null);
-  const [edges, setEdges] = useState<
-    { d: string; join: boolean; label?: { x: number; y: number; text: string } }[]
-  >([]);
-  const [box, setBox] = useState({ w: 0, h: 0 });
-  const tables = allTables.slice(0, FLOW_MAX_PER_COL);
-  const keys = reach ? reach.keys.slice(0, FLOW_MAX_PER_COL) : [];
-  const roles = reach ? reach.roles.slice(0, Math.max(0, FLOW_MAX_PER_COL - keys.length)) : [];
-  const omitted = reach ? reach.keys.length - keys.length + (reach.roles.length - roles.length) : 0;
-
-  useLayoutEffect(() => {
-    const root = wrap.current;
-    if (!root) return;
-    const b = root.getBoundingClientRect();
-    const node = (sel: string) => root.querySelector<HTMLElement>(sel);
-    const anchor = (el: HTMLElement, side: 'left' | 'right') => {
-      const a = el.getBoundingClientRect();
-      return { x: (side === 'right' ? a.left + a.width : a.left) - b.left, y: a.top - b.top + a.height / 2 };
-    };
-    const curve = (p1: { x: number; y: number }, p2: { x: number; y: number }) => {
-      const mx = (p1.x + p2.x) / 2;
-      return `M ${p1.x} ${p1.y} C ${mx} ${p1.y}, ${mx} ${p2.y}, ${p2.x} ${p2.y}`;
-    };
-    const queryNode = node('.flow-query');
-    if (!queryNode) return;
-    const out: typeof edges = [];
-    joins.forEach((j) => {
-      const l = node(`[data-table="${CSS.escape(j.left)}"]`);
-      const r = node(`[data-table="${CSS.escape(j.right)}"]`);
-      if (!l || !r) return;
-      const p1 = anchor(l, 'left');
-      const p2 = anchor(r, 'left');
-      p1.x -= 32;
-      p2.x -= 32;
-      out.push({
-        d: curve(p1, p2),
-        join: true,
-        label: { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 - 4, text: j.type },
-      });
-    });
-    root
-      .querySelectorAll<HTMLElement>('[data-table]')
-      .forEach((t) => out.push({ d: curve(anchor(t, 'right'), anchor(queryNode, 'left')), join: false }));
-    root
-      .querySelectorAll<HTMLElement>('.flow-col-reach .access-pill')
-      .forEach((p) => out.push({ d: curve(anchor(queryNode, 'right'), anchor(p, 'left')), join: false }));
-    setEdges(out);
-    setBox({ w: b.width, h: b.height });
-  }, [tables.join(','), joins, keys.length, roles.length]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  return (
-    <div className="flow-diagram" ref={wrap}>
-      <div className="flow-cols">
-        <div className="flow-col">
-          {tables.map((t) => (
-            <span key={t} className="tag flow-node" data-table={t}>
-              {t}
-            </span>
-          ))}
-          {allTables.length > tables.length && (
-            <div className="hint">{`+${allTables.length - tables.length} more`}</div>
-          )}
-        </div>
-        <div className="flow-col flow-col-mid">
-          <span className="flow-node flow-query">{name}</span>
-        </div>
-        {reach && (
-          <div className="flow-col flow-col-reach">
-            {keys.map((k) => (
-              <AccessPill key={k.name} entry={k} />
-            ))}
-            {roles.map((r) => (
-              <AccessPill key={r.name} entry={r} role />
-            ))}
-            {!keys.length && !roles.length ? (
-              <div className="hint">Only administrators can run it.</div>
-            ) : omitted > 0 ? (
-              <div className="hint">{`+${omitted} more — see above`}</div>
-            ) : null}
-          </div>
-        )}
-      </div>
-      <svg className="flow-edges" width={box.w} height={box.h} viewBox={`0 0 ${box.w} ${box.h}`}>
-        {edges.map((e, i) => (
-          <g key={i}>
-            <path d={e.d} className={e.join ? 'flow-edge join' : 'flow-edge'} />
-            {e.label && (
-              <text x={e.label.x} y={e.label.y} className="flow-edge-label">
-                {e.label.text}
-              </text>
-            )}
-          </g>
-        ))}
-      </svg>
-    </div>
-  );
-}
-
-// ---- Cache ----
-
-export function CacheTab({ query, v, etag }: { query: Query; v: QueryVersion; etag: string | null }) {
-  const { showError, toast } = useFeedback();
-  const actions = useQueryActions(query.name);
-  const [enabled, setEnabled] = useState(Boolean(v.cache_ttl));
-  const [ttl, setTtl] = useState(String(v.cache_ttl || 60));
-  const save = () => {
-    const seconds = enabled ? Number(ttl) : 0;
-    if (enabled && (!Number.isInteger(seconds) || seconds < 1)) {
-      showError('TTL must be a whole number of seconds, at least 1.');
-      return;
-    }
-    actions.setCacheTtl.mutate(
-      { version: v.version, ttl: seconds || null, etag },
-      {
-        onSuccess: () => {
-          showError('');
-          toast(
-            seconds
-              ? `Caching enabled for v${v.version} (${seconds}s)`
-              : `Caching disabled for v${v.version}`,
-          );
-        },
-        onError: (e) => showError((e as Error).message),
-      },
-    );
-  };
-  return (
-    <div className="form" style={{ maxWidth: 560 }}>
-      <label className="switch">
-        <input
-          id="cache-on"
-          type="checkbox"
-          checked={enabled}
-          onChange={(e) => setEnabled(e.target.checked)}
-        />
-        Cache this version’s responses
-        <span className="hint">
-          — only takes effect for read-only SQL; a query that writes is never cached, regardless of this
-          setting.
-        </span>
-      </label>
-      {enabled && (
-        <Field
-          id="cache-ttl"
-          label="TTL (seconds)"
-          hint="How long a response is served from cache before the query runs again for real."
-        >
-          <input
-            id="cache-ttl"
-            type="number"
-            min="1"
-            step="1"
-            value={ttl}
-            onChange={(e) => setTtl(e.target.value)}
-          />
-        </Field>
-      )}
+      ) : null}
       <button
         type="button"
-        id="cache-save"
-        className="btn primary"
-        disabled={actions.setCacheTtl.isPending}
-        onClick={save}
+        className="btn sm ghost"
+        style={{ marginLeft: 'auto' }}
+        onClick={() => {
+          presetQuery(query.name);
+          navigate('/access-map');
+        }}
       >
-        Save
+        View in Access map
       </button>
     </div>
-  );
-}
-
-/** Limits: the query's own, for every caller. */
-export function LimitsTab({ query, v, etag }: { query: Query; v: QueryVersion; etag: string | null }) {
-  return (
-    <div className="form" style={{ maxWidth: 560 }}>
-      <LimitsForm query={query} v={v} etag={etag} />
-    </div>
-  );
-}
-
-/** Lifecycle: deprecating and retiring the query. */
-export function LifecycleTab({ query, v, etag }: { query: Query; v: QueryVersion; etag: string | null }) {
-  return (
-    <div className="form" style={{ maxWidth: 560 }}>
-      <LifecycleForm query={query} v={v} etag={etag} />
-    </div>
-  );
-}
-
-/** Retiring the query: deprecated (every answer says so), a sunset (from then, 410) and its successor - changed in
- * place, kept by a new version. Who called it in the last 7 days is who to tell. */
-function LifecycleForm({ query, v, etag }: { query: Query; v: QueryVersion; etag: string | null }) {
-  const { showError, toast } = useFeedback();
-  const actions = useQueryActions(query.name);
-  const today = new Date().toISOString().slice(0, 10);
-  const [deprecated, setDeprecated] = useState(Boolean(v.deprecated));
-  const [since, setSince] = useState(v.deprecated ?? today);
-  const [sunset, setSunset] = useState(v.sunset ?? '');
-  const [successor, setSuccessor] = useState(v.successor ?? '');
-  const callers = v.status === 'published' ? (query.lifecycle?.callers ?? []) : [];
-  const save = () =>
-    actions.setLifecycle.mutate(
-      {
-        version: v.version,
-        lifecycle: deprecated
-          ? { deprecated: since || today, sunset: sunset || null, successor: successor.trim() || null }
-          : { deprecated: null, sunset: null, successor: null },
-        etag,
-      },
-      {
-        onSuccess: () => {
-          showError('');
-          toast(deprecated ? `v${v.version} is deprecated` : `v${v.version} is no longer deprecated`);
-        },
-        onError: (e) => showError((e as Error).message),
-      },
-    );
-  return (
-    <section className="limits-form" aria-labelledby="lifecycle-title">
-      <h3 id="lifecycle-title">Retire this query</h3>
-      <p className="hint">
-        Deprecated, every answer says so (a Deprecation header), generated clients warn where it’s called and
-        its MCP tool says so first. From its sunset it answers 410 Gone, naming its successor.
-      </p>
-      <label className="switch">
-        <input
-          id="lifecycle-deprecated"
-          type="checkbox"
-          checked={deprecated}
-          onChange={(e) => setDeprecated(e.target.checked)}
-        />
-        Deprecated
-      </label>
-      {deprecated && (
-        <div className="grant-limits">
-          <Field id="lifecycle-since" label="Since">
-            <input
-              id="lifecycle-since"
-              type="date"
-              value={since}
-              onChange={(e) => setSince(e.target.value)}
-            />
-          </Field>
-          <Field
-            id="lifecycle-sunset"
-            label="Sunset"
-            hint="Stops answering from this day. Blank: no date yet."
-          >
-            <input
-              id="lifecycle-sunset"
-              type="date"
-              min={since}
-              value={sunset}
-              onChange={(e) => setSunset(e.target.value)}
-            />
-          </Field>
-          <Field id="lifecycle-successor" label="Use instead" hint="A saved query’s name, a path or a URL.">
-            <input
-              id="lifecycle-successor"
-              value={successor}
-              placeholder="e.g. films_v2"
-              autoComplete="off"
-              spellCheck={false}
-              onChange={(e) => setSuccessor(e.target.value)}
-            />
-          </Field>
-        </div>
-      )}
-      {v.deprecated && v.status === 'published' && (
-        <p className="hint" id="lifecycle-callers">
-          {callers.length
-            ? `Called in the last 7 days by: ${callers.join(', ')} — tell them before the sunset.`
-            : 'Nobody called it in the last 7 days.'}
-        </p>
-      )}
-      <button
-        type="button"
-        id="lifecycle-save"
-        className="btn primary"
-        disabled={actions.setLifecycle.isPending}
-        onClick={save}
-      >
-        Save
-      </button>
-    </section>
-  );
-}
-
-/** The query's own limits, for every caller - administrators too: runs at once, and a rate limit with its burst.
- * They protect the database behind the query whoever calls; a cached answer never counts. Changed in place. */
-function LimitsForm({ query, v, etag }: { query: Query; v: QueryVersion; etag: string | null }) {
-  const { showError, toast } = useFeedback();
-  const actions = useQueryActions(query.name);
-  const [maxConcurrent, setMaxConcurrent] = useState(v.max_concurrent?.toString() ?? '');
-  const [rateLimit, setRateLimit] = useState(v.rate_limit ?? '');
-  const [burst, setBurst] = useState(v.rate_limit_burst?.toString() ?? '');
-  const num = (text: string) => (text.trim() ? Number(text) : null);
-  const save = () =>
-    actions.setLimits.mutate(
-      {
-        version: v.version,
-        limits: {
-          max_concurrent: num(maxConcurrent),
-          rate_limit: rateLimit.trim() || null,
-          rate_limit_burst: rateLimit.trim() ? num(burst) : null,
-        },
-        etag,
-      },
-      {
-        onSuccess: () => {
-          showError('');
-          toast(`Limits saved for v${v.version}`);
-        },
-        onError: (e) => showError((e as Error).message),
-      },
-    );
-  return (
-    <section className="limits-form" aria-labelledby="limits-title">
-      <h3 id="limits-title">Limits, for every caller</h3>
-      <p className="hint">
-        Protect the database behind this query, whoever calls it — administrators too. A cached answer never
-        counts. Over a limit, a call gets 429. Blank: no limit of its own.
-      </p>
-      <div className="grant-limits">
-        <Field id="limit-concurrent" label="Runs at once" hint="Across every caller and instance.">
-          <input
-            id="limit-concurrent"
-            type="number"
-            min={1}
-            max={1000}
-            step={1}
-            value={maxConcurrent}
-            onChange={(e) => setMaxConcurrent(e.target.value)}
-          />
-        </Field>
-        <Field id="limit-rate" label="Rate limit" hint='Runs across every caller, e.g. "100/minute".'>
-          <input
-            id="limit-rate"
-            value={rateLimit}
-            placeholder="e.g. 100/minute"
-            autoComplete="off"
-            spellCheck={false}
-            onChange={(e) => setRateLimit(e.target.value)}
-          />
-        </Field>
-        <Field
-          id="limit-burst"
-          label="Burst"
-          hint="Runs at once within the rate limit. Blank: the whole limit."
-        >
-          <input
-            id="limit-burst"
-            type="number"
-            min={1}
-            step={1}
-            value={burst}
-            disabled={!rateLimit.trim()}
-            placeholder={rateLimit.trim() ? 'whole limit' : 'needs a rate limit'}
-            onChange={(e) => setBurst(e.target.value)}
-          />
-        </Field>
-      </div>
-      <button
-        type="button"
-        id="limits-save"
-        className="btn primary"
-        disabled={actions.setLimits.isPending}
-        onClick={save}
-      >
-        Save limits
-      </button>
-    </section>
-  );
-}
-
-/** Connect's MCP view: whether this query is exposed as a tool (toggled in place, like cache_ttl), and a read-only
- * summary of the tool it becomes - its name, kind (read-only / write with approval / insert) and any agent-write row
- * ceiling.
- * Agent-write settings themselves are part of the version definition, so they change by adding a version. */
-export function McpTab({ query, v, etag }: { query: Query; v: QueryVersion; etag: string | null }) {
-  const { showError, toast } = useFeedback();
-  const actions = useQueryActions(query.name);
-  const toggle = (next: boolean) =>
-    actions.setMcp.mutate(
-      { version: v.version, mcp: next, etag },
-      {
-        onSuccess: () => {
-          showError('');
-          toast(next ? `'${query.name}' is now an MCP tool` : `'${query.name}' is no longer an MCP tool`);
-        },
-        onError: (e) => showError((e as Error).message),
-      },
-    );
-  const ceiling = v.max_affected_rows ?? 1;
-  const kind =
-    v.agent_writes === 'approval'
-      ? 'a write tool — each call approved by a person'
-      : v.agent_writes === 'insert'
-        ? 'an insert tool — a single INSERT, no approval'
-        : 'a read-only tool';
-  return (
-    <div className="form" style={{ maxWidth: 560 }}>
-      <label className="switch">
-        <input
-          id="mcp-on"
-          type="checkbox"
-          checked={v.mcp}
-          disabled={actions.setMcp.isPending}
-          onChange={(e) => toggle(e.target.checked)}
-        />
-        Expose this query as an MCP tool
-        <span className="hint">
-          {' '}
-          — when off, the query still serves over REST, but AI agents can’t see or call it over MCP.
-        </span>
-      </label>
-      {v.mcp && (
-        <div className="panel" style={{ marginTop: 12, padding: '12px 14px' }}>
-          <div>
-            <strong>As a tool:</strong> <span className="mono">{query.name}</span> — {kind}
-            {v.agent_writes ? `, at most ${ceiling} row${ceiling === 1 ? '' : 's'} per write` : ''}.
-          </div>
-          <p className="hint" style={{ margin: '8px 0 0' }}>
-            Agent-write settings are part of the query definition — change them by adding a version.
-          </p>
-          {v.mask.length > 0 && (
-            <p className="hint" style={{ margin: '6px 0 0' }}>
-              {`Masks ${v.mask.length} column${v.mask.length === 1 ? '' : 's'} in its result — the same for an agent.`}
-            </p>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
-// ---- Connect: calling the query from outside the Console ----
-
-export type ConnectView = 'curl' | 'cli' | 'mcp';
-
-const CONNECT_VIEWS: { id: ConnectView; label: string }[] = [
-  { id: 'curl', label: 'curl' },
-  { id: 'cli', label: 'CLI' },
-  { id: 'mcp', label: 'MCP' },
-];
-
-/** The Connect tab: a curl command, the CLI export command, and the query as an MCP tool - one at a time, by a small
- * switcher. `view` is the one to open with (a link to the old Curl, CLI or MCP tab). */
-export function ConnectTab({
-  query,
-  v,
-  etag,
-  view,
-}: {
-  query: Query;
-  v: QueryVersion;
-  etag: string | null;
-  view?: ConnectView;
-}) {
-  const [shown, setShown] = useState<ConnectView>(view ?? 'curl');
-  return (
-    <div className="connect-tab">
-      <div className="seg" role="tablist" aria-label="Connect with">
-        {CONNECT_VIEWS.map((x) => (
-          <button
-            key={x.id}
-            type="button"
-            role="tab"
-            id={`connect-${x.id}`}
-            aria-selected={shown === x.id}
-            aria-controls="connect-panel"
-            className={shown === x.id ? 'on' : undefined}
-            onClick={() => setShown(x.id)}
-          >
-            {x.label}
-          </button>
-        ))}
-      </div>
-      <div id="connect-panel" role="tabpanel" aria-labelledby={`connect-${shown}`} className="connect-panel">
-        {shown === 'curl' && <CurlTab query={query} v={v} />}
-        {shown === 'cli' && <CliTab query={query} v={v} />}
-        {shown === 'mcp' && <McpTab query={query} v={v} etag={etag} />}
-      </div>
-    </div>
-  );
-}
-
-// ---- Metrics ----
-
-/** The full requests-per-day chart, and runs by caller once there's more than one - the figures are in the strip
- * under the query's header (StatStrip). */
-export function MetricsTab({
-  v,
-  runs,
-  stats,
-}: {
-  v: QueryVersion;
-  runs: HistoryEntry[];
-  stats: QueryStats | undefined;
-}) {
-  if (!runs.length && !stats?.runs)
-    return <Empty title="No runs recorded">{`Runs of v${v.version} through /q/ appear here.`}</Empty>;
-  const byCaller: Record<string, number> = {};
-  runs.forEach((x) => {
-    const k = x.key_name || '-';
-    byCaller[k] = (byCaller[k] ?? 0) + 1;
-  });
-  const callers = Object.keys(byCaller).sort();
-  const max = Math.max(...Object.values(byCaller));
-  return (
-    <>
-      <RequestsPerDay stats={stats} />
-      {callers.length > 1 && (
-        <div className="metrics-charts">
-          <div className="chart-card">
-            <h3>Runs by caller</h3>
-            {stats && stats.runs > runs.length ? (
-              <p className="hint">
-                Of the {runs.length} runs history keeps, of {stats.runs.toLocaleString()} counted.
-              </p>
-            ) : null}
-            {callers.map((c) => (
-              <div className="bar-row" key={c}>
-                <span className="bl">{c}</span>
-                <div className="bar-track">
-                  <div
-                    className="bar-fill"
-                    style={{
-                      width: `${Math.max(1, (100 * byCaller[c]!) / max)}%`,
-                      background: 'var(--accent)',
-                    }}
-                  />
-                </div>
-                <span className="bv">{byCaller[c]}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-    </>
   );
 }

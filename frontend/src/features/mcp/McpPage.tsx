@@ -1,68 +1,70 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 
-import { api, unwrap, type Schemas } from '@/api/client';
-import { Loading } from '@/app/feedback';
-import { NoMatches, SortHeader, TableFilter } from '@/components/TableControls';
-import { useTableControls, type Column } from '@/components/useTableControls';
-import { ActivitySpark } from '@/features/access/KeyActivity';
-import { useQueryActivityMap } from '@/features/access/activity';
+import { api, unwrap } from '@/api/client';
+import { useCan, useHealth } from '@/app/data';
+import { copyText, useFeedback } from '@/app/feedback';
 
+import { McpConnect } from './McpConnect';
 import { McpOverview } from './McpOverview';
+import { McpTools } from './McpTools';
+import { mcpUrl, useMcpServer, useMcpTools } from './mcpApi';
 
-// The MCP server screen: your saved queries, exposed as tools an AI agent can call over MCP (ADR 0006). Four tabs: an
-// overview (McpOverview - the tools by collection, what agents used most, what's taken off MCP, who calls each tool),
-// how to connect a client, a reachability check (run only when asked), and the tools a client would see in this
-// workspace. The tab is in the URL (?tab=), so a link can open one; the overview opens first.
-// The MCP server's own settings (QUERYAPIGATE_MCP_*) stay under Settings; this screen is the operational view.
-// GET /api/v1/mcp/tools and /api/v1/mcp/status both need the `observe` capability, like Agents and the audit log.
+// The MCP server screen: your saved queries, exposed as tools an AI agent can call over MCP (ADR 0006). Above the tabs,
+// the server as a strip of facts - where clients reach it, whether `queryapigate mcp` answers (checked only when asked,
+// with its version), how agents sign in, the row cap and whether tools can write. Three tabs: an overview
+// (McpOverview - agents' calls over a window, the tools by collection, what's off MCP, who calls each tool), the tools
+// (McpTools - any caller's, or one key's or role's, each opening to its arguments and result) and how to connect a
+// client (McpConnect). The tab is in the URL (?tab=), so a link can open one; the overview opens first.
+// The MCP server's own settings (QUERYAPIGATE_MCP_*) are set where the server starts; Settings → MCP server shows them.
+// GET /api/v1/mcp/tools, /status and /server need the `observe` capability, like Agents and the audit log.
 
-type Tool = Schemas['McpToolList']['items'][number];
-type TabId = 'overview' | 'connect' | 'reachability' | 'tools';
-const TABS: TabId[] = ['overview', 'connect', 'reachability', 'tools'];
+type TabId = 'overview' | 'tools' | 'connect';
+const TABS: TabId[] = ['overview', 'tools', 'connect'];
 
-const TOOL_COLUMNS: Column<Tool>[] = [
-  { key: 'name', label: 'Name', sort: (t) => t.name },
-  { key: 'kind', label: 'Kind', sort: (t) => t.kind },
-  { key: 'params', label: 'Parameters', sort: (t) => t.params.length || null },
-  { key: 'description', label: 'Description', sort: (t) => t.description },
-  { key: 'activity', label: 'MCP activity (30d)' },
-];
-
-const toolText = (t: Tool) => [t.name, t.kind, t.read_only ? 'read-only' : null, ...t.params, t.description];
-
-const CONFIG = `{
-  "mcpServers": {
-    "queryapigate": {
-      "url": "http://localhost:5001/mcp",
-      "headers": { "X-API-Key": "<a scoped API key>" }
-    }
-  }
-}`;
+function Fact({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="mcp-fact">
+      <dt>{label}</dt>
+      <dd>{children}</dd>
+    </div>
+  );
+}
 
 export function McpPage() {
   const [params, setParams] = useSearchParams();
   const asked = params.get('tab') as TabId | null;
   const tab: TabId = asked && TABS.includes(asked) ? asked : 'overview';
-  const tools = useQuery({
-    queryKey: ['mcp', 'tools'],
-    queryFn: async () => unwrap(await api.GET('/api/v1/mcp/tools')).items,
-    retry: false,
-  });
+  const { toast } = useFeedback();
+  const can = useCan();
+  const server = useMcpServer();
+  const tools = useMcpTools();
+  const consoleVersion = useHealth().data?.version;
   const check = useMutation({
     mutationFn: async () => unwrap(await api.GET('/api/v1/mcp/status')),
   });
-  const activity = useQueryActivityMap();
   const status = check.data;
-  const dot = check.isPending ? 'checking' : !status ? 'unknown' : status.reachable ? 'ok' : 'bad';
-  const dotText = check.isPending
+  const s = server.data;
+  const url = mcpUrl(s);
+  const list = tools.data ?? [];
+  const dot = check.isPending
+    ? 'checking'
+    : !status
+      ? 'unknown'
+      : status.reachable && status.version
+        ? 'ok'
+        : 'bad';
+  const processText = check.isPending
     ? 'Checking…'
     : !status
       ? 'Not checked yet'
-      : (status.reachable ? 'Reachable on port ' : 'Not reachable on port ') + status.port;
-  const list: Tool[] = tools.data ?? [];
-  const table = useTableControls(list, { columns: TOOL_COLUMNS, text: toolText });
+      : !status.reachable
+        ? `Not reachable on port ${status.port}`
+        : status.version
+          ? `Running, v${status.version}`
+          : `Something else answers on port ${status.port}`;
+  const skew = status?.version && consoleVersion && status.version !== consoleVersion;
 
   const tabButton = (id: TabId, label: string, extra?: ReactNode) => (
     <button
@@ -91,124 +93,66 @@ export function McpPage() {
           </span>
         </div>
         <span className="spacer" />
-        <button type="button" className="btn" onClick={() => void tools.refetch()}>
+        <button
+          type="button"
+          className="btn"
+          onClick={() => {
+            void tools.refetch();
+            void server.refetch();
+          }}
+        >
           Refresh
         </button>
       </div>
 
+      <dl className="mcp-strip" aria-label="The MCP server">
+        <Fact label="Clients connect to">
+          <code className="mcp-url">{url}</code>
+          <button
+            type="button"
+            className="btn ghost sm"
+            aria-label="Copy the MCP server's URL"
+            onClick={() => copyText(url, toast)}
+          >
+            Copy
+          </button>
+        </Fact>
+        <Fact label="The process">
+          <span className={'dot ' + dot} />
+          <span id="mcp-process" title={skew ? `This Console's server runs v${consoleVersion}` : undefined}>
+            {processText}
+            {skew ? <span className="mcp-skew"> - the Console runs v{consoleVersion}</span> : null}
+          </span>
+          <button
+            type="button"
+            className="btn ghost sm"
+            disabled={check.isPending}
+            onClick={() => check.mutate()}
+            title="Asks its /health on this host - only when you press it"
+          >
+            Check now
+          </button>
+        </Fact>
+        <Fact label="Agents sign in with">{!s ? '…' : s.oauth ? 'an API key, or OAuth' : 'an API key'}</Fact>
+        <Fact label="A result holds">{s ? `up to ${s.max_rows.toLocaleString()} rows` : '…'}</Fact>
+        <Fact label="Writes">{!s ? '…' : s.writes ? 'on, for tools marked to write' : 'off'}</Fact>
+        {can('settings.read') && (
+          <Link className="mcp-strip-link" to="/settings/mcp">
+            Settings →
+          </Link>
+        )}
+      </dl>
+
       <div className="panel mcp-panel">
         <div className="subtabs" role="tablist" aria-label="MCP server">
           {tabButton('overview', 'Overview')}
-          {tabButton('connect', 'Connect a client')}
-          {tabButton(
-            'reachability',
-            'Reachability',
-            status || check.isPending ? <span className={'dot ' + dot} /> : null,
-          )}
           {tabButton('tools', 'Tools', tools.data ? <span className="count">{list.length}</span> : null)}
+          {tabButton('connect', 'Connect a client')}
         </div>
 
         {tab === 'overview' && <McpOverview tools={tools.data} toolsPending={tools.isPending} />}
-
-        {tab === 'connect' && (
-          <section className="mcp-tab" id="mcp-connect" role="tabpanel" aria-labelledby="mcp-tab-connect">
-            <p className="mcp-intro">Any MCP client that speaks streamable HTTP.</p>
-            <p className="hint">
-              Start the MCP server with <code>queryapigate mcp</code>, then point a client at its URL with a
-              scoped API key as the <code>X-API-Key</code> header. In Claude Desktop, that is one entry in its
-              MCP-servers config:
-            </p>
-            <pre className="curlbox">{CONFIG}</pre>
-          </section>
-        )}
-
-        {tab === 'reachability' && (
-          <section
-            className="mcp-tab"
-            id="mcp-reachability"
-            role="tabpanel"
-            aria-labelledby="mcp-tab-reachability"
-          >
-            <p className="mcp-intro">A plain TCP connect to the configured MCP port, only when you ask.</p>
-            <div className="set-row">
-              <div className="set-what">
-                <span className={'dot ' + dot} />
-                <span className="set-label">{dotText}</span>
-              </div>
-              <button type="button" className="btn" disabled={check.isPending} onClick={() => check.mutate()}>
-                Check now
-              </button>
-            </div>
-          </section>
-        )}
-
-        {tab === 'tools' && (
-          <section className="mcp-tab" id="mcp-tools" role="tabpanel" aria-labelledby="mcp-tab-tools">
-            <div className="mcp-intro-row">
-              <p className="mcp-intro">
-                What tools/list returns for an unrestricted caller in this workspace.
-              </p>
-              {list.length > 0 && (
-                <TableFilter
-                  controls={table}
-                  id="mcp-tools-filter"
-                  placeholder="Filter tools…"
-                  label="Filter tools"
-                />
-              )}
-            </div>
-            {tools.isPending ? (
-              <Loading text="Loading tools…" />
-            ) : tools.isError ? (
-              <div className="hint">{tools.error.message}</div>
-            ) : !list.length ? (
-              <div className="empty">
-                <strong>No tools yet</strong>
-                <span>
-                  Publish a saved query, or grant a key a connection, and it appears here as a tool.
-                </span>
-              </div>
-            ) : (
-              <table className="grid">
-                <thead>
-                  <tr>
-                    {table.columns.map((c) => (
-                      <SortHeader key={c.key} controls={table} column={c} />
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {table.rows.map((t) => (
-                    <tr key={t.name}>
-                      <td className="mono">{t.name}</td>
-                      <td>
-                        <span className="tag">{t.kind}</span>
-                        {t.read_only && <span className="tag">read-only</span>}
-                      </td>
-                      <td className="mono">{t.params.length ? t.params.join(', ') : '—'}</td>
-                      <td>{t.description}</td>
-                      <td className="spark-cell">
-                        {t.kind === 'saved query' ? (
-                          <ActivitySpark
-                            label={t.name}
-                            items={(activity.by[t.name] ?? []).filter((r) => r.transport === 'mcp')}
-                            isPending={activity.isPending}
-                            isError={activity.isError}
-                          />
-                        ) : (
-                          <span className="dim" title="Built-in tool - its calls aren't tracked per tool">
-                            —
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                  {!table.rows.length && <NoMatches controls={table} span={TOOL_COLUMNS.length} />}
-                </tbody>
-              </table>
-            )}
-          </section>
-        )}
+        {tab === 'tools' && <McpTools server={s} />}
+        {tab === 'connect' && <McpConnect server={s} />}
       </div>
     </>
   );

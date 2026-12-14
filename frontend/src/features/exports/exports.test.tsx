@@ -104,7 +104,8 @@ describe('Exports', () => {
     });
     renderAt('/exports');
     await userEvent.click(await screen.findByRole('button', { name: 'New export' }));
-    const drawer = document.getElementById('drawer')!;
+    // a screen of its own, not the drawer
+    const drawer = await screen.findByRole('form', { name: 'New export' });
     await userEvent.type(within(drawer).getByLabelText('Name'), 'nightly');
     await waitFor(() => expect(within(drawer).getByRole('option', { name: 'films' })).toBeInTheDocument());
     await userEvent.selectOptions(within(drawer).getByLabelText(/Saved query/), 'films');
@@ -131,6 +132,28 @@ describe('Exports', () => {
       skip_empty: true,
       incremental: { column: 'updated_at', parameter: 'since', start: '2026-01-01' },
     });
+    // and back to the list
+    expect(await screen.findAllByRole('button', { name: 'New export' })).not.toHaveLength(0);
+  });
+
+  it('sums the new export up beside its form', async () => {
+    fakeBackend({
+      ...baseRoutes(),
+      'GET /api/v1/me': me('admin', ADMIN_CAPS),
+      'GET /api/v1/exports': () => ({ items: [] }),
+      'GET /api/v1/destinations': () => ({ items: [] }),
+    });
+    renderAt('/exports/new');
+    const form = await screen.findByRole('form', { name: 'New export' });
+    const summary = document.getElementById('newexport-summary')!;
+    expect(summary).toHaveTextContent('RunsNo query chosen yet');
+    expect(summary).toHaveTextContent('Each runThe whole result');
+    // no destination to choose yet: it says where to make one
+    expect(form).toHaveTextContent('There is no destination yet');
+    await userEvent.click(within(form).getByLabelText(/Incremental/));
+    expect(summary).toHaveTextContent('Each runOnly rows past the largest column value delivered');
+    expect(form).toHaveTextContent('Incremental needs both its column and the parameter');
+    expect(within(form).getByRole('link', { name: 'Cancel' })).toHaveAttribute('href', '/exports');
   });
 });
 
@@ -148,7 +171,8 @@ describe('Destinations', () => {
     });
     renderAt('/destinations');
     await userEvent.click(await screen.findByRole('button', { name: 'New destination' }));
-    const drawer = document.getElementById('drawer')!;
+    // a screen of its own, not the drawer
+    const drawer = await screen.findByRole('form', { name: 'New destination' });
     await userEvent.type(within(drawer).getByLabelText('Name'), 'acme');
     expect(within(drawer).queryByLabelText('Access key ID')).toBeNull(); // only for object storage
     await userEvent.type(within(drawer).getByLabelText(/Writes under/), 's3://acme/from-us/');
@@ -159,6 +183,10 @@ describe('Destinations', () => {
     expect(
       await within(drawer).findByText(/✓ Wrote s3:\/\/acme\/from-us\/_queryapigate_probe.csv/),
     ).toBeInTheDocument();
+    const summary = document.getElementById('newdestination-summary')!;
+    expect(summary).toHaveTextContent('StorageAmazon S3 or S3-compatible');
+    expect(summary).toHaveTextContent('Signs inAKIA1');
+    expect(summary).toHaveTextContent('TestedWrote a probe file');
     await userEvent.click(within(drawer).getByRole('button', { name: 'Create' }));
     await waitFor(() =>
       expect(calls.some((c) => c.method === 'POST' && c.path === '/api/v1/destinations')).toBe(true),

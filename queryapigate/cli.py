@@ -124,8 +124,7 @@ def _events(args):
         print(f'queryapigate: {error}', file=sys.stderr)
         return 2
     logging_setup.configure(logging.getLogger('queryapigate'))
-    experimental.warn_in_use(logging.getLogger('queryapigate'), os.environ, store.read_connections(),
-                             store.workspace_names())
+    experimental.warn_in_use(logging.getLogger('queryapigate'), os.environ, store.read_connections())
     db.init_schema()
     runstore.check_marker()
     instances.register('events')
@@ -603,7 +602,7 @@ def _examples_load(args):
         print(f"Loaded the example APIs: {len(added['queries'])} queries in "
               f"{len(examples.SCENARIOS)} collections, {len(added['roles'])} roles, "
               f"and the '{examples.CONNECTION}' connection.")
-        print(f"And the '{examples.WORKSPACE}' workspace (experimental): {len(workspace['queries'])} queries of its "
+        print(f"And the '{examples.WORKSPACE}' workspace: {len(workspace['queries'])} queries of its "
               f"own and {len(workspace['members'])} members ({', '.join(workspace['members']) or 'none new'}).")
         if added['key_secrets']:
             print('Example API keys (store these now - they cannot be shown again):')
@@ -657,8 +656,10 @@ def _examples_status(args):
               f"roles {', '.join(state['roles'])}; connection '{state['connection']}'; workspace "
               f"'{examples.WORKSPACE}' with members {', '.join(state['workspace']['members'])}.")
     elif state['partial']:
-        print('Partly loaded (an interrupted load) - run `queryapigate examples load` to finish it, or '
-              '`queryapigate examples unload` to remove what is there.')
+        done = ', '.join(state['scenarios']) or 'none in full'
+        print(f'Partly loaded (scenarios loaded on their own, or an interrupted load; complete: {done}) - run '
+              '`queryapigate examples load` to load the rest, or `queryapigate examples unload` to remove what is '
+              'there.')
     else:
         print('Not loaded. Run `queryapigate examples load`.')
     return 0
@@ -827,11 +828,12 @@ def _history_forget(args):
         print(f'queryapigate history forget: {getattr(error, "message", error)}', file=sys.stderr)
         return 1
     if args.dry_run:
-        print(f"Would delete {found['runs']} run(s), {found['events']} event(s) and {found['usage_periods']} usage "
-              f"period(s) of {args.caller}.")
+        print(f"Would delete {found['runs']} run(s), {found['events']} event(s), {found['usage_periods']} usage "
+              f"period(s) and {found['caller_hours']} hour(s) of run counts of {args.caller}.")
     else:
-        print(f"Deleted {found['runs']} run(s), {found['events']} event(s) and {found['usage_periods']} usage "
-              f'period(s) of {args.caller}; recorded in the audit log by its hash, not its name.')
+        print(f"Deleted {found['runs']} run(s), {found['events']} event(s), {found['usage_periods']} usage "
+              f"period(s) and {found['caller_hours']} hour(s) of run counts of {args.caller}; recorded in the audit "
+              'log by its hash, not its name.')
     return 0
 
 
@@ -1230,7 +1232,7 @@ def build_parser():
     config_promote.add_argument('--dry-run', action='store_true', help='say what would change on --to; change nothing')
     config_promote.add_argument('--json', action='store_true', help='the result as JSON, for a script')
     config_promote.add_argument('--workspace', metavar='NAME',
-                                help='experimental, with workspaces: the workspace to copy (default: default)')
+                                help='the workspace to copy (default: default)')
     config_promote.set_defaults(func=_config_promote)
     config_new_key = config_actions.add_parser(
         'new-key', help="a fresh API key secret and its secret_sha256, for a key declared in a file - nothing stored")
@@ -1389,8 +1391,8 @@ def build_parser():
                 examples_status, exports_run, exports_list, describe_parser, check_plans_parser, generate_parser,
                 spring_parser):
         sub.add_argument('--workspace', metavar='NAME',
-                         help='experimental, with workspaces: the workspace whose queries, connections, keys and '
-                              'exports this acts on (default: default)')
+                         help='the workspace whose queries, connections, keys and exports this acts on '
+                              '(default: default)')
     return parser
 
 

@@ -11,12 +11,15 @@ database the same way, dropped with the home.
 """
 import hashlib
 import os
+import threading
 from pathlib import Path
 
 TEST_DATABASE_URL = os.environ.get('QUERYAPIGATE_TEST_DATABASE_URL', '').strip() or None
 TEST_RUN_STORE_URL = os.environ.get('QUERYAPIGATE_TEST_RUN_STORE_URL', '').strip() or None
 _SCHEMA_PREFIX = 'qag_test_'
 _SCHEMA_LOCK_ID = 0x7E57  # distinct from db._PG_LOCK_ID
+_drop_test_schema = None  # set by _use_postgres: drops a removed home's schema
+_drop_lock = threading.Lock()
 
 
 def _use_postgres(url):
@@ -59,6 +62,26 @@ def _use_postgres(url):
     db._target = target
     db._open = open_target
 
+    global _drop_test_schema
+    dropper = {}
+
+    def drop(home):
+        """Drop a removed home's schema. Left to the next run, every test's tables stay in the catalog until the
+        suite ends - and PostgreSQL 15+ keeps statistics for each one in dynamic shared memory, which on a
+        container's default 64 MB /dev/shm runs out part-way through the suite ("could not resize shared memory
+        segment", then a crash that fails every later test). One connection for all of them, opened on first
+        use; a schema still locked by a straggler is skipped - the sweep above drops it next run."""
+        with _drop_lock:
+            conn = dropper.get('conn')
+            try:
+                if conn is None or conn.closed:
+                    conn = dropper['conn'] = db._PgConnection(url)
+                    conn.execute("SET lock_timeout = '5s'")
+                conn.execute(f'DROP SCHEMA IF EXISTS {schema_for(home)} CASCADE')
+            except Exception:  # a lock timeout, or a lost connection (reopened next time)
+                pass
+    _drop_test_schema = drop
+
 
 def _run_store_database(home):
     return _SCHEMA_PREFIX + hashlib.sha1(str(home).encode('utf-8')).hexdigest()[:16]
@@ -100,13 +123,14 @@ def _flush_history_before_removing_homes():
 
     def cleanup(self):
         history.flush()
+        home = str(Path(self.name).resolve())  # as config.home() names it, while the folder is still there
         remove(self)
+        if _drop_test_schema is not None:  # the home's own Postgres schema goes with it
+            _drop_test_schema(home)
         if TEST_RUN_STORE_URL:  # the home's own run store database goes with it
-            from pathlib import Path
-
             from queryapigate import runstore
             try:
-                runstore.execute(f'DROP DATABASE IF EXISTS {_run_store_database(Path(self.name).resolve())} SYNC',
+                runstore.execute(f'DROP DATABASE IF EXISTS {_run_store_database(Path(home))} SYNC',
                                  db_name='default')
             except runstore.RunStoreError:
                 pass

@@ -5,11 +5,11 @@ import { Time } from '@/components/Time';
 import { parseOffset } from '@/lib/time';
 
 import type { QueryStats } from './api';
-import { dailyCounts, lastDays } from './runDays';
+import { lastDays } from './runDays';
 
 // A query's runs at a glance. Under its header, one borderless strip: total runs, success, average and slowest
 // duration, average rows and the last run, with a seven-day sparkline of requests per day. The Metrics tab has the
-// full requests-per-day chart (RequestsPerDay), and runs by caller. All of it from the server's counts of every run
+// rest, over a window (metrics.tsx). All of it from the server's counts of every run
 // (QueryStats) - history keeps only each version's newest runs, or a sample of them, so totals read from it were
 // capped at its limit (50 by default) and a sampled success rate read too low.
 
@@ -84,40 +84,6 @@ export function StatStrip({ stats }: { stats: QueryStats | undefined }): ReactNo
         <span className="sparkline-label" title={`${total} in the last 7 days`}>
           Requests per day, 7 days
         </span>
-      </div>
-    </div>
-  );
-}
-
-/** The full chart, on the Metrics tab: every day from the first run counted to the last. */
-export function RequestsPerDay({ stats }: { stats: QueryStats | undefined }): ReactNode {
-  const days = dailyCounts(stats?.days ?? []);
-  if (!days.length) return null;
-  const max = days.reduce((m, d) => Math.max(m, d.count), 0);
-  return (
-    <div className="req-day-chart">
-      <div className="req-day-head">
-        <h3>Requests per day</h3>
-        <span className="hint">{days.length === 1 ? '1 day' : `${days.length} days`}</span>
-      </div>
-      <div className="req-day-cols">
-        {days.map((d) => (
-          <div
-            key={d.date}
-            className="req-day-col"
-            title={`${d.date} — ${d.count}${d.count === 1 ? ' request' : ' requests'}`}
-          >
-            {d.count === max && max > 0 ? <div className="req-day-label">{d.count}</div> : null}
-            <div
-              className={d.count ? 'req-day-bar' : 'req-day-bar zero'}
-              style={{ height: `${max ? (100 * d.count) / max : 0}%` }}
-            />
-          </div>
-        ))}
-      </div>
-      <div className="req-day-axis">
-        <span>{days[0]!.date}</span>
-        {days.length > 1 ? <span>{days[days.length - 1]!.date}</span> : null}
       </div>
     </div>
   );

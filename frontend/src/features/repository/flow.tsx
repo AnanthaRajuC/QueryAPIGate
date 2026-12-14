@@ -1,20 +1,48 @@
 import { useQuery } from '@tanstack/react-query';
-import { Fragment, useEffect, useId, useLayoutEffect, useRef, type ReactNode } from 'react';
-import { Link } from 'react-router';
+import { useState } from 'react';
 
 import { api, unwrap, type Schemas } from '@/api/client';
-import { useConnections, useHealth, type ApiKeyEntry, type RoleEntry } from '@/app/data';
-import { setFlowFull, useFlowFull } from '@/lib/flowFull';
+import {
+  useAllQueries,
+  useCan,
+  useConnections,
+  useHealth,
+  useSettings,
+  type ApiKeyEntry,
+  type RoleEntry,
+} from '@/app/data';
+import { useCacheEntries } from '@/features/caching/api';
+import { useLive } from '@/app/live';
+import { useFullViewHere } from '@/lib/flowFull';
+import { FullViewButton } from '@/components/FullViewButton';
+import { hitShare, perSecond, windowOf } from '@/lib/live';
+import { rateText } from '@/lib/metrics';
 import { parseOffset } from '@/lib/time';
 import { useExports } from '@/features/exports/shared';
 
 import { useQueryFlow, useQueryStats } from './api';
+import { trafficCounts, trafficEdges, useLiveRunsOf } from './traffic';
+import { FlowGraph } from './flowGraph';
+import {
+  connectionFacts,
+  exportFacts,
+  keyFacts,
+  mcpFacts,
+  queryFacts,
+  restFacts,
+  roleFacts,
+  tableFacts,
+  type FactRow,
+  type Facts,
+} from './flowFacts';
+import { laneCount, type FlowLane, type FlowNode } from './flowModel';
+import { size } from './queryTabs';
 import type { Reach } from './reach';
 
-// A query's Flow tab: everything this API touches, read left to right - who can call it, the ways in, what applies on
+// A query's Flow Diagram tab: everything this API touches, read left to right - who can call it, the ways in, what applies on
 // the way (authentication, rate limits, IP allow-lists, masking, caching, limits), the API itself, where it reads,
-// and what it feeds. Laid out in fixed columns, not drawn: it is the configuration as it is, each box a link to the
-// screen that changes it. From what the Console already reads.
+// and what it feeds. It is the configuration as it is, on a board that zooms (flowGraph.tsx): a click on a box shows
+// it in the Inspector beside the board, with a link to the screen that changes it. From what the Console already reads.
 //
 // Its live numbers are the last 24 hours: the API's runs and errors from the server's counts of every run (GET
 // /api/v1/queries/{name}/stats), and from run history (GET /api/v1/history, this query, up to 1000 runs) the runs on
@@ -24,30 +52,8 @@ import type { Reach } from './reach';
 type Query = Schemas['Query'];
 type Version = Query['versions'][number];
 
-type Node = {
-  id: string;
-  title: string;
-  kicker: string;
-  detail?: ReactNode;
-  /** The screen that changes it. */
-  to?: string;
-  /** Its live number, last 24 hours: "12 calls". */
-  stat?: string;
-  /** Some of those calls failed. */
-  statWarn?: boolean;
-  /** muted: something absent ("not cached"); warn: worth a look (a revoked key, an inactive connection); self: the API. */
-  tone?: 'muted' | 'warn' | 'self';
-  /** The heading it's drawn under, within its lane - Who calls has API keys and the rest. */
-  group?: string;
-  /** In a lane of its own lines (`ownLines`): the boxes of the lane before it that a line comes from - dashed for a
-   * copy (a key made from a role). */
-  from?: { id: string; copy?: boolean }[];
-  /** Said on hover. */
-  hint?: string;
-};
-
-/** `ownLines`: lines into this lane come only from its boxes' `from`, not from every box of the lane before. */
-type Lane = { title: string; nodes: Node[]; ownLines?: boolean };
+type Node = FlowNode;
+type Lane = FlowLane;
 
 /** How many callers of one kind are drawn before the rest fold into "+N more". */
 const MAX_CALLERS = 5;
@@ -123,15 +129,30 @@ export function FlowTab({
   reach,
   keys,
   roles,
+  inPopup = false,
 }: {
   query: Query;
   v: Version;
   reach: Reach;
   keys: Record<string, ApiKeyEntry>;
   roles: Record<string, RoleEntry>;
+  /** Shown in the API Catalog's popup (FlowPopup): no full view there - the popup already has the screen, and the
+   * board fills it as full view's does. */
+  inPopup?: boolean;
 }) {
   const connections = useConnections();
   const exports = useExports();
+  const can = useCan();
+  const settings = useSettings();
+  const allQueries = useAllQueries();
+  const cached = useCacheEntries(can('cache.read'));
+  const setting = (env: string) =>
+    settings.data?.flatMap((x) => x.rows).find((r) => r.env === env)?.value ?? null;
+  // the server's rate limit for a key without its own: "off" when there's none
+  const serverRate = /^\d/.test(setting('QUERYAPIGATE_RATE_LIMIT') ?? '')
+    ? setting('QUERYAPIGATE_RATE_LIMIT')
+    : null;
+  const origin = globalThis.location?.origin ?? '';
   const usage = useQuery({
     queryKey: ['usage', 'agents', '24h'],
     queryFn: async () => unwrap(await api.GET('/api/v1/usage/agents', { params: { query: { hours: 24 } } })),
@@ -139,17 +160,16 @@ export function FlowTab({
   });
 
   const live = useRuns24h(query.name);
-  // full view: ends with Esc, and whenever the tab goes (another tab, another query, another screen)
-  const full = useFlowFull();
-  useEffect(() => () => setFlowFull(false), []);
-  useEffect(() => {
-    if (!full) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setFlowFull(false);
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [full]);
+  const liveRuns = useLiveRunsOf(query.name, feedsOf(exports.data, query.name));
+  // what the server is doing now (/metrics, for a role that may read it): the cache's hits, the database's queries
+  const snaps = useLive(5000).data?.snaps ?? [];
+  const lately = windowOf(snaps, LATELY);
+  const now = windowOf(snaps, NOW);
+  // full view: the tab opens in it (not in a popup), the board given the screen; it ends with Esc or its button, and
+  // whenever the tab goes (another tab, another query, another screen)
+  const full = useFullViewHere(!inPopup);
+  // Live: the dots can be paused, to read the board still
+  const [paused, setPaused] = useState(false);
   const flow = useQueryFlow(query.name, v.version, v.query_type === 'sql');
   const kept = tally(live.data?.items ?? []);
   // Runs and errors from the server's counts of every run; per key, way in and destination, and p95, only history
@@ -188,6 +208,14 @@ export function FlowTab({
       detail: made ? `${plural(made, 'key')} made from it` : undefined,
       hint: 'Applies to users signed in with this role. Keys made from it hold copies of its grants, not links to it.',
       to: '/roles',
+      facts: roles[r.name]
+        ? roleFacts(
+            roles[r.name]!,
+            reach.keys.filter((k) => madeFrom(k.name) === r.name).map((k) => k.name),
+            r.via,
+            query.name,
+          )
+        : undefined,
     };
   });
   if (reach.roles.length > MAX_CALLERS)
@@ -220,6 +248,7 @@ export function FlowTab({
       tone: k.active === false ? 'warn' : undefined,
       stat: runs(counts.byKey[k.name]),
       to: `/api-keys/${encodeURIComponent(k.name)}`,
+      facts: keys[k.name] ? keyFacts(keys[k.name]!, k.via, serverRate, query.name) : undefined,
     };
   });
   who.push(...keyNodes.slice(0, MAX_CALLERS));
@@ -240,6 +269,12 @@ export function FlowTab({
       detail: "Their role's grants, live",
       from: rolesShown.map((r) => ({ id: 'role:' + r.name })),
       to: '/roles',
+      facts: [
+        {
+          title: 'Signed in with',
+          rows: reach.roles.map((r): FactRow => [r.name, r.via.map((x) => x.label).join(', ')]),
+        },
+      ],
     });
   if (agents.length)
     who.push({
@@ -256,6 +291,12 @@ export function FlowTab({
         .map((a) => a.agent)
         .join(', '),
       to: '/agents',
+      facts: [
+        {
+          title: 'Runs, last 24 hours',
+          rows: agents.map((a): FactRow => [a.agent, plural(a.queries[query.name] ?? 0, 'run')]),
+        },
+      ],
     });
   who.push({
     id: 'admins',
@@ -263,6 +304,16 @@ export function FlowTab({
     title: 'Administrators',
     kicker: 'Console and Management API',
     to: '/administrators',
+    facts: [
+      {
+        title: 'Administrators',
+        rows: [
+          ['Reach', 'every API, without grants'],
+          ['Drafts', 'only they run them, with ?version='],
+          ['This query’s own limits', v.rate_limit || v.max_concurrent ? 'apply to them too' : 'none set'],
+        ],
+      },
+    ],
   });
 
   // the ways in
@@ -282,6 +333,7 @@ export function FlowTab({
       kicker: 'REST',
       detail: v.placeholders.length ? `?${v.placeholders.join('&')}` : 'no parameters',
       stat: runs(counts.byTransport.rest),
+      facts: restFacts(query, v, origin),
     });
     ways.push(
       v.mcp
@@ -291,6 +343,11 @@ export function FlowTab({
             kicker: 'MCP tool',
             to: '/mcp?tab=tools',
             stat: runs(counts.byTransport.mcp),
+            facts: mcpFacts(
+              query,
+              v,
+              agents.map((a) => ({ agent: a.agent, runs: a.queries[query.name] ?? 0 })),
+            ),
           }
         : { id: 'mcp', title: 'Off MCP', kicker: 'MCP', detail: 'Hidden from agents', tone: 'muted' },
     );
@@ -302,6 +359,7 @@ export function FlowTab({
       kicker: 'Scheduled export',
       detail: `${e.format} → ${e.destination}`,
       to: '/exports',
+      facts: exportFacts(e),
       stat: live.data ? plural(counts.byDestination[e.destination] ?? 0, 'run') : undefined,
     });
 
@@ -311,28 +369,86 @@ export function FlowTab({
   const withIps = callers.filter((c) => (c.grants.allowed_ips ?? []).length);
   const withMask = callers.filter((c) => (c.grants.mask ?? []).length);
   const withRows = grants.filter((g) => g.max_rows || g.query_timeout);
+  // the query's own limits first - they hold for every caller - then each caller's
+  const ownRate = [
+    v.rate_limit
+      ? v.rate_limit_burst
+        ? `${v.rate_limit} · burst ${v.rate_limit_burst}`
+        : v.rate_limit
+      : null,
+    v.max_concurrent ? `${v.max_concurrent} at once` : null,
+  ].filter(Boolean);
+  const rateFacts = [
+    { title: 'This query, every caller', rows: [['Limits', ownRate.join(', ') || 'none'] as FactRow] },
+    {
+      title: 'Per caller',
+      rows: callers.map((c): FactRow => [
+        `${c.name} (${c.kind})`,
+        c.grants.rate_limit
+          ? c.grants.rate_limit_burst
+            ? `${c.grants.rate_limit} · burst ${c.grants.rate_limit_burst}`
+            : c.grants.rate_limit
+          : c.kind === 'key' && serverRate
+            ? `server’s, ${serverRate}`
+            : 'none',
+      ]),
+    },
+  ].filter((f) => f.rows.length);
   const applies: Node[] = [
     {
       id: 'auth',
       title: 'Authentication',
       kicker: 'Every call',
       detail: 'An API key, an admin token, or a signed-in user',
+      facts: [
+        {
+          title: 'Who may call',
+          rows: [
+            ['API keys', String(reach.keys.length)],
+            ['Roles (signed-in users)', String(reach.roles.length)],
+            ['Header', 'X-API-Key, or Authorization: Bearer'],
+            ['Without a key', '401'],
+            ['Not granted it', '403'],
+          ],
+        },
+      ],
     },
-    withLimit.length
+    withLimit.length || ownRate.length
       ? {
           id: 'rate',
           title: 'Rate limits',
-          kicker: `${withLimit.length} of ${plural(callers.length, 'caller')}`,
-          detail: [...new Set(withLimit.map((c) => c.grants.rate_limit))].join(', '),
+          kicker: [
+            ownRate.length ? 'The query' : null,
+            withLimit.length ? `${withLimit.length} of ${plural(callers.length, 'caller')}` : null,
+          ]
+            .filter(Boolean)
+            .join(' · '),
+          detail: [...ownRate, ...new Set(withLimit.map((c) => c.grants.rate_limit))].join(', '),
           to: '/api-keys',
+          facts: rateFacts,
         }
-      : { id: 'rate', title: 'No rate limit', kicker: 'On its keys and roles', tone: 'muted' },
+      : {
+          id: 'rate',
+          title: 'No rate limit',
+          kicker: 'On its keys and roles',
+          tone: 'muted',
+          facts: rateFacts,
+        },
     withIps.length
       ? {
           id: 'ips',
           title: 'IP allow-lists',
           kicker: `${withIps.length} of ${plural(callers.length, 'caller')}`,
           to: '/api-keys',
+          facts: [
+            {
+              title: 'Allowed addresses',
+              rows: callers.map((c): FactRow => [
+                `${c.name} (${c.kind})`,
+                (c.grants.allowed_ips ?? []).join(', ') || 'any',
+              ]),
+            },
+          ],
         }
       : { id: 'ips', title: 'Any address', kicker: 'No IP allow-list', tone: 'muted' },
     v.mask.length || withMask.length
@@ -349,11 +465,15 @@ export function FlowTab({
             .slice(0, 3)
             .map((m) => `${m.column} ${m.action}`)
             .join(', '),
+          facts: [
+            { title: 'On the query', rows: v.mask.map((m): FactRow => [m.column, m.action]) },
+            ...withMask.map((c) => ({
+              title: `${c.name} (${c.kind})`,
+              rows: (c.grants.mask ?? []).map((m): FactRow => [m.column, m.action]),
+            })),
+          ].filter((f) => f.rows.length),
         }
       : { id: 'mask', title: 'No masking', kicker: 'Rows as the database returns them', tone: 'muted' },
-    v.cache_ttl
-      ? { id: 'cache', title: `Cached ${v.cache_ttl} s`, kicker: 'Response cache', to: '/caching' }
-      : { id: 'cache', title: 'Not cached', kicker: 'Response cache', tone: 'muted', to: '/caching' },
   ];
   if (withRows.length)
     applies.push({
@@ -361,6 +481,22 @@ export function FlowTab({
       title: 'Row and time limits',
       kicker: `${withRows.length} of ${plural(callers.length, 'caller')}`,
       to: '/api-keys',
+      facts: [
+        {
+          title: 'Per caller',
+          rows: callers
+            .filter((c) => c.grants.max_rows || c.grants.query_timeout)
+            .map((c): FactRow => [
+              `${c.name} (${c.kind})`,
+              [
+                c.grants.query_timeout ? `${c.grants.query_timeout} s` : null,
+                c.grants.max_rows ? `${c.grants.max_rows.toLocaleString()} rows` : null,
+              ]
+                .filter(Boolean)
+                .join(' · '),
+            ]),
+        },
+      ],
     });
   if (v.agent_writes)
     applies.push({
@@ -368,6 +504,20 @@ export function FlowTab({
       title: v.agent_writes === 'approval' ? 'Writes need approval' : 'Agents may insert',
       kicker: 'Agent writes',
       to: '/approvals',
+      facts: [
+        {
+          title: 'Agent writes',
+          rows: [
+            [
+              'Kind',
+              v.agent_writes === 'approval'
+                ? 'each write approved by a person'
+                : 'a single INSERT, no approval',
+            ],
+            ['Rows per write', String(v.max_affected_rows ?? 1)],
+          ],
+        },
+      ],
     });
 
   // the API
@@ -390,7 +540,64 @@ export function FlowTab({
       detail: v.placeholders.length
         ? `${plural(v.placeholders.length, 'parameter')}: ${v.placeholders.join(', ')}`
         : '',
+      facts: queryFacts(query, v),
     },
+  ];
+
+  // Its response cache, between it and the database: what it keeps, and - live - how many calls it answers itself
+  const share = hitShare(lately?.byQuery[query.name]);
+  const hitsNow = now ? perSecond(now.byQuery[query.name]?.hits ?? 0, now) : 0;
+  const store = setting('QUERYAPIGATE_REDIS_URL');
+  const sinceStart = snaps.length ? snaps[snaps.length - 1]!.byQuery[query.name] : undefined;
+  const mine = (cached.data ?? []).filter((e) => e.meta?.name === query.name);
+  const cacheFacts: Facts = [
+    {
+      title: 'Response cache',
+      rows: [
+        ['TTL', v.cache_ttl ? `${v.cache_ttl} s, for v${v.version}` : 'off'] as FactRow,
+        ...(store ? ([['Kept in', store]] as FactRow[]) : []),
+        ...(sinceStart
+          ? ([
+              ['Hits since start', sinceStart.hits.toLocaleString()],
+              ['Misses since start', sinceStart.misses.toLocaleString()],
+            ] as FactRow[])
+          : []),
+        ...(share === null ? [] : ([['Hit share, 5 min', `${Math.round(100 * share)}%`]] as FactRow[])),
+        ...(cached.data
+          ? ([
+              [
+                'Cached now',
+                mine.length
+                  ? `${plural(mine.length, 'response')}, ${size(mine.reduce((n, e) => n + e.size_bytes, 0))}`
+                  : 'nothing',
+              ],
+            ] as FactRow[])
+          : []),
+      ],
+    },
+  ];
+  const cacheNodes: Node[] = [
+    v.cache_ttl
+      ? {
+          id: 'cache',
+          into: `${v.cache_ttl} s`,
+          title: `Cached ${v.cache_ttl} s`,
+          kicker: 'Response cache',
+          stat: share === null ? undefined : `${Math.round(100 * share)}% hits, 5 min`,
+          detail: 'A repeat call within that is answered here, without the database',
+          hint: share === null ? undefined : `${rateText(hitsNow)} answered from the cache a second now`,
+          to: '/caching',
+          facts: cacheFacts,
+        }
+      : {
+          id: 'cache',
+          title: 'Not cached',
+          kicker: 'Response cache',
+          detail: 'Every call reaches the database',
+          tone: 'muted',
+          to: '/caching',
+          facts: cacheFacts,
+        },
   ];
 
   // Where it reads, in two columns: the databases - its connection, and each other database or schema its SQL names
@@ -409,15 +616,33 @@ export function FlowTab({
   const DATABASES = 'Databases';
   const dbGroup = feeds.length ? DATABASES : undefined;
   const reads: Node[] = [];
+  const connNow = lately?.byConnection[v.connection_name ?? ''];
+  // the database's own load, from every API and ad-hoc query on it - not only this one's
+  const connStat =
+    now && connNow
+      ? [
+          `${rateText(perSecond(now.byConnection[v.connection_name ?? '']?.calls ?? 0, now))} queries/s`,
+          connNow.failed ? `${pctOf(connNow.failed, connNow.calls)}% errors` : '',
+        ]
+          .filter(Boolean)
+          .join(' · ') + ', all APIs'
+      : undefined;
   if (conn)
     reads.push({
       id: 'conn',
       group: dbGroup,
+      into: conn.db,
       title: conn.name,
       kicker: `${conn.db} connection${conn.active ? '' : ' · inactive'}`,
+      stat: connStat,
+      statWarn: Boolean(connNow?.failed),
       detail: [conn.host, conn.database].filter(Boolean).join(' / '),
       tone: conn.active ? undefined : 'warn',
       to: '/connections',
+      facts: connectionFacts(
+        conn,
+        (allQueries.data ?? []).filter((q) => q.connection_name === conn.name).length,
+      ),
     });
   else if (v.connection_name)
     reads.push({
@@ -443,6 +668,16 @@ export function FlowTab({
       title: part,
       kicker: partKind(conn?.db, Boolean(s.catalog)),
       detail: `Through ${v.connection_name ?? 'its connection'}`,
+      facts: [
+        {
+          title: 'Where',
+          rows: [
+            ['Kind', partKind(conn?.db, Boolean(s.catalog))],
+            ['Through', v.connection_name ?? 'its connection'],
+            ['Tables of it read', String(sources.filter((x) => partOf(x) === part).length)],
+          ],
+        },
+      ],
     });
   }
   const MAX_TABLES = 8;
@@ -463,6 +698,11 @@ export function FlowTab({
       kicker: isMongo ? 'Collection' : 'Table',
       hint: isMongo ? undefined : 'Named in its SQL',
       from: [{ id: part ? 'db:' + part : 'conn' }],
+      facts: tableFacts(
+        [s.catalog, s.schema, s.table].filter(Boolean).join('.'),
+        flow.data && !flow.data.error ? flow.data.joins : [],
+        flow.data?.columns?.find((c) => c.table === s.table)?.columns,
+      ),
     };
   });
   if (sources.length > MAX_TABLES)
@@ -481,8 +721,27 @@ export function FlowTab({
       title: d,
       kicker: 'Destination',
       to: '/destinations',
+      facts: [
+        {
+          title: 'Exports writing here',
+          rows: feeds
+            .filter((e) => e.destination === d)
+            .map((e): FactRow => [e.name, `${e.format}${e.path ? ` → ${e.path}` : ''}`]),
+        },
+      ],
       stat: live.data ? plural(counts.byDestination[d] ?? 0, 'write') : undefined,
     });
+
+  // Traffic: a line for each way its runs went - key to way in, into what applies and out of it to the API, on to its
+  // connection and its exports' destinations - as thick as the last 24 hours' runs on it, with dots while runs travel it now.
+  // Calls its cache answers aren't runs, so not in the stream: from /metrics, their dots go as far as the cache.
+  const drawn = new Set(laneIds([who, ways, reads]));
+  const pathCounts = published
+    ? trafficCounts({ ...counts, total: kept.total, feeds, connection: Boolean(conn || v.connection_name) })
+    : {};
+  const traffic = trafficEdges(pathCounts, { lines: withHits(liveRuns.lines, hitsNow) }, drawn);
+  const dbCount = reads.filter((n) => n.group !== FEEDS).length;
+  const readsTitle = (dbCount > 1 ? 'Databases' : 'Database') + (feeds.length ? ' · feeds' : '');
 
   const lanes: Lane[] = [
     { title: 'Roles', nodes: roleNodes },
@@ -490,90 +749,181 @@ export function FlowTab({
     { title: 'Ways in', nodes: ways },
     { title: 'What applies', nodes: applies },
     { title: 'The API', nodes: api_ },
-    { title: feeds.length ? 'Reads · feeds' : 'Reads', nodes: reads },
+    { title: 'Cache', nodes: cacheNodes },
+    { title: readsTitle, nodes: reads },
     { title: isMongo ? 'Collections' : 'Tables', nodes: tableNodes, ownLines: true },
   ].filter((l) => l.nodes.length);
 
+  const rate = counts.total ? ` (${Math.round((100 * counts.errors) / counts.total)}%)` : '';
+  // what the numbers leave out: runs history didn't keep, responses from the cache
+  const notes = live.data ? (
+    <>
+      {partial ? (
+        <span className="dim flow-note">
+          {`The numbers on each box, and p95, are from the ${plural(kept.total, 'run')} history keeps of them.`}
+        </span>
+      ) : null}
+      {v.cache_ttl ? (
+        <span className="dim flow-note">Responses served from its cache aren't runs, so aren't counted.</span>
+      ) : null}
+    </>
+  ) : null;
+  const liveControl = !published ? null : liveRuns.down ? (
+    <span
+      className="live-label"
+      title="The server's live runs can't be reached: the numbers are the last 24 hours'"
+    >
+      Live runs unavailable
+    </span>
+  ) : (
+    <button
+      type="button"
+      className={'live-label live-toggle' + (paused ? ' paused' : '')}
+      aria-pressed={!paused}
+      title={
+        paused
+          ? 'Paused: the lines keep their numbers, without dots'
+          : 'A dot is a run on its way, as it happens; a red one failed'
+      }
+      onClick={() => setPaused((p) => !p)}
+    >
+      <span className="live-dot" /> Live
+    </button>
+  );
+  const fullButton = inPopup ? null : <FullViewButton full={full} what="the whole flow" />;
+  // the board given the room it's in - the screen in full view, the popup in the API Catalog's
+  const filled = full || inPopup;
+
   return (
     <>
-      <div className="flow-bar">
-        <p className="flow-summary">
-          {live.isPending ? (
-            'Counting the last 24 hours…'
-          ) : live.isError ? (
-            <span className="dim">Run history can't be read here, so no numbers: {live.error.message}</span>
-          ) : (
+      {/* in full view (and the popup) the board has the screen: Live and full view join its toolbar, the numbers
+          its Inspector */}
+      {filled ? null : (
+        <div className="flow-bar">
+          <p className="flow-summary">
+            {live.isPending ? (
+              'Counting the last 24 hours…'
+            ) : live.isError ? (
+              <span className="dim">Run history can't be read here, so no numbers: {live.error.message}</span>
+            ) : (
+              <>
+                Last 24 hours, all versions: <b>{plural(counts.total, 'run')}</b>
+                {counts.total ? (
+                  <>
+                    {' · '}
+                    <span className={counts.errors ? 'flow-errors' : undefined}>
+                      {plural(counts.errors, 'error')}
+                      {rate}
+                    </span>
+                    {counts.p95 !== null && ` · p95 ${counts.p95} ms`}
+                  </>
+                ) : null}
+                {notes}
+              </>
+            )}
+          </p>
+          {liveControl}
+          {fullButton}
+        </div>
+      )}
+      <FlowGraph
+        lanes={lanes}
+        label={`Everything ${query.name} touches`}
+        traffic={paused ? traffic.map((e) => ({ ...e, dots: 0 })) : traffic}
+        full={filled}
+        tools={
+          filled ? (
             <>
-              Last 24 hours, all versions: <b>{plural(counts.total, 'run')}</b>
-              {counts.total ? (
-                <>
-                  {' · '}
-                  <span className={counts.errors ? 'flow-errors' : undefined}>
-                    {plural(counts.errors, 'error')} ({Math.round((100 * counts.errors) / counts.total)}%)
-                  </span>
-                  {counts.p95 !== null && ` · p95 ${counts.p95} ms`}
-                </>
-              ) : null}
-              {partial ? (
-                <span className="dim flow-note">
-                  {`The numbers on each box, and p95, are from the ${plural(kept.total, 'run')} history keeps of them.`}
-                </span>
-              ) : null}
-              {v.cache_ttl ? (
-                <span className="dim flow-note">
-                  Responses served from its cache aren't runs, so aren't counted.
-                </span>
-              ) : null}
+              {liveControl}
+              {fullButton}
             </>
-          )}
-        </p>
-        <button
-          type="button"
-          className="btn icon ghost flow-full-toggle"
-          aria-pressed={full}
-          aria-label={full ? 'Exit full view' : 'Full view'}
-          title={
-            full
-              ? 'Exit full view (Esc)'
-              : 'Full view: hide the sidebar and the details above, to see the whole flow'
-          }
-          onClick={() => setFlowFull(!full)}
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path
-              d={full ? 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5' : 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'}
-            />
-          </svg>
-        </button>
-      </div>
-      <FlowCanvas lanes={lanes} label={`Everything ${query.name} touches`} />
-      <p className="flow-legend dim">
-        <span>
-          <i className="flow-key on" aria-hidden="true" />
-          Applied to this API
-        </span>
-        <span>
-          <i className="flow-key" aria-hidden="true" />
-          Available, currently off
-        </span>
-        {roleNodes.length ? (
+          ) : null
+        }
+        overview={
           <>
-            <span>
-              <svg aria-hidden="true" width="26" height="8">
-                <path d="M1,4 H25" />
-              </svg>
-              a role's grants apply to users signed in with it
-            </span>
-            <span>
-              <svg aria-hidden="true" width="26" height="8">
-                <path className="copy" d="M1,4 H25" />
-              </svg>
-              a key made from the role: a copy of its grants, made once - changing the role doesn't change the
-              key
-            </span>
+            <p className="fg-desc">
+              Everything that touches <span className="mono">{query.name}</span>, left to right: who can call
+              it, how, what applies on the way, and where its data comes from. Select a box to inspect it.
+            </p>
+            {live.isError ? (
+              <p className="fg-desc dim">
+                Run history can't be read here, so no numbers: {live.error.message}
+              </p>
+            ) : null}
+            {live.data ? (
+              <div>
+                <h4 className="fg-h">Last 24 hours, all versions</h4>
+                <dl className="fg-rows">
+                  <div>
+                    <dt>Runs</dt>
+                    <dd>{counts.total}</dd>
+                  </div>
+                  <div>
+                    <dt>Errors</dt>
+                    <dd className={counts.errors ? 'flow-errors' : undefined}>
+                      {counts.errors}
+                      {rate}
+                    </dd>
+                  </div>
+                  {counts.p95 !== null ? (
+                    <div>
+                      <dt>p95</dt>
+                      <dd>{counts.p95} ms</dd>
+                    </div>
+                  ) : null}
+                  <div>
+                    <dt>What applies</dt>
+                    <dd>{laneCount({ title: 'What applies', nodes: applies })}</dd>
+                  </div>
+                </dl>
+                {notes ? <p className="fg-notes">{notes}</p> : null}
+              </div>
+            ) : null}
+            <div>
+              <h4 className="fg-h">Reading the flow</h4>
+              <ul className="flow-legend">
+                <li>
+                  <svg aria-hidden="true" width="26" height="8">
+                    <path className="live" d="M1,4 H25" />
+                  </svg>
+                  runs in the last 24 hours, thicker for more
+                </li>
+                <li>
+                  <svg aria-hidden="true" width="26" height="8">
+                    <path d="M1,4 H25" />
+                  </svg>
+                  a way through, no runs on it
+                </li>
+                <li>
+                  <i className="flow-key on" aria-hidden="true" />
+                  applied to this API
+                </li>
+                <li>
+                  <i className="flow-key" aria-hidden="true" />
+                  available, currently off
+                </li>
+                {roleNodes.length ? (
+                  <>
+                    <li>
+                      <svg aria-hidden="true" width="26" height="8">
+                        <path d="M1,4 H25" />
+                      </svg>
+                      a role&apos;s grants apply to users signed in with it
+                    </li>
+                    <li>
+                      <svg aria-hidden="true" width="26" height="8">
+                        <path className="copy" d="M1,4 H25" />
+                      </svg>
+                      a key made from the role: a copy of its grants, made once - changing the role
+                      doesn&apos;t change the key
+                    </li>
+                  </>
+                ) : null}
+              </ul>
+            </div>
           </>
-        ) : null}
-      </p>
+        }
+      />
     </>
   );
 }
@@ -600,17 +950,19 @@ function useRuns24h(name: string) {
   });
 }
 
-/** The runs, counted: in all, failed, p95 duration, and by key, way in and destination. */
+/** The runs, counted: in all, failed, p95 duration, and by key, way in, destination, and key and way in together. */
 function tally(runs: Run[]) {
   const byKey: Record<string, number> = {};
   const byTransport: Record<string, number> = {};
   const byDestination: Record<string, number> = {};
+  const byPath: Record<string, number> = {};
   const durations: number[] = [];
   let errors = 0;
   for (const r of runs) {
     if (r.key_name) byKey[r.key_name] = (byKey[r.key_name] ?? 0) + 1;
     const way = r.transport ?? 'rest';
     byTransport[way] = (byTransport[way] ?? 0) + 1;
+    if (r.key_name) byPath[r.key_name + '|' + way] = (byPath[r.key_name + '|' + way] ?? 0) + 1;
     if (r.destination) byDestination[r.destination] = (byDestination[r.destination] ?? 0) + 1;
     if (r.status !== 'success') errors += 1;
     if (typeof r.duration_ms === 'number') durations.push(r.duration_ms);
@@ -624,273 +976,34 @@ function tally(runs: Run[]) {
     byKey,
     byTransport,
     byDestination,
+    byPath,
   };
 }
 
-/** The lanes side by side, and lines between them: every box of a lane meets at one point, which fans out to every
- * box of the next - drawn once laid out, and again when the size changes. */
-function FlowCanvas({ lanes, label }: { lanes: Lane[]; label: string }) {
-  const canvas = useRef<HTMLDivElement>(null);
-  const svg = useRef<SVGSVGElement>(null);
-  const markerId = 'flow-arrow' + useId().replace(/:/g, '');
-  useLayoutEffect(() => {
-    const el = canvas.current;
-    const lines = svg.current;
-    if (!el || !lines) return;
-    const draw = () => {
-      // Layout offsets, not getBoundingClientRect(): the Font size preference zooms the page, and on-screen boxes
-      // are zoomed while the SVG's own coordinates are not. A box's offsets are within its lane, a lane's within
-      // the canvas (both positioned).
-      const cols = [...el.querySelectorAll<HTMLElement>('.flow-lane')];
-      const ns = 'http://www.w3.org/2000/svg';
-      lines.replaceChildren();
-      const defs = document.createElementNS(ns, 'defs');
-      const marker = document.createElementNS(ns, 'marker');
-      for (const [k, val] of Object.entries({
-        id: markerId,
-        viewBox: '0 0 10 10',
-        refX: '8',
-        refY: '5',
-        markerWidth: '7',
-        markerHeight: '7',
-        orient: 'auto-start-reverse',
-      }))
-        marker.setAttribute(k, val);
-      const head = document.createElementNS(ns, 'path');
-      head.setAttribute('d', 'M0,1 L9,5 L0,9 z');
-      marker.appendChild(head);
-      defs.appendChild(marker);
-      lines.appendChild(defs);
-      lines.setAttribute('width', String(el.scrollWidth));
-      lines.setAttribute('height', String(el.scrollHeight));
-      const centre = (lane: HTMLElement) => (n: HTMLElement) => {
-        const left = lane.offsetLeft + n.offsetLeft;
-        return { left, right: left + n.offsetWidth, y: lane.offsetTop + n.offsetTop + n.offsetHeight / 2 };
-      };
-      const curve = (x1: number, y1: number, x2: number, y2: number, copy = false) => {
-        const path = document.createElementNS(ns, 'path');
-        const bend = (x2 - x1) / 2;
-        path.setAttribute('d', `M${x1},${y1} C${x1 + bend},${y1} ${x2 - bend},${y2} ${x2},${y2}`);
-        if (copy) path.setAttribute('class', 'copy');
-        lines.appendChild(path);
-      };
-      for (let i = 0; i < cols.length - 1; i++) {
-        if (lanes[i + 1]?.ownLines) {
-          // one line per `from`, box to box
-          const box = (lane: HTMLElement, id: string) =>
-            [...lane.querySelectorAll<HTMLElement>('.flow-node')].find((n) => n.dataset.id === id);
-          for (const n of lanes[i + 1]!.nodes)
-            for (const f of n.from ?? []) {
-              const a = box(cols[i]!, f.id);
-              const b = box(cols[i + 1]!, n.id);
-              if (!a || !b) continue;
-              const p = centre(cols[i]!)(a);
-              const q = centre(cols[i + 1]!)(b);
-              curve(p.right, p.y, q.left, q.y, f.copy);
-            }
-          continue;
-        }
-        // every box of one lane reaches every box of the next: one arrow, card to card, at their middle
-        const a = cols[i]!;
-        const b = cols[i + 1]!;
-        const y = Math.max(a.offsetTop, b.offsetTop) + Math.min(a.offsetHeight, b.offsetHeight) / 2;
-        const arrow = document.createElementNS(ns, 'path');
-        const x1 = a.offsetLeft + a.offsetWidth + 4;
-        const x2 = b.offsetLeft - 6;
-        arrow.setAttribute('d', `M${x1},${y} H${x2}`);
-        arrow.setAttribute('class', 'arrow');
-        arrow.setAttribute('marker-end', `url(#${markerId})`);
-        lines.appendChild(arrow);
-      }
-    };
-    draw();
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(draw);
-    observer?.observe(el);
-    return () => observer?.disconnect();
-  }, [lanes, markerId]);
-
-  return (
-    <div className="flow-scroll">
-      <div className="flow-canvas" ref={canvas} role="group" aria-label={label}>
-        <svg className="flow-lines" ref={svg} aria-hidden="true" />
-        {lanes.map((lane) => (
-          <section
-            key={lane.title}
-            className={lane.title === 'The API' ? 'flow-lane self' : 'flow-lane'}
-            aria-label={lane.title}
-          >
-            <h3>
-              <Icon name={LANE_ICON[lane.title]} />
-              <span>{lane.title}</span>
-              {laneCount(lane) ? <span className="flow-count">· {laneCount(lane)}</span> : null}
-            </h3>
-            {grouped(lane.nodes).map(({ group, nodes }, i) =>
-              group ? (
-                // not positioned: its boxes' offsets stay the lane's, which the lines are drawn from
-                <div key={group} className="flow-group" role="group" aria-label={group}>
-                  <h4>{group}</h4>
-                  {nodes.map((n) => (
-                    <FlowBox key={n.id} node={n} applies={lane.title === 'What applies'} />
-                  ))}
-                </div>
-              ) : (
-                nodes.map((n) => <FlowBox key={n.id + i} node={n} applies={lane.title === 'What applies'} />)
-              ),
-            )}
-          </section>
-        ))}
-      </div>
-    </div>
-  );
+/** Every box id of these lanes' nodes. */
+function laneIds(lanes: Node[][]) {
+  return ['query', 'applies', 'cache', ...lanes.flat().map((n) => n.id)];
 }
 
-/** Line icons (24 x 24, stroked): each box's by what it is, each lane's by what it holds. */
-const ICONS: Record<string, string> = {
-  users:
-    'M16 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1M9.5 10a3 3 0 1 0 0-6 3 3 0 0 0 0 6M21 19v-1a4 4 0 0 0-3-3.9M15.5 4.1a3 3 0 0 1 0 5.8',
-  user: 'M19 20v-1.5a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4V20M12 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7',
-  key: 'M14.5 9.5a4 4 0 1 0-1.2 2.9L20 19M17 16l2-2M15 14l1.5-1.5',
-  bot: 'M12 4v3M6 8h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2M9 13h.01M15 13h.01',
-  terminal: 'M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1M7 10l3 2-3 2M12 15h4',
-  globe: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18',
-  plug: 'M9 3v5M15 3v5M7 8h10v3a5 5 0 0 1-10 0zM12 16v5',
-  clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M12 7v5l3 2',
-  pause: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M10 9v6M14 9v6',
-  lock: 'M6 11h12a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1M8 11V8a4 4 0 0 1 8 0v3',
-  gauge: 'M4.5 17a8.5 8.5 0 1 1 15 0M12 13l3.5-4',
-  pin: 'M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11M12 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5',
-  eyeOff:
-    'M3 3l18 18M10.6 6.1A9.5 9.5 0 0 1 21 12a12 12 0 0 1-2.4 3.2M6.6 6.6A12 12 0 0 0 3 12s3.5 6 9 6a8.8 8.8 0 0 0 4.4-1.2M9.9 9.9a3 3 0 0 0 4.2 4.2',
-  bolt: 'M13 3 5 13.5h6L10 21l8-10.5h-6z',
-  rows: 'M4 6h16M4 12h16M4 18h9M17 16v5M15 19l2 2 2-2',
-  pencil: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
-  code: 'M9 8l-4 4 4 4M15 8l4 4-4 4',
-  database:
-    'M12 8c4.4 0 8-1.3 8-3s-3.6-3-8-3-8 1.3-8 3 3.6 3 8 3M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
-  layers: 'M12 3 3 8l9 5 9-5zM3 13l9 5 9-5',
-  table: 'M4 4h16v16H4zM4 10h16M10 10v10',
-  send: 'M21 3 10 14M21 3l-7 18-4-7-7-4z',
-  login: 'M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 16l4-4-4-4M14 12H4',
-  shield: 'M12 3 5 6v6c0 4.4 3 7.6 7 9 4-1.4 7-4.6 7-9V6z',
+/** The live flow's windows: the cache's hit share and the database's share failing over the last five minutes, and
+ * rates now over the last ten seconds - as Home's. */
+const LATELY = 5 * 60_000;
+
+/** A share in whole percent, but never 0 for some: "<1". */
+const pctOf = (part: number, whole: number) => {
+  const p = (100 * part) / whole;
+  return p > 0 && p < 1 ? '<1' : String(Math.round(p));
 };
-const NODE_ICON: [string, string][] = [
-  ['role:', 'users'],
-  ['key:', 'key'],
-  ['signed-in', 'user'],
-  ['agents', 'bot'],
-  ['admins', 'terminal'],
-  ['unpublished', 'pause'],
-  ['rest', 'globe'],
-  ['mcp', 'plug'],
-  ['export:', 'clock'],
-  ['auth', 'lock'],
-  ['rate', 'gauge'],
-  ['ips', 'pin'],
-  ['mask', 'eyeOff'],
-  ['cache', 'bolt'],
-  ['limits', 'rows'],
-  ['writes', 'pencil'],
-  ['query', 'code'],
-  ['conn', 'database'],
-  ['db:', 'layers'],
-  ['table:', 'table'],
-  ['dest:', 'send'],
-];
-const LANE_ICON: Record<string, string> = {
-  Roles: 'users',
-  'Who calls': 'users',
-  'Ways in': 'login',
-  'What applies': 'shield',
-  'The API': 'code',
-  Reads: 'database',
-  'Reads · feeds': 'database',
-  Tables: 'table',
-  Collections: 'table',
-};
+const NOW = 10_000;
 
-function Icon({ name }: { name: string | undefined }) {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d={ICONS[name ?? ''] ?? ICONS.code} />
-    </svg>
-  );
+/** The live lines with the calls its cache answered added on the way to it - over REST (MCP calls aren't cached). */
+function withHits(lines: Record<string, { perSecond: number; failed: boolean }>, hitsPerSecond: number) {
+  if (hitsPerSecond <= 0) return lines;
+  const out = { ...lines };
+  for (const id of ['rest|applies', 'applies|query', 'query|cache'])
+    out[id] = { perSecond: (out[id]?.perSecond ?? 0) + hitsPerSecond, failed: out[id]?.failed ?? false };
+  return out;
 }
 
-/** A lane's count, after its title: how many boxes - for What applies, how many of them are on. */
-function laneCount(lane: Lane) {
-  const boxes = lane.nodes.filter((n) => !n.id.endsWith(':more'));
-  if (lane.title === 'What applies')
-    return `${boxes.filter((n) => n.tone !== 'muted').length} of ${boxes.length} on`;
-  if (lane.title === 'The API') return null;
-  return String(boxes.length);
-}
-
-/** A lane's boxes in runs of the same group, in order. */
-function grouped(nodes: Node[]) {
-  const runs: { group?: string; nodes: Node[] }[] = [];
-  for (const n of nodes) {
-    const last = runs[runs.length - 1];
-    if (last && last.group === n.group) last.nodes.push(n);
-    else runs.push({ group: n.group, nodes: [n] });
-  }
-  return runs;
-}
-
-/** A name with a place to break after each _ . / and - so a long one wraps between its parts, not mid-word. */
-function breakable(text: string) {
-  const parts = text.split(/(?<=[_./-])/);
-  return parts.length < 2
-    ? text
-    : parts.map((part, i) => (
-        <Fragment key={i}>
-          {part}
-          {i < parts.length - 1 ? <wbr /> : null}
-        </Fragment>
-      ));
-}
-
-function FlowBox({ node, applies }: { node: Node; applies?: boolean }) {
-  const icon = NODE_ICON.find(([prefix]) => node.id.startsWith(prefix))?.[1];
-  const self = node.tone === 'self';
-  const body = (
-    <>
-      <span className="flow-icon">
-        <Icon name={icon} />
-      </span>
-      <span className="flow-text">
-        <span className="flow-kicker">
-          {node.kicker}
-          {node.stat && !self ? (
-            <>
-              {' · '}
-              <span className={node.statWarn ? 'flow-errors' : undefined}>{node.stat}</span>
-            </>
-          ) : null}
-        </span>
-        <span className="flow-title">{breakable(node.title)}</span>
-        {node.detail ? <span className="flow-detail">{node.detail}</span> : null}
-        {node.stat && self ? (
-          <span className={'flow-stat' + (node.statWarn ? ' warn' : '')}>
-            {/* each figure stays whole ("p95 36 ms"); lines break only between them */}
-            {node.stat
-              .split(' · ')
-              .map((figure) => figure.replace(/ /g, '\u00a0'))
-              .join(' · ')}
-          </span>
-        ) : null}
-      </span>
-    </>
-  );
-  const cls = ['flow-node', node.tone, applies && node.tone !== 'muted' ? 'on' : '']
-    .filter(Boolean)
-    .join(' ');
-  return node.to ? (
-    <Link className={cls} to={node.to} title={node.hint} data-id={node.id}>
-      {body}
-    </Link>
-  ) : (
-    <div className={cls} title={node.hint} data-id={node.id}>
-      {body}
-    </div>
-  );
-}
+const feedsOf = (exports: { name: string; query: string; destination: string }[] | undefined, name: string) =>
+  (exports ?? []).filter((e) => e.query === name);

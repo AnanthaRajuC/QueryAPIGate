@@ -59,7 +59,8 @@ def note_rate_limited(kind, who, count=1):
 KINDS = ('open_server', 'break_glass_used', 'connection_failing', 'key_expired', 'key_expiring', 'query_errors',
          'query_timeouts', 'query_slow', 'key_rate_limited', 'client_rate_limited', 'query_limited', 'history_failed',
          'history_dropped', 'query_share',
-         'instances_not_shared', 'instances_versions_differ', 'rate_limits_not_shared', 'export_failing', 'key_unused',
+         'instances_not_shared', 'instances_cache_differs', 'instances_versions_differ', 'rate_limits_not_shared',
+         'export_failing', 'key_unused',
          'agent_unusual_volume', 'sso_unreachable', 'writes_awaiting_approval', 'encryption_key_rotation_incomplete',
          'quota_nearly_used', 'audit_chain_broken', 'audit_delivery_behind', 'secret_provider_failing',
          'webhook_failing')
@@ -474,6 +475,7 @@ def _history_health():
         for kind, message in instances.problems():
             found.append(_alert('warning', kind, 'server', {
                 'instances_not_shared': 'Instances share this store without sharing rate limits',
+                'instances_cache_differs': 'Instances share this store with different cache servers',
                 'instances_versions_differ': 'Instances are running different versions'}[kind], message,
                 {'type': 'settings', 'name': 'traffic'}))
     except Exception:  # an older store without the instances table, say - no alert rather than no alerts

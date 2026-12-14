@@ -41,6 +41,8 @@ guide covers one scenario end to end, and every command and response in it was r
 69. [**Move a Spring Data repository onto saved queries**](69-move-a-spring-data-repository.md) (experimental) - a
     table's list and lookups by each index generated as a configuration file, the `findBy...` methods and `@Query`s
     imported from the Java source, list parameters for `findAllById`, and plans checked before anyone calls them.
+71. [**Save a record and its children in one call**](71-save-a-record-and-its-children-in-one-call.md) - query
+    steps (experimental): a person and their contacts in one transaction, all or nothing, on PostgreSQL or MySQL.
 
 ## Security and access control
 
@@ -68,7 +70,7 @@ guide covers one scenario end to end, and every command and response in it was r
     with roles, their own tokens, and the shared key retired.
 48. [**Sign in to the Console through your identity provider**](48-sign-in-to-the-console-through-your-identity-provider.md)
     - SSO for administrators: roles from groups, people who had tokens linked, SSO only.
-60. [**Give each team its own workspace**](60-give-each-team-its-own-workspace.md) (experimental) - several teams on
+60. [**Give each team its own workspace**](60-give-each-team-its-own-workspace.md) - several teams on
     one server, each running its own connections, queries and keys; its lead an owner there and nowhere else.
 45. [**Hide personal data from a partner or an AI agent**](45-hide-personal-data-from-a-partner-or-an-ai-agent.md)
     - column masking: hash, mask or drop values, whatever the SQL calls them.

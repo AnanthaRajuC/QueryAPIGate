@@ -3,8 +3,9 @@
 the workspace it acts in. A lookup that forgot its workspace shows up here as the other workspace's data."""
 import os
 import sqlite3
+from unittest import mock
 
-from queryapigate import admins, history, quotas
+from queryapigate import admins, history, quotas, store
 from tests.test_api_v1 import ADMIN, V1TestCase
 
 B = '/w/team-b'
@@ -170,6 +171,41 @@ class AdministratorTests(IsolationTestCase):
         self.assertEqual(self.code('get', '/w/default/q/films', 404, headers=bea), 'workspace_not_found')
         self.assertNotIn('more', [c['name'] for c in self.ok('get', '/api/v1/connections').get_json()['items']])
 
+    def test_the_servers_examples_are_a_server_wide_roles_to_see(self):
+        bea = self.member_of_b('owner')  # what default holds - its collections' names, the example team's members
+        for method in ('get', 'post', 'delete'):
+            with self.subTest(method=method):
+                self.assertEqual(self.code(method, f'{B}/api/v1/examples', 403, headers=bea), 'role_forbidden')
+        self.ok('get', f'{B}/api/v1/examples')  # a server-wide owner, from any workspace
+
+    def test_the_audit_log_shows_connection_secrets_masked_even_in_old_entries(self):
+        from queryapigate import scope
+        url = 'jdbc:sqlserver://db:1433;user=sa;password=Hunter2Secret'
+        with scope.using('team-b'):  # as entries were written before a JDBC URL's password was masked
+            store.record_audit('admin', 'create_connection', 'legacy', {'db': 'jdbc', 'jdbc_url': url,
+                                                                       'password': 'plain-secret'})
+            store.record_audit('admin', 'update_connection', 'legacy', {
+                'jdbc_url': {'from': url, 'to': url.replace('Hunter2', 'Hunter3')},
+                'password': {'from': 'a', 'to': 'b'}, 'active': {'from': True, 'to': False}})
+        listed = self.ok('get', f'{B}/api/v1/audit?target=legacy', headers=self.member_of_b('auditor'))
+        self.assertNotIn('Hunter', listed.get_data(as_text=True))
+        self.assertNotIn('plain-secret', listed.get_data(as_text=True))
+        update, create = listed.get_json()['items']
+        self.assertEqual((update['changes']['password'], update['changes']['active']),
+                         ('changed', {'from': True, 'to': False}))
+        self.assertIn('jdbc:sqlserver://db:1433', create['changes']['jdbc_url'])
+        self.assertTrue(self.ok('get', '/api/v1/audit/verify').get_json()['intact'])  # stored as written: chain holds
+
+    def test_posture_judges_a_server_setting_by_every_workspace(self):
+        with mock.patch.dict(os.environ, {'QUERYAPIGATE_ALLOW_WRITES': 'true'}):
+            def checks():
+                return {c['id']: c for c in self.ok('get', '/api/v1/security/posture').get_json()['checks']}
+            self.assertEqual(checks()['writes_unused']['status'], 'fail')  # nothing writes, in any workspace
+            self.ok('patch', f'{B}/api/v1/api-keys/partner', json={'allow_writes': True})
+            self.assertEqual(checks()['writes_unused']['status'], 'pass')  # team-b's key does: not "turn it off"
+            exposed = [i['name'] for i in checks()['mcp_oauth']['items']]
+            self.assertEqual(sorted(exposed), ['films', 'team-b/films'])
+
     def test_deleted_connections_are_the_workspaces_own(self):
         # Read back from the audit log, which is the whole server's: before 0.52 every workspace's were listed to any
         # member - host, database, who deleted it and why
@@ -329,3 +365,56 @@ class SignedInUserTests(IsolationTestCase):
             user = bearer(token({'sub': 'alice'}))
             self.assertEqual(self.titles('/q/films', headers=user), ['Alpha', 'Beta'])  # default's, the user's own
             self.assertEqual(self.code('get', f'{B}/q/films', 404, headers=user), 'workspace_not_found')
+
+
+class SharedSessionTests(IsolationTestCase):
+    """Two workspaces' connections with the same settings - an in-memory DuckDB, made by one script for two teams in
+    the same second - never share a session or a database: a table one makes is never the other's (review of
+    2026-12-11)."""
+    DUCK = {'name': 'duck', 'db': 'duckdb', 'database': ':memory:', 'active': True}
+
+    def setUp(self):
+        super().setUp()
+        writes = mock.patch.dict(os.environ, {'QUERYAPIGATE_ALLOW_WRITES': 'true'})
+        writes.start()
+        self.addCleanup(writes.stop)
+        admins.create_admin('bea', None)
+        _, secret = admins.issue_token('bea')
+        self.ok('put', '/api/v1/workspaces/team-b/members/bea', json={'role': 'admin'})
+        self.bea = {'X-API-Key': secret}
+        with mock.patch.object(store, 'now', return_value='2026-12-11 10:00:00'):  # the same settings to the second
+            self.ok('post', '/api/v1/connections', json=self.DUCK, status=201)
+            self.ok('post', f'{B}/api/v1/connections', json={**self.DUCK, 'name': 'other'}, status=201,
+                    headers=self.bea)
+
+    def run_sql(self, prefix, connection, sql, headers):
+        return self.client.post(f'{prefix}/execute_sql', headers=headers,
+                                json={'sql': sql, 'connection_name': connection})
+
+    def check(self):
+        made = self.run_sql('', 'duck', "CREATE TABLE secret AS SELECT 'default only' AS v", ADMIN)
+        self.assertEqual(made.status_code, 200, made.get_data(as_text=True))
+        seen = self.run_sql(B, 'other', 'SELECT v FROM secret', self.bea)
+        self.assertEqual(seen.status_code, 500, seen.get_data(as_text=True))  # no such table in team-b's
+        self.assertNotIn('default only', seen.get_data(as_text=True))
+        own = self.run_sql(B, 'other', "CREATE TABLE secret AS SELECT 'team-b' AS v", self.bea)
+        self.assertEqual(own.status_code, 200, own.get_data(as_text=True))
+        self.assertEqual(self.run_sql('', 'duck', 'SELECT v FROM secret', ADMIN).get_json(), [{'v': 'default only'}])
+
+    def test_pooled_sessions_are_each_workspaces(self):
+        self.check()
+
+    def test_in_memory_databases_are_each_workspaces(self):
+        from queryapigate import runners, scope
+        driver = runners._DuckDB()
+        details = {'db': 'duckdb', 'database': ':memory:', 'active': True,
+                   'created_at': '2026-12-11 10:00:00', 'updated_at': '2026-12-11 10:00:00'}
+        with scope.using('default'):  # open while team-b's opens: a database shared by name would show its table
+            a = driver.connect(dict(details), False)
+        self.addCleanup(a.close)
+        a.execute("CREATE TABLE secret AS SELECT 'default only' AS v")
+        with scope.using('team-b'):
+            b = driver.connect(dict(details), False)
+        self.addCleanup(b.close)
+        self.assertEqual(b.execute("SELECT count(*) FROM information_schema.tables WHERE table_name = 'secret'")
+                         .fetchone()[0], 0)

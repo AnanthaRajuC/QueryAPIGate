@@ -114,7 +114,7 @@ documentation. #99 workspaces only if asked for.
     bind their token, never a connection; the H2 driver from Maven Central or a mirror. (0.36.0, 2026-10-16.)
 25. **0.37: MongoDB graduates**, with streaming exports - the one essential tier-1 feature it lacked (ADR 0022).
     (0.37.0, 2026-10-16.)
-26. **0.38: #99 workspaces** (experimental), delegated administration for teams on one server
+26. **0.38: #99 workspaces** (experimental; stable since 0.59), delegated administration for teams on one server
     ([ADR 0023](documentation/adr/0023-workspaces.md)) - and a sign-in page for the Console. Not a rolling upgrade.
     (0.38.0, 2026-10-16.)
 27. **0.39: Apache-2.0** - open source, from FSL-1.1-MIT; the code unchanged. (0.39.0, 2026-10-17.)
@@ -197,9 +197,12 @@ documentation. #99 workspaces only if asked for.
     a Spring Data repository importer, experimental; MySQL keeps every `%` in a query's SQL. (0.57.0, 2026-12-06.)
 46. **0.58: The data plane graduates** - the Rust data plane in front of `/q/` is stable, under the compatibility
     promise, with its limits written down (ADR 0030). (0.58.0, 2026-12-06.)
-47. **1.0.0-rc1:** freeze; invite external users to upgrade real stores and report back. AWS against AWS graduates
+47. **0.59: Workspaces graduate** - workspaces are stable, under the compatibility promise, after a third boundary
+    review, their limits written down and a staged two-team run (ADR 0023); a live Home, per-API metrics, Integrations,
+    and the API Designer's Save as API in the Console. (0.59.0, 2026-12-12.)
+48. **1.0.0-rc1:** freeze; invite external users to upgrade real stores and report back. AWS against AWS graduates
     `aws_secrets` whenever an account to test it in exists - it doesn't hold up the freeze.
-48. **1.0.0.**
+49. **1.0.0.**
 
 ## 1. Per-key API permissions
 
@@ -2906,8 +2909,8 @@ fine for SDKs, agent frameworks and many clients, but not every hosted connector
 **Status: shipped (experimental, in 0.18).** `descriptions.py`: per table, column and connection (notes), written in
 the Console's schema browser or imported from database comments (PostgreSQL, MySQL, ClickHouse, DuckDB - integration
 tested on each); served with the schema, in `list_tables`, saved-query tool output schemas and a data dictionary MCP
-resource, only for reachable tables and marking masked columns; guide 47. Open: dbt docs import, example questions,
-approved joins as structured data rather than notes text.
+resource, only for reachable tables and marking masked columns; guide 47. Open: dbt docs import (proposed in ADR
+0038, #111), example questions, approved joins as structured data rather than notes text.
 
 **Impact:** an agent writing SQL sees table and column names and types - `orders.amt`, `cust_tier` - but not what
 they mean. Accuracy on ad-hoc questions depends on knowing that `amt` is net revenue in EUR excluding refunds, which
@@ -3170,7 +3173,7 @@ fetched when a connection is opened and cached until it nears expiry; each an op
 
 ## 99. Workspaces: delegated administration for teams
 
-**Status: shipped (experimental) in 0.38** - [ADR 0023](documentation/adr/0023-workspaces.md). Brought forward
+**Status: shipped (experimental) in 0.38, stable since 0.59** - [ADR 0023](documentation/adr/0023-workspaces.md). Brought forward
 from "only if larger organisations ask": an enterprise running one gateway for many teams will, and the change to the
 store's keys had to come before 1.x's additive-only rule.
 
@@ -3347,7 +3350,7 @@ a string.
 
 ## 107. What a production API needs, without building it
 
-**Status: built (2026-12-01, `feat/api-production-gaps`), unreleased.** Checked against common API practice - the
+**Status: built (2026-12-01, `feat/api-production-gaps`), shipped in 0.54.0.** Checked against common API practice - the
 OWASP API Security Top 10, REST design guides, what running an API in production takes - QueryAPIGate covered most of
 it already. Five gaps were left, each something a team would otherwise put in front of it:
 
@@ -3374,7 +3377,7 @@ them); outbound webhooks and async jobs (202, then poll) - an ADR first: ADR 003
 ## 108. Async jobs and outbound webhooks
 
 **Status: built, experimental, in [ADR 0035](documentation/adr/0035-async-jobs-and-webhooks.md) - Accepted
-2026-12-05, both phases; unreleased.** The last gap of
+2026-12-05, both phases; shipped in 0.57.0.** The last gap of
 #107's check against common API practice, and the use case parked on 2026-11-10 - a call starts work in the backend,
 and the result reaches the user's app when it's ready.
 
@@ -3432,3 +3435,98 @@ the query's SQL. These were left:
 last-page cursor and gzipped bodies are small; batched writes need an ADR - the envelope, per-item transactions, how
 `Idempotency-Key` and the data plane apply, MCP's equivalent. The last-page cursor and clamping are the two that
 change today's behaviour.
+
+## 110. A cache server per query
+
+**Status: proposed in [ADR 0037](documentation/adr/0037-cache-server-per-query.md) (2026-12-11), not built.** Today one
+`QUERYAPIGATE_REDIS_URL` holds every cached response, for the whole server. That keeps a hot API's small responses on
+the same server as a few large analytics results, which can evict them, and gives a team no way to use its own server.
+
+- **Named cache servers** kept in the store (schema 26) and added from Integrations → Cache, without a restart.
+  Passwords are references or encrypted, as a connection's are.
+- **`cache_server` on a query version,** beside `cache_ttl`, changed in place. It is chosen in the Cache tab and in API
+  Designer, and absent means the server-wide default.
+- **Python and the data plane** each keep a client per server. Each server fails on its own, and a failure is a miss.
+- **Live queries' counters live beside the entries,** and a signal reaches every server.
+- **Rate limits stay** on the server-wide URL.
+
+**Who it helps:** deployments whose cached queries differ in size and heat, and teams that run their own Valkey,
+Dragonfly or Redis. **Notes:** experimental at first; the ADR lists what to measure before it is accepted, and three
+open questions.
+
+## 111. Import a dbt project
+
+**Status: proposed in [ADR 0038](documentation/adr/0038-dbt-import.md) (2026-12-12), not built.** Many data teams keep
+their SQL in dbt. Today an API over dbt's tables is written again in QueryAPIGate, away from the dbt project, without
+`ref()`, and dbt's descriptions are copied by hand.
+
+- **`queryapigate import-dbt CONNECTION target/manifest.json`** reads the manifest `dbt compile` writes (dbt Core or
+  dbt Cloud) and writes a configuration file; `config diff` and `config apply` then save it, as with the Spring import.
+- **Analyses tagged `queryapigate` become saved queries:** the compiled SQL with its `:name` parameters, typed from
+  `meta.queryapigate`; description, typed result columns and masking from the analysis and its columns' `meta`.
+- **dbt's model and source docs become descriptions** for agents, closing #86's open "dbt docs import".
+- **Checks:** the manifest's adapter must fit the connection, and the relations it depends on must be in the
+  connection's catalogue (a manifest compiled for a developer's schema is caught here).
+- **`DELETE /api/v1/cache/entries?query=NAME`,** so a dbt job can clear the queries over what it rebuilt.
+
+**Who it helps:** teams on dbt, first on PostgreSQL, Redshift, DuckDB, ClickHouse and Trino; Snowflake, BigQuery and
+Databricks through the experimental JDBC connection type. **Notes:** experimental at first; a spike against dbt 1.8 to
+1.10 comes before it is accepted, and three open questions.
+
+## 112. Jinja templates in saved queries
+
+**Status: proposed in [ADR 0039](documentation/adr/0039-jinja-templates-in-saved-queries.md) (2026-12-12), not
+built.** A saved query is fixed SQL, so optional filters are written `(:p IS NULL OR col = :p)`, which often stops
+the database using an index; a sort order the caller picks takes one query per order; and shared conditions and
+per-environment schema names are copied and edited by hand.
+
+- **The rule:** a template decides which SQL its author wrote runs; a caller's value never becomes SQL text. Values go
+  in as `:name`, as today; a parameter in `{{ }}` is refused when the query is saved.
+- **Level 1, rendered when saved:** `{{ var('schema') }}` from per-workspace variables (each server's own, not
+  promoted), and macro libraries (promoted with the queries). The stored SQL is plain, so every check works as today.
+- **Level 2, conditional blocks:** `{% if %}` on whether a parameter was given, or on an enum or bool value. Every
+  variant (at most 16) is rendered and checked at publish - masking, plan checks, same columns - and a call picks one.
+- **In phases:** Level 1, then Level 2 served by Python, then variants on the data plane. Sandboxed, experimental.
+
+**Who it helps:** anyone with optional filters or caller-chosen sorting, teams with dev, staging and production
+servers, and dbt users (ADR 0038). **Notes:** Jinja2 already comes with Flask; three open questions.
+
+## 113. Multi-query transactions
+
+**Status: accepted in [ADR 0040](documentation/adr/0040-multi-query-transactions.md) (2026-12-14, after a spike), phase 1 in progress.** A
+saved query is one statement and each call its own transaction, so a form that writes a record and the rows that
+point at it (a person and their contacts, an order and its lines) is atomic only through a PostgreSQL writable CTE, a
+stored procedure or a trigger. Otherwise it takes several calls, and a failed child leaves the parent behind.
+
+- **Steps:** a query version holds up to 16 statements on its connection instead of one `sql`, run in order in one
+  transaction, committed only if all succeed. Callers see one API, as today.
+- **Values:** the call's parameters (`:full_name`), a column of an earlier step (`:person.id`), and each item of a
+  list (`:contact.kind`), all bound by the driver.
+- **Lists of objects:** a list's `items` can have fields, each with parameter rules, checked before anything runs.
+- **`for_each`:** a step runs once per item, batched where the driver can.
+- **In phases:** `/q/` and async jobs on PostgreSQL, MySQL/MariaDB, SQLite and DuckDB; then MCP, approval and the
+  Console; then JDBC. Experimental.
+
+**Who it helps:** anyone capturing forms with related tables, on any database with transactions, without moving the
+logic into procedures or triggers. **Notes:** builds on agent writes' transactions (ADR 0008); five open questions.
+The ADR keeps a reference of the ways to insert today.
+
+## 114. Administrator data scopes
+
+**Status: proposed in [ADR 0041](documentation/adr/0041-administrator-data-scopes.md) (2026-12-14), not built.** An
+administrator's data role reaches every connection of each workspace where they hold it: a developer meant for the
+`orders` database can also query `hr`. Today the only limits are a workspace per boundary or the database's own users.
+
+- **A scope per administrator and workspace:** `connections` (by name, deny by default), optional `tables` (checked
+  like a key's `allowed_tables`) and `writes`. Not for owners, nor the shared key.
+- **Reach from the grant fields, never from `admin`:** the `admin` short-circuit leaves `can_use()` and its siblings;
+  unscoped administrators keep full reach through `ALL_CONNECTIONS`.
+- **Every `/api/v1` operation gets a scope rule** (`checked`, `filtered`, `refused`, `unscoped`), with a test that fails
+  while one is missing. Changing connections and applying configuration files are refused while scoped.
+- **No granting beyond the scope:** keys and roles a scoped admin makes stay within it; saved SQL is checked against
+  its tables when saved.
+- **In phases, experimental:** the server, then the Console's editable Data access tab, then masking on a scope.
+
+**Who it helps:** teams that want IAM-style limits on who may query which database, without a workspace per
+boundary. **Notes:** six open questions; needs a security review before it graduates.
+

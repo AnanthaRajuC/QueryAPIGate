@@ -65,6 +65,8 @@ def check(data, rows=ROWS):
     'error'}. A database's own error is the check's `error`, never raised; a version that can't be checked at all - no
     connection, a write, a Mongo query - is an ApiError `not_checked`."""
     from . import sqltools
+    if isinstance(data.get('steps'), list):
+        return _check_steps(data, rows)
     if data.get('query_type') == 'mongo' or not isinstance(data.get('sql_query'), str):
         raise ApiError("A MongoDB query's plan isn't checked", code='not_checked')
     connection_name = data.get('connection_name')
@@ -80,20 +82,77 @@ def check(data, rows=ROWS):
     if not sqltools.is_read_only(data['sql_query'], dialect):
         raise ApiError("Only a statement that reads is checked - this one writes", code='not_checked')
     values = sample_values(data.get('query_parameters'), data['sql_query'])
-    out['values'] = {name: list(value) if isinstance(value, tuple) else value for name, value in values.items()}
+    out['values'] = _shown(values)
+    out['plan'], out['findings'], out['error'] = _explain(data['sql_query'], connection_name, dialect, values, rows,
+                                                          paged=True)
+    return out
+
+
+def _shown(values):
+    return {name: list(value) if isinstance(value, tuple) else value for name, value in values.items()}
+
+
+def _explain(sql, connection_name, dialect, values, rows, paged):
+    """(plan, findings, error): EXPLAIN of `sql` bound to `values` - the first page's window when `paged`. A database's
+    own error is the error, never raised."""
+    from . import sqltools
     try:
-        sql = sqltools.fill_placeholders(data['sql_query'], values)
-        sql = sqltools.paginate(sql, FIRST_PAGE, 0, values, dialect)
-        if dialect == 'postgres':
-            out['plan'], out['findings'] = _postgres(sql, connection_name, values, rows)
-        else:
-            out['plan'], out['findings'] = _mysql(sql, connection_name, values, rows)
+        sql = sqltools.fill_placeholders(sql, values)
+        if paged:
+            sql = sqltools.paginate(sql, FIRST_PAGE, 0, values, dialect)
+        plan, findings = (_postgres if dialect == 'postgres' else _mysql)(sql, connection_name, values, rows)
+        return plan, findings, None
     except ApiError as failure:
         detail = str(failure.extra.get('detail') or '').splitlines()
-        out['error'] = f'{failure.message}: {detail[0][:500]}' if detail else failure.message
+        return None, [], f'{failure.message}: {detail[0][:500]}' if detail else failure.message
     except Exception as failure:  # noqa: BLE001 - the database's own error: the check's answer, never a 500
-        out['error'] = str(failure).splitlines()[0][:500] if str(failure) else type(failure).__name__
+        return None, [], str(failure).splitlines()[0][:500] if str(failure) else type(failure).__name__
+
+
+# A value from an earlier step's row, or a field of the item (ADR 0040), stands in as this: its type isn't known before
+# the call, and a quoted '1' compares with a number or a string column alike - NULL would let the planner skip the read
+_EARLIER = '1'
+
+
+def _check_steps(data, rows):
+    """check() of a query with steps (ADR 0040): each step that reads explained on its own, as the call runs it (no
+    page window); a step that writes isn't checked, as one statement that writes isn't. `steps`: [{'name', 'checked',
+    'values', 'findings', 'plan', 'error'}]; the top level's `findings` are every step's, each naming its `step`."""
+    from . import sqltools, steps
+    connection_name = data.get('connection_name')
+    if not connection_name:
+        raise ApiError('The query names no connection', code='not_checked')
+    dialect = store.get_connection(connection_name)['db']
+    out = {'dialect': dialect, 'checked_at': store.now(), 'rows': rows, 'values': {}, 'findings': [], 'plan': None,
+           'error': None, 'steps': []}
+    if dialect not in DIALECTS:
+        out['error'] = f'Plans are checked on PostgreSQL and MySQL connections, not {dialect}'
+        return out
+    if all(steps.writes(step, dialect) for step in data['steps']):
+        raise ApiError('Only a step that reads is checked - each of these writes', code='not_checked')
+    for step in data['steps']:
+        flat = steps.flatten(step['sql'], dialect)
+        entry = {'name': step['name'], 'checked': False, 'values': {}, 'findings': [], 'plan': None, 'error': None}
+        out['steps'].append(entry)
+        if not sqltools.is_read_only(flat, dialect):
+            continue
+        values = sample_values(data.get('query_parameters'), flat)
+        values.update({name: _EARLIER for name in values if name.startswith(steps.PREFIX)})
+        entry['checked'] = True
+        entry['values'] = {_dotted_name(name): value for name, value in _shown(values).items()}
+        entry['plan'], entry['findings'], entry['error'] = _explain(flat, connection_name, dialect, values, rows,
+                                                                    paged=False)
+        out['values'].update({name: value for name, value in entry['values'].items() if '.' not in name})
+        out['findings'].extend({**finding, 'step': step['name']} for finding in entry['findings'])
     return out
+
+
+def _dotted_name(name):
+    from . import steps
+    if not name.startswith(steps.PREFIX):
+        return name
+    head, _, field = name[len(steps.PREFIX):].partition('__')
+    return f'{head}.{field}'
 
 
 def at_publish(name, version, data, say=True):
@@ -163,7 +222,8 @@ def _published(name):
 
 def _checkable(data):
     """Whether ``data`` is SQL on a connection whose plans are checked - without a round trip to the database."""
-    if data.get('query_type') == 'mongo' or not isinstance(data.get('sql_query'), str):
+    if data.get('query_type') == 'mongo' or not isinstance(data.get('sql_query') or data.get('steps'),
+                                                           (str, list)):
         return False
     try:
         details = store.get_connection(data.get('connection_name')) if data.get('connection_name') else None

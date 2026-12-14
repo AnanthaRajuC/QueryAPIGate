@@ -74,3 +74,53 @@ export function apiCallCounts(series: Series[]) {
     );
   return { total: calls(), serverErrors: calls('5'), clientErrors: calls('4') };
 }
+
+// ---- The sidebar's server card: calls a second, and uptime ----
+
+/** One reading of a server's /metrics: when (ms), which process answered (its start, in seconds since the epoch - two
+ * instances behind one address differ in it), and its API calls until then. */
+export interface Reading {
+  at: number;
+  started: number;
+  calls: number;
+}
+
+/** The window calls a second are averaged over: a data plane reports its calls once a second, so two close readings
+ * would jump about. */
+const RATE_WINDOW = 10_000;
+/** How long a reading is kept, for an instance that answers only every few polls. */
+const KEEP_READINGS = 60_000;
+
+export function addReading(readings: Reading[], next: Reading): Reading[] {
+  return [...readings.filter((r) => next.at - r.at <= KEEP_READINGS), next];
+}
+
+/** API calls a second on the server that answered last, or null until it has answered twice. */
+export function callRate(readings: Reading[]): number | null {
+  const last = readings.at(-1);
+  if (!last) return null;
+  const before = readings.filter(
+    (r) => r.started === last.started && r.at < last.at && r.calls <= last.calls,
+  );
+  const from = before.find((r) => last.at - r.at <= RATE_WINDOW) ?? before.at(-1);
+  return from ? (1000 * (last.calls - from.calls)) / (last.at - from.at) : null;
+}
+
+/** 0, 3.4, 250, 22.3k, 1.2M */
+export function rateText(perSecond: number): string {
+  if (perSecond < 9.95) return String(Number(perSecond.toFixed(1)));
+  const whole = Math.round(perSecond);
+  if (whole < 1000) return String(whole);
+  return new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })
+    .format(whole)
+    .replace('K', 'k');
+}
+
+/** 58s, 2m 58s, 3h 12m, 5d 4h */
+export function uptimeText(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const [d, h, m] = [Math.floor(s / 86400), Math.floor(s / 3600) % 24, Math.floor(s / 60) % 60];
+  if (d) return `${d}d ${h}h`;
+  if (h) return `${h}h ${m}m`;
+  return m ? `${m}m ${s % 60}s` : `${s}s`;
+}

@@ -19,6 +19,15 @@ below is real. The vendor examples at the end come from each vendor's documentat
   `-v /opt/jdbc:/opt/jdbc:ro`.
 - From the vendor's documentation: the driver's **class name** and its **JDBC URL** format.
 
+## In the Console
+
+**Data** → **Connections** → **New connection**, with **jdbc** as the database type: pick the database, which fills in
+the driver's class, then give the JDBC URL, the jar's path on the server, and the user and password. **Test
+connection** before **Create**. The steps below do the same through the API.
+
+Keep the password out of the URL, in `password`: it's the field that's encrypted at rest. If the URL holds one anyway, it's
+shown as `********` - see [secrets in other fields](../documentation/DATABASE_CONNECTION_CONFIGURATION.md#secrets-in-other-fields).
+
 ## Step 1: Test the details
 
 A `jdbc` connection takes `jar`, `driver_class` and `jdbc_url` - driver options, under `options` - instead of

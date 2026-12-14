@@ -24,7 +24,7 @@ In the Console, the **New API key** screen (API keys → New API key) has an **E
 a key's Edit has it too. A key created from a [role](15-create-a-role.md) can have its own expiry as well:
 `{"name": "acme", "role": "partner", "expires_at": "2026-12-31"}`.
 
-[![The New API key screen: its Key section with the name acme-reporting and the Expires date filled in beside it, with the hint: valid through the end of this date, blank for never; the summary beside the form says when it expires](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-19-new-api-key.png)](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-19-new-api-key.png)
+[![The New API key screen: its Key tab with the name acme-reporting and the Expires date filled in beside it, with the hint: valid through the end of this date, blank for never; the summary beside the form says when it expires](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-19-new-api-key.png)](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-19-new-api-key.png)
 
 *The Expires field beside the key's name, and the summary saying when it expires.*
 

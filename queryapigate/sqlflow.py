@@ -4,6 +4,8 @@ This is purely for the Access tab's "Query flow" visualization - it is never con
 sqltools.validate_sql or anything on the execution path, and it must never raise: a parse
 failure just means the visualization shows nothing for that query, not a broken screen.
 """
+import copy
+import functools
 import re
 
 from . import sqltools
@@ -116,3 +118,312 @@ def _sources(parsed, sql):
         return (found_at.start() if found_at else len(text), k[2])
     return [{'catalog': catalog, 'schema': schema, 'table': table}
             for catalog, schema, table in sorted(found, key=where)]
+
+
+# A bound parameter's stand-in while the SQL is analysed for describe_flow(): a number, which parses wherever a value
+# may stand (a comparison, IN, LIMIT, a function's argument), unique to the parameter, so where each one is used can
+# be read back from the tree. One the SQL itself writes is taken for a parameter - a number this long, never in
+# practice.
+_MARK_BASE = 739104682500000
+_MARK_RE = re.compile(r'(?<!\d)7391046825\d{5}(?!\d)')
+_MAX_OUTPUTS = 64  # result columns traced to their sources; lineage costs about a millisecond each
+_TEXT_MAX = 160
+_CLAUSES = ('WITH', 'SUBQUERY', 'JOIN', 'WHERE', 'GROUP BY', 'HAVING', 'WINDOW', 'UNION', 'DISTINCT', 'ORDER BY',
+            'LIMIT')
+
+
+def describe_flow(sql, dialect):
+    """extract_flow(), and what the SQL does with what it reads - each part best effort, empty when it can't be told,
+    and never raising:
+
+    - `columns`: [{'table', 'columns'}] - the columns read from each real table, anywhere in the statement (joins,
+      filters, grouping as well as the result), in the order of `sources`; a column the SQL leaves unqualified in a
+      query of several tables isn't placed without the table's schema, and is left out;
+    - `parameters`: [{'name', 'clause', 'text'}] - where each bound parameter is used: the clause (WHERE, HAVING,
+      JOIN, LIMIT, ...) and the condition it is in, as written (`f.category = :category`);
+    - `outputs`: [{'name', 'sources', 'expression'}] - each result column traced to the table columns it comes from
+      (`film.title`; `orders.*` for a `SELECT *` the SQL doesn't spell out), and the expression computing it when it
+      isn't a column as it is (`COUNT(*)`, `RANK() OVER (...)`); the first 64;
+    - `ctes`: [{'name', 'reads'}] - each CTE and the tables or earlier CTEs it reads; `reads`: what the statement
+      outside its CTEs reads;
+    - `clauses`: the shape of it - which of WITH, SUBQUERY, JOIN, WHERE, GROUP BY, HAVING, WINDOW, UNION, DISTINCT,
+      ORDER BY and LIMIT it has.
+
+    And each join's `left` is the table its condition joins to, where extract_flow() has the table before it in the
+    FROM: `rental r JOIN film f ON ... JOIN customer c ON c.customer_id = r.customer_id` joins customer to rental,
+    not to film.
+
+    For the Console's Query flow. Cached: a saved version's SQL never changes, and tracing lineage takes tens of
+    milliseconds for a wide query."""
+    flow = dict(extract_flow(sql, dialect))
+    if flow['error']:
+        flow.update(EMPTY_DETAIL)
+        return flow
+    detail = _detail(sql, dialect)
+    lefts = detail.pop('join_lefts')
+    if len(lefts) == len(flow['joins']):  # the same joins, in the same order: each one's own left side
+        flow['joins'] = [{**join, 'left': left or join['left']}
+                         for join, left in zip(flow['joins'], lefts, strict=True)]
+    flow.update(detail)
+    return flow
+
+
+def describe_steps(query_steps, dialect):
+    """describe_flow() for a query with steps (ADR 0040): each step's own flow, under `steps` - with its name, what it
+    writes (`writes`: INSERT, UPDATE, DELETE ... or None for a read), the list it runs once per item for, the columns
+    it gives back (`gives`: its RETURNING or SELECT list's names), and its dotted values as written (`:person.id`) -
+    and `links`: [{'from', 'column', 'to'}], each value a step takes from an
+    earlier step's row. The top level is every step's tables together, for what reads only that; no joins or detail of
+    its own."""
+    from . import steps
+    names = [step['name'] for step in query_steps]
+    described, links, sources, tables = [], [], [], []
+    for at, step in enumerate(query_steps):
+        flat = steps.flatten(step['sql'], dialect)
+        flow = describe_flow(flat, dialect)
+        for use in flow['parameters']:
+            use['name'] = _unflatten(use['name'])
+            use['text'] = _unflatten(use['text'])
+        for output in flow['outputs']:
+            if output.get('expression'):
+                output['expression'] = _unflatten(output['expression'])
+        if flow.get('formatted'):
+            flow['formatted'] = _unflatten(flow['formatted'])
+        for name, column in steps.references(step['sql'], dialect):
+            if name in names[:at]:
+                links.append({'from': name, 'column': column, 'to': step['name']})
+        # what it does to data - an INSERT inside SELECT ... FROM FINAL TABLE (INSERT ...) too
+        writes = None if sqltools.is_read_only(flat, dialect) else (
+            ', '.join(sorted(op.upper() for op in sqltools.write_operations(flat)))
+            or (sqltools.first_keyword(flat) or 'SQL').upper())
+        described.append({'name': step['name'], 'writes': writes, 'for_each': step.get('for_each'),
+                          'as': step.get('as') or step.get('for_each'),
+                          'gives': sorted(steps.columns_of(step['sql'], dialect) or []), **flow})
+        for source in flow['sources']:
+            if source not in sources:
+                sources.append(source)
+        tables.extend(table for table in flow['tables'] if table not in tables)
+    # never an error of its own: a step that can't be analyzed (an H2 or JDBC connection) says so in its lane, and the
+    # steps, what each writes and the links between them are known without it
+    return {'tables': tables, 'sources': sources, 'joins': [], 'formatted': None, **EMPTY_DETAIL, 'error': None,
+            'steps': described, 'links': links}
+
+
+def _unflatten(text):
+    """:qag__person__id back to :person.id, as the step was written."""
+    return re.sub(r'\bqag__([A-Za-z_]\w*?)__([A-Za-z_]\w*)', r'\1.\2', text)
+
+
+EMPTY_DETAIL: dict[str, list] = {'columns': [], 'parameters': [], 'outputs': [], 'ctes': [], 'reads': [],
+                                 'clauses': []}
+
+
+@functools.lru_cache(maxsize=256)
+def _detail_cached(sql, dialect):
+    return _detail_uncached(sql, dialect)
+
+
+def _detail(sql, dialect):
+    return copy.deepcopy(_detail_cached(sql, dialect))  # so nothing a caller does to it changes the cached one
+
+
+def _marked(sql, dialect):
+    """`sql` with each bound `:name` (and legacy `{name}`) replaced by its own number, and {number: name}."""
+    names = []
+
+    def mark(name):
+        if name not in names:
+            names.append(name)
+        return str(_MARK_BASE + names.index(name))
+    sql = sqltools._param_re(dialect).sub(lambda m: mark(m.group('name')) if m.group('name') else m.group(0), sql)
+    sql = sqltools._BRACE_RE.sub(lambda m: mark(m.group(1)), sql)
+    return sql, {str(_MARK_BASE + i): name for i, name in enumerate(names)}
+
+
+def _detail_uncached(sql, dialect):
+    try:
+        import sqlglot
+        marked, names = _marked(sql, dialect)
+        parsed = sqlglot.parse_one(marked, read=_DIALECT_MAP[dialect])
+    except Exception:
+        return {**EMPTY_DETAIL, 'join_lefts': []}
+    read = _DIALECT_MAP[dialect]
+
+    def text(node):
+        written = _MARK_RE.sub(lambda m: ':' + names.get(m.group(0), '?'), node.sql(dialect=read))
+        return written if len(written) <= _TEXT_MAX else written[:_TEXT_MAX - 1] + '…'
+    out = {**EMPTY_DETAIL, 'join_lefts': []}
+    for key, part in (('join_lefts', lambda: _join_lefts(parsed)),
+                      ('parameters', lambda: _parameters(parsed, names, text)),
+                      ('clauses', lambda: _clauses(parsed)),
+                      ('ctes', lambda: _ctes(parsed)),
+                      ('reads', lambda: _reads(parsed)),
+                      ('columns', lambda: _columns(parsed, read)),
+                      ('outputs', lambda: _outputs(parsed, read, text))):
+        try:
+            out[key] = part()
+        except Exception:  # RecursionError included: one part that can't be told leaves the rest
+            out[key] = []
+    return out
+
+
+def _join_lefts(parsed):
+    """For each join, in extract_flow()'s order, the table (or CTE, or subquery alias) its ON condition joins the new
+    one to - the first other one it names - or None when the condition doesn't say (USING, no condition)."""
+    from sqlglot import exp
+    lefts = []
+    for select in parsed.find_all(exp.Select):
+        from_ = sqltools.sqlglot_arg(select, 'from')
+        named = {}
+        for source in ([from_.this] if from_ else []) + [join.this for join in select.args.get('joins') or []]:
+            name = source.name if isinstance(source, exp.Table) else source.alias_or_name
+            named[source.alias_or_name] = name
+            named[name] = name
+        for join in select.args.get('joins') or []:
+            right = join.this.alias_or_name
+            on = join.args.get('on')
+            others = [c.table for c in (on.find_all(exp.Column) if on else ()) if c.table and c.table != right]
+            lefts.append(next((named[t] for t in others if t in named), None))
+    return lefts
+
+
+def _parameters(parsed, names, text):
+    from sqlglot import exp
+    clause_of = ((exp.Where, 'WHERE'), (exp.Having, 'HAVING'), (exp.Join, 'JOIN'), (exp.Limit, 'LIMIT'),
+                 (exp.Fetch, 'LIMIT'), (exp.Offset, 'OFFSET'), (exp.Order, 'ORDER BY'), (exp.Group, 'GROUP BY'),
+                 (exp.Select, 'SELECT'))
+    arithmetic = (exp.DPipe, exp.Add, exp.Sub, exp.Mul, exp.Div, exp.Connector)
+    found = []
+    for literal in parsed.find_all(exp.Literal):
+        if literal.this not in names:
+            continue
+        node, condition, clause = literal, None, None
+        while node.parent is not None and clause is None:
+            node = node.parent
+            if condition is None and isinstance(node, (exp.Predicate, exp.Binary)) and not isinstance(node, arithmetic):
+                condition = node
+            clause = next((label for kind, label in clause_of if isinstance(node, kind)), None)
+        use = {'name': names[literal.this], 'clause': clause or 'SELECT', 'text': text(condition or literal)}
+        if use not in found:
+            found.append(use)
+    order = list(names.values())
+    return sorted(found, key=lambda use: order.index(use['name']))
+
+
+def _clauses(parsed):
+    from sqlglot import exp
+    present = set()
+    if parsed.find(exp.CTE):
+        present.add('WITH')
+    if any(isinstance(s.this, (exp.Select, exp.Union)) for s in parsed.find_all(exp.Subquery)):
+        present.add('SUBQUERY')
+    for kind, label in ((exp.Join, 'JOIN'), (exp.Where, 'WHERE'), (exp.Group, 'GROUP BY'), (exp.Having, 'HAVING'),
+                        (exp.Window, 'WINDOW'), (exp.Union, 'UNION'), (exp.Distinct, 'DISTINCT'),
+                        (exp.Order, 'ORDER BY'), (exp.Limit, 'LIMIT'), (exp.Fetch, 'LIMIT')):
+        if parsed.find(kind):
+            present.add(label)
+    if isinstance(parsed, exp.Union):
+        present.add('UNION')  # sqlglot 30's Union is a SetOperation; find() looks below the root only in some
+    return [label for label in _CLAUSES if label in present]
+
+
+def _cte_names(parsed):
+    from sqlglot import exp
+    return [cte.alias_or_name for cte in parsed.find_all(exp.CTE)]
+
+
+def _named(node, ctes, skip_ctes=False):
+    """The table and CTE names read under `node`, in the order the SQL names them, each once."""
+    from sqlglot import exp
+    seen = []
+    for table in node.find_all(exp.Table):
+        if skip_ctes and table.find_ancestor(exp.CTE) is not None:
+            continue
+        if table.name and table.name not in seen and not isinstance(table.this, exp.Func):
+            seen.append(table.name)
+    return seen
+
+
+def _ctes(parsed):
+    from sqlglot import exp
+    names = _cte_names(parsed)
+    return [{'name': cte.alias_or_name, 'reads': [n for n in _named(cte.this, names) if n != cte.alias_or_name]}
+            for cte in parsed.find_all(exp.CTE)]
+
+
+def _reads(parsed):
+    return _named(parsed, _cte_names(parsed), skip_ctes=True)
+
+
+def _qualified(parsed, read):
+    """`parsed` with its columns qualified by the table (or alias) they come from, as far as that can be told without
+    the tables' schemas. sqlglot 30 refuses a result column's alias used in GROUP BY or ORDER BY (`GROUP BY month`)
+    with no schema; left unexpanded, the rest is still qualified."""
+    from sqlglot import exp
+    from sqlglot.optimizer.qualify import qualify
+    from sqlglot.optimizer.scope import traverse_scope
+    try:
+        qualified = qualify(parsed.copy(), dialect=read, validate_qualify_columns=False, identify=False)
+    except Exception:
+        qualified = qualify(parsed.copy(), dialect=read, validate_qualify_columns=False, identify=False,
+                            expand_alias_refs=False)
+    # sqlglot 30 leaves even a lone table's columns bare without a schema: they can only be that table's - unless the
+    # name is a computed result column's alias (`GROUP BY month`)
+    for scope in traverse_scope(qualified):
+        sources = list(scope.selected_sources.items())
+        if len(sources) != 1 or not isinstance(scope.expression, exp.Select):
+            continue
+        computed = {p.alias for p in scope.expression.expressions
+                    if isinstance(p, exp.Alias) and not isinstance(p.this, exp.Column)}
+        for column in scope.columns:
+            if not column.table and column.name not in computed:
+                column.set('table', exp.to_identifier(sources[0][0]))
+    return qualified
+
+
+def _columns(parsed, read):
+    from sqlglot import exp
+    from sqlglot.optimizer.scope import traverse_scope
+    found = {}
+    for scope in traverse_scope(_qualified(parsed, read)):
+        for column in scope.columns:
+            if not column.name or column.name == '*':
+                continue
+            source = scope.sources.get(column.table) if column.table else None
+            if isinstance(source, exp.Table) and source.name:
+                columns = found.setdefault(source.name, [])
+                if column.name not in columns:
+                    columns.append(column.name)
+    return [{'table': table, 'columns': columns} for table, columns in found.items()]
+
+
+def _outputs(parsed, read, text):
+    from sqlglot import exp
+    from sqlglot.lineage import lineage
+    from sqlglot.optimizer.scope import build_scope
+    qualified = _qualified(parsed, read)
+    scope = build_scope(qualified)  # qualified once, here: lineage() would qualify the statement again for each column
+    first = qualified
+    while isinstance(first, (exp.Union, exp.Subquery)):
+        first = first.this if isinstance(first, exp.Subquery) else first.left
+    if not isinstance(first, exp.Select):
+        return []
+    outputs = []
+    for projection in first.expressions[:_MAX_OUTPUTS]:
+        name = projection.alias_or_name
+        sources, expression = [], None
+        try:
+            for node in lineage(name, qualified, schema=None, dialect=read, scope=scope).walk():
+                bare = node.expression.unalias() if isinstance(node.expression, exp.Expression) else None
+                if expression is None and bare is not None and not isinstance(bare, (exp.Column, exp.Star, exp.Table,
+                                                                                     exp.Subquery, exp.Select)):
+                    expression = text(bare)
+                if node.downstream or not isinstance(node.source, exp.Table) or not node.source.name:
+                    continue
+                source = f'{node.source.name}.{node.name.split(".")[-1].strip(chr(34))}'
+                if source not in sources:
+                    sources.append(source)
+        except Exception:
+            pass  # a column lineage can't follow: its name, with no sources
+        outputs.append({'name': name, 'sources': sources, 'expression': expression})
+    return outputs

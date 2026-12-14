@@ -94,6 +94,43 @@ async function mcpCall(key, name, args) {
 
 let approvalId = null;
 
+const keys = {};
+
+// Traffic as it happens, for the screens that show it live (Home, a query's Flow Diagram tab): each key at its own pace, a
+// few calls a second in all - the analyst still over its limit, the down connection still failing. Returns a stop.
+function liveTraffic() {
+  let on = true;
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms * (0.6 + Math.random() * 0.8)));
+  const pick = (from, to) => from + Math.floor(Math.random() * (to - from + 1));
+  const run = (path, k, init = {}) =>
+    fetch(BASE + path, { ...init, headers: { 'X-API-Key': k, 'Content-Type': 'application/json' } }).catch(
+      () => {},
+    );
+  const loop = async (every, call) => {
+    while (on) {
+      await call();
+      await pause(every);
+    }
+  };
+  const loops = [
+    loop(250, () => run(`/q/example_film_lookup?film_id=${pick(1, 60)}`, keys.acme)),
+    loop(400, () => run(`/q/example_top_films?top_n=${pick(3, 10)}`, keys.finance)),
+    loop(600, () => run('/q/example_kpi_active_rentals', keys.wall)),
+    loop(1500, () => run(`/q/example_monthly_revenue?months=${pick(1, 12)}`, keys.finance)),
+    loop(3000, () => run('/q/open_orders', ADMIN)),
+    loop(4000, () =>
+      run('/execute_sql', keys.analyst, {
+        method: 'POST',
+        body: JSON.stringify({ sql: 'SELECT COUNT(*) AS films FROM film', connection_name: 'examples' }),
+      }),
+    ),
+  ];
+  return async () => {
+    on = false;
+    await Promise.all(loops);
+  };
+}
+
 async function seed() {
   // More of an estate around the examples: databases listed but never connected to, and one that is down.
   const connection = (name, details) =>
@@ -146,6 +183,7 @@ async function seed() {
   }
   for (const n of [5, 10, 10, 5, 4]) await run(`/q/example_top_films?top_n=${n}`, finance);
   for (let i = 0; i < 12; i++) await run('/q/open_orders', ADMIN);
+  Object.assign(keys, { acme, finance, wall, analyst });
   for (let i = 0; i < 16; i++) {
     await fetch(BASE + '/execute_sql', {
       method: 'POST',
@@ -254,6 +292,13 @@ const go = async (path, ready) => {
   if (ready) await page.waitForSelector(ready, { timeout: 15_000 });
   await wait(700);
 };
+const blur = () => page.evaluate(() => document.activeElement?.blur());
+// The API Designer's connection: its picker's list, searched by name
+const pickConnection = async (name) => {
+  await page.click('#run-connection');
+  await page.getByLabel('Find a connection').fill(name);
+  await page.keyboard.press('Enter');
+};
 const shot = async (name, height = 900, width = 1400) => {
   await page.setViewportSize({ width, height });
   await wait(400);
@@ -267,20 +312,33 @@ const shot = async (name, height = 900, width = 1400) => {
 await go('/connections', 'table.grid tbody tr');
 await shot('guide-01-connections', 560);
 await go('/designer', '.cm-content');
-await page.selectOption('#run-connection', 'examples');
+await pickConnection('examples');
 await page.locator('.cm-content').first().click();
 await page.keyboard.press('Control+a');
 await page.keyboard.type(
   'SELECT film_id, title, rating, rental_rate\nFROM film\nWHERE rating = :rating\nORDER BY title',
 );
 await page.keyboard.press('Escape'); // close the completion popup
+await page.fill('#run-param-rating', 'PG');
 await page.locator('.runner-side').getByRole('tab', { name: 'Schema' }).click();
 await wait(700);
 await shot('guide-01-api-designer', 820);
+// Save as API: New API, filled in from the Designer - its SQL, connection and :rating typed as run
+await page.click('#run-save-as-api-button');
+await page.waitForSelector('#q-filename');
+await page.fill('#q-filename', 'films_by_rating');
+await page.fill('#q-author', 'you');
+await page.fill('#q-description', 'Films with a given rating');
+await blur();
+await wait(500);
+await shot('guide-01-save-as-api', 900);
 
 await seed();
 
-await go('/', '#home-health .tag');
+// Home live: its charts drawn from what it has seen since it opened, so it watches the traffic for a while first.
+let stopTraffic = liveTraffic();
+await go('/', '#home-flow .hf-box');
+await wait(30_000);
 await shot('home', 900);
 
 await go('/alerts', '.alert-row');
@@ -290,18 +348,25 @@ await go('/connections', 'table.grid tbody tr');
 await shot('connections', 720, 1820); // wide enough for every column and the row actions
 
 await go('/queries/example_top_films', '.subtabs');
+await page.locator('[data-subtab="run"]').click(); // a query opens on Metrics; this one shows Run
+await page.waitForSelector('.get-row');
 await shot('saved-queries');
 await page.locator('[data-subtab="history"]').click();
 await wait(700);
 await shot('saved-query-history');
 await page.locator('[data-subtab="flow"]').click(); // everything the API touches, with its last 24 hours
 await page.waitForSelector('section[aria-label="Tables"] .flow-node');
-// in full view: the sidebar, the list and the query's head out of the way, so every lane has room
-await page.getByRole('button', { name: 'Full view' }).click();
+// the cache's hit share and the database's queries a second, live: two reads of /metrics, 5 s apart
+await page.waitForSelector('section[aria-label="Cache"] .flow-node:has-text("hits")', { timeout: 20_000 });
+// it opens in full view: the sidebar, the list and the query's head out of the way, the board filling the rest - wide
+// enough for every lane at 90%, with its rate limits picked so the Inspector shows them
+await page.setViewportSize({ width: 2340, height: 1240 });
 await wait(900);
-await shot('saved-query-flow', 1000);
+await page.locator('.flow-node[data-id="rate"]').click();
+await shot('saved-query-flow', 1240, 2340);
 await page.keyboard.press('Escape');
 await wait(400);
+await stopTraffic();
 
 await page.getByRole('button', { name: /^More actions/ }).click();
 await page.getByRole('menuitem', { name: 'Move…' }).click();
@@ -317,23 +382,105 @@ await page.waitForSelector('#limits-save');
 await wait(500);
 await shot('query-limits', 900);
 
-// A query's result columns and their types (ADR 0034), on its SQL tab: what /openapi.json and MCP tell callers
+// Retiring it, filled in but not saved: a sunset and a successor, and the headers every answer would carry
+await page.locator('[data-subtab="lifecycle"]').click();
+await page.locator('#lifecycle-tab-retire').click();
+await page.check('#lifecycle-deprecated');
+await page.fill('#lifecycle-sunset', day(90));
+await page.fill('#lifecycle-successor', 'example_revenue_by_category');
+await blur();
+await wait(500);
+await shot('query-lifecycle', 1000);
+
+// The endpoint described: method and URL, how to sign in, formats, paging, parameters and the headers worth reading
+await page.locator('[data-subtab="connect"]').click();
+await page.waitForSelector('#connect-params');
+await wait(500);
+await shot('query-connect', 1240);
+
+// New collection: a name, its first queries picked from a table, and a key granted it at once - not created
+await go('/queries/new/collection', '#nc-name');
+await page.fill('#nc-name', 'store-ops');
+await page.getByRole('checkbox', { name: 'example_kpi_overdue', exact: true }).check();
+await page.getByRole('checkbox', { name: 'example_recent_rentals', exact: true }).check();
+await page.getByRole('checkbox', { name: 'Grant key example-dashboard' }).check();
+await page.getByRole('checkbox', { name: 'Grant role example-dashboard' }).check();
+await page.evaluate(() => {
+  document.querySelector('.nc-table')?.scrollTo(0, 0);
+  document.querySelector('.page-head')?.scrollIntoView({ block: 'start' });
+});
+await wait(600);
+await shot('new-collection', 1240);
+
+// A query's result columns and their types (ADR 0034), a section down the left of its SQL tab: what
+// /openapi.json and MCP tell callers
 await go('/queries/example_film_lookup', '.subtabs');
 await page.locator('[data-subtab="sql"]').click();
+await page.locator('#sql-tab-columns').click();
 await page.waitForSelector('#result-columns table');
-// from the Parameters heading just above, so the section's own heading and table are both in view
-await page
-  .locator('.sub-h', { hasText: 'Parameters' })
-  .first()
-  .evaluate((el) => el.scrollIntoView({ block: 'start' }));
 await wait(500);
 await shot('saved-query-columns', 900);
 
+// A query's flow, from its SQL: its tables and the columns read from each, its join and parameters, the query and its
+// result columns traced to where they come from - one pointed at, lighting the way it is made
+await go('/queries/example_top_films', '.subtabs');
+await page.locator('[data-subtab="sql"]').click();
+await page.locator('#sql-tab-flow').click();
+await page.waitForSelector('[data-qf="o:1"]');
+await wait(400);
+await page.locator('[data-qf="o:1"]').focus(); // focus lights it as pointing does, and stays while shot() moves the mouse
+await wait(400);
+await shot('saved-query-flow-sql', 980, 1900);
+
 await go('/catalog', '.cat-table tbody tr'); // API Catalog: every saved query as a row
 await shot('api-catalog', 860);
+// its Filters: two set (chips under the toolbar, kept in the URL), the panel open with each option's count
+await go('/catalog?status=Published&collection=examples-reporting', '.cat-chips');
+await page.getByRole('button', { name: 'Filters, 2 set' }).click();
+await wait(300);
+await shot('api-catalog-filters', 640);
+
+// API templates: the gallery - its Events kind - then one built from a table, its choices beside the SQL and
+// parameters they make
+await go('/templates', '.tp-card');
+await page.getByRole('tab', { name: /Events/ }).click();
+await wait(400);
+await shot('api-templates', 900);
+await go('/templates/search?connection=examples&table=rental', '.tp-sql');
+await page
+  .getByRole('combobox', { name: 'Add a related table' })
+  .selectOption({ label: 'film · by rental.film_id' });
+await page.getByRole('tab', { name: /^What a caller may filter on/ }).click(); // its choices are tabs
+await page
+  .getByRole('group', { name: 'Filters' })
+  .getByRole('checkbox', { name: 'rental.customer_id' })
+  .uncheck();
+await page.getByRole('group', { name: 'Filters' }).getByRole('checkbox', { name: 'film.category' }).check();
+await shot('api-template-search', 900);
+
+// API Designer, Build: the same choices as the templates, for any query - here totals per category over a join,
+// a filter the caller may give, ordered by a total - and the SQL it writes
+await go('/designer', '.cm-content');
+await pickConnection('examples');
+await page.getByRole('radio', { name: 'Build' }).click();
+const build = page.getByRole('group', { name: 'Build the query' });
+await build.getByRole('combobox', { name: 'Table', exact: true }).selectOption('rental');
+await build
+  .getByRole('combobox', { name: 'Add a related table' })
+  .selectOption({ label: 'film · by rental.film_id' });
+await build.getByRole('radio', { name: 'Totals' }).click();
+await build.getByRole('group', { name: 'Group by' }).getByRole('checkbox', { name: 'film.category' }).check();
+await build.getByRole('button', { name: '+ Add a total' }).click();
+await build.getByRole('combobox', { name: 'Total 2: what' }).selectOption('sum');
+await build.getByRole('combobox', { name: 'Add a filter' }).selectOption({ label: 'film.rating' });
+await build.getByRole('combobox', { name: 'Filter 1: value' }).selectOption('optional');
+await build.getByRole('combobox', { name: 'Add a sort' }).selectOption({ label: 'count' });
+await build.getByRole('combobox', { name: 'Sort 1: direction' }).selectOption('desc');
+await blur();
+await shot('api-designer-build', 1320);
 
 await go('/designer', '.cm-content');
-await page.selectOption('#run-connection', 'examples');
+await pickConnection('examples');
 await page.locator('.cm-content').first().click();
 await page.keyboard.press('Control+a');
 await page.keyboard.type(
@@ -342,10 +489,8 @@ await page.keyboard.type(
     'ORDER BY rentals DESC',
 );
 await page.keyboard.press('Escape'); // close the completion popup
-const side = page.locator('.runner-side');
-await side.getByRole('tab', { name: 'Settings' }).click();
-await page.fill('#run-params', '{"min_rentals": 5}');
-await side.getByRole('tab', { name: 'Schema' }).click();
+await page.fill('#run-param-min_rentals', '5');
+await page.locator('.runner-side').getByRole('tab', { name: 'Schema' }).click();
 await page.click('#run-button');
 await page.waitForSelector('table.rs tbody tr', { timeout: 15_000 });
 await shot('run-sql', 1180);
@@ -360,17 +505,32 @@ await go('/security-posture', '#posture-score'); // what could be safer, with wh
 await shot('security-posture', 1100);
 await go('/caching', 'h1');
 await shot('caching', 760);
-await go('/mcp?tab=tools', '#mcp-tools table tbody tr'); // the Tools tab
-await shot('mcp', 1240);
-await go('/metrics', '.stat-tiles');
+// MCP server: the Overview - the strip, agents' calls (the MCP process stopped above, so it isn't checked) - then the
+// Tools tab with one tool opened to its arguments and result
+await go('/mcp', '.mcp-overview .stat-tiles');
+await shot('mcp-overview', 1300);
+await go('/mcp?tab=tools', '#mcp-tools table tbody tr');
+await page.getByRole('button', { name: /example_film_lookup/ }).click();
+await shot('mcp', 1000);
+// Metrics: every API's runs over the last 24 hours - the APIs tab's table, the seeded traffic spread across them - and
+// the Live tab, this process's counters since it started (what /metrics serves to Prometheus)
+await go('/metrics?section=apis', '#metrics-apis tbody tr');
 await shot('metrics');
+await go('/metrics?section=live', '.stat-tiles');
+await shot('metrics-live');
+// Audit log: the hash chain strip, the tiles, entries by day - one change opened to its fields before and after
 await go('/audit-log', 'table.grid tbody tr');
+const changed = page
+  .locator('tr[data-seq]', { has: page.locator('.tag.act', { hasText: /^(update|set)_/ }) })
+  .first()
+  .locator('.audit-toggle');
+if (await changed.count()) await changed.click();
+await wait(400);
 await shot('audit-log', 1000);
 
 // The how-to guides' own shots (guide-NN-*.png, in how-to/NN-*.md): the forms, tabs and screens the tour above
 // doesn't show, each as the guide's step has it.
 const drawer = page.locator('#drawer');
-const blur = () => page.evaluate(() => document.activeElement?.blur());
 await go('/connections', 'table.grid tbody tr');
 await page.getByRole('button', { name: 'New connection' }).click();
 await page.waitForSelector('#c-db');
@@ -380,10 +540,16 @@ await page.fill('#c-host', 'orders-db.internal');
 await page.fill('#c-port', '5432');
 await page.fill('#c-user', 'reporting');
 await page.locator('#c-database').last().fill('orders');
+await blur();
+await page
+  .locator('.page-head')
+  .first()
+  .evaluate((el) => el.scrollIntoView({ block: 'start' }));
+await wait(300);
 await shot('guide-02-new-connection', 900);
 
 await go('/designer', '.cm-content');
-await page.selectOption('#run-connection', 'examples');
+await pickConnection('examples');
 await page.locator('.runner-side').getByRole('tab', { name: 'Schema' }).click();
 await page.locator('.runner-side').getByText('film', { exact: true }).first().click();
 await page.locator('.cm-content').first().click();
@@ -393,6 +559,20 @@ await page.keyboard.press('Escape'); // close the completion popup
 await wait(700);
 await shot('guide-11-schema-columns', 820);
 
+await go('/roles', 'table.grid tbody tr');
+await page.getByRole('button', { name: 'New role' }).first().click();
+await page.waitForSelector('#r-name');
+await page.fill('#r-name', 'partner');
+await page.getByRole('tab', { name: 'Limits' }).click(); // its sections are tabs
+await page.fill('#r-rate-limit', '100/minute');
+await blur();
+await page
+  .locator('.page-head')
+  .first()
+  .evaluate((el) => el.scrollIntoView({ block: 'start' }));
+await wait(300);
+await shot('guide-15-new-role', 900);
+
 await go('/api-keys', 'table.grid tbody tr');
 await page.getByRole('button', { name: 'New API key' }).first().click();
 await page.waitForSelector('#k-name');
@@ -400,6 +580,7 @@ await page.fill('#k-name', 'acme-reporting');
 await page.fill('#k-expires', day(90));
 await blur();
 await shot('guide-19-new-api-key', 900);
+await page.getByRole('tab', { name: 'Limits' }).click();
 await page.fill('#k-max-concurrent', '2');
 await page.fill('#k-query-timeout', '30');
 await page.fill('#k-max-rows', '5000');
@@ -408,6 +589,7 @@ await page.locator('#k-max-concurrent').evaluate((el) => el.scrollIntoView({ blo
 await blur();
 await wait(300);
 await shot('guide-52-key-limits', 900);
+await page.getByRole('tab', { name: 'Masking' }).click();
 await page.getByRole('button', { name: 'Add a masking rule' }).click();
 await page.getByLabel('Masked column 1').fill('customer.email');
 await page.getByLabel('Masking action 1').selectOption('mask');
@@ -428,7 +610,7 @@ await shot('guide-21-key-details', 1100);
 
 await go('/queries/example_rentals_since', '.subtabs');
 await page.locator('[data-subtab="connect"]').click();
-await page.getByRole('tablist', { name: 'Connect with' }).getByRole('tab', { name: 'CLI' }).click();
+await page.getByRole('tablist', { name: 'Connect with' }).getByRole('tab', { name: 'CLI export' }).click();
 await page.locator('.subtabs').evaluate((el) => el.scrollIntoView({ block: 'start' }));
 await wait(700);
 await shot('guide-31-cli-tab', 900);
@@ -442,8 +624,9 @@ await page.getByRole('button', { name: 'Runs' }).first().click();
 await page.waitForSelector('#export-runs tbody tr');
 await shot('guide-44-export-runs', 700);
 
-await go('/agents', 'table.grid tbody tr');
-await page.locator('table.grid tbody tr button').first().click();
+// Agents: the tiles, each agent with who it signs in as and how its failures split, rentals-assistant opened to its
+// Overview - its key, what it read, and its calls across the window
+await go('/agents?agent=rentals-assistant', '.agent-activity svg');
 await wait(700);
 await shot('guide-47-agents', 1000);
 
@@ -457,6 +640,12 @@ if (approvalId) {
 await go('/settings/general', '#settings-tabs');
 await wait(400);
 await shot('settings', 820);
+
+await go('/integrations/data', '.ig-logo svg');
+await shot('integrations', 900);
+// how an app calls a saved query: curl, Python, AI clients and Prometheus, filled in from the query's own parameters
+await go('/integrations/app?query=example_top_films', '.ca-grid pre');
+await shot('integrations-connect-app', 1000);
 
 await go('/help', '#help-docs');
 // How-to guides: the docs come from GitHub at the server's release tag, and the guides change least between releases
@@ -474,8 +663,11 @@ await context.addInitScript(() => {
     // storage unavailable
   }
 });
-await go('/', '#home-health .tag');
+stopTraffic = liveTraffic();
+await go('/', '#home-flow .hf-box');
+await wait(30_000);
 await shot('home-dark', 900);
+await stopTraffic();
 
 // Workspaces (ADR 0023) - last, since a second workspace puts the switcher in every screen's sidebar: one for the
 // payments team, its lead an owner there and nothing on the server, a developer beside her.
@@ -508,6 +700,37 @@ await go('/workspaces', '#workspaces-table tr[data-name="payments"]');
 await page.locator('#workspaces-table tr[data-name="payments"]').click();
 await page.waitForSelector('#workspace-members tr[data-name="bea"]');
 await shot('workspaces', 820);
+
+// New workspace (guide 60): its members tab, a workspace-only administrator made its owner
+await call('POST', '/api/v1/administrators', { name: 'farah', role: null, email: 'farah@corp.example' });
+await go('/workspaces/new', '#w-name');
+await page.fill('#w-name', 'risk');
+await page.fill('#w-description', 'Fraud and risk analytics');
+await page.getByRole('tab', { name: /^Members/ }).click();
+await page.getByLabel('Role of farah').selectOption('owner');
+await page.getByLabel('Role of dmitri').selectOption('developer');
+await blur();
+await wait(300);
+await shot('guide-60-new-workspace', 900);
+
+// New administrator (guide 43): no server-wide role, a role in two workspaces - what that lets them do, area by area
+await go('/administrators/new', '#a-name');
+await page.fill('#a-name', 'grace');
+await page.fill('#a-email', 'grace@corp.example');
+await page.getByRole('tab', { name: /^Server-wide role/ }).click();
+await page.getByRole('radio', { name: /^None - workspaces only/ }).check();
+await page.getByRole('tab', { name: /^Workspaces/ }).click();
+await page.getByLabel('Role in payments').selectOption('developer');
+await page.getByLabel('Role in catalogue').selectOption('auditor');
+await page.getByRole('tab', { name: 'What they can do' }).click();
+await blur();
+await wait(300);
+await shot('guide-43-new-administrator', 1000);
+await page.getByRole('tab', { name: /^Data access/ }).click();
+await page.waitForSelector('table[aria-label="Databases they can query"] .mono');
+await blur();
+await wait(300);
+await shot('guide-43-new-administrator-data', 900);
 
 // Signed out: the sign-in page, in a tab with no key - the operating system's light and dark.
 for (const [name, colorScheme] of [

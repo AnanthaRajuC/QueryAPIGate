@@ -49,7 +49,7 @@ RUN target="$(cat /target)" \
 # install below), Tk and Tcl with tkinter, IDLE and turtledemo, and libpython3.13.so, which the statically linked
 # interpreter doesn't load.
 FROM ghcr.io/astral-sh/uv:0.13.8@sha256:5cc1805e2426484abca4ad46ea783bab281fdb225fd82d8ce6d66a81254bac85 AS uv
-FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS python
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS python
 COPY --from=uv /uv /usr/local/bin/uv
 RUN UV_PYTHON_INSTALL_DIR=/tmp/python uv python install 3.13 \
     && mv /tmp/python/cpython-3.13.* /opt/python \
@@ -60,7 +60,7 @@ RUN UV_PYTHON_INSTALL_DIR=/tmp/python uv python install 3.13 \
 
 # Stage 4: the image, on the Debian release the data plane is built on. ca-certificates, netbase and tzdata are the
 # three packages the official python image adds to this base; Python's ssl reads ca-certificates' /etc/ssl/certs.
-FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates netbase tzdata \

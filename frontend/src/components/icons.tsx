@@ -117,6 +117,17 @@ export function KeyIcon() {
   );
 }
 
+/** A workspace: three stacked layers, as the top bar's workspace chip draws it. */
+export function WorkspaceIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="m12 3 9 4.5-9 4.5-9-4.5Z" />
+      <path d="m3 12 9 4.5 9-4.5" />
+      <path d="m3 16.5 9 4.5 9-4.5" />
+    </svg>
+  );
+}
+
 export function EyeIcon() {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true">

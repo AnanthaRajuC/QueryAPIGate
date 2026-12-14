@@ -28,7 +28,7 @@ import re
 
 import yaml
 
-from . import apikeys, db, definitions, descriptions, destinations, exports, scope, store, webhooks
+from . import apikeys, connsecrets, db, definitions, descriptions, destinations, exports, scope, store, webhooks
 from . import params as param_rules
 from .errors import ApiError
 from .services import access
@@ -50,14 +50,15 @@ _VAR_UNSAFE_RE = re.compile(r'[^A-Z0-9]+')
 _QUERY_FIELDS = frozenset({'name', 'description', 'author', 'tags', 'query_type', 'sql', 'connection_name',
                            'parameters', 'cache_ttl', 'columns', 'agent_writes', 'max_affected_rows', 'collection',
                            'mask', 'mcp', 'record_parameters', 'mongo_collection', 'mongo_filter', 'mongo_projection',
-                           'mongo_sort', 'column_types', 'keyset', *query_service.QUERY_LIMIT_FIELDS,
+                           'mongo_sort', 'column_types', 'keyset', 'steps', 'result', *query_service.QUERY_LIMIT_FIELDS,
                            *query_service.LIFECYCLE_FIELDS})
 # What a saved query's definition is compared on - its v1 shape (query_service.to_version()), less what isn't its
 # definition (version, status, timestamps) and `author`, compared only when the file gives one - as `mask` and `mcp`
 # are: a file that leaves them out keeps the query's own (_KEPT_UNLESS_GIVEN), so a file written before it could hold
 # them never takes a query's masking off or puts it back on MCP. A query's own limits likewise: a file that leaves them
 # out never lifts the limits protecting a database (null clears one).
-_QUERY_COMPARED = ('description', 'tags', 'query_type', 'sql', 'mongo', 'connection_name', 'parameters', 'cache_ttl',
+_QUERY_COMPARED = ('description', 'tags', 'query_type', 'sql', 'steps', 'result', 'mongo', 'connection_name',
+                   'parameters', 'cache_ttl',
                    'columns', 'column_types', 'agent_writes', 'max_affected_rows', 'mask', 'mcp', 'keyset',
                    'record_parameters', *query_service.QUERY_LIMIT_FIELDS, *query_service.LIFECYCLE_FIELDS)
 # whether history keeps parameter values too: a file written before it existed never switches it off
@@ -214,6 +215,7 @@ def _connection_from_file(where, entry, problems):
     fields.setdefault('active', True)
     problems.check(where, store.refuse_server_settings, fields)
     problems.check(where, store.refuse_store_access, fields)
+    problems.check(where, connsecrets.refuse_masks, fields)
     return {k: v for k, v in fields.items() if v is not None}
 
 
@@ -558,6 +560,15 @@ def _changes(before, after, ignore=()):
             if before.get(field) != after.get(field)}
 
 
+def _without_secrets(changes):
+    """A connection's changes with a secret in one hidden - a JDBC URL's password, say - as everywhere it's shown."""
+    out = {}
+    for field, change in changes.items():
+        shown = {way: connsecrets.mask_details({field: value})[field] for way, value in change.items()}
+        out[field] = shown if shown['from'] != shown['to'] else {'from': CHANGED, 'to': CHANGED}
+    return out
+
+
 def _key_fields(key):
     """A key flattened for comparing: its grants, `active`, `expires_at` and whether its secret changes."""
     return {**(key['grants'] or {}), 'active': key['active'], 'expires_at': key['expires_at']}
@@ -659,11 +670,14 @@ def _change(kind, name, before, after, prune_items=False):
         return {'kind': kind, 'name': name, 'action': 'update' if before else 'create', 'fields': found,
                 'notes': notes}
     if before is None:
+        found = _changes({}, after, ignore=ignore)
         return {'kind': kind, 'name': name, 'action': 'create', 'notes': notes,
-                'fields': _changes({}, after, ignore=ignore)}
+                'fields': _without_secrets(found) if kind == 'connections' else found}
     found = _changes(before, after, ignore=ignore)
     if not found:
         return None
+    if kind == 'connections':
+        found = _without_secrets(found)
     if found.get('password', {}).get('from') == SECRET and _env_ref(found['password']['to']):
         notes.append(f"the password moves out of the store: set {found['password']['to'][2:-1]} where the server "
                      'runs first')
@@ -859,7 +873,7 @@ def _apply_query(change, entry, after, before, actor, digest):
         previous = store.set_collection(name, after['collection'])
         store.record_audit(actor, 'move_query', name, {
             'collection': {'from': previous, 'to': after['collection']},
-            'keys_gaining_access': access_change['keys']['gain'], 'keys_losing_access': access_change['keys']['lose']})
+            **collection_admin.audited_access(access_change)})
 
 
 def _apply_role(change, entry, after, before, actor, digest):
@@ -1030,6 +1044,21 @@ def _secret(value, owner, variable, variables):
     return '${' + variable + '}'
 
 
+def _without_secret(field, value, connection, variables):
+    """A connection's field or option as the file holds it: a secret in it - a JDBC URL's password - becomes a reference
+    too, as _secret() makes one of a password. Only in text: a reference inside a list or an object isn't expanded."""
+    if not isinstance(value, str) or field in ('name', 'db', 'password'):
+        return value
+    made = []
+
+    def reference(secret):
+        made.append(secret)
+        number = (str(len(made)),) if len(made) > 1 else ()
+        return _secret(secret, f'connection {connection}', _variable(connection, field, *number), variables)
+
+    return connsecrets.mask(field, value, reference)
+
+
 def _without_defaults(grants):
     """A grant as written in a file: every field left at the API's default dropped - but `connections`, whose
     default is every connection, always kept."""
@@ -1061,6 +1090,10 @@ def _query_entry(name, content):
     if shape['query_type'] == 'mongo':
         entry['query_type'] = 'mongo'
         entry.update(shape['mongo'])
+    elif shape['steps']:  # ADR 0040
+        entry['steps'] = shape['steps']
+        if data.get('result'):
+            entry['result'] = data['result']
     else:
         entry['sql'] = shape['sql']
     if data.get('query_parameters'):
@@ -1104,6 +1137,8 @@ def export(kinds=KINDS, examples=False):
                           and k != 'password'})
             options = {k: v for k, v in sorted(details.items())
                        if k not in (*entry, *connections.TOP_FIELDS, 'created_at', 'updated_at', 'example')}
+            for fields in (entry, options):
+                fields.update({k: _without_secret(k, v, name, variables) for k, v in fields.items()})
             if options:
                 entry['options'] = options
             doc['connections'].append(entry)

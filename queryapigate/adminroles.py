@@ -67,7 +67,8 @@ DATA_ROLES = {'owner', 'admin', 'developer'}
 
 OPERATIONS = {
     'v1.list_queries': 'queries.read', 'v1.get_query': 'queries.read', 'v1.query_history': 'queries.read',
-    'v1.query_stats': 'queries.read', 'v1.get_version': 'queries.read', 'v1.version_flow': 'queries.read',
+    'v1.query_stats': 'queries.read', 'v1.query_metrics': 'queries.read', 'v1.get_version': 'queries.read',
+    'v1.version_flow': 'queries.read',
     'v1.list_collections': 'queries.read',
     'v1.collection_postman': 'queries.read', 'v1.examples_status': 'queries.read',
     'v1.create_query': 'queries.write', 'v1.update_query': 'queries.write', 'v1.delete_query': 'queries.write',
@@ -103,9 +104,12 @@ OPERATIONS = {
     'v1.list_alerts': 'observe', 'v1.list_audit': 'observe', 'v1.search_history': 'observe',
     'v1.verify_audit': 'observe', 'v1.audit_delivery': 'observe',
     'v1.list_instances': 'observe', 'v1.agent_usage': 'observe', 'v1.quota_usage': 'observe',
+    'v1.run_metrics': 'observe',
     'v1.list_write_requests': 'writes.approve', 'v1.get_write_request': 'writes.approve',
     'v1.approve_write_request': 'writes.approve', 'v1.reject_write_request': 'writes.approve',
-    'v1.mcp_status': 'observe', 'v1.mcp_tools': 'observe',
+    'v1.mcp_status': 'observe', 'v1.mcp_tools': 'observe', 'v1.mcp_server_settings': 'observe',
+    # whose grants they read: as reading the key or role is
+    'v1.api_key_mcp_tools': 'access.read', 'v1.role_mcp_tools': 'access.read',
     'v1.get_settings': 'settings.read', 'v1.rekey': 'secrets.rotate',
     'v1.list_administrators': 'admins.read', 'v1.get_administrator': 'admins.read',
     'v1.create_administrator': 'admins.write', 'v1.update_administrator': 'admins.write',

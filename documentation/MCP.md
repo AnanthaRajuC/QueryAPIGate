@@ -146,7 +146,7 @@ registers the client. QueryAPIGate never sees a password.
 | `QUERYAPIGATE_MCP_SCOPE` | `queryapigate.mcp` | The scope a token must carry. |
 | `QUERYAPIGATE_MCP_ROLE` | unset | The role every agent signed in this way gets... |
 | `QUERYAPIGATE_MCP_ROLE_CLAIM` | unset | ...or the token claim naming its role (a string or a list; the first existing role wins). |
-| `QUERYAPIGATE_MCP_WORKSPACE_CLAIM` | `QUERYAPIGATE_JWT_WORKSPACE_CLAIM`'s | The token claim naming the [workspace](API.md#workspaces) the agent belongs to (experimental, as workspaces are); its role is that workspace's. Neither set, every agent is in the default workspace. |
+| `QUERYAPIGATE_MCP_WORKSPACE_CLAIM` | `QUERYAPIGATE_JWT_WORKSPACE_CLAIM`'s | The token claim naming the [workspace](API.md#workspaces) the agent belongs to; its role is that workspace's. Neither set, every agent is in the default workspace. |
 
 Set the first two, and a role, to turn it on; anything half-set, or not `https://` (except `localhost`), stops
 startup. Then:
@@ -223,14 +223,22 @@ listed as a tool with `readOnlyHint: false` and `destructiveHint: true`. `execut
 - **`max_affected_rows`** (default 1) - the write runs in a transaction, rolled back when it changed more rows
   (`too_many_rows_affected`, nothing changed). On MySQL, keep these queries on InnoDB tables: a MyISAM table can't be
   rolled back.
-- What it returns (`RETURNING`) is masked like any read. Every request is kept 30 days (`GET /api/v1/write-requests`);
+- **A query with steps** ([experimental, ADR 0040](API.md#query-steps)) can be a write tool too: every step runs in
+  one transaction, each step that writes is an `INSERT`, `UPDATE` or `DELETE` and nothing else (an `INSERT` alone for
+  `"insert"`), and each is held to its own `max_affected_rows` - 1 row when it has none, or its list's `max_items` for
+  a `for_each` step. The approver sees every step, and `rows_affected` adds up what they changed. A steps query whose
+  steps all read is an ordinary tool.
+- What it returns (`RETURNING`) is masked like any read. Every request is kept 30 days (`GET /api/v1/write-requests`, with `counts`: how many are in each status);
   the run is in history with `request` and `approved_by`; approvals and rejections are in the audit log.
 - `QUERYAPIGATE_CONSOLE_URL` (`https://data.example.com`) makes `approve_at` a full link; without it, it's the Console
   path.
 - **In the Console:** **Observability → Approvals**, with a count of the writes waiting on the tab, and on
-  **Observability** in the sidebar while no alert is open; the link an agent is given opens its request there - the
-  agent, the SQL, the exact arguments, the row ceiling, when it expires - with **Approve** and **Reject** (and a
-  reason). The `writes_awaiting_approval` alert says when writes are waiting, and the Agents screen counts each
+  **Observability** in the sidebar while no alert is open. Tabs by status with their counts (`?status=`), narrowed to
+  one agent or tool (`?agent=`, `?query=`); each row has the agent (flagged when it is the shared admin key or an
+  administrator's token), the tool and what it changes, the arguments, and the time left or what became of it. The
+  link an agent is given opens its request there - where it stands, who asked, what it changes and the row ceiling,
+  the SQL with the arguments read in place, each argument against its rule, what happened when - with **Approve** and
+  **Reject** (and a reason). The `writes_awaiting_approval` alert says when writes are waiting, and the Agents screen counts each
   agent's write requests by how they ended.
 - **Four eyes:** a write is never approved by the credential that asked for it (`own_write`) - give agents their own
   keys. An agent with 100 writes waiting is refused more (`too_many_pending_writes`).
@@ -288,11 +296,14 @@ answer. The first text block stays pure JSON. A caller-supplied `page_size` smal
 The OAuth settings are under [Sign-in for AI clients](#sign-in-for-ai-clients-oauth).
 
 These show up as a read-only "MCP server" section on the Console's Settings screen (BACKLOG #54) - the effective
-value and whether it's the default, same as every other setting there. The Console also has a dedicated **MCP**
-screen (in the sidebar) for the operational view, in three tabs: **Connect a client** shows the URL and header a
-client needs, **Reachability → Check now** tries a TCP connection to that port on `127.0.0.1` (only when asked -
-`GET /api/v1/mcp/status`), and **Tools** lists what `tools/list` returns in the current workspace
-(`GET /api/v1/mcp/tools`). Both are worked out by the
-REST server: the check only says whether *something* listens on that port on the same host, and the settings shown
-are the REST server's - an MCP process started with different variables isn't reflected. See
+value and whether it's the default, same as every other setting there. The Console also has a dedicated **MCP
+server** screen (in the sidebar) for the operational view. Above its tabs, a strip: the URL clients connect to, how
+agents sign in, the row cap and whether tools can write (`GET /api/v1/mcp/server`), and **Check now**, which connects to
+the MCP port on `127.0.0.1` and asks its `/health` for the version (only when asked - `GET /api/v1/mcp/status`). Then
+three tabs: **Overview** (agents' calls over 24 hours, 7 or 30 days, why calls failed, the tools by collection),
+**Tools** (what `tools/list` returns in the current workspace, `GET /api/v1/mcp/tools` - or, with **See as**, to one
+key or role, `GET /api/v1/api-keys/<name>/mcp-tools` and `/roles/<name>/mcp-tools` - each opening to its typed
+arguments and result columns) and **Connect a client** (snippets for Claude Code, an mcpServers file, VS Code and
+curl). All are worked out by the REST server: the check only reaches the same host, and the settings shown are the
+REST server's - an MCP process started with different variables isn't reflected. See
 [Check the MCP server from the Console](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/how-to/27-check-the-mcp-server-from-the-console.md).

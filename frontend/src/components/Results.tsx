@@ -5,9 +5,12 @@ import { usePrefValues } from '@/app/prefs';
 import { grouped } from '@/lib/numbers';
 
 import { ChartPanel, numericColumns } from './ChartPanel';
+import { SideTabs } from './SideTabs';
 
 // A query response as the classic UI shows it (ui.py execute()/renderResponse()/renderTable()/pager()): the result
-// bar (status, rows, range, format, time), the pager, Headers/Copy/Download/Copy as TSV, and the rows table.
+// bar (status, rows, range, format, time), the pager, Headers/Copy/Download/Copy as TSV, and the rows table. Laid out
+// 'side' (a query's Run tab), the rows, headers and chart are tabs down the left, as the SQL tab's sections are, with
+// Copy, Download and Copy as TSV listed under them.
 
 const EXT: Record<string, string> = {
   json: 'json',
@@ -121,6 +124,7 @@ export function Results({
   curl,
   panelProps,
   layout = 'panel',
+  formats,
 }: {
   result: ResultData | null;
   running: boolean;
@@ -128,16 +132,20 @@ export function Results({
   onPage: (page: number) => void;
   onPageSize: (size: number) => void;
   /** 'drawer': a stored response shown as-is (the Caching screen's cache entry) - the status bar above the results
-   * panel, with no pager and no timing, as ui.py renderResponse() lays it out when given neither. */
-  layout?: 'panel' | 'drawer';
+   * panel, with no pager and no timing, as ui.py renderResponse() lays it out when given neither. 'side': the
+   * views (rows, headers, chart) as tabs down the left and the actions listed under them (a query's Run tab). */
+  layout?: 'panel' | 'drawer' | 'side';
   /** An ad-hoc run's equivalent curl command - adds "Copy as curl" (ui.py asCurl). */
   curl?: string;
   /** id/className for the panel, where a screen's own CSS targets it (the API Designer's #run-results-panel). */
   panelProps?: { id?: string; className?: string };
+  /** The format as a choice in the bar, which runs again in the one picked (the API Designer's). */
+  formats?: { options: string[]; onChange: (format: string) => void };
 }) {
   const { toast } = useFeedback();
   const [showHeaders, setShowHeaders] = useState(false);
   const [showChart, setShowChart] = useState(false);
+  const [view, setView] = useState<ResultView>('rows');
   const drawer = layout === 'drawer';
   const frame = (bar: ReactNode, body: ReactNode) =>
     drawer ? (
@@ -201,103 +209,197 @@ export function Results({
   const payload = rows ? JSON.stringify(rows, null, 2) : (result.text ?? null);
   const offset = (result.page - 1) * result.size;
   const base = `${filename}${result.page > 1 ? '-p' + result.page : ''}`;
-  return frame(
-    <>
-      <span className="stat">
-        <span>
-          <b className="stat-ok">{result.status}</b>
-          {result.statusText ? ' ' + result.statusText : ''}
-        </span>
-        {rows ? (
-          <span>
-            <b>{rows.length}</b>
-            {rows.length === 1 ? ' row' : ' rows'}
-          </span>
-        ) : null}
-        {rows && rows.length ? <span>{`rows ${offset + 1}–${offset + rows.length}`}</span> : null}
-        <span>{result.format}</span>
-        {drawer ? null : <span>{result.elapsed} ms</span>}
+  const chartable = Boolean(rows && rows.length > 0 && numericColumns(rows, columnsOf(rows)).length > 0);
+  const stat = (
+    <span className="stat">
+      <span>
+        <b className="stat-ok">{result.status}</b>
+        {result.statusText ? ' ' + result.statusText : ''}
       </span>
-      <span className="spacer" />
-      {drawer ? null : (
-        <Pager
-          page={result.page}
-          size={result.size}
-          hasMore={result.hasMore}
-          onPage={onPage}
-          onPageSize={onPageSize}
-        />
-      )}
-      <button type="button" className="btn sm ghost" onClick={() => setShowHeaders((s) => !s)}>
-        Headers
-      </button>
-      {payload !== null && (
-        <>
-          <button type="button" className="btn sm ghost" onClick={() => copyText(payload, toast)}>
-            Copy
-          </button>
-          <button
-            type="button"
-            className="btn sm ghost"
-            onClick={() =>
+      {rows ? (
+        <span>
+          <b>{rows.length}</b>
+          {rows.length === 1 ? ' row' : ' rows'}
+        </span>
+      ) : null}
+      {rows && rows.length ? <span>{`rows ${offset + 1}–${offset + rows.length}`}</span> : null}
+      {formats ? null : <span>{result.format}</span>}
+      {drawer ? null : <span>{result.elapsed} ms</span>}
+    </span>
+  );
+  const formatChoice = formats && (
+    <select
+      aria-label="Format"
+      className="res-format"
+      value={result.format}
+      title="Run again in another format"
+      onChange={(e) => formats.onChange(e.target.value)}
+    >
+      {formats.options.map((f) => (
+        <option key={f} value={f}>
+          {f}
+        </option>
+      ))}
+    </select>
+  );
+  const pager = drawer ? null : (
+    <Pager
+      page={result.page}
+      size={result.size}
+      hasMore={result.hasMore}
+      onPage={onPage}
+      onPageSize={onPageSize}
+    />
+  );
+  // what can be done with the response, in the bar or (side) listed under the views
+  const actions: { id: ActionId; label: string; run: () => void }[] = [
+    ...(payload !== null
+      ? [
+          { id: 'copy' as const, label: 'Copy', run: () => copyText(payload, toast) },
+          {
+            id: 'download' as const,
+            label: 'Download',
+            run: () =>
               download(
                 new Blob([payload], { type: result.contentType || 'text/plain' }),
                 `${base}.${EXT[result.format] || 'txt'}`,
-              )
-            }
+              ),
+          },
+        ]
+      : []),
+    ...(rows ? [{ id: 'tsv' as const, label: 'Copy as TSV', run: () => copyText(toTsv(rows), toast) }] : []),
+    ...(curl ? [{ id: 'curl' as const, label: 'Copy as curl', run: () => copyText(curl, toast) }] : []),
+  ];
+  const content = rows ? (
+    <RowsTable rows={rows} offset={offset} />
+  ) : result.text !== undefined ? (
+    <pre className="res-pre">{result.text}</pre>
+  ) : result.blob ? (
+    <div className="res-note">
+      Downloaded <code>{`${base}.${EXT[result.format] || 'bin'}`}</code> (
+      {result.blob.size < 1024 ? `${result.blob.size} B` : `${(result.blob.size / 1024).toFixed(1)} KB`})
+      <button
+        type="button"
+        className="btn sm"
+        onClick={() => download(result.blob!, `${base}.${EXT[result.format] || 'bin'}`)}
+      >
+        Download again
+      </button>
+    </div>
+  ) : null;
+  const headersTable = (
+    <table className="grid">
+      <tbody>
+        {result.headers.map(([k, v]) => (
+          <tr key={k}>
+            <td className="mono dim">{k}</td>
+            <td className="mono">{v}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+
+  if (layout === 'side') {
+    const views: { id: ResultView; label: string; count?: number }[] = [
+      { id: 'rows', label: rows ? 'Rows' : result.blob ? 'File' : 'Response', count: rows?.length },
+      { id: 'headers', label: 'Headers', count: result.headers.length },
+      ...(chartable ? [{ id: 'chart' as const, label: 'Chart' }] : []),
+    ];
+    const shown = views.some((x) => x.id === view) ? view : 'rows';
+    return (
+      <div id={panelProps?.id} className={'panel res-side-panel ' + (panelProps?.className ?? '')}>
+        <div className="resbar">
+          {stat}
+          <span className="spacer" />
+          {formatChoice}
+          {pager}
+        </div>
+        <div className="vtabbed res-tabbed">
+          <div className="res-side">
+            <SideTabs
+              label="Result"
+              prefix="res"
+              tabs={views.map((x) => ({ ...x, icon: <ResultIcon id={x.id} /> }))}
+              active={shown}
+              onSelect={setView}
+            />
+            {actions.length > 0 && (
+              <div className="vtabs res-actions" role="group" aria-label="Result actions">
+                {actions.map((a) => (
+                  <button key={a.id} type="button" onClick={a.run}>
+                    <span className="vtab-icon">
+                      <ResultIcon id={a.id} />
+                    </span>
+                    <span className="vtab-label">{a.label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          <section
+            className="res-view"
+            id={`res-${shown}`}
+            role="tabpanel"
+            aria-labelledby={`res-tab-${shown}`}
           >
-            Download
-          </button>
-        </>
-      )}
-      {rows && (
-        <button type="button" className="btn sm ghost" onClick={() => copyText(toTsv(rows), toast)}>
-          Copy as TSV
+            {shown === 'rows' && content}
+            {shown === 'headers' && <div className="panel res-headers">{headersTable}</div>}
+            {shown === 'chart' && rows && <ChartPanel rows={rows} cols={columnsOf(rows)} />}
+          </section>
+        </div>
+      </div>
+    );
+  }
+
+  return frame(
+    <>
+      {stat}
+      <span className="spacer" />
+      {formatChoice}
+      {pager}
+      <button type="button" className="btn sm ghost" onClick={() => setShowHeaders((s) => !s)}>
+        Headers
+      </button>
+      {actions.map((a) => (
+        <button key={a.id} type="button" className="btn sm ghost" onClick={a.run}>
+          {a.label}
         </button>
-      )}
-      {curl && (
-        <button type="button" className="btn sm ghost" onClick={() => copyText(curl, toast)}>
-          Copy as curl
-        </button>
-      )}
-      {rows && rows.length > 0 && numericColumns(rows, columnsOf(rows)).length > 0 && (
+      ))}
+      {chartable && (
         <button type="button" className="btn sm ghost" onClick={() => setShowChart((s) => !s)}>
           Chart
         </button>
       )}
     </>,
     <>
-      {rows ? (
-        <RowsTable rows={rows} offset={offset} />
-      ) : result.text !== undefined ? (
-        <pre className="res-pre">{result.text}</pre>
-      ) : result.blob ? (
-        <div className="res-note">
-          Downloaded <code>{`${base}.${EXT[result.format] || 'bin'}`}</code> (
-          {result.blob.size < 1024 ? `${result.blob.size} B` : `${(result.blob.size / 1024).toFixed(1)} KB`})
-          <button
-            type="button"
-            className="btn sm"
-            onClick={() => download(result.blob!, `${base}.${EXT[result.format] || 'bin'}`)}
-          >
-            Download again
-          </button>
-        </div>
-      ) : null}
+      {content}
       {showChart && rows && rows.length > 0 && <ChartPanel rows={rows} cols={columnsOf(rows)} />}
       <div className="panel headers-panel" hidden={!showHeaders}>
-        <table className="grid">
-          <tbody>
-            {result.headers.map(([k, v]) => (
-              <tr key={k}>
-                <td className="mono dim">{k}</td>
-                <td className="mono">{v}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        {headersTable}
       </div>
     </>,
+  );
+}
+
+type ResultView = 'rows' | 'headers' | 'chart';
+type ActionId = 'copy' | 'download' | 'tsv' | 'curl';
+
+/** The side layout's icons: a view's, or an action's. */
+function ResultIcon({ id }: { id: ResultView | ActionId }) {
+  const d = {
+    rows: 'M3 4h18v16H3zM3 9h18M3 14.5h18M9 9v11',
+    headers: 'M4 6h16M4 12h10M4 18h13',
+    chart: 'M4 20V4M4 20h16M8 16v-4M12 16V8M16 16v-6',
+    copy: 'M9 9h11v11H9zM5 15V6a2 2 0 0 1 2-2h9',
+    download: 'M12 4v11M7 10l5 5 5-5M5 20h14',
+    tsv: 'M3 5h18v14H3zM9 5v14M15 5v14M13 12h-2',
+    curl: 'M4 6l5 6-5 6M12 18h8',
+  }[id];
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d={d} />
+    </svg>
   );
 }
 
@@ -353,27 +455,6 @@ function Pager({
       </select>
     </div>
   );
-}
-
-export function widestColumn(rows: Record<string, unknown>[]) {
-  const cols = columnsOf(rows);
-  if (!cols.length || !rows.length) return null;
-  let best: { column: string; maxLen: number } | null = null;
-  for (const c of cols) {
-    let max = 0;
-    for (const r of rows) {
-      const v = r?.[c];
-      const len =
-        v === null || v === undefined
-          ? 0
-          : typeof v === 'object'
-            ? JSON.stringify(v).length
-            : String(v).length;
-      if (len > max) max = len;
-    }
-    if (!best || max > best.maxLen) best = { column: c, maxLen: max };
-  }
-  return best;
 }
 
 export function RowsTable({ rows, offset = 0 }: { rows: Record<string, unknown>[]; offset?: number }) {

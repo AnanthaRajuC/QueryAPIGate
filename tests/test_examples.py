@@ -299,6 +299,81 @@ class LoadTests(ExamplesTestCase):
             examples.load(FIXED_NOW)
 
 
+class ScenarioLoadTests(ExamplesTestCase):
+    """The Console's templates gallery loads one scenario at a time: each brings what it needs and no more, and
+    loading the rest later completes them."""
+
+    def test_every_scenario_name_is_in_the_spec(self):
+        from queryapigate import v1_spec
+        self.assertEqual(v1_spec.EXAMPLE_SCENARIOS, tuple(examples.scenario_names()))
+
+    def test_one_scenario_brings_its_queries_role_and_key_alone(self):
+        added = examples.load(FIXED_NOW, scenarios=['examples-partner'])
+        partner = examples.SCENARIOS['examples-partner']
+        self.assertEqual(sorted(added['queries']), sorted(q['name'] for q in partner['queries']))
+        self.assertEqual(added['roles'], [partner['role']['name']])
+        self.assertEqual(sorted(added['key_secrets']), [partner['role']['name']])
+        self.assertTrue(added['connection'])
+        self.assertFalse(added['workspace']['workspace'])
+        self.assertEqual(added['admin_tokens'], {})
+        state = examples.status()
+        self.assertEqual((state['loaded'], state['partial']), (False, True))
+        self.assertEqual(state['scenarios'], ['examples-partner'])
+        self.assertIsNone(state['workspace'])
+
+    def test_the_executive_role_brings_the_two_collections_it_spans(self):
+        added = examples.load(FIXED_NOW, scenarios=['example-executive'])
+        executive = examples.EXTRA_ROLES[0]
+        self.assertEqual(executive['name'], 'example-executive')
+        self.assertEqual(sorted(added['roles']),
+                         sorted([examples.SCENARIOS[c]['role']['name'] for c in executive['collections']]
+                                + [executive['name']]))
+        self.assertEqual(examples.status()['scenarios'], [*executive['collections'], executive['name']])
+
+    def test_the_workspace_alone_makes_no_default_connection(self):
+        added = examples.load(FIXED_NOW, scenarios=[examples.WORKSPACE])
+        self.assertFalse(added['connection'])
+        self.assertEqual(added['queries'], [])
+        self.assertTrue(added['workspace']['workspace'])
+        self.assertEqual(sorted(added['admin_tokens']), sorted(examples.MEMBER_NAMES))
+        self.assertNotIn(examples.CONNECTION, store.read_connections())
+        self.assertEqual(examples.status()['scenarios'], [examples.WORKSPACE])
+
+    def test_loading_the_rest_completes_them_without_new_versions(self):
+        examples.load(FIXED_NOW, scenarios=['examples-dashboard'])
+        again = examples.load(FIXED_NOW, scenarios=['examples-dashboard'])
+        self.assertFalse(examples.added_anything(again))
+        rest = examples.load(FIXED_NOW)
+        self.assertNotIn('example-dashboard', rest['roles'])
+        state = examples.status()
+        self.assertTrue(state['loaded'])
+        self.assertFalse(state['partial'])
+        self.assertEqual(state['scenarios'], examples.scenario_names())
+        for file in store.list_saved():
+            self.assertEqual([v['version'] for v in file['versions']], [1], file['filename'])
+
+    def test_an_unknown_scenario_is_a_400_and_changes_nothing(self):
+        with self.assertRaises(ApiError) as caught:
+            examples.load(FIXED_NOW, scenarios=['examples-partner', 'nope'])
+        self.assertEqual((caught.exception.status, caught.exception.code), (400, 'invalid_body'))
+        self.assertIn('nope', caught.exception.message)
+        self.assertEqual(store.read_connections(), {})
+        self.assertEqual(apikeys.list_roles(), {})
+
+    def test_a_conflict_elsewhere_still_stops_one_scenario(self):
+        # The examples go in and come out together, so a name held by something of yours stops any of them.
+        self.save_user_query('example_top_films')
+        with self.assertRaises(ApiError) as caught:
+            examples.load(FIXED_NOW, scenarios=['examples-partner'])
+        self.assertEqual(caught.exception.status, 409)
+
+    def test_unload_removes_a_single_scenario(self):
+        examples.load(FIXED_NOW, scenarios=['examples-export'])
+        examples.unload()
+        state = examples.status()
+        self.assertEqual((state['loaded'], state['partial'], state['scenarios']), (False, False, []))
+
+
 class UnloadTests(ExamplesTestCase):
     def test_unload_removes_exactly_the_examples(self):
         self.save_user_query('mine', 'my-group')
@@ -314,8 +389,9 @@ class UnloadTests(ExamplesTestCase):
         self.assertEqual(apikeys.list_keys(), {})
         self.assertFalse(os.path.exists(os.path.join(self.home, examples.DB_FILE)))
         self.assertEqual(store.collection_members(), {'my-group': ['mine']})
-        self.assertEqual(examples.status(), {'loaded': False, 'partial': False, 'connection': None, 'queries': [],
-                                             'roles': [], 'keys': [], 'collections': [], 'workspace': None})
+        self.assertEqual(examples.status(), {'loaded': False, 'partial': False, 'scenarios': [], 'connection': None,
+                                             'queries': [], 'roles': [], 'keys': [], 'collections': [],
+                                             'workspace': None})
 
     def test_unload_never_removes_a_user_query_that_shares_a_name(self):
         examples.load(FIXED_NOW)
@@ -661,6 +737,22 @@ class EndpointTests(ExamplesTestCase):
         self.assertEqual(res.status_code, 200)
         self.assertEqual(sorted(res.get_json()['removed']['queries']), sorted(examples.QUERY_NAMES))
         self.assertFalse(self.client.get('/api/v1/examples', headers=self.admin).get_json()['loaded'])
+
+    def test_one_scenario_over_http(self):
+        res = self.client.post('/api/v1/examples', json={'scenarios': ['examples-reporting']}, headers=self.admin)
+        self.assertEqual(res.status_code, 200, res.get_data(as_text=True))
+        body = res.get_json()
+        self.assertEqual(list(body['key_secrets']), ['example-reporting'])
+        self.assertEqual(body['status']['scenarios'], ['examples-reporting'])
+        self.assertTrue(body['status']['partial'])
+        state = self.client.get('/api/v1/examples', headers=self.admin).get_json()
+        self.assertEqual(state['scenarios'], ['examples-reporting'])
+
+    def test_bad_scenarios_are_a_400(self):
+        for body in ({'scenarios': 'examples-reporting'}, {'scenarios': [1]}, {'scenarios': ['nope']}):
+            res = self.client.post('/api/v1/examples', json=body, headers=self.admin)
+            self.assertEqual((res.status_code, res.get_json()['code']), (400, 'invalid_body'), body)
+        self.assertFalse(self.client.get('/api/v1/examples', headers=self.admin).get_json()['partial'])
 
     def test_a_conflict_is_a_409_and_changes_nothing(self):
         self.save_user_query('example_top_films')

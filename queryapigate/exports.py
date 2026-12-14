@@ -58,6 +58,8 @@ def prepare(query, raw_params, connection=None):
         find = mongodocs.Find(saved['mongo_collection'], mongotools.fill_placeholders(filter_doc, values),
                               saved.get('mongo_projection'), saved.get('mongo_sort'))
         return path, version, connection_name, find, values
+    if saved.get('steps'):  # ADR 0040: a transaction of statements, not a result to deliver
+        raise ApiError("A query with steps can't be exported", code='not_exportable')
     sql = saved.get('sql_query')
     if not isinstance(sql, str):
         raise ApiError('Saved query has no SQL', 500)

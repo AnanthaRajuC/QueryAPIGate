@@ -1,7 +1,7 @@
 import { useCan } from '@/app/data';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router';
+import { useState, type FormEvent, type ReactNode } from 'react';
+import { Link, useNavigate } from 'react-router';
 
 import { ApiError, api, unwrap, unwrapEmpty, unwrapWithEtag, type Schemas } from '@/api/client';
 import { Empty, Field, FormActions, Loading, useFeedback } from '@/app/feedback';
@@ -12,9 +12,12 @@ import { SortHeader } from '@/components/TableControls';
 import { useTableControls, type Column } from '@/components/useTableControls';
 import { ActivitySpark } from '@/features/access/KeyActivity';
 import { useConnectionActivity } from '@/features/access/activity';
+import { Cautions, Section, SummaryFacts } from '@/features/access/newForm';
 import { PageTitle } from '@/components/PageTitle';
+import type { ConnectionPreset } from '@/features/integrations/catalog';
 
 import { GenerateQueriesForm } from './GenerateQueries';
+import { JDBC_VENDORS, JdbcFields, vendorOf } from './JdbcFields';
 
 /** The connection types queries are generated from (querygen.DIALECTS). */
 const GENERATES_FROM = ['postgres', 'mysql', 'sqlite'];
@@ -26,7 +29,7 @@ const GENERATES_FROM = ['postgres', 'mysql', 'sqlite'];
 type Connection = Schemas['Connection'];
 type ConnectionInput = Schemas['ConnectionInput'];
 
-const DB_TYPES = ['mysql', 'postgres', 'clickhouse', 'sqlite', 'h2', 'duckdb', 'mongo', 'trino'];
+const DB_TYPES = ['mysql', 'postgres', 'clickhouse', 'sqlite', 'h2', 'duckdb', 'mongo', 'trino', 'jdbc'];
 // Outside the compatibility promise (queryapigate/experimental.py) - labelled where an admin picks one.
 /** The Console's name for a DuckDB connection made only of files (database ':memory:', auto_views on). */
 const FILES = 'files';
@@ -101,8 +104,7 @@ export function ConnectionsPage() {
     return !needle || [c.name, c.db, c.host, c.database, c.user].join(' ').toLowerCase().includes(needle);
   });
   const table = useTableControls(live, { columns: CONNECTION_COLUMNS, text: noText });
-  const newConnection = () =>
-    openDrawer({ title: 'New connection', kicker: 'POST /api/v1/connections', content: <ConnectionForm /> });
+  const newConnection = () => navigate('/connections/new');
 
   let body: React.ReactNode;
   let foot: React.ReactNode = null;
@@ -404,10 +406,21 @@ function reportError(showError: ReturnType<typeof useFeedback>['showError'], err
   }
 }
 
-/** New / Edit connection (ui.py openConnectionForm): same fields, Load databases…, Test connection. */
-export function ConnectionForm({ name }: { name?: string }) {
+/** New / Edit connection (ui.py openConnectionForm): same fields, Load databases…, Test connection. A new one may start
+ * from a `preset` (the Integrations screen). `page`: laid out for its own screen (NewConnectionPage) instead of the
+ * drawer. */
+export function ConnectionForm({
+  name,
+  preset,
+  page = false,
+}: {
+  name?: string;
+  preset?: ConnectionPreset;
+  page?: boolean;
+}) {
   const isEdit = Boolean(name);
   const client = useQueryClient();
+  const navigate = useNavigate();
   const { closeDrawer, showError, toast } = useFeedback();
   const existing = useQuery({
     queryKey: ['connections', 'detail', name],
@@ -421,13 +434,16 @@ export function ConnectionForm({ name }: { name?: string }) {
   return (
     <ConnectionFormFields
       name={name}
+      preset={preset}
       existing={existing.data?.data}
       etag={existing.data?.etag ?? null}
+      page={page}
       onSaved={(saved) => {
         showError('');
         closeDrawer();
         toast((isEdit ? 'Saved ' : 'Created ') + saved);
         void client.invalidateQueries({ queryKey: ['connections'] });
+        if (page) navigate('/connections');
       }}
     />
   );
@@ -435,26 +451,32 @@ export function ConnectionForm({ name }: { name?: string }) {
 
 function ConnectionFormFields({
   name,
+  preset,
   existing,
   etag,
   onSaved,
+  page,
 }: {
   name?: string;
+  preset?: ConnectionPreset;
   existing?: Schemas['ConnectionDetail'];
   etag: string | null;
   onSaved: (name: string) => void;
+  page: boolean;
 }) {
   const isEdit = Boolean(name);
   const { closeDrawer, showError } = useFeedback();
   const [connName, setConnName] = useState(name ?? '');
   // "Files" is DuckDB with no database of its own - only the files it may read, each one a view (auto_views).
   const [kind, setKind] = useState(
-    existing?.db === 'duckdb' && existing.database === ':memory:' ? FILES : (existing?.db ?? 'mysql'),
+    existing?.db === 'duckdb' && existing.database === ':memory:'
+      ? FILES
+      : (existing?.db ?? preset?.kind ?? 'mysql'),
   );
   const isFiles = kind === FILES;
   const db = isFiles ? 'duckdb' : kind;
   const [host, setHost] = useState(existing?.host ?? '');
-  const [port, setPort] = useState(existing?.port != null ? String(existing.port) : '');
+  const [port, setPort] = useState(existing?.port != null ? String(existing.port) : (preset?.port ?? ''));
   const [user, setUser] = useState(existing?.user ?? '');
   const [password, setPassword] = useState(isEdit ? (existing?.password ?? '') : '');
   const [showPassword, setShowPassword] = useState(false);
@@ -467,7 +489,8 @@ function ConnectionFormFields({
   // DuckDB's file access (BACKLOG #75): which files and URLs it may read, object-storage settings, views over files.
   const opts = (existing?.options ?? {}) as Record<string, unknown>;
   const [paths, setPaths] = useState(((opts.allowed_paths as string[] | undefined) ?? []).join('\n'));
-  const [storage, setStorage] = useState((opts.storage as string | undefined) ?? 's3');
+  const [storage, setStorage] = useState((opts.storage as string | undefined) ?? preset?.storage ?? 's3');
+  const [accountId, setAccountId] = useState((opts.account_id as string | undefined) ?? '');
   const [region, setRegion] = useState((opts.region as string | undefined) ?? '');
   const [endpoint, setEndpoint] = useState((opts.endpoint as string | undefined) ?? '');
   const [urlStyle, setUrlStyle] = useState((opts.url_style as string | undefined) ?? '');
@@ -479,11 +502,28 @@ function ConnectionFormFields({
   );
   const autoViews = autoViewsChoice ?? isFiles;
   const isDuck = db === 'duckdb';
+  // A JDBC connection is a driver's jar and class and the URL it takes, in place of a host, port and database.
+  const isJdbc = db === 'jdbc';
+  const [jdbc, setJdbc] = useState({
+    vendor: existing?.db === 'jdbc' ? vendorOf(opts.driver_class) : JDBC_VENDORS[0]!.id,
+    jar: (opts.jar as string | undefined) ?? '',
+    driverClass: (opts.driver_class as string | undefined) ?? JDBC_VENDORS[0]!.driverClass,
+    url: (opts.jdbc_url as string | undefined) ?? '',
+  });
 
-  /** DuckDB's file-access fields, driver options under `options`; an emptied one as `empty` (undefined to leave out,
-   * null to remove on edit). */
-  const duckFields = (empty: null | undefined) => {
-    if (!isDuck) return {};
+  /** The type's own fields, driver options under `options`; an emptied one as `empty` (undefined to leave out, null to
+   * remove on edit). */
+  const optionFields = (empty: null | undefined) => {
+    if (isJdbc)
+      return {
+        options: {
+          jar: jdbc.jar.trim() || empty,
+          driver_class: jdbc.driverClass.trim() || empty,
+          jdbc_url: jdbc.url.trim() || empty,
+        },
+      };
+    if (!isDuck)
+      return existing?.db === 'jdbc' ? { options: { jar: empty, driver_class: empty, jdbc_url: empty } } : {};
     const list = paths
       .split('\n')
       .map((p) => p.trim())
@@ -500,6 +540,7 @@ function ConnectionFormFields({
       options: {
         allowed_paths: list.length ? list : empty,
         storage: storage === 's3' ? empty : storage,
+        account_id: (storage === 'r2' && accountId.trim()) || empty,
         region: region.trim() || empty,
         endpoint: endpoint.trim() || empty,
         url_style: urlStyle || empty,
@@ -512,13 +553,13 @@ function ConnectionFormFields({
 
   const details = (): ConnectionInput => ({
     db,
-    host: host || undefined,
-    port: port ? Number(port) : undefined,
+    host: (!isJdbc && host) || undefined,
+    port: !isJdbc && port ? Number(port) : undefined,
     user: user || undefined,
     password,
-    database: isFiles ? ':memory:' : database || undefined,
+    database: isFiles ? ':memory:' : (!isJdbc && database) || undefined,
     ...(isEdit ? { name } : {}),
-    ...duckFields(undefined),
+    ...optionFields(undefined),
   });
 
   const probe = useMutation({
@@ -566,12 +607,12 @@ function ConnectionFormFields({
         const body: ConnectionInput = {
           db,
           active,
-          host: host || null,
-          port: port ? Number(port) : null,
+          host: (!isJdbc && host) || null,
+          port: !isJdbc && port ? Number(port) : null,
           user: user || null,
           password,
-          database: isFiles ? ':memory:' : database || null,
-          ...duckFields(null),
+          database: isFiles ? ':memory:' : (!isJdbc && database) || null,
+          ...optionFields(null),
         };
         unwrap(
           await api.PATCH('/api/v1/connections/{name}', {
@@ -594,11 +635,15 @@ function ConnectionFormFields({
       showError('A connection name is required.', { errors: { name: 'This field is required' } });
       return;
     }
+    if (isJdbc && !(jdbc.jar.trim() && jdbc.driverClass.trim() && jdbc.url.trim())) {
+      showError('A JDBC connection needs the driver’s jar, its class and a URL.');
+      return;
+    }
     save.mutate();
   };
 
-  return (
-    <form className="form" noValidate onSubmit={submit}>
+  const nameField = (
+    <>
       <Field
         id="c-name"
         label="Name"
@@ -619,6 +664,10 @@ function ConnectionFormFields({
           onChange={(e) => setConnName(e.target.value)}
         />
       </Field>
+    </>
+  );
+  const typeField = (
+    <>
       <Field id="c-db" label="Database type">
         <select id="c-db" value={kind} onChange={(e) => setKind(e.target.value)}>
           {DB_TYPES.map((t) => (
@@ -629,7 +678,16 @@ function ConnectionFormFields({
           <option value={FILES}>Files (Parquet, CSV, JSON)</option>
         </select>
       </Field>
-      <div className="grid-host" hidden={isDuck}>
+    </>
+  );
+  const jdbcFields = (
+    <>
+      {isJdbc && <JdbcFields value={jdbc} onChange={setJdbc} saved={opts.jdbc_url as string | undefined} />}
+    </>
+  );
+  const hostFields = (
+    <>
+      <div className="grid-host" hidden={isDuck || isJdbc}>
         <Field id="c-host" label="Host">
           <input
             id="c-host"
@@ -651,6 +709,10 @@ function ConnectionFormFields({
           />
         </Field>
       </div>
+    </>
+  );
+  const credentialFields = (
+    <>
       <div className="grid2">
         <Field
           id="c-user"
@@ -694,7 +756,11 @@ function ConnectionFormFields({
           </div>
         </Field>
       </div>
-      <div hidden={isFiles}>
+    </>
+  );
+  const databaseField = (
+    <>
+      <div hidden={isFiles || isJdbc}>
         <Field
           id="c-database"
           label="Default database"
@@ -744,6 +810,10 @@ function ConnectionFormFields({
           {dbResult && <span className={dbResult.ok ? 'test-ok' : 'test-fail'}>{dbResult.text}</span>}
         </span>
       </div>
+    </>
+  );
+  const fileFields = (
+    <>
       {isDuck && (
         <fieldset className="duck-files">
           <legend>Files it may read</legend>
@@ -779,6 +849,17 @@ function ConnectionFormFields({
               />
             </Field>
           </div>
+          {storage === 'r2' && (
+            <Field id="c-account" label="Account ID" hint="In the Cloudflare dashboard, under R2.">
+              <input
+                id="c-account"
+                autoComplete="off"
+                spellCheck={false}
+                value={accountId}
+                onChange={(e) => setAccountId(e.target.value)}
+              />
+            </Field>
+          )}
           <div className="grid2">
             <Field
               id="c-endpoint"
@@ -836,11 +917,19 @@ function ConnectionFormFields({
           </Field>
         </fieldset>
       )}
+    </>
+  );
+  const activeField = (
+    <>
       <label className="switch">
         <input id="c-active" type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />
         Active
         <span className="hint">— inactive connections refuse queries</span>
       </label>
+    </>
+  );
+  const testRow = (
+    <>
       <div className="test-row">
         <button type="button" className="btn" disabled={probe.isPending} onClick={test}>
           {probe.isPending && probe.variables === 'test' ? 'Testing…' : 'Test connection'}
@@ -849,6 +938,10 @@ function ConnectionFormFields({
           {testResult && <span className={testResult.ok ? 'test-ok' : 'test-fail'}>{testResult.text}</span>}
         </span>
       </div>
+    </>
+  );
+  const createdNote = (
+    <>
       {isEdit && existing?.created_at && (
         <div className="hint">
           {'Created ' +
@@ -858,11 +951,106 @@ function ConnectionFormFields({
               : '')}
         </div>
       )}
-      <FormActions onCancel={closeDrawer}>
-        <button type="submit" className="btn primary" disabled={save.isPending}>
-          {isEdit ? 'Save' : 'Create'}
-        </button>
-      </FormActions>
+    </>
+  );
+  const submitButton = (
+    <button type="submit" className="btn primary" disabled={save.isPending}>
+      {isEdit ? 'Save' : 'Create'}
+    </button>
+  );
+
+  if (!page) {
+    return (
+      <form className="form" noValidate onSubmit={submit}>
+        {nameField}
+        {typeField}
+        {jdbcFields}
+        {hostFields}
+        {credentialFields}
+        {databaseField}
+        {fileFields}
+        {activeField}
+        {testRow}
+        {createdNote}
+        <FormActions onCancel={closeDrawer}>{submitButton}</FormActions>
+      </form>
+    );
+  }
+
+  // its own screen: the same fields in sections, beside what the connection will be
+  const pathList = paths
+    .split('\n')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const envRef = /^\$\{\w+\}$/.test(password.trim());
+  const address = isJdbc
+    ? jdbc.url.trim() || '—'
+    : isFiles
+      ? 'Files only'
+      : db === 'sqlite' || db === 'h2' || isDuck
+        ? database.trim() || '—'
+        : host.trim()
+          ? host.trim() + (port ? ':' + port : '')
+          : '—';
+  const facts: [string, ReactNode][] = [
+    ['Name', connName.trim() ? <span className="mono">{connName.trim()}</span> : '—'],
+    ['Type', isFiles ? 'Files (DuckDB)' : db],
+    ['Address', <span className="mono">{address}</span>],
+  ];
+  if (!isFiles && !isJdbc && !(db === 'sqlite' || db === 'h2' || isDuck))
+    facts.push(['Database', database.trim() || 'The server’s default']);
+  facts.push([isDuck ? 'Access key' : 'User', user.trim() || 'None']);
+  facts.push([
+    isDuck ? 'Secret' : 'Password',
+    !password ? 'None' : envRef ? `From ${password.trim()} on the server` : 'Set',
+  ]);
+  if (isDuck) facts.push(['Files', pathList.length ? pathList.join(', ') : 'None']);
+  facts.push(['Status', active ? 'Active' : 'Inactive - refuses queries']);
+  const cautions: string[] = [];
+  if (!testResult?.ok)
+    cautions.push('Not tested yet: Test connection checks it can be reached with these details.');
+  if (isDuck && !pathList.length && isFiles) cautions.push('No allowed paths: it can read no files.');
+  return (
+    <form className="newkey" noValidate onSubmit={submit} aria-label="New connection">
+      <div className="newkey-main">
+        <Section title="Connection" sub="Its name is what saved queries and the API refer to it by.">
+          {nameField}
+          {typeField}
+          {activeField}
+        </Section>
+        <Section title="Where it is" sub={isJdbc ? 'The JDBC driver and the URL it takes.' : undefined}>
+          {jdbcFields}
+          {hostFields}
+          {databaseField}
+          {isFiles && (
+            <span className="hint">A Files source has no database of its own - only the files below.</span>
+          )}
+        </Section>
+        <Section title="Sign-in" sub={isDuck ? 'For object storage.' : undefined}>
+          {credentialFields}
+        </Section>
+        {isDuck && (
+          <Section title="Files it may read" sub="Nothing outside these paths is readable.">
+            {fileFields}
+          </Section>
+        )}
+      </div>
+      <aside className="panel newkey-side" aria-label="Summary">
+        <div className="panel-bar">
+          <h2>Summary</h2>
+        </div>
+        <dl className="newkey-facts" id="newconnection-summary">
+          <SummaryFacts lines={facts} />
+        </dl>
+        <Cautions cautions={cautions} />
+        <div className="newconn-test">{testRow}</div>
+        <div className="newkey-actions">
+          <Link to="/connections" className="btn ghost">
+            Cancel
+          </Link>
+          {submitButton}
+        </div>
+      </aside>
     </form>
   );
 }

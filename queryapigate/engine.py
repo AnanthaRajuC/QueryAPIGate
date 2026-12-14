@@ -4,12 +4,13 @@ import logging
 import re
 import time
 
-from . import config, limits, masking, metrics, mongotools, store, tracing
+from . import config, connsecrets, limits, masking, metrics, mongotools, steps, store, tracing
 from .errors import ApiError
 from .formats import ResultSetDTO
 from .pool import get_pool
 from .runners import (
     RUNNERS,
+    STEPS_RUNNERS,
     STREAM_RUNNERS,
     WRITE_RUNNERS,
     TooManyRowsAffected,
@@ -19,7 +20,7 @@ from .runners import (
     mongo_ping,
     mongo_stream,
 )
-from .sqltools import first_keyword, validate_sql
+from .sqltools import first_keyword, is_read_only, validate_sql
 
 log = logging.getLogger('queryapigate')
 
@@ -146,6 +147,9 @@ def execute_sql(sql, connection_name, limit, offset, params=None, timeout=None, 
     if keyset is not None:  # wrapped after it was checked and traced: what it adds is ours, its values bound
         from . import keyset as keysets
         sent, added = keysets.wrap(sql, *keyset, details['db'])
+        if keysets.own_parameter(set(params or {})) is not None:  # one saved before such names were refused
+            raise ApiError("This query has a parameter whose name the cursor's values take - rename it to page it",
+                           500, code='query_failed')
         sent_params = {**(params or {}), **added}
     if config.log_requests():
         log.info('Executing on %s (%s), limit=%s offset=%s timeout=%s: %s',
@@ -300,8 +304,10 @@ def _failure(error, message, details):
     reached - so callers, history and alerts (a failing connection) can tell that from bad SQL - else query_failed."""
     if is_connection_failure(error):
         return ApiError('Could not connect to the database', 502,
-                        detail=_redact_password(str(error), details.get('password')), code='connection_failed')
-    return ApiError(message, 500, detail=str(error), code='query_failed')
+                        detail=_redact_secrets(str(error), details), code='connection_failed')
+    # a JDBC driver names the URL it was given here too
+    detail = connsecrets.mask_text(str(error)) if details.get('db') == 'jdbc' else str(error)
+    return ApiError(message, 500, detail=detail, code='query_failed')
 
 
 def test_connection(details):
@@ -324,15 +330,18 @@ def test_connection(details):
         raise ApiError(f"The driver for '{details['db']}' is not installed", 500, detail=str(error),
                        code='driver_missing') from error
     except Exception as error:
-        detail = _redact_password(str(error), details.get('password'))
+        detail = _redact_secrets(str(error), details)
         raise ApiError('Could not connect', 502, detail=detail, code='connection_failed') from error
     return {'elapsed_ms': round((time.monotonic() - started) * 1000, 1)}
 
 
-def _redact_password(message, password):
+def _redact_secrets(message, details):
     """A driver's own error text sometimes echoes back the connection string it tried - never let that hand
     a real password back to whoever is testing the connection."""
-    return message.replace(str(password), '********') if password else message
+    password = details.get('password')
+    if password:
+        message = message.replace(str(password), config.PASSWORD_MASK)
+    return connsecrets.mask_text(message)
 
 
 # Every database on the server, for a dialect that actually has more than one - sqlite and duckdb are a
@@ -366,7 +375,7 @@ def list_databases(details):
             raise ApiError("The driver for 'mongo' is not installed", 500, detail=str(error),
                            code='driver_missing') from error
         except Exception as error:
-            detail = _redact_password(str(error), details.get('password'))
+            detail = _redact_secrets(str(error), details)
             raise ApiError('Could not list databases', 502, detail=detail, code='connection_failed') from error
     query = LIST_DATABASES_QUERIES.get(dialect)
     if not query:
@@ -378,7 +387,7 @@ def list_databases(details):
         raise ApiError(f"The driver for '{dialect}' is not installed", 500, detail=str(error),
                        code='driver_missing') from error
     except Exception as error:
-        detail = _redact_password(str(error), details.get('password'))
+        detail = _redact_secrets(str(error), details)
         raise ApiError('Could not list databases', 502, detail=detail, code='connection_failed') from error
     return [row[0] for row in rows]
 
@@ -392,7 +401,7 @@ def list_collections(details):
         raise ApiError("The driver for 'mongo' is not installed", 500, detail=str(error),
                        code='driver_missing') from error
     except Exception as error:
-        detail = _redact_password(str(error), details.get('password'))
+        detail = _redact_secrets(str(error), details)
         raise ApiError('Could not list collections', 502, detail=detail, code='connection_failed') from error
 
 
@@ -447,6 +456,85 @@ def execute_agent_write(sql, connection_name, params, max_affected_rows, timeout
     result = ResultSetDTO(list(rows), columns, has_more=False)
     result.masked = masked.fired if masked is not None else []
     return result, affected
+
+
+def check_steps(saved, connection_name, allow_writes=True, allowed_write_ops=None, allowed_tables=None, mask=None):
+    """A steps version (ADR 0040, steps.py) checked as check_sql() checks one statement, each step on its own: the
+    server's write ceiling and the caller's writes, write operations and tables. Returns (details, each step's SQL as
+    run, the masking prepared for the result step's rows or None)."""
+    details = _sql_connection(connection_name)
+    dialect = details['db']
+    if dialect not in STEPS_RUNNERS:
+        raise ApiError(f"Steps run on PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, H2 and JDBC connections - not on "
+                       f"'{dialect}'",
+                       400, code='steps_unsupported')
+    default_catalog, default_schema = _table_defaults(details)
+    sqls = []
+    for step in saved['steps']:
+        try:
+            sqls.append(validate_sql(steps.flatten(step['sql'], dialect), dialect=dialect,
+                                     allow_writes=config.allow_writes() and allow_writes,
+                                     allowed_write_ops=allowed_write_ops, allowed_tables=allowed_tables,
+                                     default_catalog=default_catalog, default_schema=default_schema))
+        except ApiError as error:
+            error.extra.setdefault('step', step['name'])
+            raise
+    result = [step['name'] for step in saved['steps']].index(steps.result_step(saved))
+    result_sql = sqls[result]
+    # Only rows can carry a masked value: a result step that reads, or writes with RETURNING
+    gives_rows = is_read_only(result_sql, dialect) or re.search(r'\bRETURNING\b', result_sql, re.I) is not None
+    masked = masking.prepare(mask, result_sql, connection_name, dialect, None) if mask and gives_rows else None
+    return details, sqls, masked
+
+
+def execute_steps(saved, connection_name, values, timeout=None, allow_writes=True, key_name='-',
+                  allowed_write_ops=None, allowed_tables=None, mask=None, query_limits=None):
+    """Run a steps version (ADR 0040) in one transaction: every step checked first (check_steps()), then run in
+    order (steps.work()), committed only if all succeed. Returns (ResultSetDTO of the result step's rows, each step's
+    {name, rows, ms}). A step the database refuses is a query_failed naming the step (and the item, when its items ran
+    one by one); nothing is changed."""
+    details, sqls, masked = check_steps(saved, connection_name, allow_writes=allow_writes,
+                                        allowed_write_ops=allowed_write_ops, allowed_tables=allowed_tables, mask=mask)
+    dialect = details['db']
+    timeout = limits.timeout(timeout)
+    log.info('Steps on %s (%s): %s', connection_name, dialect, ', '.join(step['name'] for step in saved['steps']),
+             extra={'connection': connection_name, 'dialect': dialect})
+    started = time.monotonic()
+    status = 'error'
+    metrics.inc_active_query()
+    try:
+        with limits.acquire(timeout, query_limits):
+            work = steps.work(saved['steps'], sqls, values, steps.result_step(saved), dialect, timeout,
+                              span=lambda sql: _db_span(details, sql, connection_name))
+            (columns, rows), timings = STEPS_RUNNERS[dialect](details, work, timeout, get_pool(),
+                                                              **_search_path(details, allowed_tables))
+        status = 'success'
+    except steps.StepFailed as failure:
+        log.warning('Step %s on %s failed: %s', failure.step, connection_name, failure.error)
+        error = _failure(failure.error, f"Step '{failure.step}' failed - nothing was changed", details)
+        error.extra.update(step=failure.step, **({'item': failure.item} if failure.item is not None else {}))
+        raise error from failure.error
+    except ApiError:
+        raise
+    except ImportError as error:
+        raise ApiError(f"The driver for '{dialect}' is not installed", 500, detail=str(error),
+                       code='driver_missing') from error
+    except Exception as error:
+        log.exception('Steps on %s failed', connection_name)
+        raise _failure(error, 'An error occurred while running the steps - nothing was changed', details) from error
+    finally:
+        metrics.dec_active_query()
+        metrics.observe_query(connection_name, dialect, status, time.monotonic() - started, key_name)
+    if config.live_queries():  # each step that wrote tells live queries what changed, as execute_sql()'s do
+        from . import live
+        for sql in sqls:
+            if not is_read_only(sql, dialect):
+                live.note_write(sql, details, connection_name)
+    if masked is not None:
+        columns, rows = masked.apply(columns, list(rows))
+    result = ResultSetDTO(list(rows), columns, has_more=False)
+    result.masked = masked.fired if masked is not None else []
+    return result, timings
 
 
 def stream_sql(sql, connection_name, params=None, timeout=None, key_name='-', allowed_tables=None, mask=None,

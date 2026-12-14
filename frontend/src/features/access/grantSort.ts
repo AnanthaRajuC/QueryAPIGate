@@ -1,4 +1,5 @@
 import type { RoleEntry } from '@/app/data';
+import { writeQueries, type WriteFields } from './writeAccess';
 
 // A key's or role's grants as values the list tables sort and filter by (TableControls): the API keys and Roles
 // screens share them.
@@ -26,7 +27,9 @@ export function ratePerSecond(limit: string | null | undefined): number | null {
   return Number(m[1]) / seconds[m[2]!.toLowerCase()]!;
 }
 
-/** Write access as a number to sort by: read-only, read/write limited to some operations, read/write. */
-export function writeLevel(entry: Pick<RoleEntry, 'allow_writes' | 'allowed_write_ops'>): number {
-  return !entry.allow_writes ? 0 : entry.allowed_write_ops?.length ? 1 : 2;
+/** Write access as a number to sort by: read-only, writes through named queries only, read/write limited to some
+ * operations, read/write. */
+export function writeLevel(entry: WriteFields): number {
+  if (!entry.allow_writes) return writeQueries(entry).length ? 0.5 : 0;
+  return entry.allowed_write_ops?.length ? 1 : 2;
 }

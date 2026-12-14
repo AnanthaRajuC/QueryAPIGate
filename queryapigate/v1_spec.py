@@ -28,6 +28,9 @@ _ERRORS = {code: {'description': text, **_json(_ref('V1Error'))} for code, text 
     ('400', 'Invalid request'), ('401', 'Missing or invalid credentials'),
     ('403', 'Not an administrator (admin_only), or not one whose role may (role_forbidden)'), ('404', 'Not found'))}
 _CONFLICT = {'409': {'description': 'Already exists', **_json(_ref('V1Error'))}}
+# examples.scenario_names(), kept here so the spec needs no store import; a test holds the two equal
+EXAMPLE_SCENARIOS = ('examples-reporting', 'examples-dashboard', 'examples-export', 'examples-partner',
+                     'example-executive', 'example-stores')
 _PRECONDITION = {'412': {'description': 'Changed since read (If-Match)', **_json(_ref('V1Error'))}}
 _IF_MATCH = {'name': 'If-Match', 'in': 'header', 'required': False, 'schema': {'type': 'string'},
              'description': "The query's ETag from a previous read; the change is refused with 412 if it changed."}
@@ -154,8 +157,10 @@ SCHEMAS = {
                      'enum': ['integer', 'number', 'string', 'boolean', 'array', None],
                      'description': 'array: a list (experimental), for IN (:name) - its value rules apply to each '
                                     'item.'},
-            'items': {'type': 'string', 'enum': ['integer', 'number', 'string'],
-                      'description': "A list's item type. Present only for a list."},
+            'items': {'oneOf': [{'type': 'string', 'enum': ['integer', 'number', 'string']},
+                                {'type': 'object', 'additionalProperties': _ref('ParameterRule')}],
+                      'description': "A list's item type - or, for a list of objects (a step's for_each, ADR 0040), "
+                                     "each field's rules by name. Present only for a list."},
             'min_items': {'type': 'integer', 'description': 'Present only for a list.'},
             'max_items': {'type': 'integer', 'description': 'Present only for a list.'},
             'required': {'type': 'boolean'},
@@ -169,6 +174,24 @@ SCHEMAS = {
             'from_claim': {'type': 'string', 'description': "Bound from the signed-in caller's token claim."},
             'embed': {'type': 'boolean', 'description': 'Present, true, when the text is embedded before it is '
                                                         'bound (semantic search, experimental).'},
+        },
+    },
+    'QueryStep': {
+        'type': 'object', 'required': ['name', 'sql'],
+        'description': 'One statement of a query with steps (ADR 0040, experimental): all run in order in one '
+                       'transaction, committed only if every step succeeds.',
+        'properties': {
+            'name': {'type': 'string', 'description': 'Unique in the version; later steps use its row as :name.col.'},
+            'sql': {'type': 'string', 'description': 'One statement. :param, :step.column, :item.field.'},
+            'returns': {'type': 'string', 'enum': ['one', 'many', 'none'], 'default': 'many',
+                        'description': 'How many rows it must give back - another number rolls the call back with '
+                                       'step_rows. A step whose row a later step uses is one.'},
+            'for_each': {'type': 'string', 'description': 'A list-of-objects parameter: the step runs once per item.'},
+            'as': {'type': 'string', 'description': "The item's name in the SQL (:contact.kind); for_each's own name "
+                                                    'by default.'},
+            'max_affected_rows': {'type': 'integer', 'minimum': 1,
+                                  'description': 'The most rows the step may change - all its items together - '
+                                                 'else too_many_rows_affected.'},
         },
     },
     'QueryVersion': {
@@ -188,6 +211,10 @@ SCHEMAS = {
             'tags': {'type': 'array', 'items': {'type': 'string'}},
             'query_type': {'type': 'string', 'enum': ['sql', 'mongo']},
             'sql': _NULLABLE_STRING,
+            'steps': {'type': 'array', 'items': _ref('QueryStep'), 'nullable': True,
+                      'description': 'A query with steps (ADR 0040, experimental): its statements, in place of sql.'},
+            'result': {'type': 'string', 'nullable': True,
+                       'description': 'With steps: the step whose rows a call answers with.'},
             'mongo': {'type': 'object', 'nullable': True, 'additionalProperties': True},
             'connection_name': _NULLABLE_STRING,
             'parameters': {'type': 'object', 'additionalProperties': _ref('ParameterRule')},
@@ -278,7 +305,13 @@ SCHEMAS = {
             'author': {'type': 'string', 'description': "Defaults to the calling key's name."},
             'tags': {'type': 'array', 'items': {'type': 'string'}},
             'query_type': {'type': 'string', 'enum': ['sql', 'mongo'], 'default': 'sql'},
-            'sql': {'type': 'string', 'description': "Required for query_type 'sql'."},
+            'sql': {'type': 'string', 'description': "Required for query_type 'sql', unless it has steps."},
+            'steps': {'type': 'array', 'items': _ref('QueryStep'), 'minItems': 1, 'maxItems': 16,
+                      'description': 'In place of sql (ADR 0040, experimental): up to 16 statements on '
+                                     'connection_name, run in order in one transaction. Not with cache_ttl, keyset, '
+                                     'agent_writes or column_types.'},
+            'result': {'type': 'string', 'description': 'With steps: the step whose rows a call answers with (the '
+                                                       'last by default).'},
             'connection_name': {'type': 'string'},
             'parameters': {'type': 'object', 'additionalProperties': _ref('ParameterRule')},
             'cache_ttl': {'type': 'integer', 'nullable': True},
@@ -362,6 +395,13 @@ SCHEMAS = {
             'trace_id': {'type': 'string', 'description': 'With tracing on: the trace this run was part of.'},
             'duration_ms': {'type': 'number', 'nullable': True}, 'error': {'type': 'string', 'nullable': True},
             'code': {'type': 'string', 'description': "A failed run's error code (API.md, Errors), from 0.13 on."},
+            'steps': {'type': 'array', 'description': 'A query with steps (ADR 0040): each step, the rows it gave or '
+                                                      'changed, and its milliseconds.',
+                      'items': {'type': 'object', 'required': ['name', 'rows', 'ms'],
+                                'properties': {'name': {'type': 'string'}, 'rows': {'type': 'integer'},
+                                               'ms': {'type': 'number'}}}},
+            'step': {'type': 'string', 'description': 'A failed run of a query with steps: the step that failed.'},
+            'item': {'type': 'integer', 'description': "...and the for_each item, when its items ran one by one."},
         },
     },
     'Alert': {
@@ -375,7 +415,7 @@ SCHEMAS = {
                       'description': 'When the condition began or will begin, where known (server time).'},
             'target': {'type': 'object', 'nullable': True, 'required': ['type', 'name'], 'properties': {
                 'type': {'type': 'string', 'enum': ['key', 'query', 'connection', 'settings', 'export', 'agent',
-                                                    'approvals', 'audit']},
+                                                    'approvals', 'audit', 'webhook']},
                 'name': {'type': 'string'}}},
         },
     },
@@ -418,8 +458,8 @@ SCHEMAS = {
     'WriteRequest': {
         'type': 'object',
         'required': ['id', 'query', 'version', 'caller', 'status', 'created_at', 'expires_at', 'mode', 'connection',
-                     'sql', 'arguments', 'max_affected_rows', 'decided_by', 'decided_via', 'decided_at', 'reason',
-                     'result'],
+                     'sql', 'steps', 'arguments', 'max_affected_rows', 'decided_by', 'decided_via', 'decided_at',
+                     'reason', 'result'],
         'properties': {
             'id': {'type': 'string'}, 'query': {'type': 'string'}, 'version': {'type': 'integer'},
             'caller': {'type': 'string', 'description': 'The agent: an API key, or jwt:<user>.'},
@@ -428,10 +468,15 @@ SCHEMAS = {
             'created_at': {'type': 'string'},
             'expires_at': {'type': 'string', 'description': 'Approve by then - and, once approved, run by then.'},
             'mode': {'type': 'string', 'enum': ['approval', 'insert']},
-            'connection': {'type': 'string'}, 'sql': {'type': 'string'},
+            'connection': {'type': 'string'},
+            'sql': {'type': 'string', 'nullable': True, 'description': 'The statement - null for a query with steps.'},
+            'steps': {'type': 'array', 'items': _ref('QueryStep'), 'nullable': True,
+                      'description': 'A query with steps (ADR 0040): every step, in one transaction, each writing '
+                                     'one with the max_affected_rows it is held to. Null for one statement.'},
             'arguments': {'type': 'object', 'additionalProperties': True,
                           'description': 'Exactly what it runs with - an approval is for these alone.'},
-            'max_affected_rows': {'type': 'integer'},
+            'max_affected_rows': {'type': 'integer', 'nullable': True,
+                                  'description': "The statement's ceiling - null with steps, which have their own."},
             'decided_by': _NULLABLE_STRING, 'decided_via': _NULLABLE_STRING, 'decided_at': _NULLABLE_STRING,
             'reason': _NULLABLE_STRING,
             'result': {'type': 'object', 'nullable': True, 'additionalProperties': True,
@@ -439,10 +484,14 @@ SCHEMAS = {
         },
     },
     'WriteRequestList': {
-        'type': 'object', 'required': ['items', 'next_cursor'],
+        'type': 'object', 'required': ['items', 'next_cursor', 'counts'],
         'properties': {'items': {'type': 'array', 'items': _ref('WriteRequest')},
                        'next_cursor': {'type': 'string', 'nullable': True,
-                                       'description': 'Send as cursor for the next page; null on the last.'}},
+                                       'description': 'Send as cursor for the next page; null on the last.'},
+                       'counts': {'type': 'object', 'additionalProperties': {'type': 'integer'},
+                                  'description': "How many of the workspace's requests (kept 30 days) are in each "
+                                                 'status, whatever the status filter: pending, approved, running, '
+                                                 'done, failed, rejected, expired.'}},
     },
     'EncryptionKeys': {
         'type': 'object', 'required': ['keys', 'values', 'by_key', 'under_old_keys', 'undecryptable'],
@@ -470,7 +519,12 @@ SCHEMAS = {
         'type': 'object', 'required': ['runs', 'events', 'usage_periods'],
         'properties': {'runs': {'type': 'integer', 'description': 'Runs deleted (or that would be, with dry_run).'},
                        'events': {'type': 'integer', 'description': 'Events deleted from the event log.'},
-                       'usage_periods': {'type': 'integer', 'description': 'Days and months of usage counts deleted.'}},
+                       'usage_periods': {'type': 'integer', 'description': 'Days and months of usage counts deleted.'},
+                       'jobs': {'type': 'integer', 'description': 'Async jobs deleted, with their parameters and '
+                                                                  'results (ADR 0035).'},
+                       'caller_hours': {'type': 'integer', 'description': "Hours of the caller's runs counted by "
+                                                                          'caller for the Metrics tab. The queries\' '
+                                                                          'own totals name no one and stay.'}},
     },
     'ConfigFile': {
         'type': 'object', 'required': ['format', 'format_version'],
@@ -570,7 +624,8 @@ SCHEMAS = {
     },
     'Instance': {
         'type': 'object',
-        'required': ['id', 'host', 'pid', 'role', 'version', 'shared_limits', 'started_at', 'last_seen', 'this'],
+        'required': ['id', 'host', 'pid', 'role', 'version', 'shared_limits', 'started_at', 'last_seen', 'this',
+                     'cache'],
         'properties': {
             'id': {'type': 'string'}, 'host': {'type': 'string'}, 'pid': {'type': 'integer'},
             'role': {'type': 'string', 'enum': ['serve', 'mcp', 'events']},
@@ -580,6 +635,17 @@ SCHEMAS = {
             'started_at': {'type': 'string'},
             'last_seen': {'type': 'string', 'description': 'Refreshed at most every 30 seconds while it serves.'},
             'this': {'type': 'boolean', 'description': 'The process answering this request.'},
+            'cache': {
+                'type': 'object', 'nullable': True, 'required': ['url', 'server'],
+                'description': 'The Redis-compatible server it keeps its response cache and rate limits in '
+                               '(QUERYAPIGATE_REDIS_URL), as it started; null: in its own memory - or an instance '
+                               'started before schema 25, until it restarts.',
+                'properties': {
+                    'url': {'type': 'string', 'description': 'The URL, its password redacted.'},
+                    'server': {'type': 'string', 'nullable': True,
+                               'description': 'What the server said it is ("Valkey 8.1.12"); null: it didn\'t answer.'},
+                },
+            },
         },
     },
     'InstanceList': {
@@ -589,6 +655,7 @@ SCHEMAS = {
             'problems': {'type': 'array', 'items': {
                 'type': 'object', 'required': ['kind', 'message'],
                 'properties': {'kind': {'type': 'string', 'enum': ['instances_not_shared',
+                                                                   'instances_cache_differs',
                                                                    'instances_versions_differ']},
                                'message': {'type': 'string'}}}},
         },
@@ -620,6 +687,141 @@ SCHEMAS = {
                               'description': 'This hour and the 23 before it.',
                               'properties': {'runs': {'type': 'integer'}, 'errors': {'type': 'integer'}}},
             'keep_days': {'type': 'integer', 'description': 'How long counts are kept.'},
+        },
+    },
+    'QueryMetrics': {
+        'type': 'object',
+        'required': ['query', 'version', 'window', 'step', 'from', 'to', 'detail_since', 'last_run_at', 'summary',
+                     'series', 'versions', 'callers', 'other_callers', 'sources'],
+        'description': "A saved query's figures over a window, from every run counted by the hour (runcounts.py): "
+                       'availability, latency percentiles, activity by version, callers and the doors runs came '
+                       "through. Times are in the server's time zone.",
+        'properties': {
+            'query': {'type': 'string'},
+            'version': {'type': 'integer', 'nullable': True, 'description': 'Null: every version together.'},
+            'window': {'type': 'string', 'enum': ['24h', '7d', '30d', '90d', 'custom'],
+                       'description': '`custom`: the range `from` and `to` asked for.'},
+            'step': {'type': 'string', 'enum': ['hour', 'day'],
+                     'description': 'An hour a point for 24h, 7d and a custom range up to 7 days; a day for 30d, '
+                                    '90d and a longer range.'},
+            'from': {'type': 'string', 'description': 'Where the figures start, on the server\'s clock.'},
+            'to': {'type': 'string', 'description': 'Where they end: now, or a custom range\'s end (not included).'},
+            'detail_since': {'type': 'string', 'nullable': True,
+                             'description': 'The first hour with latency and caller detail: hours before it (counted '
+                                            'before the upgrade to schema 24) have totals only.'},
+            'last_run_at': {'type': 'string', 'nullable': True},
+            'summary': _ref('QueryMetricsPoint'),
+            'series': {'type': 'array', 'items': _ref('QueryMetricsSlot'),
+                       'description': 'Every hour or day of the window, oldest first - with no runs as well.'},
+            'versions': {'type': 'array', 'description': "Runs per point of each version that ran - newest version "
+                                                         'first; only with every version.',
+                         'items': {'type': 'object', 'required': ['version', 'runs'],
+                                   'properties': {'version': {'type': 'integer'},
+                                                  'runs': {'type': 'array', 'items': {'type': 'integer'}}}}},
+            'callers': {'type': 'array', 'description': 'The 20 callers with the most runs, most first.',
+                        'items': {'type': 'object',
+                                  'required': ['caller', 'runs', 'errors', 'avg_ms', 'avg_rows', 'last_run_at'],
+                                  'properties': {'caller': {'type': 'string', 'nullable': True,
+                                                            'description': 'A key, or jwt:<subject>; null: no caller '
+                                                                           '(open access).'},
+                                                 'runs': {'type': 'integer'}, 'errors': {'type': 'integer'},
+                                                 'avg_ms': {'type': 'number', 'nullable': True},
+                                                 'avg_rows': {'type': 'number', 'nullable': True},
+                                                 'last_run_at': {'type': 'string', 'nullable': True}}}},
+            'other_callers': {'type': 'object', 'required': ['callers', 'runs'],
+                              'description': 'The callers past the first 20, together.',
+                              'properties': {'callers': {'type': 'integer'}, 'runs': {'type': 'integer'}}},
+            'sources': {'type': 'array', 'description': 'Runs by the door they came through, most first.',
+                        'items': {'type': 'object', 'required': ['source', 'runs', 'errors', 'avg_ms'],
+                                  'properties': {'source': {'type': 'string',
+                                                            'enum': ['rest', 'mcp', 'export', 'dataplane']},
+                                                 'runs': {'type': 'integer'}, 'errors': {'type': 'integer'},
+                                                 'avg_ms': {'type': 'number', 'nullable': True}}}},
+        },
+    },
+    'RunMetrics': {
+        'type': 'object',
+        'required': ['window', 'step', 'from', 'to', 'detail_since', 'last_run_at', 'summary', 'series', 'queries',
+                     'other_queries', 'callers', 'other_callers', 'sources'],
+        'description': "Every saved query of the workspace together over a window, from every run counted by the hour "
+                       "(runcounts.py): as `QueryMetrics` has them for one query, with runs by query in place of runs "
+                       "by version. Times are in the server's time zone.",
+        'properties': {
+            'window': {'type': 'string', 'enum': ['24h', '7d', '30d', '90d', 'custom'],
+                       'description': '`custom`: the range `from` and `to` asked for.'},
+            'step': {'type': 'string', 'enum': ['hour', 'day'],
+                     'description': 'An hour a point for 24h, 7d and a custom range up to 7 days; a day for 30d, '
+                                    '90d and a longer range.'},
+            'from': {'type': 'string', 'description': 'Where the figures start, on the server\'s clock.'},
+            'to': {'type': 'string', 'description': 'Where they end: now, or a custom range\'s end (not included).'},
+            'detail_since': {'type': 'string', 'nullable': True,
+                             'description': 'The first hour with latency and caller detail.'},
+            'last_run_at': {'type': 'string', 'nullable': True},
+            'summary': _ref('QueryMetricsPoint'),
+            'series': {'type': 'array', 'items': _ref('QueryMetricsSlot'),
+                       'description': 'Every hour or day of the window, oldest first - with no runs as well.'},
+            'queries': {'type': 'array', 'description': 'The 100 queries with the most runs, most first, each with '
+                                                        'its figures over the window.',
+                        'items': {'allOf': [_ref('QueryMetricsPoint'), {
+                            'type': 'object', 'required': ['query', 'last_run_at'],
+                            'properties': {'query': {'type': 'string'},
+                                           'last_run_at': {'type': 'string', 'nullable': True}}}]}},
+            'other_queries': {'type': 'object', 'required': ['queries', 'runs'],
+                              'description': 'The queries past the first 100, together.',
+                              'properties': {'queries': {'type': 'integer'}, 'runs': {'type': 'integer'}}},
+            'callers': {'type': 'array', 'description': 'The 20 callers with the most runs, most first.',
+                        'items': {'type': 'object',
+                                  'required': ['caller', 'runs', 'errors', 'avg_ms', 'avg_rows', 'last_run_at'],
+                                  'properties': {'caller': {'type': 'string', 'nullable': True},
+                                                 'runs': {'type': 'integer'}, 'errors': {'type': 'integer'},
+                                                 'avg_ms': {'type': 'number', 'nullable': True},
+                                                 'avg_rows': {'type': 'number', 'nullable': True},
+                                                 'last_run_at': {'type': 'string', 'nullable': True}}}},
+            'other_callers': {'type': 'object', 'required': ['callers', 'runs'],
+                              'properties': {'callers': {'type': 'integer'}, 'runs': {'type': 'integer'}}},
+            'sources': {'type': 'array', 'description': 'Runs by the door they came through, most first.',
+                        'items': {'type': 'object', 'required': ['source', 'runs', 'errors', 'avg_ms'],
+                                  'properties': {'source': {'type': 'string',
+                                                            'enum': ['rest', 'mcp', 'export', 'dataplane']},
+                                                 'runs': {'type': 'integer'}, 'errors': {'type': 'integer'},
+                                                 'avg_ms': {'type': 'number', 'nullable': True}}}},
+        },
+    },
+    'QueryMetricsPoint': {
+        'type': 'object',
+        'required': ['runs', 'errors', 'availability', 'avg_ms', 'max_ms', 'p50', 'p75', 'p90', 'p95', 'p99',
+                     'avg_rows', 'rows'],
+        'description': 'Figures for a window. Percentiles are read from latency buckets - within a '
+                       'quarter of the true value - and never above `max_ms`.',
+        'properties': {
+            'runs': {'type': 'integer'}, 'errors': {'type': 'integer'},
+            'availability': {'type': 'number', 'nullable': True,
+                             'description': 'The share of runs that succeeded, in percent; null with no runs.'},
+            'avg_ms': {'type': 'number', 'nullable': True}, 'max_ms': {'type': 'number', 'nullable': True},
+            'p50': {'type': 'number', 'nullable': True}, 'p75': {'type': 'number', 'nullable': True},
+            'p90': {'type': 'number', 'nullable': True}, 'p95': {'type': 'number', 'nullable': True},
+            'p99': {'type': 'number', 'nullable': True},
+            'avg_rows': {'type': 'number', 'nullable': True, 'description': 'Rows per successful run.'},
+            'rows': {'type': 'integer', 'description': 'Rows returned in all.'},
+        },
+    },
+    'QueryMetricsSlot': {
+        'type': 'object',
+        'required': ['at', 'runs', 'errors', 'availability', 'avg_ms', 'max_ms', 'p50', 'p75', 'p90', 'p95', 'p99',
+                     'avg_rows', 'rows'],
+        'description': "One hour or day of a window: its start, on the server's clock, and its figures as "
+                       '`QueryMetricsPoint` has them.',
+        'properties': {
+            'at': {'type': 'string', 'description': "The hour's or day's start, `YYYY-MM-DD HH:MM:SS`."},
+            'runs': {'type': 'integer'}, 'errors': {'type': 'integer'},
+            'availability': {'type': 'number', 'nullable': True,
+                             'description': 'The share of runs that succeeded, in percent; null with no runs.'},
+            'avg_ms': {'type': 'number', 'nullable': True}, 'max_ms': {'type': 'number', 'nullable': True},
+            'p50': {'type': 'number', 'nullable': True}, 'p75': {'type': 'number', 'nullable': True},
+            'p90': {'type': 'number', 'nullable': True}, 'p95': {'type': 'number', 'nullable': True},
+            'p99': {'type': 'number', 'nullable': True},
+            'avg_rows': {'type': 'number', 'nullable': True, 'description': 'Rows per successful run.'},
+            'rows': {'type': 'integer', 'description': 'Rows returned in all.'},
         },
     },
     'HistoryPage': {
@@ -1073,18 +1275,56 @@ SCHEMAS = {
         'properties': {'items': {'type': 'array', 'items': _ref('SettingsSection')}},
     },
     'McpStatus': {
-        'type': 'object', 'required': ['reachable', 'port'],
-        'properties': {'reachable': {'type': 'boolean'}, 'port': {'type': 'integer'}},
+        'type': 'object', 'required': ['reachable', 'port', 'version'],
+        'properties': {'reachable': {'type': 'boolean'}, 'port': {'type': 'integer'},
+                       'version': {'type': 'string', 'nullable': True,
+                                   'description': "The version `queryapigate mcp` names on its /health - null when "
+                                                  "nothing answers, or what answers isn't it."}},
+    },
+    'McpServer': {
+        'type': 'object',
+        'required': ['port', 'resource_url', 'oauth', 'auth_server', 'scope', 'role', 'role_claim', 'workspace_claim',
+                     'max_rows', 'writes'],
+        'properties': {
+            'port': {'type': 'integer', 'description': 'QUERYAPIGATE_MCP_PORT.'},
+            'resource_url': {'type': 'string', 'nullable': True,
+                             'description': "QUERYAPIGATE_MCP_RESOURCE_URL: the server's public URL, when set."},
+            'oauth': {'type': 'boolean', 'description': 'Whether agents may sign in with an OAuth token as well as '
+                                                        'an API key.'},
+            'auth_server': {'type': 'string', 'nullable': True, 'description': "The tokens' issuer, with OAuth on."},
+            'scope': {'type': 'string', 'nullable': True, 'description': 'The scope a token must carry.'},
+            'role': {'type': 'string', 'nullable': True, 'description': "The role an OAuth caller's grants come "
+                                                                       "from, unless the role claim names another."},
+            'role_claim': {'type': 'string', 'nullable': True},
+            'workspace_claim': {'type': 'string', 'nullable': True},
+            'max_rows': {'type': 'integer', 'description': 'QUERYAPIGATE_MCP_MAX_ROWS: the most rows a result holds.'},
+            'writes': {'type': 'boolean', 'description': 'QUERYAPIGATE_ALLOW_WRITES: whether a tool can write.'},
+        },
     },
     'McpToolList': {
         'type': 'object', 'required': ['items'],
         'properties': {'items': {'type': 'array', 'items': {
-            'type': 'object', 'required': ['name', 'description', 'kind', 'params', 'read_only'],
+            'type': 'object',
+            'required': ['name', 'description', 'kind', 'query', 'params', 'parameters', 'columns', 'read_only',
+                         'destructive', 'approval'],
             'properties': {
                 'name': {'type': 'string'}, 'description': {'type': 'string'},
                 'kind': {'type': 'string', 'enum': ['ad-hoc', 'saved query']},
+                'query': {'type': 'string', 'nullable': True,
+                          'description': 'The saved query it runs; null for a built-in tool.'},
                 'params': {'type': 'array', 'items': {'type': 'string'}},
+                'parameters': {'type': 'array', 'description': 'Its arguments, in order, as the agent is told.',
+                               'items': {'type': 'object', 'required': ['name', 'type', 'required', 'description'],
+                                         'properties': {'name': {'type': 'string'}, 'type': {'type': 'string'},
+                                                        'required': {'type': 'boolean'},
+                                                        'description': {'type': 'string', 'nullable': True}}}},
+                'columns': {'type': 'array', 'description': "Its result's columns, when they are known.",
+                            'items': {'type': 'object', 'required': ['name', 'type', 'description'],
+                                      'properties': {'name': {'type': 'string'}, 'type': {'type': 'string'},
+                                                     'description': {'type': 'string', 'nullable': True}}}},
                 'read_only': {'type': 'boolean'},
+                'destructive': {'type': 'boolean', 'description': 'A write that may change or delete rows.'},
+                'approval': {'type': 'boolean', 'description': 'A write a person approves before it runs.'},
             }}}},
     },
     'GeneratedQueries': {
@@ -1147,16 +1387,32 @@ SCHEMAS = {
                     'table': _NULLABLE_STRING,
                     'rows': {'type': 'integer', 'nullable': True,
                              'description': "The planner's estimate; null when the table was never analyzed."},
-                    'message': {'type': 'string'}}}},
+                    'message': {'type': 'string'},
+                    'step': {'type': 'string', 'description': 'A query with steps: the step it is in.'}}}},
             'plan': {'nullable': True, 'description': "The database's own EXPLAIN: PostgreSQL's JSON plan, or "
                                                       "MySQL's and MariaDB's rows, one per table."},
             'error': {'type': 'string', 'nullable': True,
                       'description': "Why the plan couldn't be read: the database's own error, or a connection type "
                                      "that isn't checked."},
+            'steps': {'type': 'array', 'description': "A query with steps (ADR 0040): each step's check. A step that "
+                                                      "reads is explained as the call runs it, a value from an earlier "
+                                                      "step or the item bound to '1'; a step that writes is not "
+                                                      'checked. The top level has no plan of its own.',
+                      'items': {'type': 'object',
+                                'required': ['name', 'checked', 'values', 'findings', 'plan', 'error'],
+                                'properties': {
+                                    'name': {'type': 'string'},
+                                    'checked': {'type': 'boolean', 'description': 'False for a step that writes.'},
+                                    'values': {'type': 'object', 'additionalProperties': True},
+                                    'findings': {'type': 'array', 'items': {'type': 'object',
+                                                                            'additionalProperties': True}},
+                                    'plan': {'nullable': True},
+                                    'error': _NULLABLE_STRING}}},
         },
     },
     'QueryFlow': {
-        'type': 'object', 'required': ['tables', 'sources', 'joins', 'formatted', 'error'],
+        'type': 'object', 'required': ['tables', 'sources', 'joins', 'formatted', 'error', 'columns', 'parameters',
+                                       'outputs', 'ctes', 'reads', 'clauses'],
         'properties': {
             'tables': {'type': 'array', 'items': {'type': 'string'},
                        'description': 'Every table name in the SQL, bare - CTE names included.'},
@@ -1177,6 +1433,68 @@ SCHEMAS = {
                                'on': {'type': 'string', 'description': 'The join condition; empty if none.'}}}},
             'formatted': _NULLABLE_STRING,
             'error': {'type': 'string', 'nullable': True, 'description': 'Why it could not be analyzed.'},
+            'columns': {'type': 'array', 'description': 'The columns read from each real table, anywhere in the '
+                                                        'statement; a bare column in a query of several tables is '
+                                                        "left out, since it can't be placed without the schema.",
+                        'items': {'type': 'object', 'required': ['table', 'columns'],
+                                  'properties': {'table': {'type': 'string'},
+                                                 'columns': {'type': 'array', 'items': {'type': 'string'}}}}},
+            'parameters': {'type': 'array', 'description': 'Where each bound parameter is used.',
+                           'items': {'type': 'object', 'required': ['name', 'clause', 'text'],
+                                     'properties': {
+                                         'name': {'type': 'string'},
+                                         'clause': {'type': 'string',
+                                                    'description': "The clause it is in, by its SQL keyword in "
+                                                                   "capitals: the filter's, HAVING, JOIN, LIMIT, "
+                                                                   "OFFSET, ORDER BY, GROUP BY or the result list's "
+                                                                   '(API.md lists them).'},
+                                         'text': {'type': 'string',
+                                                  'description': 'The condition it is in, as written: '
+                                                                 'f.category = :category.'}}}},
+            'outputs': {'type': 'array', 'description': 'Each result column (the first 64) traced to the table '
+                                                        'columns it comes from.',
+                        'items': {'type': 'object', 'required': ['name', 'sources', 'expression'],
+                                  'properties': {
+                                      'name': {'type': 'string'},
+                                      'sources': {'type': 'array', 'items': {'type': 'string'},
+                                                  'description': 'table.column, or table.* for a star the SQL '
+                                                                 "doesn't spell out; empty for a constant, a count "
+                                                                 'of rows, or one that could not be traced.'},
+                                      'expression': {'type': 'string', 'nullable': True,
+                                                     'description': "What computes it, when it isn't a column as it "
+                                                                    'is: an aggregate, a window function, an '
+                                                                    'expression.'}}}},
+            'ctes': {'type': 'array', 'description': 'Its CTEs, each with the tables or earlier CTEs it reads.',
+                     'items': {'type': 'object', 'required': ['name', 'reads'],
+                               'properties': {'name': {'type': 'string'},
+                                              'reads': {'type': 'array', 'items': {'type': 'string'}}}}},
+            'reads': {'type': 'array', 'items': {'type': 'string'},
+                      'description': 'The tables and CTEs the statement reads outside its CTEs.'},
+            'clauses': {'type': 'array', 'items': {'type': 'string'},
+                        'description': 'Which clauses it has, each by its SQL keyword in capitals - a CTE (WITH), '
+                                       'a subquery (SUBQUERY), a join, a filter, grouping, HAVING, a window, UNION, '
+                                       'DISTINCT, sorting, LIMIT; API.md lists them.'},
+            'steps': {'type': 'array', 'description': 'A query with steps (ADR 0040): each step\'s own flow, in order. '
+                                                      'The top level then lists every step\'s tables, and no joins '
+                                                      'or detail of its own.',
+                      'items': {'allOf': [_ref('QueryFlow'), {
+                          'type': 'object', 'required': ['name', 'writes', 'for_each', 'as', 'gives'],
+                          'properties': {
+                              'name': {'type': 'string'},
+                              'writes': {'type': 'string', 'nullable': True,
+                                         'description': 'What it does to data - INSERT, UPDATE, DELETE...; null for '
+                                                        'a read.'},
+                              'for_each': {'type': 'string', 'nullable': True,
+                                           'description': 'The list it runs once per item for.'},
+                              'as': {'type': 'string', 'nullable': True, 'description': "The item's name in it."},
+                              'gives': {'type': 'array', 'items': {'type': 'string'},
+                                        'description': 'The columns it gives back: what its RETURNING clause or '
+                                                       'result list names.'}}}]}},
+            'links': {'type': 'array', 'description': "A query with steps: each value a step takes from an earlier "
+                                                      "step's row (:person.id).",
+                      'items': {'type': 'object', 'required': ['from', 'column', 'to'],
+                                'properties': {'from': {'type': 'string'}, 'column': {'type': 'string'},
+                                               'to': {'type': 'string'}}}},
         },
     },
     'CacheEntryList': {
@@ -1257,7 +1575,7 @@ SCHEMAS = {
     },
     'ExamplesWorkspace': {
         'type': 'object', 'required': ['name', 'workspace', 'connection', 'queries', 'roles', 'keys', 'members'],
-        'description': "The example workspace (experimental), `example-stores`: in a status, what it holds; in a "
+        'description': "The example workspace, `example-stores`: in a status, what it holds; in a "
                        "load's `added` or an unload's `removed`, what was added to it or removed from it. `members` "
                        "are the examples' administrators, each with only a role in it.",
         'properties': {
@@ -1272,10 +1590,14 @@ SCHEMAS = {
     },
     'ExamplesStatus': {
         'type': 'object',
-        'required': ['loaded', 'partial', 'connection', 'queries', 'roles', 'keys', 'collections', 'workspace'],
+        'required': ['loaded', 'partial', 'scenarios', 'connection', 'queries', 'roles', 'keys', 'collections',
+                     'workspace'],
         'properties': {
             'loaded': {'type': 'boolean', 'description': 'All of them are installed, the example workspace too.'},
-            'partial': {'type': 'boolean', 'description': 'Some are: an interrupted load (POST again completes it).'},
+            'partial': {'type': 'boolean', 'description': 'Some are: scenarios loaded on their own, or an interrupted '
+                                                          'load (POST again completes it).'},
+            'scenarios': {'type': 'array', 'items': {'type': 'string', 'enum': list(EXAMPLE_SCENARIOS)},
+                          'description': 'The scenarios installed in full.'},
             'connection': _NULLABLE_STRING,
             'queries': {'type': 'array', 'items': {'type': 'string'}},
             'roles': {'type': 'array', 'items': {'type': 'string'}},
@@ -1348,7 +1670,9 @@ SCHEMAS = {
                              'description': "Masked as ******** unless it is a ${ENV_VAR} reference; send the mask "
                                             'back (or leave password out) to keep it.'},
                 'options': {'type': 'object', 'additionalProperties': True,
-                            'description': 'Driver options passed through to the connection (sslmode, jdbc_url, ...).'},
+                            'description': 'Driver options passed through to the connection (sslmode, jdbc_url, ...). '
+                                           "A secret in one - a JDBC URL's password - is masked as ********, as it is "
+                                           'in host, user and database; send the value back as it is to keep it.'},
             }}],
     },
     'ConnectionInput': {
@@ -1621,6 +1945,16 @@ SCHEMAS = {
 }
 
 
+# A metrics read's custom range, in place of its window (runcounts.span()).
+_RANGE = (
+    {'name': 'from', 'in': 'query', 'schema': {'type': 'string'},
+     'description': "A custom range's start, such as 2026-12-04T10:00 - on the server's clock unless it has an "
+                    'offset; down to its hour. With `to`, in place of `window`; counts go back 400 days.'},
+    {'name': 'to', 'in': 'query', 'schema': {'type': 'string'},
+     'description': "A custom range's end, not included - up to the next whole hour, and no later than now."},
+)
+
+
 def _op(summary, responses, parameters=(), body=None, description=None):
     op = {'summary': summary, 'tags': [TAG], 'responses': {**responses, **_ERRORS}}
     if parameters:
@@ -1671,7 +2005,8 @@ PATHS = {
                     parameters=[_NAME, _IF_MATCH], body=_ref('QueryVersionInput')),
     },
     '/api/v1/queries/{name}/versions/{version}/flow': {
-        'get': _op('The tables and joins its SQL touches, and the SQL formatted (best effort)',
+        'get': _op('The tables and joins its SQL touches, the columns it reads, where its parameters are used, '
+                   'where each result column comes from, and the SQL formatted (best effort)',
                    {'200': _ok(_ref('QueryFlow'))}, parameters=[_NAME, _VERSION]),
     },
     '/api/v1/queries/{name}/versions/{version}/describe': {
@@ -1728,6 +2063,25 @@ PATHS = {
             _NAME,
             {'name': 'version', 'in': 'query', 'schema': {'type': 'integer'},
              'description': 'One version; every version without it.'}]),
+    },
+    '/api/v1/queries/{name}/metrics': {
+        'get': _op("This query's availability, latency percentiles, activity, callers and doors over a window",
+                   {'200': _ok(_ref('QueryMetrics'))}, parameters=[
+            _NAME,
+            {'name': 'version', 'in': 'query', 'schema': {'type': 'integer'},
+             'description': 'One version; every version without it.'},
+            {'name': 'window', 'in': 'query', 'schema': {'type': 'string', 'enum': ['24h', '7d', '30d', '90d'],
+                                                         'default': '24h'}},
+            *_RANGE]),
+    },
+    '/api/v1/metrics': {
+        'get': _op("Every saved query together: availability, latency percentiles, activity, runs by query, callers "
+                   'and doors over a window', {'200': _ok(_ref('RunMetrics'))}, parameters=[
+            {'name': 'window', 'in': 'query', 'schema': {'type': 'string', 'enum': ['24h', '7d', '30d', '90d'],
+                                                         'default': '24h'}},
+            *_RANGE],
+                   description="The workspace's runs, read from every run counted (as a query's /metrics is) - on "
+                               "PostgreSQL every instance's. Needs a role that may observe."),
     },
     '/api/v1/history': {
         'get': _op('Every run - of a saved query, or ad-hoc SQL - newest first', {'200': _ok(_ref('HistoryPage'))},
@@ -1876,7 +2230,14 @@ PATHS = {
     '/api/v1/examples': {
         'get': _op('Whether the example APIs are installed', {'200': _ok(_ref('ExamplesStatus'))}),
         'post': _op("Install the example APIs; the response carries the example keys' secrets, shown this once",
-                    {'200': _ok(_ref('ExamplesLoaded')), **_CONFLICT}),
+                    {'200': _ok(_ref('ExamplesLoaded')), **_CONFLICT},
+                    body={'type': 'object', 'properties': {'scenarios': {
+                        'type': 'array', 'items': {'type': 'string', 'enum': list(EXAMPLE_SCENARIOS)},
+                        'description': 'Only these scenarios, each with what it needs (the executive role brings '
+                                       'the two collections it spans). Left out: all of them. Loading the rest '
+                                       'later completes them.'}}},
+                    description='With no body, or no `scenarios`, every scenario. An unknown scenario is `400 '
+                                'invalid_body`, changing nothing.'),
         'delete': _op('Remove exactly what is marked as an example', {'200': _ok(_ref('ExamplesRemoved'))}),
     },
     '/api/v1/settings': {
@@ -1945,6 +2306,18 @@ PATHS = {
     },
     '/api/v1/mcp/tools': {
         'get': _op('What tools/list returns for an unrestricted caller', {'200': _ok(_ref('McpToolList'))}),
+    },
+    '/api/v1/mcp/server': {
+        'get': _op("How the MCP server is set up: port, public URL, how agents sign in, its row cap",
+                   {'200': _ok(_ref('McpServer'))}),
+    },
+    '/api/v1/api-keys/{name}/mcp-tools': {
+        'get': _op('What tools/list returns to an agent using this key', {'200': _ok(_ref('McpToolList'))},
+                   parameters=[_NAME]),
+    },
+    '/api/v1/roles/{name}/mcp-tools': {
+        'get': _op('What tools/list returns to an agent signed in with this role', {'200': _ok(_ref('McpToolList'))},
+                   parameters=[_NAME]),
     },
     '/api/v1/api-keys': {
         'get': _op('List API keys (grants, status, expiry, last use, usage - never secrets)',
@@ -2295,5 +2668,6 @@ PATHS = {
     },
 }
 PATHS['/api/v1/connections/{name}/descriptions/import']['post']['requestBody']['required'] = False
+PATHS['/api/v1/examples']['post']['requestBody']['required'] = False
 PATHS['/api/v1/write-requests/{id}/reject']['post']['requestBody']['required'] = False
 PATHS['/api/v1/webhooks/{name}/rotate']['post']['requestBody']['required'] = False

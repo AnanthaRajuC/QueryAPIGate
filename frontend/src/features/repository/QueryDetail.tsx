@@ -1,9 +1,13 @@
 import { useState, type ReactElement } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate, useLocation } from 'react-router';
 
 import { ApiError } from '@/api/client';
 import { useApiKeys, useCan, useRoles } from '@/app/data';
 import { Empty, Loading, useFeedback } from '@/app/feedback';
+import { useWorkspaceInUse } from '@/app/workspaceHooks';
+import { DEFAULT_WORKSPACE } from '@/auth/workspace';
+import { useFlowFull } from '@/lib/flowFull';
 
 import {
   planNote,
@@ -16,24 +20,17 @@ import {
 } from './api';
 import { MoveForm, QueryForm } from './forms';
 import { queryReach } from './reach';
-import {
-  AccessTab,
-  CacheTab,
-  LifecycleTab,
-  LimitsTab,
-  ConnectTab,
-  HistoryTab,
-  MetricsTab,
-  RunTab,
-  SqlTab,
-  type AccessPart,
-  type ConnectView,
-} from './tabs';
+import { AccessTab, HistoryTab, RunTab, SqlTab, type AccessPart } from './tabs';
+import { CacheTab } from './cacheTab';
+import { ConnectTab, type ConnectView } from './connectTab';
+import { LifecycleTab } from './lifecycleTab';
+import { LimitsTab } from './limitsTab';
 import { FlowTab } from './flow';
+import { QueryMetricsTab } from './metrics';
 import { StatStrip } from './stats';
 import { Time } from '@/components/Time';
 import { ManagedTag } from '@/components/Managed';
-import { MoreIcon } from '@/components/icons';
+import { MoreIcon, WorkspaceIcon } from '@/components/icons';
 import { MenuButton, type MenuEntry } from '@/components/Menu';
 
 // The classic saved-query detail panel (ui.py renderDetail): title row with the version switcher and actions,
@@ -44,7 +41,7 @@ type TabId =
   'run' | 'sql' | 'history' | 'metrics' | 'access' | 'flow' | 'cache' | 'limits' | 'lifecycle' | 'connect';
 
 /** Where a tab name opens - the ten tabs, and the eleven there used to be (a link from Home, or one saved before):
- * API Keys and Roles are sections of Access now, Curl, CLI and MCP the views of Connect. Cache, Limits and Lifecycle
+ * API Keys and Roles are sections of Access now, Curl, CLI and MCP sections of Connect. Cache, Limits and Lifecycle
  * were one tab, Cache & limits, whose name - `cache` - opens Cache. */
 const OPENS: Record<string, { tab: TabId; part?: AccessPart | ConnectView }> = {
   run: { tab: 'run' },
@@ -58,6 +55,7 @@ const OPENS: Record<string, { tab: TabId; part?: AccessPart | ConnectView }> = {
   connect: { tab: 'connect' },
   keys: { tab: 'access', part: 'keys' },
   roles: { tab: 'access', part: 'roles' },
+  flow: { tab: 'flow' },
   curl: { tab: 'connect', part: 'curl' },
   cli: { tab: 'connect', part: 'cli' },
   mcp: { tab: 'connect', part: 'mcp' },
@@ -69,14 +67,11 @@ const STATUS_LABEL: Record<QueryVersion['status'], string> = {
   previous: 'Previous',
 };
 
-/** `lead` goes before everything in the panel's head - the button that brings the hidden list back. */
-export function QueryDetail({ name, lead }: { name: string | undefined; lead?: React.ReactNode }) {
+export function QueryDetail({ name }: { name: string | undefined }) {
   const detail = useQueryDetail(name);
-  const leadRow = lead ? <div className="d-lead">{lead}</div> : null;
   if (!name) {
     return (
       <div id="query-detail" className="panel detail">
-        {leadRow}
         <Empty title="No query selected">
           Pick a saved query to run it, read its SQL or see its history.
         </Empty>
@@ -86,7 +81,6 @@ export function QueryDetail({ name, lead }: { name: string | undefined; lead?: R
   if (detail.isPending) {
     return (
       <div id="query-detail" className="panel detail">
-        {leadRow}
         <Loading />
       </div>
     );
@@ -95,21 +89,22 @@ export function QueryDetail({ name, lead }: { name: string | undefined; lead?: R
     const missing = detail.error instanceof ApiError && detail.error.code === 'query_not_found';
     return (
       <div id="query-detail" className="panel detail">
-        {leadRow}
         <Empty title={missing ? 'No such query' : 'Couldn’t load this query'}>
           {missing ? `There is no saved query named “${name}”.` : detail.error.message}
         </Empty>
       </div>
     );
   }
-  return <Detail key={name} query={detail.data.data} etag={detail.data.etag} lead={lead} />;
+  return <Detail key={name} query={detail.data.data} etag={detail.data.etag} />;
 }
 
-function Detail({ query, etag, lead }: { query: Query; etag: string | null; lead?: React.ReactNode }) {
+function Detail({ query, etag }: { query: Query; etag: string | null }) {
+  const full = useFlowFull();
   const latest = query.versions[query.versions.length - 1]!;
   // Home's request rows open a query on its History tab, at the version that ran
   const opened = useLocation().state as { tab?: string; version?: number } | null;
-  const opens = OPENS[opened?.tab ?? ''] ?? OPENS.run!;
+  // a query opens on Metrics, unless a link says which tab
+  const opens = OPENS[opened?.tab ?? ''] ?? OPENS.metrics!;
   const [versionNumber, setVersionNumber] = useState(opened?.version ?? latest.version);
   const [tab, setTab] = useState<TabId>(opens.tab);
   // the section or view a tab name from before opens (a Home link to 'keys'): once, then the tab's own default
@@ -152,11 +147,25 @@ function Detail({ query, etag, lead }: { query: Query; etag: string | null; lead
     </button>
   );
 
+  // in full view the tabs move up into the header, after the query's name, so the tab below has the screen
+  const slot = full ? document.getElementById('header-tabs') : null;
+  const inHeader = (tabs: ReactElement) =>
+    slot
+      ? createPortal(
+          <div className="top-tabs">
+            <span className="top-tabs-name" title={query.name}>
+              {query.name}
+            </span>
+            {tabs}
+          </div>,
+          slot,
+        )
+      : tabs;
+
   return (
     <div id="query-detail" className="panel detail">
       <div className="d-head">
         <div className="d-title">
-          {lead}
           <h3>
             {query.name} <ManagedTag kind="queries" name={query.name} />
           </h3>
@@ -182,6 +191,12 @@ function Detail({ query, etag, lead }: { query: Query; etag: string | null; lead
               older version
             </span>
           )}
+          <QueryWorkspace
+            onOpen={() => {
+              setTab('access');
+              setPart(undefined);
+            }}
+          />
           <span
             className={`d-status ${v.status === 'published' ? 'ok' : 'off'}`}
             title={statusTitle(v, query)}
@@ -248,24 +263,26 @@ function Detail({ query, etag, lead }: { query: Query; etag: string | null; lead
           ) : null}
         </dl>
         <StatStrip stats={stats.data} />
-        <div className="subtabs" role="tablist" aria-label={query.name}>
-          {tabButton('run', 'Run')}
-          {tabButton('sql', 'SQL')}
-          {tabButton('history', 'History', runs.length)}
-          {tabButton('metrics', 'Metrics')}
-          {tabButton('access', 'Access')}
-          {tabButton('flow', 'Flow')}
-          {tabButton('cache', 'Cache')}
-          {tabButton('limits', 'Limits')}
-          {tabButton('lifecycle', 'Lifecycle')}
-          {tabButton('connect', 'Connect')}
-        </div>
+        {inHeader(
+          <div className="subtabs" role="tablist" aria-label={query.name}>
+            {tabButton('run', 'Run')}
+            {tabButton('sql', 'SQL')}
+            {tabButton('history', 'History', runs.length)}
+            {tabButton('metrics', 'Metrics')}
+            {tabButton('access', 'Access')}
+            {tabButton('flow', 'Flow Diagram')}
+            {tabButton('cache', 'Cache')}
+            {tabButton('limits', 'Limits')}
+            {tabButton('lifecycle', 'Lifecycle')}
+            {tabButton('connect', 'Connect')}
+          </div>,
+        )}
       </div>
       <div className="d-body">
         {tab === 'run' && <RunTab query={query} v={v} />}
         {tab === 'sql' && <SqlTab query={query} v={v} />}
         {tab === 'history' && <HistoryTab query={query} v={v} etag={etag} runs={runs} />}
-        {tab === 'metrics' && <MetricsTab v={v} runs={runs} stats={stats.data} />}
+        {tab === 'metrics' && <QueryMetricsTab query={query} v={v} />}
         {tab === 'access' && (
           <AccessTab
             query={query}
@@ -280,8 +297,17 @@ function Detail({ query, etag, lead }: { query: Query; etag: string | null; lead
           <FlowTab query={query} v={v} reach={reach} keys={keys.data ?? {}} roles={roles.data ?? {}} />
         )}
         {tab === 'cache' && <CacheTab query={query} v={v} etag={etag} />}
-        {tab === 'limits' && <LimitsTab query={query} v={v} etag={etag} />}
-        {tab === 'lifecycle' && <LifecycleTab query={query} v={v} etag={etag} />}
+        {tab === 'limits' && (
+          <LimitsTab
+            query={query}
+            v={v}
+            etag={etag}
+            reach={reach}
+            keys={keys.data ?? {}}
+            roles={roles.data ?? {}}
+          />
+        )}
+        {tab === 'lifecycle' && <LifecycleTab query={query} v={v} etag={etag} onVersion={setVersionNumber} />}
         {tab === 'connect' && (
           <ConnectTab query={query} v={v} etag={etag} view={part as ConnectView | undefined} />
         )}
@@ -294,6 +320,25 @@ function statusTitle(v: QueryVersion, query: Query) {
   if (v.status === 'published') return `Served at ${query.endpoint}`;
   if (v.status === 'draft') return `Not served - only the admin key can run it, with ?version=${v.version}`;
   return `Served before; still runnable with ?version=${v.version}`;
+}
+
+/** The workspace the query is in, beside its version - when workspaces are in use; with `default` alone, nothing. It
+ * opens Access, whose first line says what the workspace means for who can call it. */
+function QueryWorkspace({ onOpen }: { onOpen: () => void }) {
+  const { current, inUse } = useWorkspaceInUse();
+  if (!inUse) return null;
+  return (
+    <button
+      type="button"
+      className={current === DEFAULT_WORKSPACE ? 'd-ws is-default' : 'd-ws'}
+      title={`In the ${current} workspace: only its own API keys and roles can call it - see the Access tab`}
+      onClick={onOpen}
+    >
+      <WorkspaceIcon />
+      <span className="visually-hidden">Workspace </span>
+      {current}
+    </button>
+  );
 }
 
 function MetaItem({ k, v }: { k: string; v: string | ReactElement }) {

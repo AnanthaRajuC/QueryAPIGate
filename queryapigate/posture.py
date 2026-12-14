@@ -14,6 +14,8 @@ import re
 from datetime import datetime, timedelta
 
 from . import admins, apikeys, config, descriptions, masking, store
+from .db import DEFAULT_WORKSPACE
+from .scope import using as in_workspace
 
 SEVERITIES = ('critical', 'high', 'medium', 'low')
 WEIGHTS = {'critical': 40, 'high': 15, 'medium': 7, 'low': 3}
@@ -152,7 +154,7 @@ def _writes_unused(keys, roles, versions):
         return _check('writes_unused', 'Writes are on only when used', 'medium', 'pass',
                       'QUERYAPIGATE_ALLOW_WRITES is on, and keys, roles or agent tools here use it.', scope='server')
     return _check('writes_unused', 'Writes are on only when used', 'medium', 'fail',
-                  'QUERYAPIGATE_ALLOW_WRITES is on, but no key, role or agent tool in this workspace writes.',
+                  'QUERYAPIGATE_ALLOW_WRITES is on, but no key, role or agent tool in any workspace writes.',
                   'Turn QUERYAPIGATE_ALLOW_WRITES off until something needs to write.',
                   [_item('QUERYAPIGATE_ALLOW_WRITES', 'setting', 'on')], scope='server')
 
@@ -345,6 +347,20 @@ def _read_only_accounts(connections):
                    if conn.get('active', True)])
 
 
+def _every_workspace():
+    """Every workspace's keys, roles and live versions, for the checks of a server-wide setting: one workspace's view
+    would say the setting is unused while another's callers rely on it (review of 2026-12-11). A name outside
+    `default` says its workspace (team-b/films), as /metrics does."""
+    keys, roles, versions = {}, {}, []
+    for workspace in store.workspace_names():
+        named = (lambda n: n) if workspace == DEFAULT_WORKSPACE else (lambda n, w=workspace: f'{w}/{n}')
+        with in_workspace(workspace):
+            keys.update({named(n): e for n, e in apikeys.list_keys().items()})
+            roles.update({named(n): e for n, e in apikeys.list_roles().items()})
+            versions += [(named(n), data) for n, _number, data, _collection in store.live_versions()]
+    return keys, roles, versions
+
+
 def assess(server_wide=True, now=None):
     """The checks for the workspace this request is in - and, for a server-wide role, the server's own - with the
     score and grade they come to."""
@@ -357,9 +373,10 @@ def assess(server_wide=True, now=None):
     connections = store.read_connections()
     checks = []
     if server_wide:
-        exposed = sorted(name for name, data in versions if data.get('mcp', True))
+        every_key, every_role, every_version = _every_workspace()
+        exposed = sorted(name for name, data in every_version if data.get('mcp', True))
         checks += [_open_server(), _shared_admin_key(), _server_rate_limit(), _stale_admins(now), _mcp_oauth(exposed),
-                   _writes_unused(keys, roles, versions)]
+                   _writes_unused(every_key, every_role, every_version)]
     checks += [_unmasked_pii(keys, roles, versions, connections), _plaintext_passwords(), _broad_writes(keys, roles),
                _every_connection(keys, roles), _unused_keys(active, now), _agent_inserts(versions),
                _keys_without_expiry(active), _expired_keys(keys, now.date()), _keys_without_ips(active),

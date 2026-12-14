@@ -410,6 +410,7 @@
               "history_dropped",
               "query_share",
               "instances_not_shared",
+              "instances_cache_differs",
               "instances_versions_differ",
               "rate_limits_not_shared",
               "export_failing",
@@ -454,7 +455,8 @@
                   "export",
                   "agent",
                   "approvals",
-                  "audit"
+                  "audit",
+                  "webhook"
                 ],
                 "type": "string"
               }
@@ -1554,7 +1556,7 @@
             "properties": {
               "options": {
                 "additionalProperties": true,
-                "description": "Driver options passed through to the connection (sslmode, jdbc_url, ...).",
+                "description": "Driver options passed through to the connection (sslmode, jdbc_url, ...). A secret in one - a JDBC URL's password - is masked as ********, as it is in host, user and database; send the value back as it is to keep it.",
                 "type": "object"
               },
               "password": {
@@ -2173,7 +2175,7 @@
             "type": "boolean"
           },
           "partial": {
-            "description": "Some are: an interrupted load (POST again completes it).",
+            "description": "Some are: scenarios loaded on their own, or an interrupted load (POST again completes it).",
             "type": "boolean"
           },
           "queries": {
@@ -2184,6 +2186,21 @@
           },
           "roles": {
             "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "scenarios": {
+            "description": "The scenarios installed in full.",
+            "items": {
+              "enum": [
+                "examples-reporting",
+                "examples-dashboard",
+                "examples-export",
+                "examples-partner",
+                "example-executive",
+                "example-stores"
+              ],
               "type": "string"
             },
             "type": "array"
@@ -2201,6 +2218,7 @@
         "required": [
           "loaded",
           "partial",
+          "scenarios",
           "connection",
           "queries",
           "roles",
@@ -2211,7 +2229,7 @@
         "type": "object"
       },
       "ExamplesWorkspace": {
-        "description": "The example workspace (experimental), `example-stores`: in a status, what it holds; in a load's `added` or an unload's `removed`, what was added to it or removed from it. `members` are the examples' administrators, each with only a role in it.",
+        "description": "The example workspace, `example-stores`: in a status, what it holds; in a load's `added` or an unload's `removed`, what was added to it or removed from it. `members` are the examples' administrators, each with only a role in it.",
         "properties": {
           "connection": {
             "type": "boolean"
@@ -2503,8 +2521,16 @@
       },
       "Forgotten": {
         "properties": {
+          "caller_hours": {
+            "description": "Hours of the caller's runs counted by caller for the Metrics tab. The queries' own totals name no one and stay.",
+            "type": "integer"
+          },
           "events": {
             "description": "Events deleted from the event log.",
+            "type": "integer"
+          },
+          "jobs": {
+            "description": "Async jobs deleted, with their parameters and results (ADR 0035).",
             "type": "integer"
           },
           "runs": {
@@ -2725,6 +2751,10 @@
           "executed_at": {
             "type": "string"
           },
+          "item": {
+            "description": "...and the for_each item, when its items ran one by one.",
+            "type": "integer"
+          },
           "key_name": {
             "nullable": true,
             "type": "string"
@@ -2785,6 +2815,33 @@
               "error"
             ],
             "type": "string"
+          },
+          "step": {
+            "description": "A failed run of a query with steps: the step that failed.",
+            "type": "string"
+          },
+          "steps": {
+            "description": "A query with steps (ADR 0040): each step, the rows it gave or changed, and its milliseconds.",
+            "items": {
+              "properties": {
+                "ms": {
+                  "type": "number"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "rows": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "name",
+                "rows",
+                "ms"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           },
           "trace_id": {
             "description": "With tracing on: the trace this run was part of.",
@@ -2929,6 +2986,26 @@
       },
       "Instance": {
         "properties": {
+          "cache": {
+            "description": "The Redis-compatible server it keeps its response cache and rate limits in (QUERYAPIGATE_REDIS_URL), as it started; null: in its own memory - or an instance started before schema 25, until it restarts.",
+            "nullable": true,
+            "properties": {
+              "server": {
+                "description": "What the server said it is (\"Valkey 8.1.12\"); null: it didn't answer.",
+                "nullable": true,
+                "type": "string"
+              },
+              "url": {
+                "description": "The URL, its password redacted.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "url",
+              "server"
+            ],
+            "type": "object"
+          },
           "host": {
             "type": "string"
           },
@@ -2974,7 +3051,8 @@
           "shared_limits",
           "started_at",
           "last_seen",
-          "this"
+          "this",
+          "cache"
         ],
         "type": "object"
       },
@@ -2992,6 +3070,7 @@
                 "kind": {
                   "enum": [
                     "instances_not_shared",
+                    "instances_cache_differs",
                     "instances_versions_differ"
                   ],
                   "type": "string"
@@ -3195,6 +3274,67 @@
         ],
         "type": "object"
       },
+      "McpServer": {
+        "properties": {
+          "auth_server": {
+            "description": "The tokens' issuer, with OAuth on.",
+            "nullable": true,
+            "type": "string"
+          },
+          "max_rows": {
+            "description": "QUERYAPIGATE_MCP_MAX_ROWS: the most rows a result holds.",
+            "type": "integer"
+          },
+          "oauth": {
+            "description": "Whether agents may sign in with an OAuth token as well as an API key.",
+            "type": "boolean"
+          },
+          "port": {
+            "description": "QUERYAPIGATE_MCP_PORT.",
+            "type": "integer"
+          },
+          "resource_url": {
+            "description": "QUERYAPIGATE_MCP_RESOURCE_URL: the server's public URL, when set.",
+            "nullable": true,
+            "type": "string"
+          },
+          "role": {
+            "description": "The role an OAuth caller's grants come from, unless the role claim names another.",
+            "nullable": true,
+            "type": "string"
+          },
+          "role_claim": {
+            "nullable": true,
+            "type": "string"
+          },
+          "scope": {
+            "description": "The scope a token must carry.",
+            "nullable": true,
+            "type": "string"
+          },
+          "workspace_claim": {
+            "nullable": true,
+            "type": "string"
+          },
+          "writes": {
+            "description": "QUERYAPIGATE_ALLOW_WRITES: whether a tool can write.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "port",
+          "resource_url",
+          "oauth",
+          "auth_server",
+          "scope",
+          "role",
+          "role_claim",
+          "workspace_claim",
+          "max_rows",
+          "writes"
+        ],
+        "type": "object"
+      },
       "McpStatus": {
         "properties": {
           "port": {
@@ -3202,11 +3342,17 @@
           },
           "reachable": {
             "type": "boolean"
+          },
+          "version": {
+            "description": "The version `queryapigate mcp` names on its /health - null when nothing answers, or what answers isn't it.",
+            "nullable": true,
+            "type": "string"
           }
         },
         "required": [
           "reachable",
-          "port"
+          "port",
+          "version"
         ],
         "type": "object"
       },
@@ -3215,8 +3361,40 @@
           "items": {
             "items": {
               "properties": {
+                "approval": {
+                  "description": "A write a person approves before it runs.",
+                  "type": "boolean"
+                },
+                "columns": {
+                  "description": "Its result's columns, when they are known.",
+                  "items": {
+                    "properties": {
+                      "description": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "type": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "type",
+                      "description"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
                 "description": {
                   "type": "string"
+                },
+                "destructive": {
+                  "description": "A write that may change or delete rows.",
+                  "type": "boolean"
                 },
                 "kind": {
                   "enum": [
@@ -3228,11 +3406,44 @@
                 "name": {
                   "type": "string"
                 },
+                "parameters": {
+                  "description": "Its arguments, in order, as the agent is told.",
+                  "items": {
+                    "properties": {
+                      "description": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "required": {
+                        "type": "boolean"
+                      },
+                      "type": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "type",
+                      "required",
+                      "description"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
                 "params": {
                   "items": {
                     "type": "string"
                   },
                   "type": "array"
+                },
+                "query": {
+                  "description": "The saved query it runs; null for a built-in tool.",
+                  "nullable": true,
+                  "type": "string"
                 },
                 "read_only": {
                   "type": "boolean"
@@ -3242,8 +3453,13 @@
                 "name",
                 "description",
                 "kind",
+                "query",
                 "params",
-                "read_only"
+                "parameters",
+                "columns",
+                "read_only",
+                "destructive",
+                "approval"
               ],
               "type": "object"
             },
@@ -3351,13 +3567,23 @@
             "type": "string"
           },
           "items": {
-            "description": "A list's item type. Present only for a list.",
-            "enum": [
-              "integer",
-              "number",
-              "string"
-            ],
-            "type": "string"
+            "description": "A list's item type - or, for a list of objects (a step's for_each, ADR 0040), each field's rules by name. Present only for a list.",
+            "oneOf": [
+              {
+                "enum": [
+                  "integer",
+                  "number",
+                  "string"
+                ],
+                "type": "string"
+              },
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/ParameterRule"
+                },
+                "type": "object"
+              }
+            ]
           },
           "max": {
             "type": "number"
@@ -3623,6 +3849,57 @@
       },
       "QueryFlow": {
         "properties": {
+          "clauses": {
+            "description": "Which clauses it has, each by its SQL keyword in capitals - a CTE (WITH), a subquery (SUBQUERY), a join, a filter, grouping, HAVING, a window, UNION, DISTINCT, sorting, LIMIT; API.md lists them.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "columns": {
+            "description": "The columns read from each real table, anywhere in the statement; a bare column in a query of several tables is left out, since it can't be placed without the schema.",
+            "items": {
+              "properties": {
+                "columns": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "table": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "table",
+                "columns"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "ctes": {
+            "description": "Its CTEs, each with the tables or earlier CTEs it reads.",
+            "items": {
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "reads": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "name",
+                "reads"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "error": {
             "description": "Why it could not be analyzed.",
             "nullable": true,
@@ -3660,6 +3937,90 @@
             },
             "type": "array"
           },
+          "links": {
+            "description": "A query with steps: each value a step takes from an earlier step's row (:person.id).",
+            "items": {
+              "properties": {
+                "column": {
+                  "type": "string"
+                },
+                "from": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "from",
+                "column",
+                "to"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "outputs": {
+            "description": "Each result column (the first 64) traced to the table columns it comes from.",
+            "items": {
+              "properties": {
+                "expression": {
+                  "description": "What computes it, when it isn't a column as it is: an aggregate, a window function, an expression.",
+                  "nullable": true,
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "sources": {
+                  "description": "table.column, or table.* for a star the SQL doesn't spell out; empty for a constant, a count of rows, or one that could not be traced.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "name",
+                "sources",
+                "expression"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "parameters": {
+            "description": "Where each bound parameter is used.",
+            "items": {
+              "properties": {
+                "clause": {
+                  "description": "The clause it is in, by its SQL keyword in capitals: the filter's, HAVING, JOIN, LIMIT, OFFSET, ORDER BY, GROUP BY or the result list's (API.md lists them).",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "text": {
+                  "description": "The condition it is in, as written: f.category = :category.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "clause",
+                "text"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "reads": {
+            "description": "The tables and CTEs the statement reads outside its CTEs.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "sources": {
             "description": "The real tables it reads (no CTEs), in the order the SQL names them, each with the parts it was named with.",
             "items": {
@@ -3686,6 +4047,54 @@
             },
             "type": "array"
           },
+          "steps": {
+            "description": "A query with steps (ADR 0040): each step's own flow, in order. The top level then lists every step's tables, and no joins or detail of its own.",
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/QueryFlow"
+                },
+                {
+                  "properties": {
+                    "as": {
+                      "description": "The item's name in it.",
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "for_each": {
+                      "description": "The list it runs once per item for.",
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "gives": {
+                      "description": "The columns it gives back: what its RETURNING clause or result list names.",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "writes": {
+                      "description": "What it does to data - INSERT, UPDATE, DELETE...; null for a read.",
+                      "nullable": true,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "writes",
+                    "for_each",
+                    "as",
+                    "gives"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "type": "array"
+          },
           "tables": {
             "description": "Every table name in the SQL, bare - CTE names included.",
             "items": {
@@ -3699,7 +4108,13 @@
           "sources",
           "joins",
           "formatted",
-          "error"
+          "error",
+          "columns",
+          "parameters",
+          "outputs",
+          "ctes",
+          "reads",
+          "clauses"
         ],
         "type": "object"
       },
@@ -3714,6 +4129,335 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "QueryMetrics": {
+        "description": "A saved query's figures over a window, from every run counted by the hour (runcounts.py): availability, latency percentiles, activity by version, callers and the doors runs came through. Times are in the server's time zone.",
+        "properties": {
+          "callers": {
+            "description": "The 20 callers with the most runs, most first.",
+            "items": {
+              "properties": {
+                "avg_ms": {
+                  "nullable": true,
+                  "type": "number"
+                },
+                "avg_rows": {
+                  "nullable": true,
+                  "type": "number"
+                },
+                "caller": {
+                  "description": "A key, or jwt:<subject>; null: no caller (open access).",
+                  "nullable": true,
+                  "type": "string"
+                },
+                "errors": {
+                  "type": "integer"
+                },
+                "last_run_at": {
+                  "nullable": true,
+                  "type": "string"
+                },
+                "runs": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "caller",
+                "runs",
+                "errors",
+                "avg_ms",
+                "avg_rows",
+                "last_run_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "detail_since": {
+            "description": "The first hour with latency and caller detail: hours before it (counted before the upgrade to schema 24) have totals only.",
+            "nullable": true,
+            "type": "string"
+          },
+          "from": {
+            "description": "Where the figures start, on the server's clock.",
+            "type": "string"
+          },
+          "last_run_at": {
+            "nullable": true,
+            "type": "string"
+          },
+          "other_callers": {
+            "description": "The callers past the first 20, together.",
+            "properties": {
+              "callers": {
+                "type": "integer"
+              },
+              "runs": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "callers",
+              "runs"
+            ],
+            "type": "object"
+          },
+          "query": {
+            "type": "string"
+          },
+          "series": {
+            "description": "Every hour or day of the window, oldest first - with no runs as well.",
+            "items": {
+              "$ref": "#/components/schemas/QueryMetricsSlot"
+            },
+            "type": "array"
+          },
+          "sources": {
+            "description": "Runs by the door they came through, most first.",
+            "items": {
+              "properties": {
+                "avg_ms": {
+                  "nullable": true,
+                  "type": "number"
+                },
+                "errors": {
+                  "type": "integer"
+                },
+                "runs": {
+                  "type": "integer"
+                },
+                "source": {
+                  "enum": [
+                    "rest",
+                    "mcp",
+                    "export",
+                    "dataplane"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "source",
+                "runs",
+                "errors",
+                "avg_ms"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "step": {
+            "description": "An hour a point for 24h, 7d and a custom range up to 7 days; a day for 30d, 90d and a longer range.",
+            "enum": [
+              "hour",
+              "day"
+            ],
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/QueryMetricsPoint"
+          },
+          "to": {
+            "description": "Where they end: now, or a custom range's end (not included).",
+            "type": "string"
+          },
+          "version": {
+            "description": "Null: every version together.",
+            "nullable": true,
+            "type": "integer"
+          },
+          "versions": {
+            "description": "Runs per point of each version that ran - newest version first; only with every version.",
+            "items": {
+              "properties": {
+                "runs": {
+                  "items": {
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                "version": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "version",
+                "runs"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "window": {
+            "description": "`custom`: the range `from` and `to` asked for.",
+            "enum": [
+              "24h",
+              "7d",
+              "30d",
+              "90d",
+              "custom"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "query",
+          "version",
+          "window",
+          "step",
+          "from",
+          "to",
+          "detail_since",
+          "last_run_at",
+          "summary",
+          "series",
+          "versions",
+          "callers",
+          "other_callers",
+          "sources"
+        ],
+        "type": "object"
+      },
+      "QueryMetricsPoint": {
+        "description": "Figures for a window. Percentiles are read from latency buckets - within a quarter of the true value - and never above `max_ms`.",
+        "properties": {
+          "availability": {
+            "description": "The share of runs that succeeded, in percent; null with no runs.",
+            "nullable": true,
+            "type": "number"
+          },
+          "avg_ms": {
+            "nullable": true,
+            "type": "number"
+          },
+          "avg_rows": {
+            "description": "Rows per successful run.",
+            "nullable": true,
+            "type": "number"
+          },
+          "errors": {
+            "type": "integer"
+          },
+          "max_ms": {
+            "nullable": true,
+            "type": "number"
+          },
+          "p50": {
+            "nullable": true,
+            "type": "number"
+          },
+          "p75": {
+            "nullable": true,
+            "type": "number"
+          },
+          "p90": {
+            "nullable": true,
+            "type": "number"
+          },
+          "p95": {
+            "nullable": true,
+            "type": "number"
+          },
+          "p99": {
+            "nullable": true,
+            "type": "number"
+          },
+          "rows": {
+            "description": "Rows returned in all.",
+            "type": "integer"
+          },
+          "runs": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "runs",
+          "errors",
+          "availability",
+          "avg_ms",
+          "max_ms",
+          "p50",
+          "p75",
+          "p90",
+          "p95",
+          "p99",
+          "avg_rows",
+          "rows"
+        ],
+        "type": "object"
+      },
+      "QueryMetricsSlot": {
+        "description": "One hour or day of a window: its start, on the server's clock, and its figures as `QueryMetricsPoint` has them.",
+        "properties": {
+          "at": {
+            "description": "The hour's or day's start, `YYYY-MM-DD HH:MM:SS`.",
+            "type": "string"
+          },
+          "availability": {
+            "description": "The share of runs that succeeded, in percent; null with no runs.",
+            "nullable": true,
+            "type": "number"
+          },
+          "avg_ms": {
+            "nullable": true,
+            "type": "number"
+          },
+          "avg_rows": {
+            "description": "Rows per successful run.",
+            "nullable": true,
+            "type": "number"
+          },
+          "errors": {
+            "type": "integer"
+          },
+          "max_ms": {
+            "nullable": true,
+            "type": "number"
+          },
+          "p50": {
+            "nullable": true,
+            "type": "number"
+          },
+          "p75": {
+            "nullable": true,
+            "type": "number"
+          },
+          "p90": {
+            "nullable": true,
+            "type": "number"
+          },
+          "p95": {
+            "nullable": true,
+            "type": "number"
+          },
+          "p99": {
+            "nullable": true,
+            "type": "number"
+          },
+          "rows": {
+            "description": "Rows returned in all.",
+            "type": "integer"
+          },
+          "runs": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "at",
+          "runs",
+          "errors",
+          "availability",
+          "avg_ms",
+          "max_ms",
+          "p50",
+          "p75",
+          "p90",
+          "p95",
+          "p99",
+          "avg_rows",
+          "rows"
         ],
         "type": "object"
       },
@@ -3753,6 +4497,10 @@
                   "nullable": true,
                   "type": "integer"
                 },
+                "step": {
+                  "description": "A query with steps: the step it is in.",
+                  "type": "string"
+                },
                 "table": {
                   "nullable": true,
                   "type": "string"
@@ -3778,6 +4526,48 @@
           "rows": {
             "description": "A table at least this big, read whole or sorted, is a finding.",
             "type": "integer"
+          },
+          "steps": {
+            "description": "A query with steps (ADR 0040): each step's check. A step that reads is explained as the call runs it, a value from an earlier step or the item bound to '1'; a step that writes is not checked. The top level has no plan of its own.",
+            "items": {
+              "properties": {
+                "checked": {
+                  "description": "False for a step that writes.",
+                  "type": "boolean"
+                },
+                "error": {
+                  "nullable": true,
+                  "type": "string"
+                },
+                "findings": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "plan": {
+                  "nullable": true
+                },
+                "values": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              },
+              "required": [
+                "name",
+                "checked",
+                "values",
+                "findings",
+                "plan",
+                "error"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           },
           "values": {
             "additionalProperties": true,
@@ -3900,6 +4690,47 @@
           "days",
           "last_24_hours",
           "keep_days"
+        ],
+        "type": "object"
+      },
+      "QueryStep": {
+        "description": "One statement of a query with steps (ADR 0040, experimental): all run in order in one transaction, committed only if every step succeeds.",
+        "properties": {
+          "as": {
+            "description": "The item's name in the SQL (:contact.kind); for_each's own name by default.",
+            "type": "string"
+          },
+          "for_each": {
+            "description": "A list-of-objects parameter: the step runs once per item.",
+            "type": "string"
+          },
+          "max_affected_rows": {
+            "description": "The most rows the step may change - all its items together - else too_many_rows_affected.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "name": {
+            "description": "Unique in the version; later steps use its row as :name.col.",
+            "type": "string"
+          },
+          "returns": {
+            "default": "many",
+            "description": "How many rows it must give back - another number rolls the call back with step_rows. A step whose row a later step uses is one.",
+            "enum": [
+              "one",
+              "many",
+              "none"
+            ],
+            "type": "string"
+          },
+          "sql": {
+            "description": "One statement. :param, :step.column, :item.field.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "sql"
         ],
         "type": "object"
       },
@@ -4136,6 +4967,11 @@
             "description": "Whether run history keeps each run's parameter values (default false: a value may be personal data).",
             "type": "boolean"
           },
+          "result": {
+            "description": "With steps: the step whose rows a call answers with.",
+            "nullable": true,
+            "type": "string"
+          },
           "result_columns": {
             "description": "Its result columns and their types (ADR 0034, experimental): described when it was saved, by its first run, or by POST .../describe. Null until one of those has.",
             "nullable": true,
@@ -4253,6 +5089,14 @@
               "previous"
             ],
             "type": "string"
+          },
+          "steps": {
+            "description": "A query with steps (ADR 0040, experimental): its statements, in place of sql.",
+            "items": {
+              "$ref": "#/components/schemas/QueryStep"
+            },
+            "nullable": true,
+            "type": "array"
           },
           "successor": {
             "description": "What to use instead: a saved query's name, a path or a URL - sent as Link: <...>; rel=\"successor-version\". Needs deprecated.",
@@ -4444,9 +5288,22 @@
             "description": "Keep each run's parameter values in run history (default false: a value may be personal data). Toggle later with PATCH on the version.",
             "type": "boolean"
           },
-          "sql": {
-            "description": "Required for query_type 'sql'.",
+          "result": {
+            "description": "With steps: the step whose rows a call answers with (the last by default).",
             "type": "string"
+          },
+          "sql": {
+            "description": "Required for query_type 'sql', unless it has steps.",
+            "type": "string"
+          },
+          "steps": {
+            "description": "In place of sql (ADR 0040, experimental): up to 16 statements on connection_name, run in order in one transaction. Not with cache_ttl, keyset, agent_writes or column_types.",
+            "items": {
+              "$ref": "#/components/schemas/QueryStep"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "type": "array"
           },
           "successor": {
             "description": "What to use instead: a saved query's name, a path or a URL - sent as Link: <...>; rel=\"successor-version\". Needs deprecated.",
@@ -4716,6 +5573,204 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "RunMetrics": {
+        "description": "Every saved query of the workspace together over a window, from every run counted by the hour (runcounts.py): as `QueryMetrics` has them for one query, with runs by query in place of runs by version. Times are in the server's time zone.",
+        "properties": {
+          "callers": {
+            "description": "The 20 callers with the most runs, most first.",
+            "items": {
+              "properties": {
+                "avg_ms": {
+                  "nullable": true,
+                  "type": "number"
+                },
+                "avg_rows": {
+                  "nullable": true,
+                  "type": "number"
+                },
+                "caller": {
+                  "nullable": true,
+                  "type": "string"
+                },
+                "errors": {
+                  "type": "integer"
+                },
+                "last_run_at": {
+                  "nullable": true,
+                  "type": "string"
+                },
+                "runs": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "caller",
+                "runs",
+                "errors",
+                "avg_ms",
+                "avg_rows",
+                "last_run_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "detail_since": {
+            "description": "The first hour with latency and caller detail.",
+            "nullable": true,
+            "type": "string"
+          },
+          "from": {
+            "description": "Where the figures start, on the server's clock.",
+            "type": "string"
+          },
+          "last_run_at": {
+            "nullable": true,
+            "type": "string"
+          },
+          "other_callers": {
+            "properties": {
+              "callers": {
+                "type": "integer"
+              },
+              "runs": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "callers",
+              "runs"
+            ],
+            "type": "object"
+          },
+          "other_queries": {
+            "description": "The queries past the first 100, together.",
+            "properties": {
+              "queries": {
+                "type": "integer"
+              },
+              "runs": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "queries",
+              "runs"
+            ],
+            "type": "object"
+          },
+          "queries": {
+            "description": "The 100 queries with the most runs, most first, each with its figures over the window.",
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/QueryMetricsPoint"
+                },
+                {
+                  "properties": {
+                    "last_run_at": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "query": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "query",
+                    "last_run_at"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "type": "array"
+          },
+          "series": {
+            "description": "Every hour or day of the window, oldest first - with no runs as well.",
+            "items": {
+              "$ref": "#/components/schemas/QueryMetricsSlot"
+            },
+            "type": "array"
+          },
+          "sources": {
+            "description": "Runs by the door they came through, most first.",
+            "items": {
+              "properties": {
+                "avg_ms": {
+                  "nullable": true,
+                  "type": "number"
+                },
+                "errors": {
+                  "type": "integer"
+                },
+                "runs": {
+                  "type": "integer"
+                },
+                "source": {
+                  "enum": [
+                    "rest",
+                    "mcp",
+                    "export",
+                    "dataplane"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "source",
+                "runs",
+                "errors",
+                "avg_ms"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "step": {
+            "description": "An hour a point for 24h, 7d and a custom range up to 7 days; a day for 30d, 90d and a longer range.",
+            "enum": [
+              "hour",
+              "day"
+            ],
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/QueryMetricsPoint"
+          },
+          "to": {
+            "description": "Where they end: now, or a custom range's end (not included).",
+            "type": "string"
+          },
+          "window": {
+            "description": "`custom`: the range `from` and `to` asked for.",
+            "enum": [
+              "24h",
+              "7d",
+              "30d",
+              "90d",
+              "custom"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "window",
+          "step",
+          "from",
+          "to",
+          "detail_since",
+          "last_run_at",
+          "summary",
+          "series",
+          "queries",
+          "other_queries",
+          "callers",
+          "other_callers",
+          "sources"
         ],
         "type": "object"
       },
@@ -5581,6 +6636,8 @@
             "type": "string"
           },
           "max_affected_rows": {
+            "description": "The statement's ceiling - null with steps, which have their own.",
+            "nullable": true,
             "type": "integer"
           },
           "mode": {
@@ -5604,6 +6661,8 @@
             "type": "object"
           },
           "sql": {
+            "description": "The statement - null for a query with steps.",
+            "nullable": true,
             "type": "string"
           },
           "status": {
@@ -5617,6 +6676,14 @@
               "expired"
             ],
             "type": "string"
+          },
+          "steps": {
+            "description": "A query with steps (ADR 0040): every step, in one transaction, each writing one with the max_affected_rows it is held to. Null for one statement.",
+            "items": {
+              "$ref": "#/components/schemas/QueryStep"
+            },
+            "nullable": true,
+            "type": "array"
           },
           "version": {
             "type": "integer"
@@ -5633,6 +6700,7 @@
           "mode",
           "connection",
           "sql",
+          "steps",
           "arguments",
           "max_affected_rows",
           "decided_by",
@@ -5645,6 +6713,13 @@
       },
       "WriteRequestList": {
         "properties": {
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "How many of the workspace's requests (kept 30 days) are in each status, whatever the status filter: pending, approved, running, done, failed, rejected, expired.",
+            "type": "object"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/WriteRequest"
@@ -5659,7 +6734,8 @@
         },
         "required": [
           "items",
-          "next_cursor"
+          "next_cursor",
+          "counts"
         ],
         "type": "object"
       }
@@ -6805,6 +7881,77 @@
           }
         },
         "summary": "Change some of its grants, its expiry, or active (false revokes it)",
+        "tags": [
+          "Management API v1"
+        ]
+      }
+    },
+    "/api/v1/api-keys/{name}/mcp-tools": {
+      "get": {
+        "operationId": "api_key_mcp_tools",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpToolList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not an administrator (admin_only), or not one whose role may (role_forbidden)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not found"
+          }
+        },
+        "summary": "What tools/list returns to an agent using this key",
         "tags": [
           "Management API v1"
         ]
@@ -10816,7 +11963,35 @@
         ]
       },
       "post": {
+        "description": "With no body, or no `scenarios`, every scenario. An unknown scenario is `400 invalid_body`, changing nothing.",
         "operationId": "load_examples",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "scenarios": {
+                    "description": "Only these scenarios, each with what it needs (the executive role brings the two collections it spans). Left out: all of them. Loading the rest later completes them.",
+                    "items": {
+                      "enum": [
+                        "examples-reporting",
+                        "examples-dashboard",
+                        "examples-export",
+                        "examples-partner",
+                        "example-executive",
+                        "example-stores"
+                      ],
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
@@ -12115,6 +13290,67 @@
         "x-experimental": true
       }
     },
+    "/api/v1/mcp/server": {
+      "get": {
+        "operationId": "mcp_server_settings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpServer"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not an administrator (admin_only), or not one whose role may (role_forbidden)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not found"
+          }
+        },
+        "summary": "How the MCP server is set up: port, public URL, how agents sign in, its row cap",
+        "tags": [
+          "Management API v1"
+        ]
+      }
+    },
     "/api/v1/mcp/status": {
       "get": {
         "operationId": "mcp_status",
@@ -12293,6 +13529,100 @@
           }
         },
         "summary": "Who you are: your name, role and what it may do",
+        "tags": [
+          "Management API v1"
+        ]
+      }
+    },
+    "/api/v1/metrics": {
+      "get": {
+        "description": "The workspace's runs, read from every run counted (as a query's /metrics is) - on PostgreSQL every instance's. Needs a role that may observe.",
+        "operationId": "run_metrics",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "window",
+            "schema": {
+              "default": "24h",
+              "enum": [
+                "24h",
+                "7d",
+                "30d",
+                "90d"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "A custom range's start, such as 2026-12-04T10:00 - on the server's clock unless it has an offset; down to its hour. With `to`, in place of `window`; counts go back 400 days.",
+            "in": "query",
+            "name": "from",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A custom range's end, not included - up to the next whole hour, and no later than now.",
+            "in": "query",
+            "name": "to",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunMetrics"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not an administrator (admin_only), or not one whose role may (role_forbidden)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not found"
+          }
+        },
+        "summary": "Every saved query together: availability, latency percentiles, activity, runs by query, callers and doors over a window",
         "tags": [
           "Management API v1"
         ]
@@ -12945,6 +14275,115 @@
           }
         },
         "summary": "This query's runs, newest first",
+        "tags": [
+          "Management API v1"
+        ]
+      }
+    },
+    "/api/v1/queries/{name}/metrics": {
+      "get": {
+        "operationId": "query_metrics",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "One version; every version without it.",
+            "in": "query",
+            "name": "version",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "window",
+            "schema": {
+              "default": "24h",
+              "enum": [
+                "24h",
+                "7d",
+                "30d",
+                "90d"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "A custom range's start, such as 2026-12-04T10:00 - on the server's clock unless it has an offset; down to its hour. With `to`, in place of `window`; counts go back 400 days.",
+            "in": "query",
+            "name": "from",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A custom range's end, not included - up to the next whole hour, and no later than now.",
+            "in": "query",
+            "name": "to",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryMetrics"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not an administrator (admin_only), or not one whose role may (role_forbidden)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not found"
+          }
+        },
+        "summary": "This query's availability, latency percentiles, activity, callers and doors over a window",
         "tags": [
           "Management API v1"
         ]
@@ -13860,7 +15299,7 @@
             "description": "Not found"
           }
         },
-        "summary": "The tables and joins its SQL touches, and the SQL formatted (best effort)",
+        "summary": "The tables and joins its SQL touches, the columns it reads, where its parameters are used, where each result column comes from, and the SQL formatted (best effort)",
         "tags": [
           "Management API v1"
         ]
@@ -14366,6 +15805,77 @@
           }
         },
         "summary": "Change some of its grants (keys created from it are not touched)",
+        "tags": [
+          "Management API v1"
+        ]
+      }
+    },
+    "/api/v1/roles/{name}/mcp-tools": {
+      "get": {
+        "operationId": "role_mcp_tools",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpToolList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not an administrator (admin_only), or not one whose role may (role_forbidden)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "description": "Not found"
+          }
+        },
+        "summary": "What tools/list returns to an agent signed in with this role",
         "tags": [
           "Management API v1"
         ]
@@ -15422,7 +16932,6 @@
     },
     "/api/v1/workspaces": {
       "get": {
-        "description": "**Experimental** - may change in any minor release, noted in the changelog.",
         "operationId": "list_workspaces",
         "responses": {
           "200": {
@@ -15479,11 +16988,9 @@
         "summary": "List workspaces - every one for a server-wide owner, admin or auditor; your own otherwise",
         "tags": [
           "Management API v1"
-        ],
-        "x-experimental": true
+        ]
       },
       "post": {
-        "description": "**Experimental** - may change in any minor release, noted in the changelog.",
         "operationId": "create_workspace",
         "requestBody": {
           "content": {
@@ -15568,13 +17075,11 @@
         "summary": "Create a workspace (owners)",
         "tags": [
           "Management API v1"
-        ],
-        "x-experimental": true
+        ]
       }
     },
     "/api/v1/workspaces/{name}": {
       "delete": {
-        "description": "**Experimental** - may change in any minor release, noted in the changelog.",
         "operationId": "delete_workspace",
         "parameters": [
           {
@@ -15644,11 +17149,9 @@
         "summary": "Remove an empty workspace and its memberships (owners); never 'default'",
         "tags": [
           "Management API v1"
-        ],
-        "x-experimental": true
+        ]
       },
       "get": {
-        "description": "**Experimental** - may change in any minor release, noted in the changelog.",
         "operationId": "get_workspace",
         "parameters": [
           {
@@ -15723,11 +17226,9 @@
         "summary": "Get a workspace (404 for one you may not see, as for one that does not exist)",
         "tags": [
           "Management API v1"
-        ],
-        "x-experimental": true
+        ]
       },
       "patch": {
-        "description": "**Experimental** - may change in any minor release, noted in the changelog.",
         "operationId": "update_workspace",
         "parameters": [
           {
@@ -15812,13 +17313,11 @@
         "summary": "Change its description (owners)",
         "tags": [
           "Management API v1"
-        ],
-        "x-experimental": true
+        ]
       }
     },
     "/api/v1/workspaces/{name}/members": {
       "get": {
-        "description": "**Experimental** - may change in any minor release, noted in the changelog.",
         "operationId": "list_workspace_members",
         "parameters": [
           {
@@ -15885,13 +17384,11 @@
         "summary": "List who has a role in it",
         "tags": [
           "Management API v1"
-        ],
-        "x-experimental": true
+        ]
       }
     },
     "/api/v1/workspaces/{name}/members/{admin}": {
       "delete": {
-        "description": "**Experimental** - may change in any minor release, noted in the changelog.",
         "operationId": "remove_workspace_member",
         "parameters": [
           {
@@ -15960,11 +17457,9 @@
         "summary": "Take an administrator out of it",
         "tags": [
           "Management API v1"
-        ],
-        "x-experimental": true
+        ]
       },
       "put": {
-        "description": "**Experimental** - may change in any minor release, noted in the changelog.",
         "operationId": "set_workspace_member",
         "parameters": [
           {
@@ -16050,8 +17545,7 @@
         "summary": "Give an administrator a role in it, or change it - a server owner's, or the workspace's owner's",
         "tags": [
           "Management API v1"
-        ],
-        "x-experimental": true
+        ]
       }
     },
     "/api/v1/write-requests": {

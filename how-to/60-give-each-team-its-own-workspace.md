@@ -4,9 +4,11 @@
 connections, saved queries and API keys in a workspace of its own - its owner running it without reaching anyone
 else's, its apps calling it as if it were the only one, and you, the platform team, seeing all of it.
 
-> **Experimental** - workspaces are new in 0.38 and may change in a minor release, always noted in the changelog
-> ([what that means](../CHANGELOG.md#versioning-and-compatibility)). A server that never creates one behaves exactly
-> as before.
+Workspaces are **stable** since 0.59 ([ADR 0023](../documentation/adr/0023-workspaces.md)): the `/w/<workspace>/`
+prefix, the workspace and member routes, the claim settings and `--workspace` are under the compatibility promise. A
+server that never creates one behaves exactly as before. What a workspace doesn't do - no per-workspace resource
+limits, one audit log and JWT issuer for the server, no passwords in a workspace's configuration file - is in the
+[API reference](../documentation/API.md#workspaces).
 
 Until 0.38 a server had one namespace: every administrator's role applied to every connection, key and query, so
 "the payments team runs its own APIs and can't touch the catalogue team's" took a server per team. A **workspace**
@@ -28,7 +30,13 @@ curl -X POST http://127.0.0.1:5000/api/v1/workspaces -H 'X-API-Key: demo-key' -H
 # {"name":"payments","description":"The payments team","created_at":"2026-10-16 20:16:58","created_by":"admin","members":0}
 ```
 
-Or in the Console: **Access → Workspaces → New workspace**.
+Or in the Console: **Access → Workspaces → New workspace** opens a screen of its own, in tabs: its name and
+description, its **Members** - each administrator limited to workspaces, given a role there - **What members can do**,
+each role's areas inside it, and **Then**: back to Workspaces, open it, or open it and connect its first database.
+
+[![The New workspace screen on its Members tab: risk, Fraud and risk analytics; farah as its owner and dmitri as a developer, the other workspace-only administrators not members, and alice, bob and carol named as reaching it already through their server-wide roles; the summary beside it, with Create workspace](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-60-new-workspace.png)](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-60-new-workspace.png)
+
+*Access → Workspaces → New workspace.*
 
 [![The Workspaces screen: the payments and catalogue workspaces, payments open with its members - bea as owner, dmitri as developer](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/workspaces.png)](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/workspaces.png)
 
@@ -46,6 +54,11 @@ curl -X PUT http://127.0.0.1:5000/api/v1/workspaces/payments/members/bea -H 'X-A
   -H 'Content-Type: application/json' -d '{"role": "owner"}'
 # {"admin":"bea","role":"owner","created_at":"2026-10-16 20:16:58","added_by":"admin"}
 ```
+
+Or in the Console: open payments under **Access → Workspaces**, then pick bea and a role under **Add member**. The
+list holds the administrators who aren't members yet; ones with a server-wide role are listed apart, as they reach
+every workspace already. A workspace's own owner can't list the server's administrators, so they type the name
+instead - and the server refuses a name that isn't an administrator.
 
 Issue her a token as in [guide 43](43-give-your-team-their-own-admin-access.md) (`POST /api/v1/administrators/bea/tokens`).
 A role in a workspace is the same four roles, for that workspace only - an owner there manages its members, but not

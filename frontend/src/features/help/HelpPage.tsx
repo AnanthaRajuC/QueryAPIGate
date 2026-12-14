@@ -453,6 +453,12 @@ const DOCS = [
     path: 'how-to/70-run-a-slow-query-as-a-job.md',
     group: 'How-to guides',
   },
+  {
+    id: 'howto-71',
+    title: 'Save a record and its children in one call',
+    path: 'how-to/71-save-a-record-and-its-children-in-one-call.md',
+    group: 'How-to guides',
+  },
 ];
 
 type Doc = (typeof DOCS)[number];

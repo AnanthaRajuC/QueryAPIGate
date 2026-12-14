@@ -1,7 +1,7 @@
 [package]
 name = "queryapigate-dataplane"
 # The release's, as queryapigate/__init__.py's: Python pairs only with its own (ADR 0030). tests/test_dataplane.py checks.
-version = "0.58.0"
+version = "0.59.0"
 edition = "2024"
 
 [dependencies]
@@ -26,7 +26,7 @@ rust_decimal = "1.43.0"
 # The bridge's TLS to PostgreSQL (src/tls.rs): the versions sqlx already brings
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = { version = "1.0.154", features = ["preserve_order", "arbitrary_precision"] }
+serde_json = { version = "1.0.157", features = ["preserve_order", "arbitrary_precision"] }
 sha2 = "0.11.1"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "sqlite", "postgres", "mysql", "chrono", "rust_decimal"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "signal", "time"] }

@@ -319,6 +319,8 @@ def _keyset_plan(query_name, number, saved, prepared, dialect):
     from . import keyset, resultcolumns
     if prepared['mask_plan'] is not None:
         return None
+    if keyset.own_parameter({*(saved.get('query_parameters') or {}), *sqltools.placeholder_names(prepared['sql'])}):
+        return None  # a parameter the cursor's values would replace: Python refuses to page it (engine.py)
     keys = keyset.parse(saved['keyset'])
     record = resultcolumns.load(query_name, number)
     described = (record or {}).get('columns') or []

@@ -175,15 +175,16 @@ class MembershipRoleTests(WorkspaceTestCase):
         self.member('team-a', 'aud', 'developer', headers=auditor, status=403)  # seeing isn't staffing
 
 
-class MarkedTests(WorkspaceTestCase):
-    def test_the_routes_are_experimental_and_a_second_workspace_says_so_at_startup(self):
+class GraduatedTests(WorkspaceTestCase):
+    def test_the_routes_are_stable_and_a_second_workspace_warns_of_nothing(self):
+        """Stable since 0.59 (ADR 0023 §8): no `x-experimental` on the routes, no startup warning for a second
+        workspace or the claim settings."""
         paths = self.client.get('/openapi.json', headers=ADMIN).get_json()['paths']
-        self.assertTrue(paths[LIST]['post']['x-experimental'])
-        self.assertTrue(paths[MEMBER]['put']['x-experimental'])
+        for path, method in ((LIST, 'post'), (MEMBER, 'put')):
+            self.assertNotIn('x-experimental', paths[path][method])
+            self.assertFalse(paths[path][method].get('description', '').startswith('**Experimental**'))
+        self.workspace()
         log = logging.getLogger('queryapigate')
         with self.assertNoLogs(log, level=logging.WARNING):
-            experimental.warn_in_use(log, {}, {}, store.workspace_names())
-        self.workspace()
-        with self.assertLogs(log, level=logging.WARNING) as logs:
-            experimental.warn_in_use(log, {}, {}, store.workspace_names())
-        self.assertIn('Experimental: Workspaces (workspace team-a)', logs.output[0])
+            experimental.warn_in_use(log, {'QUERYAPIGATE_JWT_WORKSPACE_CLAIM': 'team',
+                                           'QUERYAPIGATE_MCP_WORKSPACE_CLAIM': 'team'}, {})

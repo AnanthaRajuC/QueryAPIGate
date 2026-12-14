@@ -157,11 +157,17 @@ curl 'http://127.0.0.1:5000/api/v1/usage/agents?hours=1' -H 'X-API-Key: demo-key
 - An agent is an API key, or a signed-in user on the MCP server ([guide 46](46-let-ai-clients-sign-in-through-your-identity-provider.md)):
   each person's agents under their own name.
 
-In the Console: **Observability → Agents**, busiest first, a row opening to the agent's queries and statements.
+In the Console: **Observability → Agents**, over the last hour, 24 hours, 7 or 30 days. Tiles total the window -
+agents, calls, failed or refused, refused by a grant, rows read, writes waiting for a person - and each agent's row
+says who it signs in as (its own API key, a signed-in user, or a credential worth changing: the shared admin key, an
+administrator's token, none at all), and splits its failures into refused by its grant, called wrong, stopped by a
+limit and failed. A row opens to the agent: its key and how many tools it is listed, its calls across the window, the
+tools it used, its ad-hoc SQL, each failure code with what it means and what to do, its writes, and its latest calls.
+`?agent=` and `?window=` keep the view in the URL.
 
-[![The Agents screen: the agent rentals-assistant with 8 calls, 34 rows, none failed or masked, opened to its saved queries (example_film_lookup 3 times, example_top_films twice) and its most frequent ad-hoc statements](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-47-agents.png)](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-47-agents.png)
+[![The Agents screen: tiles for 2 agents, 5 calls, none failed or refused, 31 rows read and 1 write waiting; the agent rentals-assistant, signing in with an API key, opened to its Overview - the key active and never expiring, listed 14 tools, its calls, rows and connection, and a bar chart of its calls across the last 24 hours - with side tabs for the tools it used, its ad-hoc SQL, failures, writes and latest calls](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-47-agents.png)](https://raw.githubusercontent.com/AnanthaRajuC/QueryAPIGate/main/documentation/screenshots/guide-47-agents.png)
 
-*Observability → Agents, one agent opened.*
+*Observability → Agents, one agent opened to its Overview.*
 
 ## Step 6: Be told when one reads far more than usual
 

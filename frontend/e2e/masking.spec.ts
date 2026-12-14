@@ -8,6 +8,7 @@ test('a key with a masking rule never sees the real emails', async ({ page }) =>
   await page.locator('#new-apikey').click();
   const form = page.getByRole('form', { name: 'New API key' });
   await form.getByLabel('Name').fill('e2e-masked');
+  await form.getByRole('tab', { name: 'Masking' }).click();
   await form.getByRole('button', { name: 'Add a masking rule' }).click();
   await form.getByLabel('Masked column 1').fill('customer.email');
   await form.getByRole('button', { name: 'Create key' }).click();

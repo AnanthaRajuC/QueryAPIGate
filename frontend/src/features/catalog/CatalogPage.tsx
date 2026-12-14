@@ -1,38 +1,47 @@
 import { useQuery } from '@tanstack/react-query';
-import { useState, type ReactNode } from 'react';
-import { Link } from 'react-router';
+import { createContext, useCallback, useContext, useState, type ReactNode } from 'react';
+import { Link, useSearchParams } from 'react-router';
 
-import { api, unwrap, type Schemas } from '@/api/client';
+import { api, unwrap } from '@/api/client';
 import { useAllQueries, useCollections } from '@/app/data';
 import { Loading } from '@/app/feedback';
+import { EyeIcon, FilterIcon } from '@/components/icons';
 import { PageTitle } from '@/components/PageTitle';
 import { PopoverButton } from '@/components/Popover';
-import { NoMatches, SortHeader, TableFilter } from '@/components/TableControls';
+import { SortHeader, TableFilter } from '@/components/TableControls';
 import { Time } from '@/components/Time';
 import { useTableControls, type Column } from '@/components/useTableControls';
+import { FlowPopup } from '@/features/repository/FlowPopup';
+
+import {
+  applyFilters,
+  filterChoices,
+  filterLabel,
+  filtersFrom,
+  withFilters,
+  type CatalogRow,
+  type FilterKey,
+  type Filters,
+} from './catalogFilters';
 
 // API Catalog (the API area's third tab): every saved query - every API - as one row of a wide table, the way an API
 // catalog lists them: its status, what it says about itself, where it is filed and who is granted it, its ages, whether
-// agents can call it over MCP, and a few checks (described, tagged, filed). Search, sortable columns, a column chooser
-// (kept in this browser), a CSV of what is shown, and under each column a summary of it. From what the Console already
-// reads - saved queries, collections and the MCP tools list.
+// agents can call it over MCP, and a few checks (described, tagged, filed). Search, filters (catalogFilters.ts, kept in
+// the URL), sortable columns, a column chooser (kept in this browser), a CSV or JSON of what is shown, and under each
+// column a summary of it. From what the Console already
+// reads - saved queries, collections and the MCP tools list. Details, by the identifier, opens an API's Flow Diagram tab in a
+// popup (FlowPopup).
 
-type Query = Schemas['QuerySummary'];
-type Grants = { roles: string[]; keys: string[] };
-
-type Row = Query & {
-  status: 'Published' | 'Draft pending' | 'Draft';
-  grants: Grants | null;
-  mcp: 'Tool' | 'Off MCP' | null;
-  checks: { described: boolean; tagged: boolean; filed: boolean; published: boolean };
-};
+type Row = CatalogRow;
 
 type CatalogColumn = Column<Row> & {
   /** Shown until hidden in Columns. */
   shown: boolean;
   cell: (row: Row) => ReactNode;
-  /** The column in the CSV. */
-  csv: (row: Row) => string;
+  /** The column in the CSV; a column without one (Details, a button) isn't in the downloads. */
+  csv?: (row: Row) => string;
+  /** The column in the JSON: its field's name, and its value as it is - a list, a number, true or false, or null. */
+  json?: [string, (row: Row) => unknown];
   /** Under the column: a summary of what it shows. */
   foot?: (rows: Row[]) => ReactNode;
 };
@@ -60,6 +69,24 @@ function Split({ label, parts }: { label: string; parts: { name: string; n: numb
   );
 }
 
+/** Opens a row's flow in the popup - the page's, given to the Details cells. */
+const ShowFlow = createContext<(name: string) => void>(() => {});
+
+function DetailsButton({ name }: { name: string }) {
+  const show = useContext(ShowFlow);
+  return (
+    <button
+      type="button"
+      className="btn ghost icon cat-details"
+      aria-label={`Details of ${name}`}
+      title="Its flow: who calls it, what applies, and the tables it reads"
+      onClick={() => show(name)}
+    >
+      <EyeIcon />
+    </button>
+  );
+}
+
 const COLUMNS: CatalogColumn[] = [
   {
     key: 'name',
@@ -72,6 +99,15 @@ const COLUMNS: CatalogColumn[] = [
       </Link>
     ),
     csv: (r) => r.name,
+    json: ['name', (r) => r.name],
+  },
+  {
+    key: 'details',
+    label: 'Details',
+    title: "The API's flow, in a popup",
+    className: 'cat-details-col',
+    shown: true,
+    cell: (r) => <DetailsButton name={r.name} />,
   },
   {
     key: 'status',
@@ -95,6 +131,7 @@ const COLUMNS: CatalogColumn[] = [
       </span>
     ),
     csv: (r) => r.status,
+    json: ['status', (r) => r.status],
     foot: (rows) => (
       <Split
         label="Status"
@@ -117,6 +154,7 @@ const COLUMNS: CatalogColumn[] = [
     sort: (r) => r.description,
     cell: (r) => <span className="cat-desc">{r.description || <span className="dim">—</span>}</span>,
     csv: (r) => r.description,
+    json: ['description', (r) => r.description || null],
   },
   {
     key: 'tags',
@@ -136,6 +174,7 @@ const COLUMNS: CatalogColumn[] = [
         <span className="dim">—</span>
       ),
     csv: (r) => r.tags.join('; '),
+    json: ['tags', (r) => r.tags],
   },
   {
     key: 'collection',
@@ -144,6 +183,7 @@ const COLUMNS: CatalogColumn[] = [
     sort: (r) => r.collection,
     cell: (r) => r.collection ?? <span className="dim">—</span>,
     csv: (r) => r.collection ?? '',
+    json: ['collection', (r) => r.collection ?? null],
   },
   {
     key: 'grants',
@@ -170,6 +210,7 @@ const COLUMNS: CatalogColumn[] = [
         </span>
       ),
     csv: (r) => (r.grants ? [...r.grants.roles, ...r.grants.keys.map((k) => `key:${k}`)].join('; ') : ''),
+    json: ['granted_to', (r) => r.grants],
   },
   {
     key: 'connection',
@@ -178,6 +219,7 @@ const COLUMNS: CatalogColumn[] = [
     sort: (r) => r.connection_name,
     cell: (r) => <span className="mono dim">{r.connection_name ?? '—'}</span>,
     csv: (r) => r.connection_name ?? '',
+    json: ['connection', (r) => r.connection_name ?? null],
   },
   {
     key: 'type',
@@ -186,6 +228,7 @@ const COLUMNS: CatalogColumn[] = [
     sort: (r) => r.query_type,
     cell: (r) => <span className="tag">{r.query_type === 'mongo' ? 'MongoDB' : 'SQL'}</span>,
     csv: (r) => (r.query_type === 'mongo' ? 'MongoDB' : 'SQL'),
+    json: ['type', (r) => (r.query_type === 'mongo' ? 'MongoDB' : 'SQL')],
     foot: (rows) => (
       <Split
         label="Type"
@@ -203,6 +246,7 @@ const COLUMNS: CatalogColumn[] = [
     sort: (r) => r.endpoint,
     cell: (r) => <span className="mono">{r.endpoint}</span>,
     csv: (r) => r.endpoint,
+    json: ['endpoint', (r) => r.endpoint],
   },
   {
     key: 'updated',
@@ -211,6 +255,7 @@ const COLUMNS: CatalogColumn[] = [
     sort: (r) => r.updated_at,
     cell: (r) => <Time value={r.updated_at} relative />,
     csv: (r) => r.updated_at ?? '',
+    json: ['updated_at', (r) => r.updated_at ?? null],
   },
   {
     key: 'created',
@@ -219,6 +264,7 @@ const COLUMNS: CatalogColumn[] = [
     sort: (r) => r.created_at,
     cell: (r) => <Time value={r.created_at} relative />,
     csv: (r) => r.created_at ?? '',
+    json: ['created_at', (r) => r.created_at ?? null],
   },
   {
     key: 'used',
@@ -227,6 +273,7 @@ const COLUMNS: CatalogColumn[] = [
     sort: (r) => r.last_used_at,
     cell: (r) => <Time value={r.last_used_at} relative fallback={<span className="dim">never</span>} />,
     csv: (r) => r.last_used_at ?? '',
+    json: ['last_used_at', (r) => r.last_used_at ?? null],
   },
   {
     key: 'versions',
@@ -236,6 +283,7 @@ const COLUMNS: CatalogColumn[] = [
     sort: (r) => r.version_count,
     cell: (r) => <span className="mono">{r.version_count}</span>,
     csv: (r) => String(r.version_count),
+    json: ['versions', (r) => r.version_count],
   },
   {
     key: 'cache',
@@ -245,6 +293,7 @@ const COLUMNS: CatalogColumn[] = [
     cell: (r) =>
       r.cache_ttl ? <span className="mono">{r.cache_ttl} s</span> : <span className="dim">off</span>,
     csv: (r) => (r.cache_ttl ? String(r.cache_ttl) : ''),
+    json: ['cache_ttl_seconds', (r) => r.cache_ttl || null],
   },
   {
     key: 'mcp',
@@ -261,6 +310,7 @@ const COLUMNS: CatalogColumn[] = [
         <span className={r.mcp === 'Tool' ? 'cat-status ok' : 'cat-status pending'}>{r.mcp}</span>
       ),
     csv: (r) => r.mcp ?? '',
+    json: ['mcp', (r) => r.mcp],
     foot: (rows) => (
       <Split
         label="MCP"
@@ -278,6 +328,7 @@ const COLUMNS: CatalogColumn[] = [
     sort: (r) => r.example,
     cell: (r) => (r.example ? <span className="tag example">example</span> : <span className="dim">—</span>),
     csv: (r) => (r.example ? 'yes' : ''),
+    json: ['example', (r) => Boolean(r.example)],
   },
   {
     key: 'described',
@@ -286,6 +337,7 @@ const COLUMNS: CatalogColumn[] = [
     sort: (r) => r.checks.described,
     cell: (r) => passed(r.checks.described),
     csv: (r) => (r.checks.described ? 'passed' : 'failed'),
+    json: ['has_description', (r) => r.checks.described],
     foot: (rows) => <span className="cat-pct">{percent(rows, (r) => r.checks.described)}</span>,
   },
   {
@@ -295,6 +347,7 @@ const COLUMNS: CatalogColumn[] = [
     sort: (r) => r.checks.tagged,
     cell: (r) => passed(r.checks.tagged),
     csv: (r) => (r.checks.tagged ? 'passed' : 'failed'),
+    json: ['has_tags', (r) => r.checks.tagged],
     foot: (rows) => <span className="cat-pct">{percent(rows, (r) => r.checks.tagged)}</span>,
   },
   {
@@ -304,6 +357,7 @@ const COLUMNS: CatalogColumn[] = [
     sort: (r) => r.checks.filed,
     cell: (r) => passed(r.checks.filed),
     csv: (r) => (r.checks.filed ? 'passed' : 'failed'),
+    json: ['in_collection', (r) => r.checks.filed],
     foot: (rows) => <span className="cat-pct">{percent(rows, (r) => r.checks.filed)}</span>,
   },
   {
@@ -322,6 +376,7 @@ const COLUMNS: CatalogColumn[] = [
       </span>
     ),
     csv: (r) => `${Math.round((100 * checksPassed(r)) / CHECK_COUNT)}%`,
+    json: ['checks_passed_percent', (r) => Math.round((100 * checksPassed(r)) / CHECK_COUNT)],
     foot: (rows) => (
       <span className="cat-pct">
         {rows.length
@@ -347,17 +402,34 @@ function initialHidden(): Set<string> {
 
 const csvCell = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
 
-function download(columns: CatalogColumn[], rows: Row[]) {
+function save(text: string, type: string, filename: string) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 0);
+}
+
+/** The columns a download holds: those shown that have a value to write. */
+const downloaded = (columns: CatalogColumn[]) =>
+  columns.filter((c): c is CatalogColumn & Required<Pick<CatalogColumn, 'csv' | 'json'>> =>
+    Boolean(c.csv && c.json),
+  );
+
+function downloadCsv(shown: CatalogColumn[], rows: Row[]) {
+  const columns = downloaded(shown);
   const lines = [
     columns.map((c) => csvCell(String(c.label))),
     ...rows.map((r) => columns.map((c) => csvCell(c.csv(r)))),
   ];
-  const blob = new Blob([lines.map((l) => l.join(',')).join('\n') + '\n'], { type: 'text/csv' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = 'queryapigate-apis.csv';
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 0);
+  save(lines.map((l) => l.join(',')).join('\n') + '\n', 'text/csv', 'queryapigate-apis.csv');
+}
+
+/** The same rows and columns as the CSV: an array, an object per API, each value as it is. */
+function downloadJson(shown: CatalogColumn[], rows: Row[]) {
+  const columns = downloaded(shown);
+  const items = rows.map((r) => Object.fromEntries(columns.map((c) => [c.json[0], c.json[1](r)])));
+  save(JSON.stringify(items, null, 2) + '\n', 'application/json', 'queryapigate-apis.json');
 }
 
 export function CatalogPage() {
@@ -369,6 +441,10 @@ export function CatalogPage() {
     retry: false,
   });
   const [hidden, setHidden] = useState(initialHidden);
+  const [flowOf, setFlowOf] = useState<string | null>(null);
+  const [params, setParams] = useSearchParams();
+  const [now] = useState(() => Date.now());
+  const closeFlow = useCallback(() => setFlowOf(null), []);
   const toggleColumn = (key: string) =>
     setHidden((h) => {
       const next = new Set(h);
@@ -403,7 +479,12 @@ export function CatalogPage() {
     };
   });
   const columns = COLUMNS.filter((c) => !hidden.has(c.key));
-  const table = useTableControls(rows, {
+  const filters = filtersFrom(params);
+  const setFilters = (next: Filters) => setParams(withFilters(params, next), { replace: true });
+  const setFilter = (key: FilterKey, value: string) => setFilters({ ...filters, [key]: value || undefined });
+  const set = Object.entries(filters) as [FilterKey, string][];
+  const filtered = applyFilters(rows, filters, now);
+  const table = useTableControls(filtered, {
     columns,
     text: (r) => [r.name, r.description, r.collection, r.connection_name, r.status, r.mcp, ...r.tags],
   });
@@ -440,7 +521,29 @@ export function CatalogPage() {
                   ))}
                 </tr>
               ))}
-              {!table.rows.length && <NoMatches controls={table} span={columns.length} />}
+              {!table.rows.length && (
+                <tr className="no-matches">
+                  <td colSpan={columns.length}>
+                    {table.query.trim()
+                      ? `Nothing ${set.length ? 'filtered here ' : ''}matches “${table.query.trim()}”.`
+                      : 'No API matches these filters.'}{' '}
+                    <button
+                      type="button"
+                      className="btn ghost sm"
+                      onClick={() => {
+                        table.setQuery('');
+                        setFilters({});
+                      }}
+                    >
+                      {set.length && table.query.trim()
+                        ? 'Clear the search and filters'
+                        : set.length
+                          ? 'Clear the filters'
+                          : 'Clear the search'}
+                    </button>
+                  </td>
+                </tr>
+              )}
             </tbody>
             {table.rows.length > 0 && (
               <tfoot>
@@ -468,6 +571,40 @@ export function CatalogPage() {
       <PageTitle tab>API Catalog</PageTitle>
       <div className="cat-toolbar">
         <TableFilter controls={table} id="catalog-filter" placeholder="Search APIs…" label="Search APIs" />
+        <PopoverButton
+          label={set.length ? `Filters, ${set.length} set` : 'Filters'}
+          className={set.length ? 'btn cat-filter-btn on' : 'btn cat-filter-btn'}
+          button={
+            <>
+              <FilterIcon /> Filters {set.length ? <span className="dim">{set.length}</span> : null}
+            </>
+          }
+        >
+          <div className="cat-filters">
+            {filterChoices(rows, filters, now).map((f) => (
+              <div key={f.key} className="cat-filter">
+                <label htmlFor={`cat-filter-${f.key}`}>{f.label}</label>
+                <select
+                  id={`cat-filter-${f.key}`}
+                  value={filters[f.key] ?? ''}
+                  onChange={(e) => setFilter(f.key, e.target.value)}
+                >
+                  <option value="">{f.all}</option>
+                  {f.options.map((o) => (
+                    <option key={o.value} value={o.value} disabled={!o.n && filters[f.key] !== o.value}>
+                      {`${o.label} (${o.n})`}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ))}
+            {set.length ? (
+              <button type="button" className="btn-text" onClick={() => setFilters({})}>
+                Clear filters
+              </button>
+            ) : null}
+          </div>
+        </PopoverButton>
         <span className="spacer" />
         <PopoverButton
           label="Columns"
@@ -497,13 +634,50 @@ export function CatalogPage() {
           type="button"
           className="btn"
           disabled={!table.rows.length}
-          onClick={() => download(columns, table.rows)}
+          onClick={() => downloadCsv(columns, table.rows)}
           title="The APIs shown, with the columns shown"
         >
           Download CSV
         </button>
+        <button
+          type="button"
+          className="btn"
+          disabled={!table.rows.length}
+          onClick={() => downloadJson(columns, table.rows)}
+          title="The APIs shown, with the columns shown - lists, numbers and true/false as they are"
+        >
+          Download JSON
+        </button>
       </div>
-      {body}
+      {set.length > 0 && (
+        <ul className="cat-chips" aria-label="Filters set">
+          {set.map(([key, value]) => {
+            const text = filterLabel(key, value, rows);
+            return (
+              <li key={key} className="cat-chip">
+                {text}
+                <button
+                  type="button"
+                  className="btn ghost icon sm"
+                  aria-label={`Remove ${text}`}
+                  onClick={() => setFilter(key, '')}
+                >
+                  ×
+                </button>
+              </li>
+            );
+          })}
+          {set.length > 1 && (
+            <li>
+              <button type="button" className="btn-text" onClick={() => setFilters({})}>
+                Clear filters
+              </button>
+            </li>
+          )}
+        </ul>
+      )}
+      <ShowFlow.Provider value={setFlowOf}>{body}</ShowFlow.Provider>
+      {flowOf !== null && <FlowPopup name={flowOf} onClose={closeFlow} />}
     </>
   );
 }

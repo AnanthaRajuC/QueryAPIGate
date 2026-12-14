@@ -313,9 +313,11 @@ in front in **session** pooling mode: the store's transactions take advisory loc
 break.
 
 **Which instances are running.** `GET /api/v1/instances` (admin key) lists every process using the store - role,
-host, version, whether it shares rate limits through Redis - seen in the last 90 seconds; each refreshes itself as it
-serves requests and health checks. Two **Alerts** watch it: several instances without Redis
-(`instances_not_shared`), and instances on different versions (`instances_versions_differ`), expected only during a
+host, version, whether it shares rate limits through Redis and which cache server it uses - seen in the last 90
+seconds; each refreshes itself as it serves requests and health checks. The Console shows every instance's cache
+server together under **Integrations → Connected** and **Data sources → Cache**. Three **Alerts** watch it: several
+instances without Redis (`instances_not_shared`), instances pointed at different cache servers
+(`instances_cache_differs`), and instances on different versions (`instances_versions_differ`), expected only during a
 rolling upgrade.
 
 ## 9. Live events for many clients (optional)
@@ -396,7 +398,8 @@ How many threads, and how much CPU to give each container:
 
 **What stays per instance:** `/metrics` (scrape each instance; the bundled dashboard sums them), the Console's Metrics
 screen, and the main server's own `GET /events` (use `queryapigate events`). `GET /api/v1/instances` lists the
-instances; an `instances_not_shared` alert means some of them run without Redis.
+instances; an `instances_not_shared` alert means some of them run without Redis, and `instances_cache_differs` that
+they point at different ones.
 
 **Several instances without a PostgreSQL store** - each with its own SQLite volume - are separate servers with their
 own keys and connections, not one service. For simple redundancy without PostgreSQL, run one active instance and a

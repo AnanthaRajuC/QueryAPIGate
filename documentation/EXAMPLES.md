@@ -2,7 +2,7 @@
 
 Four worked scenarios you can load, try and remove again - each a [collection](API.md#collections) of saved
 queries plus a [role](API.md#permission-roles-templates) shaped like the key that would front it - plus a fifth
-role that spans two of those collections at once, and a [workspace](#6-a-teams-own-workspace---example-stores) of
+role that spans two of those collections at once, and a [workspace](#6-a-teams-own-workspace-example-stores) of
 an example team's own, with members who sign in to it. They show what QueryAPIGate is *for*: a named, small,
 rate-limited surface over a database, instead of a hand-rolled controller.
 
@@ -27,10 +27,10 @@ called `examples`.
 |---|---|
 | `queryapigate examples load` | Install them. Idempotent: running it again changes nothing (no extra versions), and it finishes an interrupted load. |
 | `queryapigate examples unload` | Remove exactly what was installed - the queries, roles, keys, connection and database file, and the example workspace's members, and the workspace itself unless something of yours is in it. |
-| `queryapigate examples status` | Say whether they are loaded (`Loaded`, `Partly loaded`, or `Not loaded`). |
+| `queryapigate examples status` | Say whether they are loaded (`Loaded`, `Partly loaded` - with the scenarios that are in - or `Not loaded`). |
 | `QUERYAPIGATE_LOAD_EXAMPLES=yes` | Load them at server start - for a container (`docker run -e QUERYAPIGATE_LOAD_EXAMPLES=yes -v qag:/data ...`). Idempotent across restarts. Unset, or `no`, leaves things as they are: it never removes anything - use `unload`. |
-| Admin UI | Once loaded, API Repository in the `default` workspace shows an "Example data is loaded" line with **Remove examples** (and **Finish loading** after an interrupted load). Loading itself is the command above, the variable below or the API. |
-| `POST` / `DELETE` / `GET /api/v1/examples` | The same, over [HTTP](API.md#example-apis). Loading and removing take a server-wide **owner** (the shared key is one): they make and remove administrators. |
+| Admin UI | **API, Templates, Example scenarios** loads one scenario at a time - the reporting, dashboard, export or partner API, the executive role (which brings the two collections it spans), or the example workspace - and says which are in. Once any are loaded, API Repository in the `default` workspace shows an "Example data is loaded" line with **Remove examples** (and **Load the rest** while only some are). |
+| `POST` / `DELETE` / `GET /api/v1/examples` | The same, over [HTTP](API.md#example-apis). Loading and removing take a server-wide **owner** (the shared key is one): they make and remove administrators. Reading their status takes a server-wide role. |
 
 Everything installed is **marked `example`** (`"example": true` on each query, role, key and connection; the example
 workspace and its administrators are marked by being made by `queryapigate-examples`, a name no administrator may
@@ -155,9 +155,9 @@ curl 'http://127.0.0.1:5000/q/example_all_rentals'           -H 'X-API-Key: <exe
 Granting a second collection to any role - yours or this one - works the same way: add its name to the role's
 `collections` list and every key created from that role gains it immediately.
 
-## 6. A team's own workspace - `example-stores`
+## 6. A team's own workspace: `example-stores`
 
-A server with several teams on it gives each a [workspace](adr/0023-workspaces.md) (experimental): its own
+A server with several teams on it gives each a [workspace](adr/0023-workspaces.md): its own
 connections, saved queries, keys and roles, and members who administer it and nothing else. The examples load one -
 the store operations team's - so you can see that without setting it up:
 
@@ -178,8 +178,7 @@ curl 'http://127.0.0.1:5000/api/v1/queries'                        -H 'X-API-Key
 ~~~
 
 A key acts in its own workspace, so the `example-stores` key needs no `/w/...` in the path; an administrator names
-the workspace (`/w/example-stores/...`), as the Console does for them. Loading the examples is what turns
-workspaces on, so the server logs that this experimental feature is in use. The examples themselves are the
+the workspace (`/w/example-stores/...`), as the Console does for them. The examples themselves are the
 server's, not a workspace's: `/api/v1/examples` loads, removes and reports `default`'s examples and this workspace
 together, whichever workspace it's asked from.
 
@@ -197,12 +196,15 @@ history and audit entries still name it - but a later `load` brings the examples
   `payment.rental_id`/`staff_id`, `staff.store_id` and `address.customer_id` are all real foreign keys, not just
   similarly-named columns. `category` has a primary key and no foreign key into it from anywhere - a deliberate
   contrast, a plain lookup table rather than something joined into the example queries.
-- **Query flow diagram** (API Repository → `example_all_rentals` → Access tab): a real node-link diagram of all
+- **Query flow diagram** (API Repository → `example_all_rentals` → SQL → Query flow): a real node-link diagram of all
   six tables and five joins that query's SQL actually touches (`rental` → `film`/`customer`/`payment` →
-  `staff` → `store`), built from real SQL parsing, not a text-search guess.
+  `staff` → `store`), each table with the columns read from it, each join with its condition, and the result
+  columns traced back to them - built from real SQL parsing, not a text-search guess. Point at `customer` in Result
+  columns: it lights `customer.first_name` and `last_name`, the two it is made from. `example_top_films` shows a
+  subquery, a window and where its two parameters are used.
 - **Table-scoped autocomplete**: in the API Designer against the `examples` connection, type `r.` or `f.` after
   `FROM rental r JOIN film f ON f.film_id = r.film_id` - a popup of that table's real columns.
-- **Real SQL pretty-printing**: the SQL tab of any of these queries shows a real, `sqlglot`-formatted rendering,
-  not just a plain reflow.
+- **Real SQL pretty-printing**: the SQL tab of any of these queries (its Query section) shows a real,
+  `sqlglot`-formatted rendering, not just a plain reflow.
 - **Your own**: copy one of these queries into a new saved query pointed at your own connection - the SQL, parameter
   rules and `cache_ttl` carry over unchanged.

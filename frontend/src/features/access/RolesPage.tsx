@@ -13,6 +13,7 @@ import { ManagedTag } from '@/components/Managed';
 import { NoMatches, SortHeader, TableFilter } from '@/components/TableControls';
 import { useTableControls, type Column } from '@/components/useTableControls';
 import { PageTitle } from '@/components/PageTitle';
+import { writeAccess } from './writeAccess';
 
 // The classic Roles screen (ui.py #tab-roles, renderRoles), on /api/v1/roles.
 
@@ -46,7 +47,7 @@ function roleText({ name, r }: RoleRow) {
     name,
     ...grantWords(r),
     r.rate_limit,
-    r.allow_writes ? 'read/write' : 'read-only',
+    writeAccess(r).text.toLowerCase(),
     r.mask?.length ? 'masked' : null,
     r.require_claim_binding ? 'bound to user' : null,
     r.example ? 'example' : null,

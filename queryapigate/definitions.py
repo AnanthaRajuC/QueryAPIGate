@@ -1,6 +1,6 @@
 """Validation of a saved-query definition - shared by everything that creates one (``POST /api/v1/queries``
 and ``queryapigate collection import``), so a query is held to the same rules however it arrives."""
-from . import config, masking, mongotools, sqltools, store, toolnames
+from . import config, masking, mongotools, sqltools, steps, store, toolnames
 from . import params as param_rules
 from .errors import ApiError
 
@@ -32,7 +32,7 @@ AGENT_WRITE_DIALECTS = ('postgres', 'mysql', 'sqlite', 'duckdb')  # a transactio
 MAX_AGENT_AFFECTED_ROWS = 100_000
 
 
-def validate_agent_writes(data, query_type):
+def validate_agent_writes(data, query_type, query_steps=None):
     """`agent_writes` and `max_affected_rows` as stored, or {} - refused unless the query is one statement that only
     changes data (INSERT, UPDATE or DELETE; INSERT alone for "insert"), on a connection type that can run it in a
     transaction and say how many rows it changed. Never DDL, whatever a grant would allow over REST."""
@@ -46,6 +46,8 @@ def validate_agent_writes(data, query_type):
         raise ApiError(f"agent_writes must be one of: {', '.join(AGENT_WRITE_MODES)}", code='invalid_body')
     if query_type != 'sql':
         raise ApiError('Only SQL saved queries can be agent-writable', code='invalid_body')
+    if query_steps is not None:
+        return _validate_agent_steps(data, mode, ceiling, query_steps)
     sql = data['sql_query'].strip().rstrip(';').strip()
     if ';' in sqltools._literals_re(None).sub(' ', sql):
         raise ApiError('An agent-writable query is a single statement', code='invalid_body')
@@ -65,6 +67,30 @@ def validate_agent_writes(data, query_type):
         raise ApiError(f"Agents can't write on '{connection.get('db')}' connections - only "
                        f"{', '.join(AGENT_WRITE_DIALECTS)}", code='invalid_body')
     return {'agent_writes': mode, 'max_affected_rows': ceiling}
+
+
+def _validate_agent_steps(data, mode, ceiling, query_steps):
+    """agent_writes on a query with steps (ADR 0040): each step that writes is an INSERT, UPDATE or DELETE (an INSERT
+    alone for "insert") and nothing else; at least one writes. Each writing step is held to its own max_affected_rows
+    - when it has none, to 1, or to its list's max_items for a for_each step (steps.with_agent_ceilings())."""
+    if ceiling is not None:
+        raise ApiError('With steps, max_affected_rows is set on each step, not on the query', code='invalid_body')
+    connection = store.read_connections().get(data.get('connection_name') or '')
+    if connection is not None and connection.get('db') not in AGENT_WRITE_DIALECTS:
+        raise ApiError(f"Agents can't write on '{connection.get('db')}' connections - only "
+                       f"{', '.join(AGENT_WRITE_DIALECTS)}", code='invalid_body')
+    allowed = ('insert',) if mode == 'insert' else AGENT_WRITE_STATEMENTS
+    writing = [step for step in query_steps if not sqltools.is_read_only(steps.flatten(step['sql']))]
+    if not writing:
+        raise ApiError('agent_writes is for a query that writes - none of these steps does', code='invalid_body')
+    for step in writing:
+        sql = steps.flatten(step['sql']).strip().rstrip(';').strip()
+        keyword = sqltools.first_keyword(sql)
+        if keyword not in allowed or sqltools.write_operations(sql) != {keyword}:
+            what, where = ('an INSERT', ' in insert mode') if mode == 'insert' else ('an INSERT, UPDATE or DELETE', '')
+            raise ApiError(f"Step '{step['name']}' of an agent-writable query{where} must read, or be {what} and "
+                           'nothing else', code='invalid_body')
+    return {'agent_writes': mode}
 
 
 def validate_column_descriptions(value):
@@ -127,8 +153,14 @@ def validate_definition(data):
     query_type = data.get('query_type', 'sql')
     if query_type not in ('sql', 'mongo'):
         raise ApiError("query_type must be 'sql' or 'mongo'", code='invalid_body')
+    # Steps (ADR 0040, steps.py): statements run in one transaction, in place of one sql_query
+    has_steps = data.get('steps') is not None
+    if has_steps:
+        _check_steps_allowed(data, query_type)
     required = [('author', 'Author'), ('description', 'Description'), ('filename', 'Filename')]
-    required.append(('sql_query', 'SQL query') if query_type == 'sql' else ('mongo_collection', 'Mongo collection'))
+    if not has_steps:
+        required.append(('sql_query', 'SQL query') if query_type == 'sql'
+                        else ('mongo_collection', 'Mongo collection'))
     for field, label in required:
         if not data.get(field) or not isinstance(data[field], str):
             raise ApiError(f'{label} is missing', code='invalid_body')
@@ -141,15 +173,26 @@ def validate_definition(data):
                                      for spec in param_rules.read_definitions(query_parameters).values()):
         raise ApiError('embed is not supported on a Mongo query (it needs a pgvector SQL search)',
                        code='invalid_body')
-    if query_type == 'mongo':
-        mongo_filter = mongotools.validate_filter(as_object(data.get('mongo_filter'), 'mongo_filter'))
-        used = set(mongotools.placeholder_names(mongo_filter))
+    declared = param_rules.read_definitions(query_parameters)
+    if has_steps:
+        if any(spec.get('embed') for spec in declared.values()):
+            raise ApiError('embed is not supported in steps yet', code='invalid_body')
+        query_steps, result = steps.validate(data, query_parameters, _steps_dialect(data['connection_name']))
+        used = set(steps.used_parameters(query_steps))
     else:
-        used = set(sqltools.placeholder_names(data['sql_query']))
+        objects = sorted(name for name, spec in declared.items() if param_rules.is_object_list(spec))
+        if objects:
+            raise ApiError(f"{', '.join(objects)}: a list of objects is for a step's for_each (steps, ADR 0040)",
+                           code='invalid_body')
+        if query_type == 'mongo':
+            mongo_filter = mongotools.validate_filter(as_object(data.get('mongo_filter'), 'mongo_filter'))
+            used = set(mongotools.placeholder_names(mongo_filter))
+        else:
+            used = set(sqltools.placeholder_names(data['sql_query']))
     toolnames.check_parameters({*query_parameters, *used})
     unused = sorted(set(query_parameters) - used)
     if unused:
-        where = 'the filter' if query_type == 'mongo' else 'sql_query'
+        where = 'the filter' if query_type == 'mongo' else 'the steps' if has_steps else 'sql_query'
         raise ApiError(f"query_parameters declares {', '.join(unused)}, which {where} does not use "
                        '(write :name in it, or remove the declaration)', code='invalid_body')
     connection_name = data.get('connection_name')
@@ -158,7 +201,7 @@ def validate_definition(data):
     cache_ttl = data.get('cache_ttl')
     validate_cache_ttl(cache_ttl)
     column_descriptions = validate_column_descriptions(data.get('column_descriptions'))
-    agent_writes = validate_agent_writes(data, query_type)
+    agent_writes = validate_agent_writes(data, query_type, query_steps if has_steps else None)
     query_limits = validate_query_limits(data)
     from . import keyset, lifecycle, resultcolumns
     on_its_way_out = lifecycle.validate(data)
@@ -170,6 +213,10 @@ def validate_definition(data):
         if keyset.PARAMETER in {*query_parameters, *used}:
             raise ApiError(f"A query with a keyset can't have a parameter named {keyset.PARAMETER}: it's the "
                            'next page\'s cursor', code='invalid_body')
+        taken = keyset.own_parameter({*query_parameters, *used})
+        if taken is not None:
+            raise ApiError(f"A query with a keyset can't have a parameter named {taken}: names starting with "
+                           f"{keyset._PREFIX} hold the cursor's values", code='invalid_body')
         if not sqltools.is_read_only(data['sql_query']):
             raise ApiError('keyset pages a query that reads - this one writes', code='invalid_body')
     column_types = resultcolumns.validate_declared(data.get('column_types'))
@@ -223,9 +270,40 @@ def validate_definition(data):
             if data.get(extra) is not None:
                 fields[extra] = as_object(data.get(extra), extra)
         mongotools.validate_options(fields.get('mongo_projection'), fields.get('mongo_sort'))
+    elif has_steps:
+        fields['steps'] = query_steps
+        if result is not None:
+            fields['result'] = result
     else:
         fields['sql_query'] = data['sql_query']
     return fields, collection
+
+
+def _check_steps_allowed(data, query_type):
+    """What a steps version can't be or have (ADR 0040): refused, not quietly ignored."""
+    if query_type != 'sql':
+        raise ApiError('Steps are SQL: a Mongo query has none', code='invalid_body')
+    if data.get('sql_query') is not None:
+        raise ApiError('A version has sql or steps, not both', code='invalid_body')
+    if not isinstance(data.get('connection_name'), str) or not data['connection_name']:
+        raise ApiError('A query with steps needs its connection_name: its steps run on that connection',
+                       code='invalid_body')
+    for field, why in steps.REFUSED_WITH_STEPS.items():
+        if data.get(field) not in (None, 0, {}, []):
+            raise ApiError(f'A query with steps can\'t have {field}: {why}', code='invalid_body')
+
+
+def _steps_dialect(connection_name):
+    """The connection's database, to read the steps' SQL as it will - or None when it isn't there to ask (a bundle
+    applied before its connections): the steps are checked again on each call."""
+    try:
+        dialect = store.get_connection(connection_name)['db']
+    except ApiError:
+        return None
+    if dialect not in steps.DIALECTS:
+        raise ApiError(f"Steps run on PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, H2 and JDBC connections - "
+                       f"'{connection_name}' is {dialect}", code='invalid_body')
+    return dialect
 
 
 def effective_parameters(saved):
@@ -236,6 +314,8 @@ def effective_parameters(saved):
     declared = param_rules.read_definitions(saved.get('query_parameters'))
     if saved.get('query_type') == 'mongo':
         names = mongotools.placeholder_names(saved.get('mongo_filter') or {})
+    elif saved.get('steps'):
+        names = steps.used_parameters(saved['steps'])
     else:
         names = sqltools.placeholder_names(saved['sql_query'])
     # A `from_claim` parameter is filled from the caller's sign-in token (app.bind_claims()), never supplied by

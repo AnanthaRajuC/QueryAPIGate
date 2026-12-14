@@ -31,7 +31,13 @@ from .errors import ApiError
 
 MAX_COLUMNS = 4
 PARAMETER = 'cursor'  # the query-string argument - a keyset query may not have a parameter by that name
-_PREFIX = 'qag_after_'
+_PREFIX = 'qag_after_'  # the cursor's values, bound by wrap(): a keyset query's own parameters may not start with it
+
+
+def own_parameter(names):
+    """The first of `names` that wrap()'s bound values would replace - a cursor's value standing in for the caller's,
+    past its rules (review of 2026-12-11) - or None."""
+    return next((n for n in sorted(names) if n.startswith(_PREFIX)), None)
 _COLUMN_RE = re.compile(r'^\s*(?:([A-Za-z_][A-Za-z0-9_]{0,127})|"((?:[^"]|""){1,128})")(?:\s+(asc|desc))?\s*$', re.I)
 
 

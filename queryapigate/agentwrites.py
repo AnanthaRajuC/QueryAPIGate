@@ -49,6 +49,7 @@ def _row(row):
             'status': status, 'created_at': row['created_at'],
             'expires_at': datetime.fromtimestamp(row['expires_at']).strftime('%Y-%m-%d %H:%M:%S'),
             'mode': details.get('mode'), 'connection': details.get('connection_name'), 'sql': details.get('sql'),
+            'steps': details.get('steps'),
             'arguments': details.get('arguments') or {}, 'max_affected_rows': details.get('max_affected_rows'),
             'decided_by': details.get('decided_by'), 'decided_via': details.get('decided_via'),
             'decided_at': details.get('decided_at'), 'reason': details.get('reason'),
@@ -100,6 +101,19 @@ def list_requests(status=None, limit=200, cursor=None):
     return [r for r in found if not status or r['status'] == status], next_cursor
 
 
+def counts():
+    """How many of this workspace's requests are in each status, whatever a list is filtered to - the Console's
+    Approvals tabs. A pending or approved request past its time counts as expired, as _row says."""
+    out = dict.fromkeys(STATUSES, 0)
+    rows = db.connection().execute('SELECT status, expires_at < ? AS late, COUNT(*) AS n FROM write_requests '
+                                   'WHERE workspace = ? GROUP BY status, late',
+                                   (time.time(), scope.current())).fetchall()
+    for row in rows:
+        status = 'expired' if row['late'] and row['status'] in ('pending', 'approved') else row['status']
+        out[status] = out.get(status, 0) + row['n']
+    return out
+
+
 def approval_url(request_id):
     base = config.console_url()
     return f'{base}/console/approvals/{request_id}' if base else f'/console/approvals/{request_id}'
@@ -127,9 +141,17 @@ def create(caller, name, version, saved, connection_name, values, status='pendin
             raise ApiError(f'{waiting} writes asked for by this caller are already waiting for approval - wait for '
                            'them to be decided or to expire', 429, code='too_many_pending_writes')
     request_id = 'wr_' + secrets.token_hex(6)
-    details = {'mode': saved.get('agent_writes'), 'connection_name': connection_name, 'sql': saved['sql_query'],
-               'arguments': values, 'arguments_hash': arguments_hash(name, version, values),
-               'max_affected_rows': saved.get('max_affected_rows') or 1}
+    if saved.get('steps'):  # ADR 0040: what a person approves is every step, each with its ceiling
+        from . import steps
+        held = steps.with_agent_ceilings(saved, store.get_connection(connection_name)['db'])['steps']
+        shape = {'sql': None, 'steps': [{key: step[key] for key in ('name', 'sql', 'returns', 'for_each', 'as',
+                                                                    'max_affected_rows') if step.get(key) is not None}
+                                        for step in held],
+                 'max_affected_rows': None}
+    else:
+        shape = {'sql': saved['sql_query'], 'max_affected_rows': saved.get('max_affected_rows') or 1}
+    details = {'mode': saved.get('agent_writes'), 'connection_name': connection_name, **shape,
+               'arguments': values, 'arguments_hash': arguments_hash(name, version, values)}
     with db.transaction() as conn:
         _sweep(conn)
         conn.execute(f'INSERT INTO write_requests (workspace, {_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',

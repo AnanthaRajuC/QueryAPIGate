@@ -34,6 +34,12 @@ def access_change(previous, current):
             for kind in ('keys', 'roles')}
 
 
+def audited_access(change):
+    """An access_change() as a move_query audit entry gives it."""
+    return {f'{kind}_{word}_access': change[kind][way]
+            for kind in ('keys', 'roles') for way, word in (('gain', 'gaining'), ('lose', 'losing'))}
+
+
 def rename_access_gain(old, new):
     """The keys and roles that would reach a query they don't reach now if ``old`` were renamed - or merged - into
     ``new``: the grantees of each side gain the other side's queries. A rename to a fresh name gains no one."""

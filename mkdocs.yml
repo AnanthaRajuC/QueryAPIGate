@@ -14,6 +14,12 @@ edit_uri: edit/main/
 # list); LANDING.md links out to the README on GitHub for that fuller picture.
 docs_dir: docs
 
+# With --strict, as CI and the deploy build it, a link to a heading or a file that isn't there fails the build.
+validation:
+  links:
+    anchors: warn
+    unrecognized_links: warn
+
 nav:
   - Home: index.md
   - Why QueryAPIGate: documentation/WHY.md
@@ -77,6 +83,11 @@ nav:
       - 0034 Typed result columns: documentation/adr/0034-typed-result-columns.md
       - 0035 Async jobs and webhooks: documentation/adr/0035-async-jobs-and-webhooks.md
       - 0036 Cached queries on the data plane, and query shares: documentation/adr/0036-dataplane-response-cache-and-pool-shares.md
+      - 0037 A cache server per query: documentation/adr/0037-cache-server-per-query.md
+      - 0038 Import a dbt project: documentation/adr/0038-dbt-import.md
+      - 0039 Jinja templates in saved queries: documentation/adr/0039-jinja-templates-in-saved-queries.md
+      - 0040 Multi-query transactions: documentation/adr/0040-multi-query-transactions.md
+      - 0041 Administrator data scopes: documentation/adr/0041-administrator-data-scopes.md
   - Contributing: CONTRIBUTING.md
   - Code of conduct: CODE_OF_CONDUCT.md
   - Changelog: CHANGELOG.md

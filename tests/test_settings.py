@@ -35,7 +35,8 @@ class SettingsTests(unittest.TestCase):
 
     def test_lists_every_setting_with_where_its_value_comes_from(self):
         rows = self.rows()
-        self.assertEqual(len(rows), 118)  # two rows have no variable of their own
+        self.assertEqual(len(rows), 119)  # two rows have no variable of their own
+        self.assertEqual(rows['QUERYAPIGATE_DUCKDB_MEMORY_LIMIT']['value'], "DuckDB's own")
         self.assertEqual(rows['QUERYAPIGATE_LIVE_QUERIES']['value'], 'off')  # live queries (ADR 0033)
         self.assertEqual(rows['QUERYAPIGATE_JOBS']['value'], 'off')  # async jobs and webhooks (ADR 0035)
         self.assertEqual(rows['QUERYAPIGATE_WEBHOOKS']['value'], 'off')
@@ -130,7 +131,7 @@ class McpStatusEndpointTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {'QUERYAPIGATE_MCP_PORT': '18321'}):
             res = self.client.get('/api/v1/mcp/status', headers=self.admin)
         self.assertEqual(res.status_code, 200)
-        self.assertEqual(res.get_json(), {'reachable': False, 'port': 18321})
+        self.assertEqual(res.get_json(), {'reachable': False, 'port': 18321, 'version': None})
 
     def test_reports_reachable_when_something_listens_on_the_port(self):
         import socket
@@ -141,7 +142,33 @@ class McpStatusEndpointTests(unittest.TestCase):
         self.addCleanup(server.close)
         with mock.patch.dict(os.environ, {'QUERYAPIGATE_MCP_PORT': str(port)}):
             res = self.client.get('/api/v1/mcp/status', headers=self.admin)
-        self.assertEqual(res.get_json(), {'reachable': True, 'port': port})
+        self.assertEqual(res.get_json(), {'reachable': True, 'port': port, 'version': None})  # not an MCP server
+
+    def test_names_the_version_queryapigate_mcp_reports_on_its_health(self):
+        import http.server
+        import json
+        import threading
+
+        class Health(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = json.dumps({'status': 'ok', 'version': '9.8.7'}).encode()
+                self.send_response(200 if self.path == '/health' else 404)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(('127.0.0.1', 0), Health)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        port = server.server_address[1]
+        with mock.patch.dict(os.environ, {'QUERYAPIGATE_MCP_PORT': str(port), 'HTTP_PROXY': 'http://127.0.0.1:9'}):
+            res = self.client.get('/api/v1/mcp/status', headers=self.admin)
+        self.assertEqual(res.get_json(), {'reachable': True, 'port': port, 'version': '9.8.7'})
 
 
 class McpToolsEndpointTests(unittest.TestCase):

@@ -7,7 +7,8 @@ import { useAllQueries, useCan, useCollections, useConnections } from '@/app/dat
 import { useFeedback } from '@/app/feedback';
 import { DEFAULT_WORKSPACE, getWorkspace } from '@/auth/workspace';
 
-import { NewCollectionForm, QueryForm } from './forms';
+import { EXAMPLE_SCENARIOS } from '@/features/templates/templates';
+
 import { ImportCollectionForm } from './ImportCollection';
 import { QueryDetail } from './QueryDetail';
 import { QueryList } from './QueryList';
@@ -63,17 +64,27 @@ export function RepositoryPage() {
       <PageTitle tab>API Repository</PageTitle>
       <SectionActions>
         <button
+          type="button"
+          id="list-toggle"
+          className={listHidden ? 'btn list-toggle' : 'btn list-toggle on'}
+          title={
+            listHidden
+              ? 'Show the collections and APIs beside the API'
+              : 'Hide the list, to give the API the width'
+          }
+          aria-expanded={!listHidden}
+          aria-controls="queries-panel"
+          onClick={() => showList(listHidden)}
+        >
+          <PanelLeftIcon />
+          {listHidden ? 'Show collections' : 'Hide collections'}
+        </button>
+        <button
           hidden={!can('queries.write')}
           id="new-collection"
           type="button"
           className="btn"
-          onClick={() =>
-            openDrawer({
-              title: 'New collection',
-              kicker: 'file queries under a new group',
-              content: <NewCollectionForm />,
-            })
-          }
+          onClick={() => navigate('/queries/new/collection')}
         >
           New collection
         </button>
@@ -94,12 +105,19 @@ export function RepositoryPage() {
         </button>
         <button
           hidden={!can('queries.write')}
+          id="from-template"
+          type="button"
+          className="btn"
+          onClick={() => navigate('/templates')}
+        >
+          From a template
+        </button>
+        <button
+          hidden={!can('queries.write')}
           id="new-query"
           type="button"
           className="btn primary"
-          onClick={() =>
-            openDrawer({ title: 'New API', kicker: 'POST /api/v1/queries', content: <QueryForm /> })
-          }
+          onClick={() => navigate('/queries/new/api')}
         >
           New API
         </button>
@@ -107,30 +125,14 @@ export function RepositoryPage() {
       <ExamplesStrip />
       <div className={listHidden ? 'split list-hidden' : 'split'}>
         {/* kept mounted while hidden, so it opens again on the same collection, filter and scroll */}
-        <QueryList selected={name} hidden={listHidden} onHide={() => showList(false)} />
-        <QueryDetail
-          name={name}
-          lead={
-            listHidden ? (
-              <button
-                type="button"
-                className="btn icon ghost list-show"
-                aria-label="Show the list"
-                title="Show the list of collections and APIs"
-                aria-expanded="false"
-                aria-controls="queries-panel"
-                onClick={() => showList(true)}
-              >
-                <PanelLeftIcon />
-              </button>
-            ) : null
-          }
-        />
+        <QueryList selected={name} hidden={listHidden} />
+        <QueryDetail name={name} />
       </div>
     </>
   );
 }
 
+const SCENARIO_COUNT = EXAMPLE_SCENARIOS.length;
 const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
 /** The examples are the server's - the default workspace's APIs and the example workspace beside them - so the line
@@ -144,7 +146,7 @@ function ExamplesStrip() {
     queryKey: ['examples'],
     queryFn: async () => unwrap(await api.GET('/api/v1/examples')),
     retry: false,
-    enabled: inDefault,
+    enabled: inDefault && can('examples.write'), // the server's: a server-wide role's to see
   });
   const collections = useCollections();
   const connections = useConnections();
@@ -209,7 +211,7 @@ function ExamplesStrip() {
         </span>
         <span>
           {st.partial
-            ? 'The example APIs are only partly loaded (an interrupted load).'
+            ? `Some of the example APIs are loaded: ${plural(st.scenarios.length, 'scenario')} of ${SCENARIO_COUNT}, ${plural(st.queries.length, 'query', 'queries')}.`
             : `Example data is loaded: ${plural(st.queries.length, 'query', 'queries')} in ${plural(
                 st.collections.length,
                 'collection',
@@ -227,8 +229,13 @@ function ExamplesStrip() {
           </button>
         )}
         {st.partial && (
-          <button type="button" className="btn-text" onClick={load}>
-            Finish loading
+          <button
+            type="button"
+            className="btn-text"
+            title="Load every example scenario: what is there already stays as it is"
+            onClick={load}
+          >
+            Load the rest
           </button>
         )}
         <button type="button" className="btn-text danger" onClick={remove}>

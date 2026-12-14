@@ -47,6 +47,7 @@ describe('API Catalog', () => {
     expect(screen.getByRole('navigation', { name: 'API' })).toHaveTextContent('API Catalog');
     expect(headers(t)).toEqual([
       'Identifier',
+      'Details',
       'Status',
       'Description',
       'Tags',
@@ -109,6 +110,109 @@ describe('API Catalog', () => {
     expect(headers(await table())).toContain('Endpoint');
   });
 
+  it('filters by status, collection and more - shown as chips, each removable, and counted per option', async () => {
+    fakeBackend(routes());
+    renderAt('/catalog');
+    const t = await table();
+    await userEvent.click(screen.getByRole('button', { name: 'Filters' }));
+    const panel = screen.getByRole('dialog', { name: 'Filters' });
+    // each option counts the APIs it leaves; one connection, no examples: those filters aren't offered
+    const status = within(panel).getByRole('combobox', { name: 'Status' });
+    expect(within(status).getByRole('option', { name: 'Published (1)' })).toBeEnabled();
+    expect(within(status).getByRole('option', { name: 'Draft - never published (0)' })).toBeDisabled();
+    expect(within(panel).queryByRole('combobox', { name: 'Connection' })).toBeNull();
+    expect(within(panel).queryByRole('combobox', { name: 'Examples' })).toBeNull();
+    await userEvent.selectOptions(status, 'Published');
+    expect(within(t).queryByRole('link', { name: 'films' })).toBeNull();
+    expect(screen.getByText('1 of 2 APIs')).toBeInTheDocument();
+    const chips = screen.getByRole('list', { name: 'Filters set' });
+    expect(chips).toHaveTextContent('Status: Published');
+    expect(screen.getByRole('button', { name: 'Filters, 1 set' })).toBeInTheDocument();
+    // with status set, the collection counts are of the published APIs
+    const collection = within(screen.getByRole('dialog', { name: 'Filters, 1 set' })).getByRole('combobox', {
+      name: 'Collection',
+    });
+    expect(within(collection).getByRole('option', { name: 'catalog (0)' })).toBeDisabled();
+    await userEvent.selectOptions(collection, '-');
+    expect(chips).toHaveTextContent('Collection: Not in a collection');
+    expect(screen.getByText('1 of 2 APIs')).toBeInTheDocument();
+    await userEvent.click(within(chips).getByRole('button', { name: 'Remove Status: Published' }));
+    expect(chips).not.toHaveTextContent('Status');
+    expect(within(t).getByRole('link', { name: 'rentals' })).toBeInTheDocument();
+    // the no-match row clears the search and the filters together
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Search APIs' }), 'films');
+    expect(t).toHaveTextContent('Nothing filtered here matches “films”.');
+    await userEvent.click(within(t).getByRole('button', { name: 'Clear the search and filters' }));
+    expect(screen.getByText('2 APIs')).toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Filters set' })).toBeNull();
+  });
+
+  it('starts from the filters in its URL, so a filtered catalog can be shared', async () => {
+    fakeBackend(routes());
+    renderAt('/catalog?mcp=Off+MCP&collection=-&sort=x');
+    const t = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>('.cat-table');
+      if (!el?.textContent?.includes('rentals')) throw new Error('not yet');
+      return el;
+    });
+    expect(within(t).queryByRole('link', { name: 'films' })).toBeNull();
+    const chips = screen.getByRole('list', { name: 'Filters set' });
+    expect(chips).toHaveTextContent('Collection: Not in a collection');
+    expect(chips).toHaveTextContent('MCP: Off MCP');
+    await userEvent.click(within(chips).getByRole('button', { name: 'Clear filters' }));
+    expect(await within(t).findByRole('link', { name: 'films' })).toBeInTheDocument();
+  });
+
+  it('says when no API matches the filters, and clears them', async () => {
+    fakeBackend(routes());
+    renderAt('/catalog?status=Draft');
+    const message = await screen.findByText(/No API matches these filters\./);
+    expect(screen.getByText('0 of 2 APIs')).toBeInTheDocument();
+    await userEvent.click(within(message).getByRole('button', { name: 'Clear the filters' }));
+    expect(await screen.findByText('2 APIs')).toBeInTheDocument();
+  });
+
+  it("opens an API's flow in a popup from its Details eye, and closes it back to the eye", async () => {
+    fakeBackend(routes());
+    renderAt('/catalog');
+    const t = await table();
+    const eye = within(row(t, 'films')).getByRole('button', { name: 'Details of films' });
+    await userEvent.click(eye);
+    const popup = screen.getByRole('dialog', { name: 'films' });
+    // the served version's flow (films has a draft v2 too), the same boxes as the Flow Diagram tab, without full view
+    expect(within(popup).getByText(/Version 1, the one served/)).toBeInTheDocument();
+    const flow = within(await within(popup).findByRole('group', { name: 'Everything films touches' }));
+    await userEvent.click(
+      within(flow.getByRole('region', { name: 'Who calls' })).getByRole('button', { name: /partner/ }),
+    );
+    expect(
+      within(within(popup).getByRole('complementary', { name: 'Inspector' })).getByRole('link', {
+        name: 'Open in API Keys →',
+      }),
+    ).toHaveAttribute('href', '/api-keys/partner');
+    expect(within(popup).queryByRole('button', { name: 'Full view' })).toBeNull();
+    expect(document.body).not.toHaveClass('flow-full'); // the Flow Diagram tab opens in full view; the popup doesn't
+    expect(within(popup).getByRole('link', { name: 'Open in API Repository' })).toHaveAttribute(
+      'href',
+      '/queries/films',
+    );
+    await userEvent.click(within(popup).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog', { name: 'films' })).toBeNull();
+    await userEvent.click(eye);
+    expect(
+      within(screen.getByRole('dialog', { name: 'films' })).getByRole('button', { name: 'Close' }),
+    ).toHaveFocus();
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'films' })).toBeNull();
+    expect(eye).toHaveFocus();
+    // and with ×, for another API
+    await userEvent.click(within(row(t, 'rentals')).getByRole('button', { name: 'Details of rentals' }));
+    await userEvent.click(
+      within(screen.getByRole('dialog', { name: 'rentals' })).getByRole('button', { name: 'Close' }),
+    );
+    expect(screen.queryByRole('dialog', { name: 'rentals' })).toBeNull();
+  });
+
   it('downloads what is shown as CSV', async () => {
     fakeBackend(routes());
     renderAt('/catalog');
@@ -131,6 +235,59 @@ describe('API Catalog', () => {
     );
     expect(lines).toHaveLength(3);
     expect(lines[1]).toMatch(/^films,Draft pending,About films,,catalog,key:partner,lite,SQL,/);
+    vi.unstubAllGlobals();
+  });
+
+  it('downloads what is shown as JSON, each value as it is', async () => {
+    fakeBackend(routes());
+    renderAt('/catalog');
+    await table();
+    let blob: Blob | undefined;
+    vi.stubGlobal('URL', {
+      ...URL,
+      createObjectURL: (b: Blob) => {
+        blob = b;
+        return 'blob:catalog';
+      },
+      revokeObjectURL: () => {},
+    });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    await userEvent.click(screen.getByRole('button', { name: 'Download JSON' }));
+    expect(click).toHaveBeenCalled();
+    expect(blob!.type).toBe('application/json');
+    const items = JSON.parse(await blob!.text()) as Record<string, unknown>[];
+    expect(items).toHaveLength(2);
+    // the columns shown, in their order
+    expect(Object.keys(items[0]!)).toEqual([
+      'name',
+      'status',
+      'description',
+      'tags',
+      'collection',
+      'granted_to',
+      'connection',
+      'type',
+      'updated_at',
+      'created_at',
+      'last_used_at',
+      'mcp',
+      'has_description',
+      'has_tags',
+      'checks_passed_percent',
+    ]);
+    // lists, objects, numbers and true/false - not the CSV's text
+    expect(items[0]).toMatchObject({
+      name: 'films',
+      status: 'Draft pending',
+      tags: [],
+      collection: 'catalog',
+      granted_to: { roles: [], keys: ['partner'] },
+      connection: 'lite',
+      type: 'SQL',
+      has_description: true,
+      has_tags: false,
+    });
+    expect(typeof items[0]!.checks_passed_percent).toBe('number');
     vi.unstubAllGlobals();
   });
 });

@@ -27,7 +27,7 @@ QueryAPIGate is built to expose specific query results, not database credentials
 - Scoped API keys: restrict a key to a set of connections, and/or to a specific allow-list of saved queries,
   independent of any connection grant - individual queries in that list can also be curated for write access,
   without granting it anywhere else reachable through the key.
-- Workspaces (experimental, [ADR 0023](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/adr/0023-workspaces.md)): several teams on one server, each with its own
+- Workspaces ([ADR 0023](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/adr/0023-workspaces.md)): several teams on one server, each with its own
   connections, saved queries, API keys, roles, destinations and exports - names unique within it - and its own
   history, audit entries, alerts and events. An administrator can have a role in one workspace only; a workspace's
   owner manages its members. Every route also answers at `/w/<workspace>/...`; a key works in its own.
@@ -166,10 +166,13 @@ version management, API key management, an audit log of administrative changes, 
 response inspection with a collapsible JSON tree for non-tabular results, a quick bar chart of any numeric
 result, and one-click "copy as curl" / "copy as TSV" for any result.
 
-The UI has a collapsible sidebar (`Ctrl`+`B` toggles it) of one entry per area - Home, Data, API, MCP server,
-Delivery, Access and Observability - each area's page with its screens as tabs (Data: Connections, CDC sources and
-Caching; Access: API keys, Roles, Access map, Workspaces and Administrators; ...), and a read-only **Settings**
-screen that shows every environment variable, its effective value and whether it was set or is the default (secrets are
+The UI has a collapsible sidebar (`Ctrl`+`B` toggles it) of one entry per area - Home, Integrations, Data, API,
+MCP server, Delivery, Access and Observability - each area's page with its screens as tabs (Data: Connections, CDC
+sources and Caching; Access: API keys, Roles, Access map, Workspaces and Administrators; ...). **Integrations** lists
+what the gateway is connected to, each with its details, and what it can be: databases, files, AI clients and webhooks
+are connected from there, and for what the server's environment sets (Redis, single sign-on, Vault, a SIEM, ...) it
+writes the lines to add. A read-only **Settings**
+screen shows every environment variable, its effective value and whether it was set or is the default (secrets are
 reported as configured or not, never shown), with a "Copy as .env" button. Theme, table density and the default
 result format are per-browser preferences.
 

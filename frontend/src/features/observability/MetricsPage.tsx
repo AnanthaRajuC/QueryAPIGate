@@ -1,16 +1,50 @@
 import { useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router';
 
 import { useConnections } from '@/app/data';
-import { Loading } from '@/app/feedback';
-import { useMetricsSeries, usePoolPoll } from '@/app/metrics';
+import { Empty, Loading } from '@/app/feedback';
+import { useLive } from '@/app/live';
+import { useMetricsSeries, usePoolPoll, useRunMetrics, type RunMetrics } from '@/app/metrics';
+import { FullViewButton } from '@/components/FullViewButton';
+import {
+  ActivityCard,
+  AvailabilityCard,
+  Callers,
+  DetailNote,
+  DoorsTable,
+  PerformanceCard,
+  SectionHead,
+  SectionIcon,
+  ShareBars,
+  ShareSub,
+  RangePicker,
+  WindowRange,
+} from '@/components/RunCharts';
+import { SideTabs } from '@/components/SideTabs';
 import { StatTile } from '@/components/StatTile';
 import { NoMatches, SortHeader, TableFilter } from '@/components/TableControls';
 import { useTableControls, type Column } from '@/components/useTableControls';
 import { metricGauge, metricGroupSum, metricSum } from '@/lib/metrics';
 import { PageTitle } from '@/components/PageTitle';
+import { Time } from '@/components/Time';
+import { useFullViewHere } from '@/lib/flowFull';
+import {
+  availabilityTone,
+  formatMs,
+  formatPercent,
+  rangeText,
+  runsText,
+  useMetricsRange,
+  ZoomContext,
+} from '@/lib/runMetrics';
 
-// The classic Metrics screen (ui.py #tab-metrics, loadMetrics, renderMetrics, pollPoolStats): live totals since
-// this process started, from /metrics. The two pool tiles refresh every 2s; the rest on Refresh.
+// Observability's Metrics: every saved query of the workspace together, as a query's own Metrics tab shows one - tabs
+// down the left (Performance, Availability, Activity, APIs, Callers, Served by), each section alone, over 24 hours, 7,
+// 30 or 90 days or a custom range (?window=, ?from=&to=). Read from every run counted by the hour (GET /api/v1/metrics,
+// runcounts.metrics()) - on PostgreSQL, every instance's - with the same charts (components/RunCharts.tsx). APIs is
+// every query's own figures, sortable.
+// Live is the classic Metrics screen (ui.py #tab-metrics): this process's totals since it started, from /metrics -
+// the two pool tiles refresh every 2s, the rest on Refresh. The section picked is ?section= (performance by default).
 
 /** One card of horizontal bars: label, a track filled in proportion to the largest value, and the number. */
 function BarCard({
@@ -124,7 +158,7 @@ function useAge(at: number) {
     : 'Updated ' + (secs < 90 ? secs + 's' : Math.round(secs / 60) + ' min') + ' ago';
 }
 
-export function MetricsPage() {
+function LiveSection() {
   const metrics = useMetricsSeries();
   const pool = usePoolPoll(metrics.isSuccess); // just the two pool gauges - the rest stays as loaded until Refresh
   const connections = useConnections();
@@ -227,25 +261,304 @@ export function MetricsPage() {
   }
 
   return (
+    <section id="qm-live" role="tabpanel" aria-labelledby="qm-tab-live">
+      <SectionHead id="live" title="Live">
+        This server process since it started, from its <code>/metrics</code> - with several instances, this
+        one only. The two pool tiles refresh every 2 seconds, the rest on Refresh. For trends across every
+        instance, scrape each one&apos;s <code>/metrics</code> with Prometheus and import the bundled Grafana
+        dashboard.
+      </SectionHead>
+      <div className="qm-toolbar">
+        <span className="spacer" />
+        <span className="updated" id="metrics-updated">
+          {age}
+        </span>
+        <button id="refresh-metrics" type="button" className="btn sm" onClick={() => void metrics.refetch()}>
+          Refresh
+        </button>
+      </div>
+      <div id="metrics-body">{body}</div>
+    </section>
+  );
+}
+
+const SECTIONS = [
+  { id: 'performance', label: 'Performance' },
+  { id: 'availability', label: 'Availability' },
+  { id: 'activity', label: 'Activity' },
+  { id: 'apis', label: 'APIs' },
+  { id: 'callers', label: 'Callers' },
+  { id: 'served', label: 'Served by' },
+  { id: 'live', label: 'Live' },
+] as const;
+type SectionId = (typeof SECTIONS)[number]['id'];
+
+/** How many APIs Activity's runs by API names before the rest are one bar. */
+const SHARE_ROWS = 8;
+
+type ApiFigures = RunMetrics['queries'][number];
+
+const API_COLUMNS: Column<ApiFigures>[] = [
+  { key: 'query', label: 'API', sort: (r) => r.query },
+  { key: 'share', label: 'Share' },
+  { key: 'runs', label: 'Runs', className: 'num', sort: (r) => r.runs },
+  { key: 'errors', label: 'Failed', className: 'num', sort: (r) => r.errors },
+  { key: 'availability', label: 'Availability', className: 'num', sort: (r) => r.availability },
+  { key: 'avg_ms', label: 'Avg time', className: 'num', sort: (r) => r.avg_ms },
+  { key: 'p95', label: 'p95', className: 'num', sort: (r) => r.p95, title: '95% of runs finished within' },
+  { key: 'avg_rows', label: 'Avg rows', className: 'num', sort: (r) => r.avg_rows },
+  { key: 'last', label: 'Last run', sort: (r) => r.last_run_at },
+];
+
+const apiText = (r: ApiFigures) => [r.query];
+
+/** Every API's own figures over the window, sortable and filterable; a name opens the API. */
+function ApisTable({ data }: { data: RunMetrics }) {
+  const table = useTableControls(data.queries, { columns: API_COLUMNS, text: apiText });
+  const total = data.summary.runs || 1;
+  if (!data.queries.length) return <p className="hint qm-empty">No API ran in this window.</p>;
+  return (
+    <div className="qm-card qm-table-card" id="metrics-apis">
+      <div className="panel-bar">
+        <span className="hint">
+          {data.other_queries.queries
+            ? `The ${data.queries.length} with the most runs - ${data.other_queries.queries.toLocaleString()} more ran ${runsText(data.other_queries.runs)}.`
+            : `${data.queries.length} ${data.queries.length === 1 ? 'API' : 'APIs'} ran.`}
+        </span>
+        <span className="spacer" />
+        <TableFilter
+          controls={table}
+          id="metrics-apis-filter"
+          placeholder="Filter APIs…"
+          label="Filter APIs"
+        />
+      </div>
+      <table className="qm-table">
+        <thead>
+          <tr>
+            {table.columns.map((c) => (
+              <SortHeader key={c.key} controls={table} column={c} />
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {table.rows.map((r) => (
+            <tr key={r.query} data-api={r.query}>
+              <td className="mono">
+                <Link to={`/queries/${encodeURIComponent(r.query)}`} title="Open its Metrics">
+                  {r.query}
+                </Link>
+              </td>
+              <td className="qm-share">
+                <div className="bar-track">
+                  <div className="bar-fill" style={{ width: `${Math.max(1, (100 * r.runs) / total)}%` }} />
+                </div>
+                <span>{Math.round((100 * r.runs) / total)}%</span>
+              </td>
+              <td className="num">{r.runs.toLocaleString()}</td>
+              <td className={'num' + (r.errors ? ' tone-bad' : '')}>{r.errors.toLocaleString()}</td>
+              <td className={'num tone-' + availabilityTone(r)}>{formatPercent(r.availability)}</td>
+              <td className="num">{formatMs(r.avg_ms)}</td>
+              <td className="num">{formatMs(r.p95)}</td>
+              <td className="num">{r.avg_rows === null ? '—' : r.avg_rows.toLocaleString()}</td>
+              <td>{r.last_run_at ? <Time value={r.last_run_at} seconds={false} short /> : '—'}</td>
+            </tr>
+          ))}
+          {!table.rows.length && <NoMatches controls={table} span={API_COLUMNS.length} />}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** Runs by API for Activity: the busiest SHARE_ROWS, then the rest as one. */
+function apiShares(data: RunMetrics) {
+  const shown = data.queries.slice(0, SHARE_ROWS).map((q) => ({ label: q.query, value: q.runs }));
+  const rest = data.queries.slice(SHARE_ROWS).reduce((a, q) => a + q.runs, 0) + data.other_queries.runs;
+  const more = data.queries.length - shown.length + data.other_queries.queries;
+  return rest ? [...shown, { label: `${more.toLocaleString()} more`, value: rest }] : shown;
+}
+
+/** Doors, then - with any cached API - what the response cache answered since the server started, every API's. */
+function ServedBy({ data }: { data: RunMetrics }) {
+  const live = useLive(5000);
+  const snaps = live.data?.snaps;
+  const last = snaps?.length ? snaps[snaps.length - 1]! : undefined;
+  const tally = last
+    ? Object.values(last.byQuery).reduce((a, q) => ({ hits: a.hits + q.hits, misses: a.misses + q.misses }), {
+        hits: 0,
+        misses: 0,
+      })
+    : undefined;
+  return (
+    <div className="qm-card">
+      <DoorsTable data={data} />
+      <div className="qm-sub" id="qm-cache">
+        <div className="qm-sub-head">
+          <h4>Response cache</h4>
+          <span className="hint">since the server started - a call the cache answers isn&apos;t a run</span>
+        </div>
+        {tally && tally.hits + tally.misses > 0 ? (
+          <ShareBars
+            rows={[
+              { label: 'From cache', value: tally.hits },
+              { label: 'Database', value: tally.misses },
+            ]}
+          />
+        ) : (
+          <p className="hint">
+            {live.data === undefined || live.data === null
+              ? 'Live counts need a server-wide role that may observe.'
+              : 'No cacheable calls since the server started.'}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Sections({ data, long, shown }: { data: RunMetrics; long: string; shown: SectionId }) {
+  const s = data.summary;
+  return (
+    <>
+      <p className="qm-lead" id="qm-lead">
+        <strong>{runsText(s.runs)}</strong> of every API in this workspace over {long} - every run, whether
+        history kept it or not.
+      </p>
+      {!s.runs ? (
+        <Empty title="No runs in this window">
+          Runs through /q/, MCP, an export or the data plane appear here.
+        </Empty>
+      ) : null}
+
+      {shown === 'performance' && (
+        <section id="qm-performance" role="tabpanel" aria-labelledby="qm-tab-performance">
+          <SectionHead id="performance" title="Performance">
+            How long runs of every API took in the database, by percentile: p75 is the time 75% of runs
+            finished within. Read from latency buckets - within a quarter of the true value. APIs has each
+            one&apos;s.
+          </SectionHead>
+          <DetailNote data={data} />
+          <PerformanceCard data={data} />
+        </section>
+      )}
+
+      {shown === 'availability' && (
+        <section id="qm-availability" role="tabpanel" aria-labelledby="qm-tab-availability">
+          <SectionHead id="availability" title="Availability">
+            The share of every API&apos;s runs that succeeded. A run fails when the database or QueryAPIGate
+            errs - not when a call is refused before it runs (bad parameters, a rate limit, no access).
+          </SectionHead>
+          <AvailabilityCard data={data} long={long} />
+        </section>
+      )}
+
+      {shown === 'activity' && (
+        <section id="qm-activity" role="tabpanel" aria-labelledby="qm-tab-activity">
+          <SectionHead id="activity" title="Activity">
+            Runs by {data.step}, those that failed on top, the busiest APIs, and the rows a run returned.
+          </SectionHead>
+          <ActivityCard data={data}>
+            {data.queries.length ? <ShareSub title="Runs by API" rows={apiShares(data)} wide /> : null}
+          </ActivityCard>
+        </section>
+      )}
+
+      {shown === 'apis' && (
+        <section id="qm-apis" role="tabpanel" aria-labelledby="qm-tab-apis">
+          <SectionHead id="apis" title="APIs">
+            Each API&apos;s own figures over the window, the busiest first - sort by any column; a name opens
+            the API, on its Metrics tab.
+          </SectionHead>
+          <DetailNote data={data} />
+          <ApisTable data={data} />
+        </section>
+      )}
+
+      {shown === 'callers' && (
+        <section id="qm-callers" role="tabpanel" aria-labelledby="qm-tab-callers">
+          <SectionHead id="callers" title="Callers">
+            Who ran the APIs: an API key by name, or a signed-in person as jwt:&lt;subject&gt;. Forgetting a
+            caller (Settings → Data protection) erases theirs.
+          </SectionHead>
+          <DetailNote data={data} />
+          <Callers data={data} />
+        </section>
+      )}
+
+      {shown === 'served' && (
+        <section id="qm-served" role="tabpanel" aria-labelledby="qm-tab-served">
+          <SectionHead id="served" title="Served by">
+            The door each run came through: REST (/q/), MCP, an export, or the data plane.
+          </SectionHead>
+          <DetailNote data={data} />
+          <ServedBy data={data} />
+        </section>
+      )}
+    </>
+  );
+}
+
+export function MetricsPage() {
+  const [search, setSearch] = useSearchParams();
+  const asked = search.get('section');
+  const active: SectionId = SECTIONS.some((x) => x.id === asked) ? (asked as SectionId) : 'performance';
+  const [range, setRange] = useMetricsRange();
+  const runs = useRunMetrics(range);
+  const full = useFullViewHere();
+  const select = (id: SectionId) =>
+    setSearch(
+      (p) => {
+        if (id === 'performance') p.delete('section');
+        else p.set('section', id);
+        return p;
+      },
+      { replace: true },
+    );
+
+  return (
     <>
       <div className="page-head">
         <div className="titles">
           <PageTitle tab>Metrics</PageTitle>
           <span className="sub">
-            Live totals since this process started - with several instances, this one only. For trends and
-            every instance together, scrape each one's <code>/metrics</code> with Prometheus and import the
-            bundled Grafana dashboard.
+            Every API in this workspace, from every run counted - on PostgreSQL, every instance&apos;s. Each
+            API has its own on its Metrics tab. Live is this server process since it started.
           </span>
         </div>
-        <span className="spacer" />
-        <span className="updated" id="metrics-updated">
-          {age}
-        </span>
-        <button id="refresh-metrics" type="button" className="btn" onClick={() => void metrics.refetch()}>
-          Refresh
-        </button>
       </div>
-      <div id="metrics-body">{body}</div>
+      <div className="qm vtabbed" id="run-metrics">
+        <SideTabs
+          label="Metrics sections"
+          prefix="qm"
+          tabs={SECTIONS.map((x) => ({ ...x, icon: <SectionIcon id={x.id} /> }))}
+          active={active}
+          onSelect={select}
+        />
+        <div className="qm-body">
+          {active === 'live' ? (
+            <LiveSection />
+          ) : (
+            <>
+              <div className="qm-toolbar">
+                <RangePicker value={range} onChange={setRange} data={runs.data} />
+                <span className="spacer" />
+                {runs.data ? <WindowRange data={runs.data} /> : null}
+                <FullViewButton full={full} what="every chart at full width" />
+              </div>
+              {runs.isError ? (
+                <Empty title="Metrics could not be read">{String(runs.error)}</Empty>
+              ) : !runs.data ? (
+                <Loading />
+              ) : (
+                <ZoomContext.Provider value={(zoomed) => setRange(zoomed, true)}>
+                  <Sections data={runs.data} long={rangeText(runs.data)} shown={active} />
+                </ZoomContext.Provider>
+              )}
+            </>
+          )}
+        </div>
+      </div>
     </>
   );
 }

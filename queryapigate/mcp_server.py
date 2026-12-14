@@ -121,8 +121,8 @@ def _is_runnable(data):
     """Same test app._is_runnable() applies for GET /catalog - kept as a private copy here rather than an
     import from app.py, since app.py pulls in Flask app construction this module's pure helpers should stay
     free of for testability without the mcp extra."""
-    return isinstance(data.get('sql_query'), str) or (data.get('query_type') == 'mongo'
-                                                       and isinstance(data.get('mongo_collection'), str))
+    return (isinstance(data.get('sql_query'), str) or isinstance(data.get('steps'), list)
+            or (data.get('query_type') == 'mongo' and isinstance(data.get('mongo_collection'), str)))
 
 
 def is_read_only(data):
@@ -131,6 +131,9 @@ def is_read_only(data):
     becomes an MCP tool at all."""
     if data.get('query_type') == 'mongo':
         return True
+    if data.get('steps'):  # ADR 0040: every step reads
+        from . import steps
+        return not any(steps.writes(step) for step in data['steps'])
     return sqltools.is_read_only(data.get('sql_query') or '')
 
 
@@ -265,11 +268,18 @@ def write_tool(name, data):
                                              'the answer says where they approve it.'}
         how = ('A person approves each call before it runs: the first call answers with where they approve it; call '
                'again with the same arguments and approval set to the request it named.')
-    ceiling = data.get('max_affected_rows') or 1
+    if data.get('steps'):  # ADR 0040: its steps, in one transaction, each writing one held to its ceiling
+        count = len(data['steps'])
+        limit = (f'It runs {count} step{"" if count == 1 else "s"} in one transaction - all of them, or none - and '
+                 'each step that writes changes at most the rows the query allows it.')
+        if any(step.get('for_each') for step in data['steps']):
+            limit += ' A list of objects runs its step once per item.'
+    else:
+        ceiling = data.get('max_affected_rows') or 1
+        limit = f"It changes at most {ceiling} row{'' if ceiling == 1 else 's'}."
     return {
         'name': name,
-        'description': f"{data.get('description') or name}\n\nThis tool writes. {how} It changes at most "
-                       f"{ceiling} row{'' if ceiling == 1 else 's'}.",
+        'description': f"{data.get('description') or name}\n\nThis tool writes. {how} {limit}",
         'inputSchema': schema,
         'outputSchema': WRITE_OUTPUT_SCHEMA,
         'readOnlyHint': False,
@@ -389,19 +399,27 @@ def call_tool_for(flask_app, permission, name, arguments):
         g.permission = permission
         g.transport = 'mcp'  # recorded on the run's history entry
         g.agent_write_args = write_args
+
+        def found(result):
+            # the saved query run_saved() found and let this caller reach, for handle_call's metrics: `_query`
+            # never leaves this module, as `_status` doesn't
+            if g.get('saved_query'):
+                result['_query'] = g.saved_query
+            return result
+
         try:
             response = app_module.run_saved(name, {}, arguments)
         except ApiError as error:
-            return _error(error.message, error.status, error.code)
+            return found(_error(error.message, error.status, error.code))
         if g.get('agent_write_result') is not None:  # a write tool's answer - see app.run_agent_write()
             structured = g.agent_write_result
-            return {'content': [{'type': 'text', 'text': json.dumps(structured, default=str)}],
-                    'structuredContent': structured}
+            return found({'content': [{'type': 'text', 'text': json.dumps(structured, default=str)}],
+                          'structuredContent': structured})
         rows = response.get_json()  # a list (its outputSchema) - [] for none, as REST answers since rc1
         structured = {'rows': rows, 'truncated': response.headers.get('X-Has-More') == 'true'}
         if response.headers.get('X-Next-Cursor'):  # a query paged by its keyset: where the next call starts
             structured['next_cursor'] = response.headers['X-Next-Cursor']
-        return _rows_result(structured)
+        return found(_rows_result(structured))
 
 
 def _rows_result(structured):
@@ -651,6 +669,9 @@ def _finish(name, permission, result, started):
     status = result.pop('_status', 200)
     elapsed = time.monotonic() - started
     governance.observe('MCP', _tool_kind(name), status, elapsed, metrics.label_for(permission))
+    found = result.pop('_query', None)
+    if found:  # a saved query's tool, once found: counted by the query, as REST's /q/<name> is
+        metrics.observe_saved_query_calls(found, status)
     log.info('MCP tools/call %s -> %s in %.1fms', name, status, elapsed * 1000,
              extra={'method': 'MCP', 'path': f'tools/call {name}', 'status': status,
                     'duration_ms': round(elapsed * 1000, 1)})

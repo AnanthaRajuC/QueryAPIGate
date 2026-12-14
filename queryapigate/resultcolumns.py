@@ -368,6 +368,8 @@ def describe(data):
     if data.get('query_type') == 'mongo':
         raise ApiError('A MongoDB query has no column types of its own - declare them in column_types',
                        code='not_described')
+    if data.get('steps'):  # ADR 0040: its result step may be a write's RETURNING; described in a later phase
+        raise ApiError('A query with steps is not described yet', code='not_described')
     connection_name = data.get('connection_name')
     if not connection_name:
         raise ApiError('The query names no connection', code='not_described')

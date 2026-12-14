@@ -1,0 +1,1 @@
+--8<-- "documentation/adr/0037-cache-server-per-query.md"

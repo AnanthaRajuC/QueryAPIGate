@@ -31,10 +31,10 @@ is a minor release, called out under **Breaking** - never a patch.
 release still never breaks them), and every such change is noted here. Each is marked where you meet it - a
 callout in its documentation, `x-experimental: true` on its operations in `/openapi.json`, an "experimental" tag on
 its rows in the Console's Settings, and a warning in the log at startup while one is in use. Today: H2, JDBC and Trino
-connections, workspaces, secrets and credentials from AWS (`${aws-sm:...}`, `aws-rds-iam`), semantic search (embed
+connections, secrets and credentials from AWS (`${aws-sm:...}`, `aws-rds-iam`), semantic search (embed
 parameters), live queries (`QUERYAPIGATE_LIVE_QUERIES`), typed result columns (ADR 0034), list parameters, query plan
 checks, generated queries, Spring Data repository import, async jobs (`QUERYAPIGATE_JOBS`) and webhooks
-(`QUERYAPIGATE_WEBHOOKS`, ADR 0035). The list is `queryapigate/experimental.py`.
+(`QUERYAPIGATE_WEBHOOKS`, ADR 0035), and query steps (ADR 0040). The list is `queryapigate/experimental.py`.
 
 **Graduating.** A feature leaves that list - and comes under the promise - when it's tested for real in CI against
 what it works with; has had a security review, if it guards access or data; hasn't changed shape for a release, with
@@ -61,10 +61,567 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ## [Unreleased]
 
+### Added
+
+- **Query steps** (experimental, [ADR 0040](documentation/adr/0040-multi-query-transactions.md)): a saved query
+  version can hold up to 16 statements in place of one `sql`, run in order in one transaction and committed only if
+  every step succeeds - a person and their contacts, an order and its lines, saved in one call on PostgreSQL, MySQL,
+  MariaDB, SQLite, DuckDB, H2 and generic JDBC connections. A step uses an earlier step's row (`:person.id`) and, with `for_each`, each item of a
+  list of objects (`:contact.kind`); `returns` says how many rows it must give (`409 step_rows`). A `list` parameter's
+  `items` can now be field rules, each item checked before anything runs (`contacts[1].kind ...`). Items of a plain
+  `INSERT ... VALUES` step go as one multi-row INSERT. Each step is checked against the caller's writes, write
+  operations and tables; one call is one run in history, listing its steps, with one `Idempotency-Key`; it can run as
+  an async job. Over MCP it is a tool: one that writes is an agent's write (`agent_writes`), every step shown for
+  approval and each writing step held to its own row ceiling. The Console edits steps in New API and New version,
+  each step's values linked to the step or list they come from, draws a lane per step in Query flow, checks each
+  reading step's plan, and shows a write request's steps in Approvals. On H2 and DB2 the new id comes from
+  `SELECT id FROM FINAL TABLE (INSERT ...)`, on SQL Server from `OUTPUT INSERTED.id`, on Oracle from a sequence step;
+  a generic JDBC connection's items go one by one. See [Query steps](documentation/API.md#query-steps) and the guide
+  [Save a record and its children in one call](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/how-to/71-save-a-record-and-its-children-in-one-call.md).
+- `GET /api/v1/write-requests` adds `counts`: how many of the workspace's write requests are in each status - pending,
+  approved, running, done, failed, rejected, expired - whatever the list is filtered to.
+- **API templates** (Console, API, Templates): eight common shapes of an API - a paginated list (a keyset cursor on
+  the primary key), a lookup by id, a search with optional filters, a KPI tile (cached a minute), a time series
+  (totals per day between two dates, cached five minutes), a partner feed (personal columns masked, 60 runs a minute,
+  a collection of its own), an agent tool (described for MCP, with the columns' descriptions from the schema) and a
+  nightly export. Pick a connection, a table and a few choices, see the SQL and parameters they make, and New API opens
+  filled in to review and save - nothing is saved before that. Templates used last are under Recent, on that
+  browser. API Repository gains **From a template**. New API keeps a template's cache, rate limit and column
+  descriptions, and says what to do after saving.
+- **Load one example scenario at a time:** `POST /api/v1/examples` takes `{"scenarios": [...]}` - each with what it
+  needs (`example-executive` brings the two collections it spans) - and `GET /api/v1/examples` names the `scenarios`
+  installed in full. The Templates screen's **Example scenarios** tab loads them one by one; loading the rest later
+  completes them. Without a body it loads them all, as before.
+- **Templates join related tables:** a paginated list, lookup, search, partner feed, agent tool or nightly export
+  can add the tables its table's foreign keys point to - up to four tables, chained (payment, its staff, their
+  store) - so each row gains its parent's columns without repeating: a key that is never null joins, a nullable one
+  left-joins (**Keep rows with no match** changes it). Their columns are grouped by table, one named like another gets
+  its table's name in front (`film_film_id`), a search may filter on them, and a partner feed masks their personal
+  columns by table (`customer.email`), traced through the join. A table the database declares no key to can be joined
+  by hand - one column equals another - and the screen says when such a join may repeat rows.
+- **Events templates** (Console, API, Templates): six more, a kind of their own. Four read a table of events - an
+  **event feed** (what came after the largest id a poller has, oldest first, with an optional filter), an **entity
+  timeline** (one order's or user's events, newest first, paged by cursor), **event counts** (per hour or day and per
+  kind between two dates, cached a minute; each dialect truncates an hour its own way) and the
+  **latest per entity** (each one's newest event, by `ROW_NUMBER()`). Two set up the server's own: an **async report**
+  (a total over a date range, called with `Prefer: respond-async`) and **live status** (one row an app subscribes to
+  at `/live/<name>`). Either can make a webhook: once the API is saved, New webhook opens filled in with its
+  `job.finished` or `live.changed` events, only this API's. The screen says which settings they need -
+  `QUERYAPIGATE_JOBS`, `QUERYAPIGATE_LIVE_QUERIES`, `QUERYAPIGATE_WEBHOOKS` - and which are off on this server.
+- **Build a query without SQL** (Console, API Designer): **Build**, beside SQL, puts a query together from choices
+  as the templates do - a table and the tables its foreign keys reach (or one joined by hand), its columns or its
+  totals (count, count distinct, sum, average, lowest, highest, grouped by any columns), filters (is, is not, more or
+  less than, contains, starts with, is empty), an order and a limit. A filter's value is one the caller must give,
+  one they may give (left out, it filters nothing), or a fixed one, quoted as the column's type and the dialect
+  want. It shows the SQL it writes and runs it as any other; **Edit as SQL** goes on in the editor, and Build asks
+  before replacing SQL written by hand. **Save as API** keeps each parameter as Build made it: typed, required or
+  optional, and described.
+- **Filters** in the API Catalog (Console), beside its search: narrow the table by status (published, draft pending,
+  never published), collection (or none), connection, type, tag (or none), on or off MCP, checks (all passed, one
+  failed, or a given one failed), when it was last used (the last 7 or 30 days, not in 30 days, never) and, with the
+  examples loaded, with or without them. Each option counts the APIs it would leave given the others, and those that
+  would leave none can't be picked. The filters set show as chips under the toolbar, each removable, and are kept in
+  the page's URL (`/console/catalog?status=Draft&tag=finance`), so a filtered catalog can be shared or bookmarked.
+  The count, the summary row and the CSV and JSON downloads follow what is shown.
+- **The tools one key or role is listed over MCP**: `GET /api/v1/api-keys/{name}/mcp-tools` and
+  `GET /api/v1/roles/{name}/mcp-tools` return what `tools/list` gives an agent using that key, or signed in with that
+  role - the same listing the MCP server makes, by its grants (`access.read`, as reading the key or role is). And
+  `GET /api/v1/mcp/server` (`observe`): how the MCP server is set up - its port and public URL, whether agents may sign
+  in with OAuth (its issuer, scope, role and claims), the row cap on a result and whether tools can write. Never a
+  secret.
+- `GET /api/v1/mcp/tools` (and the per-key and per-role lists) say more of each tool: `query`, the saved query it runs
+  (null for a built-in one); `parameters`, each argument with its type, whether it is required and its description;
+  `columns`, its result's columns and their types when known; and `destructive` and `approval` for a write. `params`
+  stays. `GET /api/v1/mcp/status` adds `version`: what `queryapigate mcp` names on its `/health` - null when nothing
+  answers, or what answers isn't it.
+
 ### Changed
 
+- **The Console's New screens show their sections as tabs**, one at a time, rather than one under another: New API
+  key, New role, New API and Use template. Each tab is numbered, says what it holds, and ends with Back and Next; the
+  summary stays beside them, with Create. A template's tabs count the columns picked, and a field left blank on
+  another tab - a name, the parameters' JSON - is shown on its tab when Create is pressed.
+- **New administrator is a screen of its own** (`/administrators/new`), not a side panel, and sets up their whole
+  access at once: their account; a server-wide role or none (*workspaces only*); a role in each workspace; **What they
+  can do**, area by area for each workspace; **Data access**, the connections their roles let them run SQL on, in each
+  workspace; and their first token - its label and expiry, or none, and an SSO link at their next sign-in. A summary
+  beside the tabs cautions what is broad (an owner, a server-wide role that runs SQL everywhere, a token that never
+  expires). Their workspace roles are given after they are created; one that fails is listed, and the rest stand.
+  Editing an administrator stays in its side panel, which now offers **Workspaces only** - saving the edit of an
+  administrator with no server-wide role made them a server-wide developer.
+- **New workspace is a screen of its own** (`/workspaces/new`): its name and description; its **Members**, each
+  administrator limited to workspaces given a role there (those with a server-wide role are named as reaching it
+  already); **What members can do**, each role's areas inside it; and **Then** - back to Workspaces, open it, or open
+  it and connect its first database.
+- The Console's **MCP server** screen is rebuilt. Above its tabs, a strip: the URL clients connect to (with
+  **Copy**), the process - **Check now** asks its `/health`, and says *Running, v...* (and when that differs from the
+  Console's server), *Something else answers*, or *Not reachable* - how agents sign in, how many rows a result holds,
+  whether tools can write, and **Settings →**. The Reachability tab is gone into it (`?tab=reachability` opens the
+  Overview). **Overview** counts agents' calls over 24 hours, 7 or 30 days as tiles - calls, failed or refused, rows
+  read, masked results, ad-hoc SQL, write requests - and says why calls failed, by error code. **Tools** has **See
+  as**: any caller, or an agent using one API key or signed in with one role (`?as=key:<name>`); each tool opens to
+  its typed arguments, its result's columns and **Open in API Repository**, and its kind says whether it writes.
+  **Connect a client** is four steps - run it, give the agent an identity (a key, or OAuth sign-in when it is set up,
+  naming the issuer, scope and role), add it to a client, check it - with snippets for Claude Code, an mcpServers
+  file, VS Code and curl. The URL now ends in `/mcp/`: `/mcp` answers with a redirect a client may not follow.
+- API Repository, Access: **Who can call it** is gone - it showed the keys and roles the **API keys** and **Roles**
+  sections list. What only it had moved: the key Reach letters explained and **View in Access map** sit above the
+  keys, and Roles says how a role reaches callers - a key created from it copies its grants once; users who sign in
+  with it get them as they are now.
+- API Repository: a query's **Flow** tab is called **Flow Diagram** (links that open it still name it `flow`), and its
+  **SQL** tab opens on **Query flow** rather than Parameters.
+- Integrations' **Sign-in and secrets** tab is two: **Sign-in** (Console sign-in through your identity provider,
+  and sign-in for AI clients) and **Secrets** (HashiCorp Vault and OpenBao, AWS Secrets Manager). A link to
+  `/integrations/security` opens Sign-in.
+- The Console's **Audit log** screen is rebuilt. Entries are grouped by day, over the last 24 hours, 7 or 30 days or
+  all of it, narrowed by area (connections, saved queries, keys and roles, administrators and sign-in, workspaces,
+  delivery, agent writes, server), action, person, how they signed in, one target, and text - all kept in the URL
+  (`?q=` still opens it filtered). Tiles: changes, the people who made them, those made with the shared admin key or
+  on an open server, removals, refused sign-ins. Each row says how its actor signed in, links to its target while it
+  exists, and opens to every field before and after, its place in the hash chain, and **Everything on** its target or
+  **by** its actor. For a server-wide role, a line says whether the hash chain is intact and where the log is
+  streamed. **Load older entries** reads past the first page; **Export JSON** and **Export CSV** write what is shown.
+- The Console's **Approvals** screen is rebuilt. Tabs by status, each with its count (`?status=`, Waiting by
+  default), narrowed to one agent or tool (`?agent=`, `?query=`, from the Agents screen's **Writes asked**), a filter
+  and sortable columns; tiles for what needs a person now - writes waiting and the oldest's wait, those expiring
+  within 5 minutes - and how the rest ended. Each row has the agent (flagged when it is the shared admin key or an
+  administrator's token), the tool and what it changes (`UPDATE tickets · helpdesk`), the arguments, and the time it
+  has left or what became of it; the list refreshes every 15 seconds while it shows writes waiting. An opened request
+  says where it stands, who asked (with links to its key and to what it did over MCP), what it changes and its row
+  ceiling, its SQL with the arguments read in place (or as saved), each argument against its parameter's rule, what
+  happened when, what it returned, and the agent's other requests.
+- The Console's **Agents** screen is rebuilt. The window is a choice of the last hour, 24 hours, 7 or 30 days, kept in
+  the URL with the agent opened (`?window=`, `?agent=`). Tiles total the window: agents (and how many use a shared or
+  full-rights credential), calls, failed or refused, refused by a grant, rows read, writes waiting for a person. Each
+  agent's row says who it signs in as - its own API key, a signed-in user, the shared admin key, an administrator's
+  token, or no credential, the last three flagged - and splits its failures into refused by its grant, called wrong,
+  stopped by a limit and failed. An agent opens to side tabs: **Overview** (its key's state and how many tools it is
+  listed, with **See them** on the MCP server screen; its calls, rows, masked results and a chart of its calls across
+  the window), **Tools used**, **Ad-hoc SQL**, **Failed or refused** (each code, what it means and what to do),
+  **Writes asked** and **Latest calls** (from run history).
+- API Repository's examples line, when only some are loaded, says how many scenarios are in and offers **Load the
+  rest** (it said "an interrupted load" and **Finish loading**); `queryapigate examples status` names the complete
+  scenarios.
+- A query's **SQL** tab lists its sections down the left, as Metrics and Access do: Parameters, Result columns,
+  Query, Query plan (SQL queries) and Query flow, one shown at a time, opening on Parameters. The experimental ones say
+  so under their name, and Parameters and Result columns carry their count.
+- API Catalog has a **Details** column beside the identifier: its eye opens that API's Flow tab in a popup - who
+  calls it, what applies, its cache, database and tables, at the version that is served - with **Open in API
+  Repository** to go on there. The popup takes the whole window: one slim row of a head (the API, its version and
+  the buttons), and the board the rest of the height, as in full view - Live in its toolbar, the last 24 hours'
+  numbers in its Inspector. The CSV and JSON downloads leave it out.
+- A query's **Run** tab lays out a run's result as the SQL tab does: **Rows**, **Headers** and **Chart** (when a
+  column is numeric) are tabs down the left, one shown at a time, Rows and Headers with their count; **Copy**,
+  **Download** and **Copy as TSV** are listed under them. They were a row of buttons above the rows. The API
+  Designer's results are unchanged.
+- **New collection** (Console, API Repository) is rebuilt. Its queries are picked from a table - each with its
+  description, connection, the collection it is in now and whether it is published - searched by name, description,
+  tag, connection or collection, filtered to All, In no collection or Chosen, with a box to choose every query shown.
+  The collections that exist are listed under the name, to add to one instead (the button then says **Add to
+  collection**). A new **Who can call it** section grants the collection to API keys and roles in the same step, for
+  a caller with `access.write`: the queries move first, which makes the collection, then each key or role picked
+  gains it, keeping what it had. The summary adds the queries' connections and who it is granted to, and says when
+  a chosen query is a draft or no one is granted it yet.
+- A query's **Flow** tab (and the API Catalog's flow popup) is a board: every box the same size, its lane's colour
+  down its edge, on a canvas that zooms (**−**, **+**, **Fit**, with a dotted **Grid** to switch off) and scrolls when
+  the lanes are wider than the page. Lines curve between the lanes and name what they carry where it helps (`sqlite`,
+  `60 s`, `off` from a policy that isn't on). A box is now picked rather than followed: the **Inspector** beside the
+  board shows what it is, whether a policy is applied to this API or available but off, what it is joined to (each
+  one a click away), and **Open in API Keys →** (or Roles, Caching, Connections...) to change it there. With nothing
+  picked, it shows the last 24 hours and how to read the board. **Live** is a switch: paused, the lines keep their
+  numbers without the dots. Policies are shown on or off, not switched here - they are changed where they live.
+  The tab opens in full view, the sidebar collapsed (Esc or its button leaves it). There, the query's tabs move up
+  into the top bar after its name - the breadcrumbs make way and the search box moves right, in the Metrics tab's
+  full view too - and the line of numbers over the board goes: they are in the Inspector, with what they leave out,
+  and **Live** and leaving full view are at the end of the board's toolbar. The board takes the rest of
+  the screen: the flow is fitted to it both ways and centred, a wide one spreading its boxes down the height it
+  would otherwise leave empty. The Inspector can be hidden to a rail, giving the board its width (a dot on the rail
+  says a box is picked), and a **minimap** at the board's bottom left shows the whole flow, each box in its lane's
+  colour and the part in view framed - a click or a drag on it moves the view. Both can be folded, and stay as they
+  were left on that browser.
+- A query's **Cache**, **Limits**, **Lifecycle** and **Connect** tabs list their sections down the left, as SQL,
+  Metrics and Access do, and say more than their settings:
+  - **Cache:** *Settings* (the TTL, with 30 s to 1 h a click away, what it means, and a warning when the version
+    writes and so is never cached; **Save** is enabled once something changed), *Hit rate* (this instance's hits,
+    misses and hit share for the query, live from `/metrics`, and over the last few minutes), *Cached now* (the
+    query's entries - version, format, page, size and time left - each viewable as a caller receives it and
+    evictable, or **Evict all**) and *Where it's kept*.
+  - **Limits:** *This query* (its limits, read back as they're typed - "at most 600 runs a minute (10 a second), 20
+    of them back to back" - with presets, and a rate limit or burst the server would refuse caught before saving), *Per
+    caller* (the rate limit, burst, runs at once, time limit and rows of each API key and role that reaches it,
+    each a click from its editor) and *Traffic* (its runs over 7 days, the busiest hour beside the rate limit, the
+    calls a limit refused and p95).
+  - **Lifecycle:** *Versions* (every version, newest first: published, draft or previous, when and by whom it was
+    saved, its runs and what it changes - cached, limited, an MCP tool, a sunset - each a click from showing it),
+    *Retire* (as before, now with the `Deprecation`, `Sunset` and `Link` headers its answers will carry, worked out
+    as the form changes, and a successor picked from the saved queries) and *Who calls it* (its callers over 7 or 30
+    days - who to tell).
+  - **Connect:** *Endpoint* (its method and URL, how to sign in, its formats, paging, parameters and the headers
+    worth reading, and the OpenAPI command for a client generator), *curl* (in any format), *Code* (Python,
+    JavaScript or Java, as Integrations gives it), *CLI export* and *MCP* (the tool it becomes, with its arguments).
+    curl and CLI fill parameters in from the query's own examples and defaults, as Integrations does, instead of
+    `<name>` placeholders; a call to a version that isn't published names it with `?version=`.
+- The **Flow** tab's Inspector says more of the box picked - what the screens that change it show, in titled lists,
+  the first two open and the rest folded a click away: an API key's status, how it reaches the API, its limits, what
+  it reaches and may do, and its use and quota; a role's grants and the keys made from it; the REST endpoint (method,
+  URL, formats, paging, parameters) and the MCP tool (its kind, arguments and the agents that called it); an export's
+  destination, path and parameters; each caller's rate limit, IP allow-list, masking and row and time limits; the
+  saved query's version and settings; the cache's TTL, where it's kept, its hits and what it holds now; the
+  connection's address, load and the saved queries on it; and a table's joins. The **Rate limits** box counts the
+  query's own limits: it said "No rate limit" when only the query had one.
+- The **Query flow** (a query's SQL and Access tabs) draws what the SQL does, not just which tables it names: lanes
+  left to right of its tables, each with the columns it is read for; its CTEs, with what each reads; its joins, with
+  their `ON` conditions; its parameters, each with where it is used (`WHERE f.category = :category`, `LIMIT :top_n`)
+  and its type; the query, with its shape (subquery, filters, groups, window, sorts, LIMIT); and then its result
+  columns - each traced to the table columns it comes from, or to what computes it (`= COUNT(*)`) - on the SQL tab,
+  or the keys and roles that can call it on the Access tab. Pointing at a box, or a table's column, lights the way
+  its data travels and dims the rest: a result column lights the columns it is made from. Each join is drawn to the
+  table its condition names, where it used to be drawn to the table before it in the `FROM`, and the tables come in
+  the order the joins take them. The lines are drawn again when the panel's size changes. The Flow board's table
+  boxes list the columns read from them too. Behind it, `GET /api/v1/queries/{name}/versions/{n}/flow` answers
+  `columns`, `parameters`, `outputs`, `ctes`, `reads` and `clauses` as well (sqlglot, best effort, cached per
+  statement; tested on sqlglot 25.2 and 30). The diagram had also lost its layout to the Flow board's styles, its
+  tables piled on one another.
+
+- **CI:** the upgrade fixtures from 0.59.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
+  rolling-upgrade and Helm checks now start from 0.59.0.
+- **The image:** the data plane is built with Rust 1.100.1 (from 1.100.0), in the image and in CI.
+
+### Fixed
+
+- **A write that starts with `WITH` was paged like a read.** The runner appended its page window (`LIMIT 11 OFFSET
+  0`) to any statement starting with `WITH`, including one that writes. A writable CTE ending in `RETURNING` - a
+  parent row and its children in one statement - failed with a syntax error. `WITH src AS (...) INSERT INTO t
+  SELECT ... FROM src` ran but wrote only the first page's rows, and with `?page=2` it skipped the rows before them
+  (DuckDB, SQLite, PostgreSQL). A `WITH` that writes now runs as written, without a page window; reads are paged as
+  before. See [A parent row and its children in one call](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/API.md#a-parent-row-and-its-children-in-one-call).
+- The Console said **Read-only** for a key or role that may write through a query its `queries` grant names with
+  `"allow_writes": true` (the server allowed the write). A query's Access tab now says **Writes this query**. API
+  Keys and Roles say **Read-only, writes 2 queries**, and the names show on hover. A key's page and the Access map
+  say the same, and the Flow Diagram Inspector's Writes row says **through this query**. The Reach letter's hover
+  reads **named, with writes**, and sorting by Access puts these keys between read-only and read/write.
+
+## [0.59.0] - 2026-12-12
+
+Workspaces graduate: from this release they're stable, under the compatibility promise - after a third review of their
+boundary, their limits written down, and a staged run of two teams against a real Keycloak; CI now holds the
+workspace claims against Keycloak too. The Console gains a live Home, a query's Metrics tab with percentiles and
+callers, every API's metrics side by side, an Integrations page, and the API Designer's Save as API; every instance's
+cache server is named, with an alert when instances sharing a store point at different ones. Two changes may need
+action. A password in a connection's URL or options (a JDBC URL, a MongoDB URI, an option such as `trustStorePassword`)
+is now hidden; audit entries written before still hold it, so change it if you have one. And creating a query in a
+collection that keys or roles are granted needs `access.write`, as moving one there already did. The metadata store
+moves to schema 25 when it first starts (24: latency and caller rollups for the Metrics tab; 25: each instance's cache
+server); an older release refuses an upgraded store, as with every schema change.
+
+### Added
+
+- **Home, live.** A sentence under the title says how the server is doing: the most pressing alert and how many calls
+  failed in the last 5 minutes, or, when all is clear, how many connections are active and how many calls a second are
+  coming in. Six tiles update every 2 seconds: requests a second, errors over 5 minutes, latency p95, rate limited,
+  served from cache, and active queries with the connection pool under them. Below them:
+  - a data flow from callers through the gateway to the busiest APIs, their response cache and the databases they
+    read, with dots travelling the lines as calls come in. A cached API's cache box gives its hit share; the line on
+    to its database carries only what the cache didn't answer. Each database shows its engine and queries a second;
+  - throughput and latency charts over the last 1, 2 or 5 minutes;
+  - the busiest APIs;
+  - the server's health: metadata store, Redis, data plane, run history, response cache and uptime;
+  - the keys near their rate limits.
+
+  They come from `/metrics`, so a role that can't read it sees Home without them. Recent requests arrive as they run
+  rather than every few seconds.
+- **Metrics over a custom range.** A query's and every API's metrics (`/api/v1/queries/{name}/metrics`,
+  `/api/v1/metrics`) take `from` and `to` in place of `window` - such as `?from=2026-12-04T10:00&to=2026-12-04T16:00`,
+  on the server's clock unless they carry an offset. Runs are counted by the hour, so a range is widened to whole hours
+  (from down, to up) and `to` isn't included; one ending past now stops at this hour. Up to 7 days it is an hour a
+  point, longer a day a point, as far back as the 400 days runs are counted; the response's `window` is `custom`, with
+  `from` and `to` where it starts and ends. In the Console, both Metrics screens have Custom beside 24h, 7d, 30d and
+  90d: a From and To, starting from what is shown, with Apply. The range or window picked is kept in the address
+  (`?window=7d`, `?from=...&to=...`), so a link opens it.
+- **Console: Integrations → Data sources → Cache.** A card for each Redis-compatible server tested in CI: Redis,
+  Valkey, Dragonfly and Garnet, each with its mark. Simple Icons has none for the last three, so they come from each
+  project's own repository. Set up builds the `QUERYAPIGATE_REDIS_URL` line for an instance you already run. The
+  card says when a password belongs in `QUERYAPIGATE_REDIS_URL_FILE`, and Garnet's card says to start it with
+  `--lua true`. Settings' **Cache backend** row now names the server the URL reaches, from its `INFO`, such as
+  `Valkey 8.1.12 (redis://cache.internal:6379/0)`, or ends in `not reachable now`. The server asks it at most once a
+  minute per URL, with a half-second timeout. Only the matching card is marked as set, and an unreachable one shows as
+  not reachable on the Redis card. These cards replace Scale's "Cache and rate limits" entry. A query's Cache tab says
+  where its cached responses are kept: in the named server, shared by every instance, or in the process's memory, with
+  a link to set up a cache server.
+- **Every instance's cache server, together.** Each process records its Redis-compatible server in the store as it
+  starts: the URL with the password redacted, and what the server said it is. `GET /api/v1/instances` gives it as
+  `cache` (`null` for one caching in its own memory). The Console lists every server the running instances use
+  under Integrations → Connected and on the Cache cards, with how many instances use each, and Details names them. A
+  new alert, `instances_cache_differs`, says when instances sharing a store point at different cache servers.
+  Before, only instances without Redis were reported, and their limits and cache stayed apart without a word. Schema
+  25 adds two nullable columns to `instances`. An instance that started before the upgrade shows no cache server
+  until it restarts. An older release refuses an upgraded store, as with every schema change.
+- **Console: drag to zoom on the Metrics charts.** On a query's Metrics tab and Observability's Metrics, a drag across
+  a chart over time - latency, availability and its strip, runs, rows a run - zooms to the hours or days dragged over,
+  as a custom range: a band shows what is picked and what it covers, a release applies it, and Esc cancels. Each zoom
+  is a step in the browser's history, so Back returns to what was shown before; a window button leaves the zoom too.
+- **Every API's metrics together: `GET /api/v1/metrics?window=24h|7d|30d|90d`.** What a query's
+  `/api/v1/queries/{name}/metrics` gives for one query, for every saved query of the workspace at once - read from
+  every run counted by the hour, on PostgreSQL every instance's: availability, latency percentiles p50 to p99, runs and
+  failures by hour or day, rows a run, callers and the doors runs came through. In place of runs by version it has
+  runs by query: the 100 with the most runs, each with its own runs, failures, availability, average and percentile
+  times, rows and last run, and the rest together. It needs a role that may observe, as run history does.
+- **A query's Metrics tab, in sections.** Tabs listed down the left - Performance, Availability, Activity, Callers,
+  Served by - each showing its section alone, over the last 24 hours, 7, 30 or 90 days, for the version open or every
+  version:
+  - Performance: latency percentiles p50, p75, p90, p95 and p99 and the average; the one picked is charted by hour or
+    day beside the average;
+  - Availability: the share of runs that succeeded, a bar an hour or a day coloured by how its runs went (gray with
+    none), and a chart of it;
+  - Activity: runs by hour or day with the failures on top, runs by version, and the rows a run returned;
+  - Callers: each key or signed-in person with their share, failures, average time and rows, and last run;
+  - Served by: runs by the door they came through - REST, MCP, an export or the data plane - and, for a cached query,
+    how much its response cache answered since the server started.
+
+  Read from `GET /api/v1/queries/{name}/metrics?window=24h|7d|30d|90d&version=` (`queries.read`). Schema 24 adds two
+  rollups next to `query_run_hours`, written in the same batches and kept as long (400 days): `query_run_latency`, runs
+  per hour in fixed latency buckets - percentiles are read from them, within a quarter of the true value - and
+  `query_caller_hours`, runs per hour by caller and door. Counting costs about 0.6 µs more a Python run and 0.3 µs a
+  data plane run. Hours before the upgrade have totals only; the tab says from when latency and callers are counted.
+  `history forget` and `DELETE /api/v1/history` delete a caller's rows there too, and say how many (`caller_hours`).
+- **A query's Flow tab, live.** While runs come in, dots travel its lines from the key that called, through the way in
+  and what applies, through its cache to the database it reads, or to the destination it feeds. A failed run's dot is
+  red. The response cache has a lane of its own, between the API and its database, with its hit share over the last 5
+  minutes; calls it answers travel only as far as the cache. The Database lane gives the database's queries a second.
+  The Console opens one `/events` stream for all its screens.
+- **`queryapigate_saved_query_calls_total{query,status,cache}` in `/metrics`**: calls to each saved query by HTTP
+  status and by what its response cache did (`hit`, `miss` or `none`), over REST, MCP and the data plane. Only names
+  that resolve to a saved query are counted, so a made-up name in a URL never becomes a label. The data plane now names the query in its report of
+  cache hits; a data plane older than the server leaves those hits out of the count.
+- **`QUERYAPIGATE_DUCKDB_MEMORY_LIMIT`**, such as `2GB`: the most memory one DuckDB may use before it spills to disk.
+  It applies to each DuckDB connection and to each export being written. Unset, it's DuckDB's own: 80% of the
+  machine's memory, or the container's.
+- **Integrations, a new page in the Console's sidebar.** It lists what the gateway is connected to - databases, files,
+  webhooks, export destinations, CDC sources, AI agents and server settings such as Redis - each with its details and,
+  where there is one, a test. Its other tabs list what can be connected: databases, files, webhooks, export
+  destinations, CDC sources and AI clients from the page itself; single sign-on, Redis, Vault, a SIEM and the rest by
+  writing the environment lines to add to the server. Each shows its brand's mark, in its colours.
+- **Integrations > Connect an app: a published query as code to paste.** A curl command, the same call in Python,
+  JavaScript or Java, the MCP command for Claude Code, Cursor or VS Code, openapi.json for Postman or typed clients,
+  and a Prometheus scrape config - for the address your app reaches the server by, with the query's parameters filled
+  in from their examples, defaults and limits, and `YOUR_API_KEY` to replace. A query's curl tab links to it.
+- **JDBC connections in the Console.** The connection form takes a driver's jar, class and URL, with the class filled in
+  for Oracle, SQL Server, DB2 and Snowflake. Before, they could only be set up through the API.
+- **Requests a second and uptime in the Console's sidebar**, with the server's address and version: API calls over the
+  last 10 seconds, not the Console's own requests. With several instances they're those of the one that answered. They
+  come from `/metrics`, so a role that can't read it - one held only in a workspace - sees the address and version.
+- **`process_start_time_seconds` in `/metrics`**: when the process started.
+- **The audit log says which keys and roles gained a query.** A `save_query` entry for a query created in a collection
+  lists them, and a `move_query` entry lists the roles as well as the keys.
+
+### Security
+
+- **The workspace boundary, reviewed a third time** (ADR 0023, before workspaces graduate), across what shipped since
+  the review of 2026-11-20. Workspaces are experimental; no advisory is published.
+  - **Two workspaces' in-memory DuckDB connections no longer share a database.** A pooled session, and the in-memory
+    DuckDB that connections with the same settings share, was keyed by the settings alone. Two `:memory:` DuckDB
+    connections in two workspaces, made in the same second (one script setting up several teams, say), shared one:
+    with writes on, a member of one workspace could read and change tables made in the other. Pooled PostgreSQL and
+    MySQL sessions with identical credentials were shared the same way, temporary tables included. Both are now each
+    workspace's own.
+  - **A webhook's signing secret that refers to a server secret takes a server-wide role.** A workspace's owner
+    could apply a configuration file giving a webhook `secret: ${OTHER_TEAMS_SECRET}` - any reference the server's
+    allow-lists admit - and receive signatures keyed by it, over messages they knew, at a URL of theirs. A
+    connection's password was already refused the same way. Setting such a secret, or changing the URL of a webhook
+    that has one, is now `403 role_forbidden` (`invalid_config` in a file) for a role from a membership; rotating it
+    to a secret of the server's making is still theirs.
+  - **`GET /api/v1/examples` is a server-wide role's.** Any role in a workspace could read it, and it showed the
+    `default` workspace's collections holding an example query - renamed ones too - and the example workspace's
+    members. Loading and removing the examples already took a server-wide role.
+  - **The audit log masks a connection's secrets in older entries.** Entries written before a password in a JDBC URL,
+    a MongoDB URI or a driver option was masked (above) showed it to every role that reads the log; they are now
+    masked as they are listed. What is stored, and its hash chain, is unchanged.
+  - **A deleted API key's async jobs go with it.** A job told its key by its creation time, to the second: a key made
+    with a deleted key's name in the same second could see its jobs' results, and its waiting jobs ran as the new
+    key. Deleting a key now cancels its running jobs and deletes the rest.
+  - **A keyset query's parameters may not be named `qag_after_<n>`.** Those names hold a cursor's values: a cursor
+    could replace such a parameter's value, past its own rules (`enum`, `from_claim`). Saving one is `400
+    invalid_body`; one saved before isn't paged.
+  - Documented in the threat model: async-job runners and webhook delivery are shared by every workspace, as the
+    connection pool is; and since no API key may take an administrator's name, a workspace's owner making a key can
+    learn that an administrator of that name exists.
+- **Creating a query in a collection that API keys or roles are granted needs `access.write`**, as moving one there,
+  merging collections and importing one already did. A developer could otherwise give those keys a query that no owner
+  or admin had agreed to. It's refused with `403 role_forbidden`; in any other collection, or none, developers create
+  queries as before. The Console says so before you save.
+- **A password in a connection's URL or options is hidden.** Only the `password` field was. A password in a JDBC URL,
+  a MongoDB URI or an option such as `trustStorePassword` was returned by `GET /api/v1/connections/{name}` to every
+  administrator role, auditors included, kept in the audit log and written by `config export`. It's now shown as
+  `********`, and `config export` writes a `${VAR}`. **If you have one, change that password**: audit log entries
+  already written still hold it in the store, and in any copy streamed to a SIEM or the export file. `GET
+  /api/v1/audit` and the Console mask it in those entries too. A client that changes such a URL must send its password too
+  ([secrets in other fields](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/DATABASE_CONNECTION_CONFIGURATION.md#secrets-in-other-fields)).
+
+### Fixed
+
+- **The security posture page judges a server-wide setting by every workspace.** Its checks of the server's own
+  settings read only the workspace it was opened in: in `default`, it said to turn `QUERYAPIGATE_ALLOW_WRITES` off when
+  nothing there wrote, while another workspace's keys did. "Writes are on only when used" and "Agents sign in as their
+  users" now count every workspace's keys, roles and MCP tools, naming those outside `default` with their workspace
+  (`team-b/films`).
+- **Console: every alert is under one of the Alerts screen's tabs.** Nine kinds were only under All - a failing
+  secret provider, the audit log behind its SIEM, a failing export or webhook, a query over its own limits or its share,
+  and three about several instances. Slow queries, Rate limits and Audit log take the ones that fit them, and three
+  tabs are new: Delivery (exports and webhooks), Secrets (in place of Encryption key) and Instances. A failing
+  webhook's button opens Webhooks; it went to a Settings tab that doesn't exist. `/openapi.json` lists `webhook` among
+  an alert's `target` types, which it was already sent as.
+- **Moving a query to a `collection` that isn't text is a `400`.** `PATCH /api/v1/queries/{name}` with a list or an
+  object there answered `500`.
+- **A DuckDB query over files can spill to disk in the Docker image.** A sort, join or aggregation too big for memory
+  failed with `Failed to create directory ".tmp"`, because DuckDB spills to the working directory, which the image's
+  user can't write to. Connections with `database: ":memory:"`, and exports, now spill to a private folder in `TMPDIR`
+  (or `/tmp`). See [Memory and disk](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/documentation/DATABASE_CONNECTION_CONFIGURATION.md#memory-and-disk).
+- **A `":memory:"` DuckDB connection's pooled sessions share one DuckDB.** Each had its own, and each could take 80% of
+  the memory and a thread per core. Measured on eight sessions running one aggregation over a
+  6-million-row Parquet file: a peak of 2.2 GB and about 100 threads, where it was 3.9 GB and about 800, and slightly
+  faster.
+- **The time limit of a streamed DuckDB query covers the whole query.** It stopped counting once the first rows were
+  ready, so `?stream=true` or an export could run on without end. A stream that needs more of DuckDB's time than its
+  limit now fails with `query_timeout`, as on other databases; the time a slow client takes to read doesn't count. An
+  export that relied on this may need a higher `QUERYAPIGATE_QUERY_TIMEOUT`.
+- **Run history on SQLite: a first batch could be lost** (`Could not record 2 history entries ... no such table: events`)
+  if the history writer opened the store before its tables were created. Seen in CI; a server creates them at startup,
+  before it serves a call.
+
+### Changed
+
+- **Workspaces graduate: they're stable** ([ADR 0023](documentation/adr/0023-workspaces.md)), under the compatibility
+  promise from this release. That covers the `/w/<workspace>/` prefix on every route, the `/api/v1/workspaces` routes
+  and their members, the `workspace` fields, the `workspace_*` error codes, the workspace-qualified names in
+  `/metrics`, `QUERYAPIGATE_JWT_WORKSPACE_CLAIM` and `QUERYAPIGATE_MCP_WORKSPACE_CLAIM`, the CLI's `--workspace`, and
+  the boundary itself: a key, a signed-in user or an agent acts only in its own workspace, a membership's role only in
+  its own. Nothing changes on upgrade: no schema change, no setting to change. A server with a second workspace, or
+  with either claim setting, no longer logs an experimental warning at startup; the routes lose `x-experimental` in
+  `/openapi.json`, and the Console's Workspaces screen its experimental tag. Their limits are written down
+  ([API.md](documentation/API.md#workspaces)). CI now holds the claims against a real Keycloak
+  (`tests/test_workspace_keycloak.py`, in the integration job): REST and MCP tokens whose workspace comes from the
+  user's own attributes.
+- **Docs: what a workspace doesn't do** (ADR 0023, before workspaces graduate). The API reference's Workspaces
+  section lists the limits in one place - no per-workspace resource limits (pool, event streams, job runners,
+  webhook threads; a key's own limits still apply), one audit log trimmed for every workspace together, one JWT
+  issuer with a claim picking the workspace, SSO groups giving server-wide roles only, local files, folders and
+  secret references a server-wide role's, `/metrics` and administrators' names server-wide, and the data plane
+  serving `default` only - and what may still be added (per-workspace limits, groups mapped to memberships,
+  per-workspace folders or issuers) without removing or renaming anything.
+- **Docs: a staged two-team run of workspaces** (before they graduate) - one server with the data plane, MCP and the
+  events server, a real Keycloak (REST and MCP tokens with a workspace claim, Console SSO), PostgreSQL and Redis,
+  two teams with the same names for everything - found two things in the docs. A workspace's owner applies its own
+  configuration file (the Workspaces section listed applying files as server-wide only, which it isn't); and since a
+  file holds no secret and a reference is a server-wide role's, a workspace's file leaves out its connections and
+  destinations that have a password - one in the file without its `password` loses the stored one. Both are now in
+  the Workspaces section and Configuration as code.
+- **Console: API Designer.** One way to save: **Save as API** opens the New API screen filled in from the Designer -
+  the SQL, its connection, each parameter typed as it was run (`{"id": {"type": "int"}}`) and the preview's masking -
+  with **← API Designer** back to the query as it was. The save form under the editor is gone. When the run used
+  another database than the connection's own, New API says so: the API runs on the connection's database.
+  - **Parameters** sit under the editor: a field for each `:name` in the query, with its type (str, int, float or
+    bool) guessed from what is typed and changeable. A value with a leading zero, such as `007`, stays text.
+    **As JSON** shows the same values as one object to edit. The Settings tab no longer holds them.
+  - **The connection** is one searchable picker, grouped by type with each one's mark, naming its host and database
+    (or file) and what it has run; the database switch sits beside it. It replaces the Type → Host → Connection
+    selects.
+  - **Format** moves to the results bar, beside the pager: picking another runs the query again in it.
+  - The editor is taller and keeps the height it is dragged to. The row of quick stats over the results is gone.
+- **Console:** a query opens on its Metrics tab, not Run - a link to a tab (from Home, say) still opens that tab.
+  Its Access tab has tabs down the left, as Metrics does: API keys and Roles, each with its count, Who can call it,
+  and the Query flow - one shown at a time, rather than all four down one long page.
+  Metrics has Flow's full view button too: the sidebar, the API list and the query's head make way for the charts,
+  until Esc or another tab.
+- **Console:** a query says which workspace it is in, once workspaces are in use (a second one exists, or the tab is
+  outside `default`). A chip beside its version names the workspace and opens Access, whose first line says what that
+  means: only the workspace's own API keys and roles can call the query, and a key or a signed-in user from another
+  workspace can't reach it. Its "Workspace members" link opens that workspace on the Workspaces screen
+  (`/workspaces?workspace=<name>`). With `default` alone, neither shows.
+- **Console:** the API Repository's list is hidden and shown again from one labelled button, "Hide collections" /
+  "Show collections", on the tab row with New collection, rather than a small icon by the filter and another at the start of the
+  query's head. While the list is hidden, the button is highlighted.
+- **Console:** the server's version is under the QueryAPIGate wordmark, top left, and its uptime is a tile on Home
+  beside Requests, Errors and Latency, with when it started. The sidebar's server card keeps whether it answers, its
+  calls a second and its address, with the version and uptime on hover; Home's Server health no longer repeats the
+  uptime.
+- **Console:** Observability's Metrics shows every API in the workspace the way a query's Metrics tab shows one:
+  tabs down the left - Performance, Availability, Activity, APIs, Callers, Served by - over the last 24 hours, 7, 30
+  or 90 days, from every run counted rather than this process's counters. Activity adds runs by API; APIs is a
+  sortable, filterable table of each API's runs, share, failures, availability, average time, p95, rows a run and last
+  run, each opening the API. Served by sums the response cache over every API. The screen it was - tiles, requests by
+  status, queries by connection, since this process started - is its Live tab. A tab has its own address
+  (`/metrics?section=apis`). A query's Metrics tab and this one draw the same charts, and both say from when callers
+  and doors are counted on Served by too.
+- **Console:** Observability's Alerts is a table grouped by severity, with a header row for Critical, Warning and For
+  your information, and columns for the alert and what to do about it, the check that raised it, what it affects (the
+  key, query or connection by name, or the server), since when (or when a key expires), and Open and Dismiss. The tab
+  per check stays, each with its count, at its own address (`/alerts/slow-queries`) for Home's and the bell's links.
+  Under the tabs, a row picks a severity - All, Critical, Warning, For your information, and Dismissed once one is -
+  each with its count (`?severity=warning` picks one in a link), beside a search box and an Affects filter, with Clear
+  filters. Dismissed alerts are a choice in that row rather than a toggle under the list.
+- **Console:** what an AI agent needs moved from Integrations' Connect an app to its AI agents tab, in one Connect an
+  AI agent panel: the clients - Claude Code, Cursor, GitHub Copilot and any MCP client - are its choice, a tile each
+  with what is connected through it and its guide, and below the one picked, the MCP server's URL as the client
+  reaches it and the command or configuration to paste, with links to check the server and make the agent a key. They
+  replace the client cards and their drawers. A link can pick one (`/integrations/agents?client=cursor`), and so does
+  a search result's Connect. Connect an app keeps the terminal, your app, Postman and Prometheus, and links to AI
+  agents.
+- **Console:** Integrations' Data sources tab is sorted by kind, with a row of sub-tabs above the cards: All - every
+  kind, under its heading, as before - then Relational (PostgreSQL, MySQL and MariaDB, SQLite, H2, JDBC), Analytical
+  (ClickHouse, DuckDB, Trino), NoSQL (MongoDB), Files (on this server) and Object storage (S3, Google Cloud Storage,
+  R2), each with how many it holds. A kind has its own address, such as `/integrations/data/analytical`. Search still
+  looks through everything.
+- **Console:** Integrations' Events and delivery tab is two: Events (`/integrations/events`) - webhooks going out and
+  Debezium Server's changes coming in - and Delivery (`/integrations/delivery`, its address as before) - file
+  exports. The Connected tab groups what is set up the same way.
+- **Console:** Integrations' Scale and monitoring tab is two: Scale (`/integrations/scale`) - Redis for the cache and
+  rate limits, PostgreSQL as the store, the ClickHouse run store - and Monitoring (`/integrations/monitoring`) -
+  Prometheus, OpenTelemetry and your SIEM. The Connected tab groups what is set up the same way.
+- **Console:** New export, New destination and New webhook are screens of their own (`/exports/new`,
+  `/destinations/new`, `/webhooks/new`), like New connection and New CDC source: the form in sections beside a summary
+  of what it will do, with what is worth a second look - no destination to choose yet, an incremental export missing
+  its column, a destination without HTTPS, a webhook sent every run. New destination's Test is its own section, before
+  you create it. Create takes you back to the list; a new webhook's signing secret is shown there on the screen, once.
+  Integrations' File exports and Webhooks cards open the same screens, whose way back - the link above the title,
+  Cancel and Create - then leads to Integrations. Editing any of them and rotating a webhook's secret stay in the
+  drawer.
+- **Console:** New CDC source is a screen of its own (`/cdc-sources/new`), like New connection: its name, connection
+  and server name beside a summary of where Debezium will post, with the sink lines for Debezium Server's
+  `application.properties` shown as you type. Create shows the secret there, once, with those lines to copy. Editing
+  a source, rotating its secret, and Integrations' New CDC source stay in the drawer.
+- **Console:** New connection is a screen of its own (`/connections/new`), like New API key and New API: the form in
+  sections - the connection, where it is, how it signs in, and for DuckDB the files it may read - beside a summary of
+  its address, user and where its password comes from, with Test connection and Create under it, and a caution until a
+  test passes. Home's New connection opens it too; editing a connection, and Integrations' Connect, stay in the drawer.
+- **Console:** the API Catalog downloads what it shows as JSON as well as CSV: an array with an object per API, the
+  columns shown as its fields, each value as it is - tags a list, who it is granted to an object of roles and keys,
+  versions and cache TTL numbers, the checks true or false, and anything missing null.
+- **Console:** the API Repository's New API and New collection are screens of their own (`/queries/new/api`,
+  `/queries/new/collection`) instead of side drawers: the fields in sections, beside a summary - the endpoint, its
+  connection and parameters, or the queries a collection will hold and where they move from - with Save or Create
+  under it. Home's New API and the Access map's New API on a table open the same screen; a new version stays in its
+  drawer.
+- **Console:** New role is a screen of its own (`/roles/new`), like New API key: the grants in sections, a summary
+  beside them of what keys made from the role will be able to do, and Create role under it. Editing a role stays in
+  its side panel.
+- **Console:** Access → Workspaces → Add member picks the administrator from a list - the ones who aren't members yet,
+  with those holding a server-wide role listed apart - instead of a free-text name. A workspace's own owner, who can't
+  list the server's administrators, still types the name.
+- **Console:** an API key's Details screen puts what it reaches in tabs - APIs, Databases, Tables and Usage history -
+  under its limits, instead of one long page. Usage history can be filtered to one saved query or ad-hoc SQL, to the
+  calls that succeeded or failed, and to the last hour, day, week or month, and pages back with Show more. The tab is
+  in the URL (`?tab=usage`), so a link can open it.
+- **Console:** DOMPurify 3.5.1, for two advisories about its `SAFE_FOR_TEMPLATES` option. The Console wasn't affected:
+  it doesn't use that option.
 - **CI:** the upgrade fixtures from 0.58.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.58.0.
+- **Docs:** the Console screenshots are retaken for this release's screens. `metrics.png` now shows Observability's
+  Metrics on its APIs tab, and a new `metrics-live.png` shows its Live tab (the numbers `/metrics` serves), in guides
+  35 and 62. Guide 62's section 4 now covers the whole Metrics screen: its tabs, the range, Custom, drag to zoom and
+  `GET /api/v1/metrics`. On that screen, the APIs table's Last run column shows the short date and time, and long
+  API names are cut short, so the table fits at 1400 px.
+- **Data plane:** `serde_json` 1.0.157, for RUSTSEC-2026-0649 and RUSTSEC-2026-0650. The data plane wasn't affected: both
+  need a `serde_json` feature it doesn't build with.
 
 ## [0.58.0] - 2026-12-06
 
@@ -4398,7 +4955,8 @@ First public release, restructured from the original single-file application.
 - JSON column order is preserved; Decimal, date and driver-specific number types serialise correctly.
 - Concurrent saves can no longer lose a version.
 
-[Unreleased]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.58.0...HEAD
+[Unreleased]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.59.0...HEAD
+[0.59.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.58.0...v0.59.0
 [0.58.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.57.0...v0.58.0
 [0.57.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.56.0...v0.57.0
 [0.56.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.55.0...v0.56.0

@@ -1,0 +1,1 @@
+--8<-- "documentation/adr/0040-multi-query-transactions.md"

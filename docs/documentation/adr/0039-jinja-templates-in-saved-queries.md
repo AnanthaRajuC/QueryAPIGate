@@ -1,0 +1,1 @@
+--8<-- "documentation/adr/0039-jinja-templates-in-saved-queries.md"

@@ -77,6 +77,31 @@ describe('API keys', () => {
     expect(row('old').querySelector('.dot.off')).toHaveAttribute('title', 'Revoked');
   });
 
+  it('says how many queries a read-only key writes through, and names them', async () => {
+    fakeBackend({
+      ...routes(),
+      'GET /api/v1/api-keys': () => ({
+        items: [
+          apiKey('helpdesk', {
+            connections: [],
+            queries: [
+              'films',
+              { name: 'close_ticket', allow_writes: true },
+              { name: 'reopen', allow_writes: true },
+            ],
+          }),
+          apiKey('reader', { connections: ['lite'] }),
+        ],
+      }),
+    });
+    renderAt('/api-keys');
+    await waitFor(() => expect(row('helpdesk')).not.toBeNull());
+    const cell = within(row('helpdesk')).getByText('Read-only, writes 2 queries');
+    expect(cell).toHaveAttribute('title', 'Writes through close_ticket, reopen');
+    expect(cell.closest('td')).not.toHaveClass('dim');
+    expect(within(row('reader')).getByText('Read-only').closest('td')).toHaveClass('dim');
+  });
+
   it('sorts keys by a column and filters them by what they grant', async () => {
     fakeBackend(routes());
     renderAt('/api-keys');
@@ -108,6 +133,7 @@ describe('API keys', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'New API key' }));
     const drawer = await screen.findByRole('form', { name: 'New API key' }); // a screen of its own, not a drawer
     await userEvent.type(within(drawer).getByLabelText('Name'), 'partner');
+    await userEvent.click(within(drawer).getByRole('tab', { name: 'Masking' })); // the sections are tabs
     await userEvent.click(within(drawer).getByRole('button', { name: 'Add a masking rule' }));
     await userEvent.type(within(drawer).getByLabelText('Masked column 1'), 'customers.email');
     await userEvent.click(within(drawer).getByRole('button', { name: 'Add a masking rule' }));
@@ -134,9 +160,12 @@ describe('API keys', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'New API key' }));
     const drawer = await screen.findByRole('form', { name: 'New API key' }); // a screen of its own, not a drawer
     await userEvent.type(within(drawer).getByLabelText('Name'), 'reporting');
+    await userEvent.click(within(drawer).getByRole('button', { name: 'Next: What it can reach →' }));
     await userEvent.click(within(drawer).getByLabelText('All connections'));
     await userEvent.click(await within(drawer).findByRole('checkbox', { name: 'lite' }));
+    await userEvent.click(within(drawer).getByRole('tab', { name: 'Limits' }));
     await userEvent.type(within(drawer).getByLabelText('Rate limit'), '10/minute');
+    await userEvent.click(within(drawer).getByRole('tab', { name: 'Network' }));
     await userEvent.type(within(drawer).getByLabelText('Allowed IPs'), '10.0.0.1, 10.0.0.2');
     await userEvent.click(within(drawer).getByRole('button', { name: 'Create key' }));
     await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true));
@@ -180,9 +209,12 @@ describe('API keys', () => {
       'It reaches every connection, and any added later.',
     );
     await userEvent.type(within(form).getByLabelText('Name'), 'reporting');
+    await userEvent.click(within(form).getByRole('tab', { name: 'What it can reach' }));
     await userEvent.click(within(form).getByLabelText('All connections'));
     await userEvent.click(await within(form).findByRole('checkbox', { name: 'lite' }));
+    await userEvent.click(within(form).getByRole('tab', { name: 'Writes and tables' }));
     await userEvent.click(within(form).getByLabelText(/^Allow writes/));
+    await userEvent.click(within(form).getByRole('tab', { name: 'Limits' }));
     await userEvent.type(within(form).getByLabelText('Rate limit'), '10/minute');
     expect(summary).toHaveTextContent('Namereporting');
     expect(summary).toHaveTextContent('Connectionslite');
@@ -291,8 +323,9 @@ describe('API keys', () => {
     await userEvent.type(within(drawer).getByLabelText('Name'), 'k');
     await waitFor(() => expect(within(drawer).getByLabelText('Start from')).toBeInTheDocument());
     await userEvent.selectOptions(within(drawer).getByLabelText('Start from'), 'analyst');
-    // the role's grants, shown in place of the fields it replaces
-    expect(await screen.findByRole('heading', { name: 'What role analyst grants' })).toBeInTheDocument();
+    // the role's grants, a tab in place of the tabs it replaces
+    expect(await within(drawer).findByRole('tab', { name: 'Role analyst' })).toBeInTheDocument();
+    expect(within(drawer).queryByRole('tab', { name: 'Limits' })).toBeNull();
     expect(within(drawer).queryByLabelText('Rate limit')).toBeNull();
     await userEvent.click(within(drawer).getByRole('button', { name: 'Create key' }));
     await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true));
@@ -431,7 +464,7 @@ describe('API keys', () => {
     );
   });
 
-  it('shows a key’s reach, databases, tables and usage history on its details screen', async () => {
+  it('shows a key’s reach, databases, tables and usage history on its details screen, a tab each', async () => {
     fakeBackend({
       ...routes(),
       // The page fetches this key's window once (key=partner); the usage panel lists it and the per-API
@@ -479,13 +512,52 @@ describe('API keys', () => {
     expect(
       await within(filmsRow).findByRole('img', { name: /films: 1 run over 30 days/ }),
     ).toBeInTheDocument();
+    // In tabs, each with its count: APIs open first, the rest hidden until chosen.
+    expect(screen.getByRole('tab', { name: /APIs it can reach/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: /APIs it can reach/ })).toHaveTextContent('2');
+    expect(document.getElementById('key-databases')).not.toBeVisible();
     // The connection (database) it reaches, with its type.
+    await userEvent.click(screen.getByRole('tab', { name: /Databases it can reach/ }));
+    expect(document.getElementById('key-databases')).toBeVisible();
     const dbRow = document.querySelector('tr[data-conn="lite"]') as HTMLElement;
     expect(dbRow).toHaveTextContent('lite');
     expect(dbRow).toHaveTextContent('sqlite');
     // Usage history rows, including a failed ad-hoc run surfacing its error code.
-    expect(await screen.findByText('ad-hoc SQL')).toBeInTheDocument();
-    expect(screen.getByText('read_only')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: 'Usage history' }));
+    const usage = within(document.getElementById('key-usage')!);
+    expect(await usage.findByText('ad-hoc SQL')).toBeInTheDocument();
+    expect(usage.getByText('read_only')).toBeInTheDocument();
+    expect(usage.getByText(/2 shown/)).toBeInTheDocument();
+  });
+
+  it('filters a key’s usage history by what ran, how it ended and when', async () => {
+    const { calls } = fakeBackend({
+      ...routes(),
+      'GET /api/v1/history': () => ({ items: [], next_cursor: null }),
+    });
+    renderAt('/api-keys/partner?tab=usage');
+    // opened on the tab the link names
+    expect(await screen.findByRole('tab', { name: 'Usage history' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    const last = () => calls.filter((c) => c.path === '/api/v1/history').at(-1)!.search;
+    await screen.findByText('No runs recorded');
+    await userEvent.selectOptions(screen.getByLabelText('What ran'), 'films');
+    await waitFor(() => expect(last().get('query')).toBe('films'));
+    await userEvent.selectOptions(screen.getByLabelText('Result'), 'error');
+    await waitFor(() => expect(last().get('status')).toBe('error'));
+    await userEvent.selectOptions(screen.getByLabelText('When'), '24h');
+    await waitFor(() => expect(last().get('since')).toMatch(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/));
+    expect(last().get('key')).toBe('partner');
+    await userEvent.selectOptions(screen.getByLabelText('What ran'), 'adhoc');
+    await waitFor(() => expect(last().get('kind')).toBe('adhoc'));
+    expect(last().get('query')).toBeNull();
+    // nothing fits: said so, with a way back
+    await userEvent.click(await screen.findByRole('button', { name: 'Clear filters' }));
+    await waitFor(() =>
+      expect([last().get('kind'), last().get('status'), last().get('since')]).toEqual([null, null, null]),
+    );
   });
 
   it('opens the query’s SQL in a popup when a reachable query is clicked', async () => {
@@ -554,26 +626,47 @@ describe('Roles', () => {
     ).toBeInTheDocument();
   });
 
-  it('creates a role', async () => {
+  it('creates a role on a screen of its own, with a summary beside the form', async () => {
     const { calls } = fakeBackend({
       ...routes(),
       'POST /api/v1/roles': () => jsonResponse(role('writer'), 201),
     });
     renderAt('/roles');
     await userEvent.click(await screen.findByRole('button', { name: 'New role' }));
-    const drawer = document.getElementById('drawer')!;
-    await userEvent.type(within(drawer).getByLabelText('Name'), 'writer');
-    await userEvent.click(within(drawer).getByLabelText(/^Allow writes/));
-    await userEvent.type(within(drawer).getByLabelText('Allowed write operations'), 'INSERT, update');
-    await userEvent.click(within(drawer).getByRole('button', { name: 'Create role' }));
+    const form = await screen.findByRole('form', { name: 'New role' });
+    expect(document.getElementById('drawer')?.textContent ?? '').not.toContain('Create role');
+    await userEvent.type(within(form).getByLabelText('Name'), 'writer');
+    const summary = document.getElementById('newrole-summary')!;
+    expect(summary).toHaveTextContent('writer');
+    expect(summary).toHaveTextContent('All - ad-hoc SQL on every one');
+    expect(within(form).getByRole('list', { name: 'Worth a second look' })).toHaveTextContent(
+      'It reaches every connection',
+    );
+    await userEvent.click(within(form).getByLabelText(/^Allow writes/));
+    await userEvent.type(within(form).getByLabelText('Allowed write operations'), 'INSERT, update');
+    expect(summary).toHaveTextContent('Allowed: insert, update');
+    await userEvent.click(within(form).getByRole('button', { name: 'Create role' }));
     await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true));
     expect(calls.find((c) => c.method === 'POST')!.body).toMatchObject({
       name: 'writer',
       connections: '*',
       allow_writes: true,
       allowed_write_ops: ['insert', 'update'],
+      require_claim_binding: false,
     });
     expect(await screen.findByText('Created role writer')).toBeInTheDocument();
+    // back on Roles
+    expect(await screen.findByRole('button', { name: 'New role' })).toBeInTheDocument();
+    expect(screen.queryByRole('form', { name: 'New role' })).toBeNull();
+  });
+
+  it('asks for a new role’s name before sending it', async () => {
+    const { calls } = fakeBackend(routes());
+    renderAt('/roles/new');
+    const form = await screen.findByRole('form', { name: 'New role' });
+    await userEvent.click(within(form).getByRole('button', { name: 'Create role' }));
+    expect(await screen.findByText('A role name is required.')).toBeInTheDocument();
+    expect(calls.some((c) => c.method === 'POST')).toBe(false);
   });
 
   it('makes a role claim-bound: its users run only queries that bind them, and it reaches no connection', async () => {
@@ -581,16 +674,22 @@ describe('Roles', () => {
       ...routes(),
       'POST /api/v1/roles': () => jsonResponse(role('customers', { require_claim_binding: true }), 201),
     });
-    renderAt('/roles');
-    await userEvent.click(await screen.findByRole('button', { name: 'New role' }));
-    const drawer = document.getElementById('drawer')!;
-    await userEvent.type(within(drawer).getByLabelText('Name'), 'customers');
-    const bound = within(drawer).getByLabelText(/^Only queries that bind the signed-in user/);
+    renderAt('/roles/new');
+    const form = await screen.findByRole('form', { name: 'New role' });
+    await userEvent.type(within(form).getByLabelText('Name'), 'customers');
+    const bound = within(form).getByLabelText(/^Only queries that bind the signed-in user/);
     expect(bound).not.toBeChecked(); // off unless asked for
     expect(document.getElementById('r-claim-bound-note')).toBeNull();
     await userEvent.click(bound);
     expect(document.getElementById('r-claim-bound-note')).toHaveTextContent('never a connection');
-    await userEvent.click(within(drawer).getByRole('button', { name: 'Create role' }));
+    // the summary says so too: no connection, whatever the form's default
+    const summary = document.getElementById('newrole-summary')!;
+    expect(summary).toHaveTextContent('Only queries that bind them');
+    expect(summary).not.toHaveTextContent('All - ad-hoc SQL');
+    expect(within(form).getByRole('list', { name: 'Worth a second look' })).toHaveTextContent(
+      'Its users can run nothing yet',
+    );
+    await userEvent.click(within(form).getByRole('button', { name: 'Create role' }));
     await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true));
     // "all connections" is the form's default; a claim-bound role is saved with none, which the server requires
     expect(calls.find((c) => c.method === 'POST')!.body).toMatchObject({

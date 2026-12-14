@@ -12,21 +12,23 @@ test('a destination, an export, a run - and the file it wrote', async ({ page })
   try {
     await openInSection(page, '/destinations', 'Delivery', /Destinations/);
     await page.locator('#new-destination').click();
-    const drawer = page.locator('#drawer');
-    await drawer.getByLabel('Name').fill('e2e-drop');
-    await drawer.getByLabel('Writes under').fill(folder + '/');
-    await drawer.getByRole('button', { name: 'Test' }).click();
-    await expect(drawer.locator('.test-ok')).toContainText('_queryapigate_probe.csv');
-    await drawer.getByRole('button', { name: 'Create' }).click();
+    // New destination and New export are screens of their own
+    let form = page.getByRole('form', { name: 'New destination' });
+    await form.getByLabel('Name').fill('e2e-drop');
+    await form.getByLabel('Writes under').fill(folder + '/');
+    await form.getByRole('button', { name: 'Test' }).click();
+    await expect(form.locator('.test-ok')).toContainText('_queryapigate_probe.csv');
+    await form.getByRole('button', { name: 'Create' }).click();
     await expect(page.locator('#destinations-table tr[data-name="e2e-drop"]')).toContainText(folder);
 
     await openInSection(page, '/exports', 'Delivery', /Exports/);
     await page.locator('#new-export').click();
-    await drawer.getByLabel('Name').fill('e2e-rentals');
-    await drawer.getByLabel('Saved query').selectOption('example_rentals_since');
-    await drawer.getByLabel('Destination').selectOption('e2e-drop');
-    await drawer.getByLabel('File path').fill('rentals/{date}/rentals_{run}.parquet');
-    await drawer.getByRole('button', { name: 'Create' }).click();
+    form = page.getByRole('form', { name: 'New export' });
+    await form.getByLabel('Name').fill('e2e-rentals');
+    await form.getByLabel('Saved query').selectOption('example_rentals_since');
+    await form.getByLabel('Destination').selectOption('e2e-drop');
+    await form.getByLabel('File path').fill('rentals/{date}/rentals_{run}.parquet');
+    await form.getByRole('button', { name: 'Create' }).click();
     const row = page.locator('#exports-table tr[data-name="e2e-rentals"]');
     await expect(row).toContainText('example_rentals_since');
 

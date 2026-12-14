@@ -11,11 +11,11 @@ import {
 import { Empty, Loading, useFeedback } from '@/app/feedback';
 import { apiFetch } from '@/api/client';
 
-import { ChevronLeftIcon, FilterIcon, MoreIcon, PanelLeftIcon } from '@/components/icons';
+import { ChevronLeftIcon, FilterIcon, MoreIcon } from '@/components/icons';
 import { MenuButton } from '@/components/Menu';
 import { PopoverButton } from '@/components/Popover';
 
-import { QueryForm, RenameCollectionForm } from './forms';
+import { RenameCollectionForm } from './forms';
 
 // The API Repository list: a text filter with a filters button (type, host, database, in a popover), then either the
 // collections or one collection's queries - headed by a row to go back, the collection's name and count, and a ⋯ menu
@@ -26,17 +26,8 @@ function hostLabel(c: Connection) {
   return c.host ? c.host + (c.port ? ':' + c.port : '') : '(local file)';
 }
 
-export function QueryList({
-  selected,
-  hidden = false,
-  onHide,
-}: {
-  selected: string | undefined;
-  hidden?: boolean;
-  onHide?: () => void;
-}) {
+export function QueryList({ selected, hidden = false }: { selected: string | undefined; hidden?: boolean }) {
   const navigate = useNavigate();
-  const { openDrawer } = useFeedback();
   const queries = useAllQueries();
   const connections = useConnections();
   useCollections(); // loaded with the list, so collection headers' key counts are ready
@@ -128,13 +119,7 @@ export function QueryList({
       <div className="empty">
         <strong>No saved queries yet</strong>
         <span>Saved queries become GET /q/&lt;name&gt; endpoints with typed parameters.</span>
-        <button
-          type="button"
-          className="btn primary"
-          onClick={() =>
-            openDrawer({ title: 'New API', kicker: 'POST /api/v1/queries', content: <QueryForm /> })
-          }
-        >
+        <button type="button" className="btn primary" onClick={() => navigate('/queries/new/api')}>
           New API
         </button>
       </div>
@@ -263,19 +248,6 @@ export function QueryList({
             ) : null}
           </div>
         </PopoverButton>
-        {onHide ? (
-          <button
-            type="button"
-            className="btn icon ghost qlist-hide"
-            aria-label="Hide the list"
-            title="Hide the list, to give the API the width"
-            aria-expanded="true"
-            aria-controls="queries-panel"
-            onClick={onHide}
-          >
-            <PanelLeftIcon />
-          </button>
-        ) : null}
       </div>
       {head}
       <div id="queries-table">{body}</div>

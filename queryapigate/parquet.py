@@ -17,6 +17,7 @@ import tempfile
 from datetime import date, datetime, time
 from decimal import Decimal
 
+from . import duckfiles
 from .errors import ApiError
 
 MIMETYPE = 'application/vnd.apache.parquet'
@@ -208,6 +209,7 @@ def write(columns, rows, path, declared=None):
         try:
             for setting in WRITER_SETTINGS:
                 conn.execute(setting)
+            duckfiles.set_resources(conn)
             copy(conn, staged, path)
         finally:
             conn.close()

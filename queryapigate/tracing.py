@@ -20,7 +20,7 @@ import contextlib
 import os
 import threading
 
-from . import __version__
+from . import __version__, connsecrets
 
 _lock = threading.Lock()
 _tracer = None  # set by _start(), or use() in tests
@@ -212,7 +212,7 @@ def db_attributes(details, statement_kind, connection_name, collection=None):
                    'db.collection.name': collection,
                    # a network database's name - not SQLite's or DuckDB's, which is a file path on this server
                    'db.namespace': database if details.get('host') and isinstance(database, str) else None,
-                   'server.address': details.get('host') or None,
+                   'server.address': connsecrets.mask_text(str(details.get('host') or '')) or None,
                    'server.port': int(details['port']) if str(details.get('port') or '').isdigit() else None,
                    'queryapigate.connection': connection_name})
 

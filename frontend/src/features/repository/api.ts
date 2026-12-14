@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 
 import { api, unwrap, unwrapEmpty, unwrapWithEtag, type Schemas } from '@/api/client';
+import { rangeKey, rangeQuery, type MetricsRange } from '@/lib/runMetrics';
 
 export type Query = Schemas['Query'];
 export type QueryVersion = Schemas['QueryVersion'];
@@ -9,12 +10,17 @@ export type QueryVersionInput = Schemas['QueryVersionInput'];
 export type QueryCreateInput = Schemas['QueryCreateInput'];
 export type HistoryEntry = Schemas['HistoryEntry'];
 export type QueryStats = Schemas['QueryStats'];
+export type QueryMetrics = Schemas['QueryMetrics'];
+export type QueryMetricsPoint = Schemas['QueryMetricsPoint'];
+export type MetricsWindow = QueryMetrics['window'];
 
 export const keys = {
   all: ['queries'] as const,
   detail: (name: string) => ['queries', 'detail', name] as const,
   history: (name: string, version: number) => ['queries', 'history', name, version] as const,
   stats: (name: string, version?: number) => ['queries', 'stats', name, version ?? 'all'] as const,
+  metrics: (name: string, version: number | undefined, range: string) =>
+    ['queries', 'metrics', name, version ?? 'all', range] as const,
 };
 
 /** A version's plan check, as Check plan, a publish or an import last answered it in this session - nothing stores one
@@ -88,6 +94,26 @@ export function useQueryStats(name: string, version?: number) {
           params: { path: { name }, query: version === undefined ? {} : { version } },
         }),
       ),
+    retry: false,
+  });
+}
+
+/** A query's availability, latency percentiles, activity, callers and doors over a window or a custom range
+ * (runcounts.metrics()): one version's, or every version's without `version`. Read again every minute while it's open. */
+export function useQueryMetrics(name: string, version: number | undefined, range: MetricsRange) {
+  return useQuery({
+    queryKey: keys.metrics(name, version, rangeKey(range)),
+    queryFn: async () =>
+      unwrap(
+        await api.GET('/api/v1/queries/{name}/metrics', {
+          params: {
+            path: { name },
+            query: version === undefined ? rangeQuery(range) : { version, ...rangeQuery(range) },
+          },
+        }),
+      ),
+    placeholderData: (previous) => (previous?.query === name ? previous : undefined), // a range or version switch
+    refetchInterval: 60_000,
     retry: false,
   });
 }

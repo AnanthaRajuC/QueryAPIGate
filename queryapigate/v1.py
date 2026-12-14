@@ -150,7 +150,7 @@ def list_queries():
 @bp.route('/queries', methods=['POST'])
 def create_query():
     data = get_json_body()
-    number = queries.create(data, caller_key_name())
+    number = queries.create(data, caller_key_name(), permission=g.permission)
     return _detail_response(data['name'], 201, _checked_if_published(data['name'], number, data))
 
 
@@ -176,6 +176,8 @@ def update_query(name):
         raise ApiError(f"Only 'collection' can be changed on a query (unknown: {', '.join(unknown)}) - change "
                        'anything else by adding a version', code='unknown_field')
     if 'collection' in data:
+        if data['collection'] is not None:
+            store.validate_collection_name(data['collection'])
         access = collection_admin.access_change(store.read_collection(content), data['collection'])
         adminroles.require_to_widen_access(g.permission, {k: v['gain'] for k, v in access.items()},
                                            f"Moving '{name}' to collection '{data['collection']}'")
@@ -183,8 +185,7 @@ def update_query(name):
         if previous != data['collection']:
             store.record_audit(caller_key_name(), 'move_query', name,
                                {'collection': {'from': previous, 'to': data['collection']},
-                                'keys_gaining_access': access['keys']['gain'],
-                                'keys_losing_access': access['keys']['lose']})
+                                **collection_admin.audited_access(access)})
     return _detail_response(name)
 
 
@@ -217,18 +218,22 @@ def get_version(name, version):
 
 @bp.route('/queries/<name>/versions/<int:version>/flow', methods=['GET'])
 def version_flow(name, version):
-    """The tables and joins the version's SQL touches, and its SQL formatted - best effort (see sqlflow.py): a
-    query that can't be analyzed (a Mongo query, an unsupported dialect, a parse failure) has an `error` and no
-    tables, rather than failing."""
+    """The tables and joins the version's SQL touches, the columns it reads, where its parameters are used, where
+    each result column comes from, and its SQL formatted - best effort (sqlflow.describe_flow): a query that can't be
+    analyzed (a Mongo query, an unsupported dialect, a parse failure) has an `error` and no tables, rather than
+    failing."""
     name, content = queries.load(name)
     data = content.get(str(version))
     if not isinstance(data, dict):
         raise ApiError(f'Version {version} not found', 404, code='version_not_found')
+    if isinstance(data.get('steps'), list):  # ADR 0040: each step's own, and what one takes from another
+        connection = store.read_connections().get(data.get('connection_name') or '')
+        return jsonify(sqlflow.describe_steps(data['steps'], connection['db'] if connection else None)), 200
     if data.get('query_type') == 'mongo' or not isinstance(data.get('sql_query'), str):
-        return jsonify({'tables': [], 'sources': [], 'joins': [], 'formatted': None,
+        return jsonify({'tables': [], 'sources': [], 'joins': [], 'formatted': None, **sqlflow.EMPTY_DETAIL,
                         'error': "SQL analysis isn't available for this query"}), 200
     connection = store.read_connections().get(data.get('connection_name') or '')
-    return jsonify(sqlflow.extract_flow(data['sql_query'], connection['db'] if connection else None)), 200
+    return jsonify(sqlflow.describe_flow(data['sql_query'], connection['db'] if connection else None)), 200
 
 
 @bp.route('/queries/<name>/versions/<int:version>/describe', methods=['POST'])
@@ -399,6 +404,42 @@ def query_stats(name):
     name, _ = queries.load(name)
     version = get_int(request.args.get('version'), 'version', 'invalid_filter')
     return jsonify(runcounts.stats(scope.current(), name, version)), 200
+
+
+@bp.route('/queries/<name>/metrics', methods=['GET'])
+def query_metrics(name):
+    """This query's availability, latency percentiles, activity, callers and doors over a window (runcounts.py) - the
+    Console's Metrics tab."""
+    name, _ = queries.load(name)
+    version = get_int(request.args.get('version'), 'version', 'invalid_filter')
+    window, between = _metrics_range()
+    return jsonify(runcounts.metrics(scope.current(), name, version, window, between=between)), 200
+
+
+def _metrics_range():
+    """A metrics read's window (24h, 7d, 30d, 90d), or the custom range ``from`` and ``to`` give in its place: the
+    window, and the range (runcounts.span()) or None."""
+    start, end = request.args.get('from'), request.args.get('to')
+    if start or end:
+        if not (start and end):
+            raise ApiError('from and to go together', code='invalid_filter')
+        try:
+            return '24h', runcounts.span(start, end)
+        except ValueError as error:
+            raise ApiError(str(error), code='invalid_filter') from None
+    window = request.args.get('window') or '24h'
+    if window not in runcounts.WINDOWS:
+        raise ApiError(f"window is one of {', '.join(runcounts.WINDOWS)}", code='invalid_filter')
+    return window, None
+
+
+@bp.route('/metrics', methods=['GET'])
+def run_metrics():
+    """Every saved query of the workspace together over a window (runcounts.py): availability, latency percentiles,
+    activity, runs by query, callers and doors - Observability's Metrics. Read from every run counted, not from history,
+    and on PostgreSQL from every instance's."""
+    window, between = _metrics_range()
+    return jsonify(runcounts.metrics(scope.current(), None, None, window, between=between)), 200
 
 
 # --------------------------------------------------------------------------------------
@@ -1101,7 +1142,8 @@ def list_write_requests():
     from . import agentwrites
     found, next_cursor = agentwrites.list_requests(request.args.get('status'), request.args.get('limit'),
                                                    request.args.get('cursor'))
-    return jsonify({'items': [agentwrites.public(r) for r in found], 'next_cursor': next_cursor}), 200
+    return jsonify({'items': [agentwrites.public(r) for r in found], 'next_cursor': next_cursor,
+                    'counts': agentwrites.counts()}), 200
 
 
 @bp.route('/write-requests/<request_id>', methods=['GET'])
@@ -1305,6 +1347,24 @@ def mcp_tools():
     return jsonify({'items': mcp.tools()}), 200
 
 
+@bp.route('/mcp/server', methods=['GET'])
+def mcp_server_settings():
+    """How the MCP server is set up - port, public URL, how agents sign in, its row cap - never a secret."""
+    return jsonify(mcp.server()), 200
+
+
+@bp.route('/api-keys/<name>/mcp-tools', methods=['GET'])
+def api_key_mcp_tools(name):
+    """What `tools/list` returns to an agent using this key, by its grants."""
+    return jsonify({'items': mcp.tools_for_key(name)}), 200
+
+
+@bp.route('/roles/<name>/mcp-tools', methods=['GET'])
+def role_mcp_tools(name):
+    """What `tools/list` returns to an agent signed in with this role."""
+    return jsonify({'items': mcp.tools_for_role(name)}), 200
+
+
 # --------------------------------------------------------------------------------------
 # The response cache
 # --------------------------------------------------------------------------------------
@@ -1409,15 +1469,23 @@ def collection_postman(name):
 
 @bp.route('/examples', methods=['GET'])
 def examples_status():
-    """Whether the example APIs are installed: `loaded` (all of them), `partial` (an interrupted load), and what."""
+    """Whether the example APIs are installed: `loaded` (all of them), `partial` (an interrupted load), and what. The
+    examples are the server's - default's collections and the example workspace's members among them - so a server-wide
+    role's to see, as to load and remove (review of 2026-12-11)."""
+    _require_server_wide("see the server's examples")
     return jsonify(collections.examples_status()), 200
 
 
 @bp.route('/examples', methods=['POST'])
 def load_examples():
-    """Install the example APIs. Idempotent; 409 `examples_conflict`, changing nothing, if something that isn't an
-    example holds one of their names. The example keys' secrets are in the response, shown this once."""
-    response = jsonify(collections.load_examples(caller_key_name()))
+    """Install the example APIs - all of them, or the `scenarios` named. Idempotent; 409 `examples_conflict`, changing
+    nothing, if something that isn't an example holds one of their names. The example keys' secrets are in the
+    response, shown this once."""
+    body = get_json_body(required=False) or {}
+    scenarios = body.get('scenarios')
+    if scenarios is not None and (not isinstance(scenarios, list) or not all(isinstance(s, str) for s in scenarios)):
+        raise ApiError('scenarios must be a list of scenario names', 400, code='invalid_body')
+    response = jsonify(collections.load_examples(caller_key_name(), scenarios))
     response.headers['Cache-Control'] = 'no-store'
     compression.never(response)
     return response, 200

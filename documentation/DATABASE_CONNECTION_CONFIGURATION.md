@@ -72,7 +72,7 @@ and Amazon DocumentDB and Cosmos DB for MongoDB, which can't be run in CI.
 
 **Tier 1** - PostgreSQL, MySQL, SQLite, DuckDB, ClickHouse and, from 0.37, MongoDB - is covered by the compatibility
 promise and runs against a real server in CI on every push. Types marked `*` are
-[experimental](#experimental-h2-and-jdbc): they work, with the gaps below, and may change in a minor release.
+[experimental](#experimental-h2-jdbc-and-trino): they work, with the gaps below, and may change in a minor release.
 
 <!-- support-matrix:start - generated from queryapigate/databases.py; tests/test_databases.py checks it -->
 | | PostgreSQL | MySQL | SQLite | DuckDB | ClickHouse | H2 * | JDBC * | MongoDB | Trino * |
@@ -126,7 +126,7 @@ cancelled and its resources released rather than merely abandoned:
 | `sqlite` | progress handler | Checked every 10 000 VM instructions. |
 | `h2` | `SET QUERY_TIMEOUT` | |
 | `jdbc` | *not enforced* | No portable way to cancel a statement across arbitrary JDBC drivers - see [Generic JDBC connections](#generic-jdbc-connections) |
-| `duckdb` | `Connection.interrupt()` on a background timer | |
+| `duckdb` | `Connection.interrupt()` on a background timer | For a stream, the time DuckDB works: not the time a slow client takes to read. |
 | `trino` | `cursor.cancel()` on a background timer, plus a `query_max_run_time` session backstop | Cancels the running query on the Trino cluster. |
 
 ## Connection pooling
@@ -159,8 +159,7 @@ distinct connection setting, default 8, `0` disables pooling) and `QUERYAPIGATE_
   ordinary way. SQLite, H2, the generic `jdbc` type and DuckDB still bound *this project's own* memory to one
   batch (1000 rows) at a time regardless of result size, but the underlying engine or driver may still hold more
   than that internally - H2/`jdbc` because jaydebeapi exposes no way to set the JDBC `ResultSet`'s fetch size,
-  DuckDB because its engine computes the whole result during `execute()` before the first row is even fetched
-  (see the `_DuckDB`/`_H2` docstrings in `runners.py` for what was actually measured, not assumed).
+  DuckDB because a sort or an aggregation holds what it works on, up to [its memory limit](#memory-and-disk).
 
 ## Properties
 
@@ -174,6 +173,18 @@ distinct connection setting, default 8, `0` disables pooling) and `QUERYAPIGATE_
 | `user`, `password` | usually | Credentials |
 | `options.jar`, `options.driver_class`, `options.jdbc_url` | `db: "jdbc"` only | See [Generic JDBC connections](#generic-jdbc-connections) |
 | `options.schema` | no | Trino: the default schema. PostgreSQL: the schema an unqualified `allowed_tables` name means, `public` by default (a table-restricted key's calls run with `search_path` set to it) |
+
+### Secrets in other fields
+
+`password` is the field for a secret: it's never shown, and it's
+[encrypted at rest](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/how-to/22-encrypt-passwords-at-rest.md) when you set a key. A secret in
+another field - a password in a JDBC URL or a MongoDB URI, an option such as `trustStorePassword`, a signed URL - is
+stored as given, but shown as `********` in the API, the Console, the audit log and `config diff`. `config export`
+writes a `${VAR}` in its place.
+
+Send such a value back exactly as it was shown to keep the stored secret. If you change the rest of it - the host, say -
+type the secret again: a value with `********` in place of its secret is refused (`invalid_body`), so the stored
+one is never sent to a server it wasn't given for. Or use a `${VAR}` reference, which is shown as written.
 
 ## Experimental: h2, jdbc and trino
 
@@ -341,8 +352,23 @@ read-only and read-write connections separately would trip constantly):
 
 - Every pooled connection is opened read-write regardless of the caller's read-only mode - **the read-only
   guarantee rests on the SQL guard alone**, same as `h2`/`jdbc`.
-- Unlike `h2`/`jdbc`, the query time limit **is** enforced (`Connection.interrupt()`, see the table above) - this
-  is a DuckDB Python client capability the JDBC-based drivers don't have access to.
+- Unlike `h2`/`jdbc`, the query time limit **is** enforced, streams included (`Connection.interrupt()`, see the
+  table above) - this is a DuckDB Python client capability the JDBC-based drivers don't have access to.
+
+### Memory and disk
+
+A server's pooled connections to one DuckDB database are one DuckDB: they share its memory limit, its threads (one per
+core) and what it has read of the files. That holds for a database file, and for a `":memory:"` connection, whose
+sessions share one in-memory database while any of them is open: one for reading, and one for callers who may write.
+Two connections share one only when all their settings are the same.
+
+- **Memory.** DuckDB uses up to 80% of the machine's memory, or the container's. With several DuckDB connections, or
+  a server that also does other work, set `QUERYAPIGATE_DUCKDB_MEMORY_LIMIT` (`2GB`): the most each of them may use. A
+  query can't change it.
+- **Disk.** A sort, join or aggregation that needs more than that spills to disk. A `":memory:"` connection, and an
+  export being written, spill to a private folder in the system's temporary folder (`TMPDIR`, or `/tmp`); a database
+  file spills to a folder beside it. In a container, give `/tmp` room for your largest query: where it's a small
+  `emptyDir`, or counts as memory, raise its size or point `TMPDIR` at a volume.
 
 ## Trino connections
 
