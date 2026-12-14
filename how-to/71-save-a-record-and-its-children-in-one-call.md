@@ -160,6 +160,23 @@ The rest is the same. Two things to know about MySQL's tables:
 - MariaDB 10.5 and later has `RETURNING`: the PostgreSQL steps work there unchanged. So does SQLite from 3.35, where a
   steps transaction also turns on foreign-key checks, which SQLite otherwise leaves off.
 
+## On H2 and other JDBC databases
+
+H2 and DB2 give the new id back from a select over the insert, so the first step stays one:
+
+```json
+{"name": "person", "returns": "one",
+ "sql": "SELECT id FROM FINAL TABLE (INSERT INTO person (full_name, email) VALUES (:full_name, :email))"}
+```
+
+On SQL Server, `INSERT INTO person (full_name, email) OUTPUT INSERTED.id VALUES (:full_name, :email)`. On Oracle, a
+step `SELECT person_seq.NEXTVAL AS id FROM dual` comes first, and the insert uses `:person.id`. Two things differ from
+PostgreSQL:
+
+- H2 reserves `VALUE`: name the contact's column something else, and its field to match (`detail`, say).
+- A generic `jdbc` connection sends the contacts one by one rather than as one `INSERT` - and an error names the
+  contact that failed.
+
 ## Going to production
 
 - **Grant the write to the query, not the key.** A `queries` grant with `"allow_writes": true` lets the form write

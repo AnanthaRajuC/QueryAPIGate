@@ -27,7 +27,7 @@ from .errors import ApiError
 
 MAX_STEPS = 16
 RETURNS = ('one', 'many', 'none')
-DIALECTS = ('postgres', 'mysql', 'sqlite', 'duckdb')  # runners.STEPS_RUNNERS
+DIALECTS = ('postgres', 'mysql', 'sqlite', 'duckdb', 'h2', 'jdbc')  # runners.STEPS_RUNNERS
 PREFIX = 'qag__'
 MAX_STEP_AFFECTED_ROWS = 100_000  # as an agent write's (definitions.MAX_AGENT_AFFECTED_ROWS)
 # Fields of a version that assume one statement that reads: refused with steps
@@ -57,6 +57,44 @@ def _dotted(sql, dialect):
         if field:
             found.append((match.start(), field.end(), match.group('name'), field.group(1)))
     return found
+
+
+_DELTA_TABLE_RE = re.compile(r'\b(?:FINAL|NEW|OLD)\s+TABLE\s*\(', re.I)
+_OUTPUT_RE = re.compile(r'\bOUTPUT\s+INSERTED\.', re.I)
+
+
+def _without_delta_table(sql):
+    """`SELECT id FROM FINAL TABLE (INSERT ...)` with the delta table as a plain name - sqlglot reads no delta
+    table, and its select list is all that is read here. Quotes inside the parentheses are skipped."""
+    match = _DELTA_TABLE_RE.search(sql)
+    if match is None:
+        return sql
+    depth, at, quote = 1, match.end(), None
+    while at < len(sql) and depth:
+        char = sql[at]
+        if quote:
+            quote = None if char == quote else quote
+        elif char in '\'"':
+            quote = char
+        elif char == '(':
+            depth += 1
+        elif char == ')':
+            depth -= 1
+        at += 1
+    return sql if depth else sql[:match.start()] + 'qag_delta_table' + sql[at:]
+
+
+def column(row, field):
+    """A step's row's value for :step.field - by its exact name, else ignoring case: H2, Oracle and DB2 give an
+    unquoted name in capitals (ID for id)."""
+    if field in row:
+        return row[field]
+    folded = field.lower()
+    return next(value for name, value in row.items() if str(name).lower() == folded)
+
+
+def has_column(columns, field):
+    return field in columns or field.lower() in {str(name).lower() for name in columns}
 
 
 def references(sql, dialect=None):
@@ -98,13 +136,24 @@ def used_parameters(steps, dialect=None):
 
 def columns_of(sql, dialect):
     """The columns a statement names in what it gives back - a RETURNING clause's, else its SELECT list's - read
-    by sqlglot without running it; `*` is not a name. None when it can't be parsed."""
+    by sqlglot without running it; `*` is not a name. None when it can't be parsed.
+
+    Two ways a JDBC database gives back a new row (phase 3) are read too: a select from a data change delta table,
+    `SELECT id FROM FINAL TABLE (INSERT ...)` (H2, DB2), by its select list; and SQL Server's `OUTPUT INSERTED.id`."""
     from .sqlflow import _DIALECT_MAP
     try:
         import sqlglot
-        parsed = sqlglot.parse_one(sqltools.substitute_placeholders(flatten(sql, dialect), dialect),
-                                   read=_DIALECT_MAP.get(dialect))
-    except Exception:
+    except ImportError:
+        return None
+    text = _without_delta_table(sqltools.substitute_placeholders(flatten(sql, dialect), dialect))
+    parsed = None
+    for read in (_DIALECT_MAP.get(dialect), *(('tsql',) if _OUTPUT_RE.search(text) else ())):
+        try:
+            parsed = sqlglot.parse_one(text, read=read)
+            break
+        except Exception:
+            continue
+    if parsed is None:
         return None
     returning = parsed.args.get('returning')
     if returning is not None:
@@ -190,7 +239,7 @@ def validate(data, query_parameters, dialect):
                 if columns is None:
                     _refuse(f"Step '{name}' uses :{ref}.{field}, but the columns of step '{ref}' couldn't be read - "
                             'name them, e.g. RETURNING id')
-                if field not in columns:
+                if not has_column(columns, field):
                     _refuse(f"Step '{name}' uses :{ref}.{field}, but step '{ref}' gives no column {field} (it names: "
                             f"{', '.join(sorted(columns)) or 'none'})")
             elif ref in names:
@@ -252,7 +301,8 @@ def result_step(saved):
 def batch_parts(sql, dialect):
     """(head, row) when the statement is `INSERT ... VALUES (row)` with nothing after the row - so items can be sent
     as one `INSERT ... VALUES (row 1), (row 2), ...` - else None."""
-    if sqltools.first_keyword(sql, dialect) != 'insert':
+    if sqltools.first_keyword(sql, dialect) != 'insert' or dialect == 'jdbc':
+        # a generic JDBC connection may be Oracle, which has no multi-row VALUES: its items go one by one
         return None
     masked = sqltools._literals_re(dialect).sub(lambda m: ' ' * len(m.group()), sql)  # positions kept
     found = list(_VALUES_RE.finditer(masked))
@@ -301,7 +351,8 @@ def work(steps, sqls, values, result, dialect, timeout=None, span=None):
             def bind(item, refs=refs, item_name=item_name):
                 bound = dict(scalars)
                 for name, field in refs:
-                    bound[flat_name(name, field)] = item[field] if name == item_name else one_rows[name][field]
+                    bound[flat_name(name, field)] = item[field] if name == item_name else column(one_rows[name],
+                                                                                                  field)
                 return bound
 
             def attempt(statement, bound, index, step=step, sql=sql):

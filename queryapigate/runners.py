@@ -1565,4 +1565,49 @@ def _steps_sqlite(details, work, timeout=None, pool=None):
         conn.close()
 
 
-STEPS_RUNNERS = {'postgres': _steps_postgres, 'mysql': _steps_mysql, 'sqlite': _steps_sqlite, 'duckdb': _steps_duckdb}
+def _steps_jvm(driver, details, work, timeout, pool, set_timeout=None):
+    """Steps on H2 or a generic JDBC connection (ADR 0040, phase 3): JDBC commits each statement by itself unless told
+    not to, so autocommit is off for the transaction - and on again before the connection goes back to the pool,
+    where its other callers expect it. `set_timeout(cursor, session)` holds each statement to the limit, where the
+    database has a way to (H2); a statement it cancels is a timeout."""
+    import jaydebeapi
+
+    def run(session):
+        _attach_thread_as_daemon()
+        conn = session.conn
+        conn.jconn.setAutoCommit(False)
+        try:
+            if set_timeout is not None:
+                set_timeout(conn.cursor(), session)
+
+            def execute(sql, params):
+                _attach_thread_as_daemon()
+                try:
+                    return _write(conn.cursor(), sql, params, 'qmark', driver.DIALECT)
+                except jaydebeapi.Error as error:
+                    # H2: "Statement was canceled or the session timed out" (error 57014 / 90051)
+                    if set_timeout is not None and timeout and any(
+                            word in str(error).lower() for word in ('canceled', 'timed out')):
+                        raise _timed_out(timeout) from None
+                    raise
+            return _in_transaction(conn, work, execute)
+        finally:
+            conn.jconn.setAutoCommit(True)
+    return _with_session(driver, details, pool, run)
+
+
+def _steps_h2(details, work, timeout=None, pool=None):
+    def set_timeout(cursor, session):
+        if timeout != session.state.get('timeout'):
+            cursor.execute(f'SET QUERY_TIMEOUT {_millis(timeout) if timeout else 0}')
+            session.state['timeout'] = timeout
+    return _steps_jvm(_H2(), details, work, timeout, pool, set_timeout)
+
+
+def _steps_jdbc(details, work, timeout=None, pool=None):
+    # No statement timeout across JDBC drivers (see _JDBC): the call stops between steps once its limit has passed
+    return _steps_jvm(_JDBC(), details, work, timeout, pool)
+
+
+STEPS_RUNNERS = {'postgres': _steps_postgres, 'mysql': _steps_mysql, 'sqlite': _steps_sqlite, 'duckdb': _steps_duckdb,
+                 'h2': _steps_h2, 'jdbc': _steps_jdbc}

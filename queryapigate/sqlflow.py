@@ -192,7 +192,10 @@ def describe_steps(query_steps, dialect):
         for name, column in steps.references(step['sql'], dialect):
             if name in names[:at]:
                 links.append({'from': name, 'column': column, 'to': step['name']})
-        writes = None if sqltools.is_read_only(flat, dialect) else (sqltools.first_keyword(flat) or 'SQL').upper()
+        # what it does to data - an INSERT inside SELECT ... FROM FINAL TABLE (INSERT ...) too
+        writes = None if sqltools.is_read_only(flat, dialect) else (
+            ', '.join(sorted(op.upper() for op in sqltools.write_operations(flat)))
+            or (sqltools.first_keyword(flat) or 'SQL').upper())
         described.append({'name': step['name'], 'writes': writes, 'for_each': step.get('for_each'),
                           'as': step.get('as') or step.get('for_each'),
                           'gives': sorted(steps.columns_of(step['sql'], dialect) or []), **flow})
@@ -200,9 +203,9 @@ def describe_steps(query_steps, dialect):
             if source not in sources:
                 sources.append(source)
         tables.extend(table for table in flow['tables'] if table not in tables)
-    errors = [step['error'] for step in described if step['error']]
-    return {'tables': tables, 'sources': sources, 'joins': [], 'formatted': None, **EMPTY_DETAIL,
-            'error': errors[0] if errors and len(errors) == len(described) else None,
+    # never an error of its own: a step that can't be analyzed (an H2 or JDBC connection) says so in its lane, and the
+    # steps, what each writes and the links between them are known without it
+    return {'tables': tables, 'sources': sources, 'joins': [], 'formatted': None, **EMPTY_DETAIL, 'error': None,
             'steps': described, 'links': links}
 
 
