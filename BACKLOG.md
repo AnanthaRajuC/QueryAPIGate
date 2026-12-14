@@ -3490,3 +3490,23 @@ per-environment schema names are copied and edited by hand.
 
 **Who it helps:** anyone with optional filters or caller-chosen sorting, teams with dev, staging and production
 servers, and dbt users (ADR 0038). **Notes:** Jinja2 already comes with Flask; three open questions.
+
+## 113. Multi-query transactions
+
+**Status: proposed in [ADR 0040](documentation/adr/0040-multi-query-transactions.md) (2026-12-13), not built.** A
+saved query is one statement and each call its own transaction, so a form that writes a record and the rows that
+point at it (a person and their contacts, an order and its lines) is atomic only through a PostgreSQL writable CTE, a
+stored procedure or a trigger. Otherwise it takes several calls, and a failed child leaves the parent behind.
+
+- **Steps:** a query version holds up to 16 statements on its connection instead of one `sql`, run in order in one
+  transaction, committed only if all succeed. Callers see one API, as today.
+- **Values:** the call's parameters (`:full_name`), a column of an earlier step (`:person.id`), and each item of a
+  list (`:contact.kind`), all bound by the driver.
+- **Lists of objects:** a list's `items` can have fields, each with parameter rules, checked before anything runs.
+- **`for_each`:** a step runs once per item, batched where the driver can.
+- **In phases:** `/q/` and async jobs on PostgreSQL, MySQL/MariaDB, SQLite and DuckDB; then MCP, approval and the
+  Console; then JDBC. Experimental.
+
+**Who it helps:** anyone capturing forms with related tables, on any database with transactions, without moving the
+logic into procedures or triggers. **Notes:** builds on agent writes' transactions (ADR 0008); five open questions.
+The ADR keeps a reference of the ways to insert today.

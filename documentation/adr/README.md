@@ -48,6 +48,7 @@ one it supersedes.
 | [0037](0037-cache-server-per-query.md) | Named cache servers, and a saved query chooses which one holds its cached responses | Proposed |
 | [0038](0038-dbt-import.md) | Import a dbt project: its analyses become saved queries, its docs become descriptions | Proposed |
 | [0039](0039-jinja-templates-in-saved-queries.md) | Jinja templates in saved queries: rendered when saved, and a fixed set of variants per call | Proposed |
+| [0040](0040-multi-query-transactions.md) | Multi-query transactions: a saved query's steps, run in one transaction | Proposed |
 
 Statuses: **Proposed** (under discussion) → **Accepted** (in effect) → optionally **Superseded by NNNN** or
 **Deprecated**.
