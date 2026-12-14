@@ -707,6 +707,65 @@ describe('API Repository - detail and publishing', () => {
     expect(within(detail()).queryByRole('heading', { name: /^Query flow/ })).toBeNull();
   });
 
+  it('shows a query with steps read-only, and runs it with a JSON body', async () => {
+    const withSteps = version(1, 'published', {
+      sql: null,
+      steps: [
+        {
+          name: 'person',
+          sql: 'INSERT INTO person (full_name) VALUES (:full_name) RETURNING id',
+          returns: 'one',
+        },
+        {
+          name: 'contacts',
+          sql: 'INSERT INTO contact (person_id, kind) VALUES (:person.id, :contact.kind)',
+          returns: 'none',
+          for_each: 'contacts',
+          as: 'contact',
+        },
+      ],
+      result: 'person',
+      parameters: {
+        full_name: { type: 'string', required: true },
+        contacts: {
+          type: 'array',
+          required: true,
+          items: { kind: { type: 'string', required: true } },
+          min_items: 0,
+          max_items: 20,
+        },
+      },
+      placeholders: ['full_name', 'contacts'],
+    });
+    const { calls } = fakeBackend({
+      ...baseRoutes(),
+      'GET /api/v1/queries/films': () =>
+        jsonResponse({ ...FILMS, versions: [withSteps] }, 200, { ETag: ETAG }),
+      'POST /q/films': () =>
+        jsonResponse([{ id: 7 }], 200, { 'X-Page': '1', 'X-Page-Size': '10', 'X-Has-More': 'false' }),
+    });
+    renderAt('/queries/films');
+    await userEvent.click(within(await loadedDetail()).getByRole('tab', { name: 'SQL' }));
+    const list = within(detail()).getByRole('tablist', { name: 'SQL sections' });
+    expect(within(list).queryByRole('tab', { name: /Query plan/ })).toBeNull();
+    await userEvent.click(within(list).getByRole('tab', { name: 'Query' }));
+    const panel = within(detail()).getByRole('tabpanel');
+    expect(within(panel).getByRole('heading', { name: 'Steps 2' })).toBeInTheDocument();
+    expect(within(panel).getByText('for each contact in contacts')).toBeInTheDocument();
+    expect(within(panel).getByText('answers the call')).toBeInTheDocument();
+    expect(within(panel).queryByRole('button', { name: 'Copy SQL' })).toBeNull();
+
+    await openRun();
+    expect(within(detail()).getByText('POST')).toBeInTheDocument();
+    await userEvent.type(await screen.findByLabelText('full_name'), 'Ada');
+    fireEvent.change(screen.getByLabelText('contacts'), { target: { value: '[{"kind": "phone"}]' } });
+    await userEvent.click(within(detail()).getByRole('button', { name: 'Run' }));
+    expect(await screen.findByText('7')).toBeInTheDocument();
+    const run = calls.find((c) => c.path === '/q/films')!;
+    expect(run.method).toBe('POST');
+    expect(run.body).toEqual({ params: { full_name: 'Ada', contacts: [{ kind: 'phone' }] } });
+  });
+
   it('has ten tabs, in order', async () => {
     fakeBackend(baseRoutes());
     renderAt('/queries/films');

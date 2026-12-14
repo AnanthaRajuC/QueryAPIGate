@@ -1,6 +1,6 @@
 """Validation of a saved-query definition - shared by everything that creates one (``POST /api/v1/queries``
 and ``queryapigate collection import``), so a query is held to the same rules however it arrives."""
-from . import config, masking, mongotools, sqltools, store, toolnames
+from . import config, masking, mongotools, sqltools, steps, store, toolnames
 from . import params as param_rules
 from .errors import ApiError
 
@@ -127,8 +127,14 @@ def validate_definition(data):
     query_type = data.get('query_type', 'sql')
     if query_type not in ('sql', 'mongo'):
         raise ApiError("query_type must be 'sql' or 'mongo'", code='invalid_body')
+    # Steps (ADR 0040, steps.py): statements run in one transaction, in place of one sql_query
+    has_steps = data.get('steps') is not None
+    if has_steps:
+        _check_steps_allowed(data, query_type)
     required = [('author', 'Author'), ('description', 'Description'), ('filename', 'Filename')]
-    required.append(('sql_query', 'SQL query') if query_type == 'sql' else ('mongo_collection', 'Mongo collection'))
+    if not has_steps:
+        required.append(('sql_query', 'SQL query') if query_type == 'sql'
+                        else ('mongo_collection', 'Mongo collection'))
     for field, label in required:
         if not data.get(field) or not isinstance(data[field], str):
             raise ApiError(f'{label} is missing', code='invalid_body')
@@ -141,15 +147,26 @@ def validate_definition(data):
                                      for spec in param_rules.read_definitions(query_parameters).values()):
         raise ApiError('embed is not supported on a Mongo query (it needs a pgvector SQL search)',
                        code='invalid_body')
-    if query_type == 'mongo':
-        mongo_filter = mongotools.validate_filter(as_object(data.get('mongo_filter'), 'mongo_filter'))
-        used = set(mongotools.placeholder_names(mongo_filter))
+    declared = param_rules.read_definitions(query_parameters)
+    if has_steps:
+        if any(spec.get('embed') for spec in declared.values()):
+            raise ApiError('embed is not supported in steps yet', code='invalid_body')
+        query_steps, result = steps.validate(data, query_parameters, _steps_dialect(data['connection_name']))
+        used = set(steps.used_parameters(query_steps))
     else:
-        used = set(sqltools.placeholder_names(data['sql_query']))
+        objects = sorted(name for name, spec in declared.items() if param_rules.is_object_list(spec))
+        if objects:
+            raise ApiError(f"{', '.join(objects)}: a list of objects is for a step's for_each (steps, ADR 0040)",
+                           code='invalid_body')
+        if query_type == 'mongo':
+            mongo_filter = mongotools.validate_filter(as_object(data.get('mongo_filter'), 'mongo_filter'))
+            used = set(mongotools.placeholder_names(mongo_filter))
+        else:
+            used = set(sqltools.placeholder_names(data['sql_query']))
     toolnames.check_parameters({*query_parameters, *used})
     unused = sorted(set(query_parameters) - used)
     if unused:
-        where = 'the filter' if query_type == 'mongo' else 'sql_query'
+        where = 'the filter' if query_type == 'mongo' else 'the steps' if has_steps else 'sql_query'
         raise ApiError(f"query_parameters declares {', '.join(unused)}, which {where} does not use "
                        '(write :name in it, or remove the declaration)', code='invalid_body')
     connection_name = data.get('connection_name')
@@ -227,9 +244,40 @@ def validate_definition(data):
             if data.get(extra) is not None:
                 fields[extra] = as_object(data.get(extra), extra)
         mongotools.validate_options(fields.get('mongo_projection'), fields.get('mongo_sort'))
+    elif has_steps:
+        fields['steps'] = query_steps
+        if result is not None:
+            fields['result'] = result
     else:
         fields['sql_query'] = data['sql_query']
     return fields, collection
+
+
+def _check_steps_allowed(data, query_type):
+    """What a steps version can't be or have (ADR 0040): refused, not quietly ignored."""
+    if query_type != 'sql':
+        raise ApiError('Steps are SQL: a Mongo query has none', code='invalid_body')
+    if data.get('sql_query') is not None:
+        raise ApiError('A version has sql or steps, not both', code='invalid_body')
+    if not isinstance(data.get('connection_name'), str) or not data['connection_name']:
+        raise ApiError('A query with steps needs its connection_name: its steps run on that connection',
+                       code='invalid_body')
+    for field, why in steps.REFUSED_WITH_STEPS.items():
+        if data.get(field) not in (None, 0, {}, []):
+            raise ApiError(f'A query with steps can\'t have {field}: {why}', code='invalid_body')
+
+
+def _steps_dialect(connection_name):
+    """The connection's database, to read the steps' SQL as it will - or None when it isn't there to ask (a bundle
+    applied before its connections): the steps are checked again on each call."""
+    try:
+        dialect = store.get_connection(connection_name)['db']
+    except ApiError:
+        return None
+    if dialect not in steps.DIALECTS:
+        raise ApiError(f"Steps run on PostgreSQL, MySQL, MariaDB, SQLite and DuckDB connections - '{connection_name}' "
+                       f"is {dialect}", code='invalid_body')
+    return dialect
 
 
 def effective_parameters(saved):
@@ -240,6 +288,8 @@ def effective_parameters(saved):
     declared = param_rules.read_definitions(saved.get('query_parameters'))
     if saved.get('query_type') == 'mongo':
         names = mongotools.placeholder_names(saved.get('mongo_filter') or {})
+    elif saved.get('steps'):
+        names = steps.used_parameters(saved['steps'])
     else:
         names = sqltools.placeholder_names(saved['sql_query'])
     # A `from_claim` parameter is filled from the caller's sign-in token (app.bind_claims()), never supplied by

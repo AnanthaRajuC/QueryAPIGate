@@ -157,8 +157,10 @@ SCHEMAS = {
                      'enum': ['integer', 'number', 'string', 'boolean', 'array', None],
                      'description': 'array: a list (experimental), for IN (:name) - its value rules apply to each '
                                     'item.'},
-            'items': {'type': 'string', 'enum': ['integer', 'number', 'string'],
-                      'description': "A list's item type. Present only for a list."},
+            'items': {'oneOf': [{'type': 'string', 'enum': ['integer', 'number', 'string']},
+                                {'type': 'object', 'additionalProperties': _ref('ParameterRule')}],
+                      'description': "A list's item type - or, for a list of objects (a step's for_each, ADR 0040), "
+                                     "each field's rules by name. Present only for a list."},
             'min_items': {'type': 'integer', 'description': 'Present only for a list.'},
             'max_items': {'type': 'integer', 'description': 'Present only for a list.'},
             'required': {'type': 'boolean'},
@@ -172,6 +174,23 @@ SCHEMAS = {
             'from_claim': {'type': 'string', 'description': "Bound from the signed-in caller's token claim."},
             'embed': {'type': 'boolean', 'description': 'Present, true, when the text is embedded before it is '
                                                         'bound (semantic search, experimental).'},
+        },
+    },
+    'QueryStep': {
+        'type': 'object', 'required': ['name', 'sql'],
+        'description': 'One statement of a query with steps (ADR 0040, experimental): all run in order in one '
+                       'transaction, committed only if every step succeeds.',
+        'properties': {
+            'name': {'type': 'string', 'description': 'Unique in the version; later steps use its row as :name.col.'},
+            'sql': {'type': 'string', 'description': 'One statement. :param, :step.column, :item.field.'},
+            'returns': {'type': 'string', 'enum': ['one', 'many', 'none'], 'default': 'many',
+                        'description': 'How many rows it must give back - another number rolls the call back with '
+                                       'step_rows. A step whose row a later step uses is one.'},
+            'for_each': {'type': 'string', 'description': 'A list-of-objects parameter: the step runs once per item.'},
+            'as': {'type': 'string', 'description': "The item's name in the SQL (:contact.kind); for_each's own name "
+                                                    'by default.'},
+            'max_affected_rows': {'type': 'integer', 'minimum': 1,
+                                  'description': 'The most rows the step may change, else too_many_rows_affected.'},
         },
     },
     'QueryVersion': {
@@ -191,6 +210,10 @@ SCHEMAS = {
             'tags': {'type': 'array', 'items': {'type': 'string'}},
             'query_type': {'type': 'string', 'enum': ['sql', 'mongo']},
             'sql': _NULLABLE_STRING,
+            'steps': {'type': 'array', 'items': _ref('QueryStep'), 'nullable': True,
+                      'description': 'A query with steps (ADR 0040, experimental): its statements, in place of sql.'},
+            'result': {'type': 'string', 'nullable': True,
+                       'description': 'With steps: the step whose rows a call answers with.'},
             'mongo': {'type': 'object', 'nullable': True, 'additionalProperties': True},
             'connection_name': _NULLABLE_STRING,
             'parameters': {'type': 'object', 'additionalProperties': _ref('ParameterRule')},
@@ -281,7 +304,13 @@ SCHEMAS = {
             'author': {'type': 'string', 'description': "Defaults to the calling key's name."},
             'tags': {'type': 'array', 'items': {'type': 'string'}},
             'query_type': {'type': 'string', 'enum': ['sql', 'mongo'], 'default': 'sql'},
-            'sql': {'type': 'string', 'description': "Required for query_type 'sql'."},
+            'sql': {'type': 'string', 'description': "Required for query_type 'sql', unless it has steps."},
+            'steps': {'type': 'array', 'items': _ref('QueryStep'), 'minItems': 1, 'maxItems': 16,
+                      'description': 'In place of sql (ADR 0040, experimental): up to 16 statements on '
+                                     'connection_name, run in order in one transaction. Not with cache_ttl, keyset, '
+                                     'agent_writes or column_types.'},
+            'result': {'type': 'string', 'description': 'With steps: the step whose rows a call answers with (the '
+                                                       'last by default).'},
             'connection_name': {'type': 'string'},
             'parameters': {'type': 'object', 'additionalProperties': _ref('ParameterRule')},
             'cache_ttl': {'type': 'integer', 'nullable': True},
@@ -365,6 +394,13 @@ SCHEMAS = {
             'trace_id': {'type': 'string', 'description': 'With tracing on: the trace this run was part of.'},
             'duration_ms': {'type': 'number', 'nullable': True}, 'error': {'type': 'string', 'nullable': True},
             'code': {'type': 'string', 'description': "A failed run's error code (API.md, Errors), from 0.13 on."},
+            'steps': {'type': 'array', 'description': 'A query with steps (ADR 0040): each step, the rows it gave or '
+                                                      'changed, and its milliseconds.',
+                      'items': {'type': 'object', 'required': ['name', 'rows', 'ms'],
+                                'properties': {'name': {'type': 'string'}, 'rows': {'type': 'integer'},
+                                               'ms': {'type': 'number'}}}},
+            'step': {'type': 'string', 'description': 'A failed run of a query with steps: the step that failed.'},
+            'item': {'type': 'integer', 'description': "...and the for_each item, when its items ran one by one."},
         },
     },
     'Alert': {

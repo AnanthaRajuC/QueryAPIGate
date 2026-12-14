@@ -11,7 +11,18 @@ v1 names fields for what they are, not for the file-based store they came from: 
 import hashlib
 import json
 
-from .. import adminroles, collection_admin, definitions, history, lifecycle, mongotools, sqlflow, sqltools, store
+from .. import (
+    adminroles,
+    collection_admin,
+    definitions,
+    history,
+    lifecycle,
+    mongotools,
+    sqlflow,
+    sqltools,
+    steps,
+    store,
+)
 from .. import params as param_rules
 from ..errors import ApiError
 
@@ -29,13 +40,19 @@ _OPTIONAL_RULES = ('enum', 'min', 'max', 'min_length', 'max_length', 'pattern', 
 # --------------------------------------------------------------------------------------
 
 def parameter_rule(spec):
+    return _rule_out(param_rules.read_definition(spec))
+
+
+def _rule_out(rule):
     """A stored parameter definition (a type name or an object of rules, as saved) as the v1 rule object: `type`
     and `required` always, every other rule only when set. Type names are the JSON ones (integer, number, string,
     boolean, array - a list, with its `items`, `min_items` and `max_items`), which v1 also accepts on input."""
-    rule = param_rules.read_definition(spec)
     out = {'type': rule['type'], 'required': rule['required']}
     if rule['type'] == 'array':
-        out.update(items=rule['items'], min_items=rule['min_items'], max_items=rule['max_items'])
+        # a list of objects' items are its fields' rules (ADR 0040)
+        items = {name: _rule_out(field) for name, field in rule['fields'].items()} if rule['items'] == 'object' \
+            else rule['items']
+        out.update(items=items, min_items=rule['min_items'], max_items=rule['max_items'])
     if rule['has_default']:
         out['default'] = list(rule['default']) if isinstance(rule['default'], tuple) else rule['default']
     for key in _OPTIONAL_RULES:
@@ -53,6 +70,8 @@ def parameter_rule(spec):
 def _placeholders(data):
     if data.get('query_type') == 'mongo':
         return list(mongotools.placeholder_names(data.get('mongo_filter') or {}))
+    if data.get('steps'):
+        return steps.used_parameters(data['steps'])
     sql = data.get('sql_query')
     return list(sqltools.placeholder_names(sql)) if isinstance(sql, str) else []
 
@@ -76,6 +95,9 @@ def to_version(content, number, data):
         'tags': _tags(data.get('tags')),
         'query_type': query_type,
         'sql': data.get('sql_query') if query_type == 'sql' else None,
+        # a steps version's statements, run in one transaction (ADR 0040), and the step it answers with - or null
+        'steps': data.get('steps'),
+        'result': steps.result_step(data) if data.get('steps') else None,
         'mongo': {k: data[k] for k in _MONGO_FIELDS if data.get(k) is not None} if query_type == 'mongo' else None,
         'connection_name': data.get('connection_name'),
         'parameters': {name: parameter_rule(spec) for name, spec in stored.items()} if isinstance(stored, dict)
@@ -220,6 +242,7 @@ def _legacy_body(data, name, caller):
                                   'parameters', 'cache_ttl', 'columns', 'column_types', 'agent_writes',
                                   'max_affected_rows',
                                   'mask', 'mcp', 'record_parameters', 'collection', 'publish', 'keyset',
+                                  'steps', 'result',
                                   *QUERY_LIMIT_FIELDS,
                                   *LIFECYCLE_FIELDS,
                                   *_MONGO_FIELDS})
@@ -237,6 +260,9 @@ def _legacy_body(data, name, caller):
             **{field: data.get(field) for field in (*QUERY_LIMIT_FIELDS, *LIFECYCLE_FIELDS)}}
     if body['query_type'] == 'sql':
         body['sql_query'] = data.get('sql')
+    for key in ('steps', 'result'):  # ADR 0040: statements in one transaction, in place of sql
+        if data.get(key) is not None:
+            body[key] = data[key]
     for key in _MONGO_FIELDS:
         if key in data:
             body[key] = data[key]

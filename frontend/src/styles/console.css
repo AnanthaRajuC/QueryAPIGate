@@ -6814,3 +6814,20 @@ table.agent-calls td {
 .access-roles-note {
   margin: 0 0 8px;
 }
+
+/* A query with steps (ADR 0040): each statement in order, read-only */
+.query-steps {
+  list-style: decimal;
+  margin: 0;
+  padding-left: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.query-step-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}

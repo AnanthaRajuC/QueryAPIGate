@@ -2751,6 +2751,10 @@
           "executed_at": {
             "type": "string"
           },
+          "item": {
+            "description": "...and the for_each item, when its items ran one by one.",
+            "type": "integer"
+          },
           "key_name": {
             "nullable": true,
             "type": "string"
@@ -2811,6 +2815,33 @@
               "error"
             ],
             "type": "string"
+          },
+          "step": {
+            "description": "A failed run of a query with steps: the step that failed.",
+            "type": "string"
+          },
+          "steps": {
+            "description": "A query with steps (ADR 0040): each step, the rows it gave or changed, and its milliseconds.",
+            "items": {
+              "properties": {
+                "ms": {
+                  "type": "number"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "rows": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "name",
+                "rows",
+                "ms"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           },
           "trace_id": {
             "description": "With tracing on: the trace this run was part of.",
@@ -3536,13 +3567,23 @@
             "type": "string"
           },
           "items": {
-            "description": "A list's item type. Present only for a list.",
-            "enum": [
-              "integer",
-              "number",
-              "string"
-            ],
-            "type": "string"
+            "description": "A list's item type - or, for a list of objects (a step's for_each, ADR 0040), each field's rules by name. Present only for a list.",
+            "oneOf": [
+              {
+                "enum": [
+                  "integer",
+                  "number",
+                  "string"
+                ],
+                "type": "string"
+              },
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/ParameterRule"
+                },
+                "type": "object"
+              }
+            ]
           },
           "max": {
             "type": "number"
@@ -4535,6 +4576,47 @@
         ],
         "type": "object"
       },
+      "QueryStep": {
+        "description": "One statement of a query with steps (ADR 0040, experimental): all run in order in one transaction, committed only if every step succeeds.",
+        "properties": {
+          "as": {
+            "description": "The item's name in the SQL (:contact.kind); for_each's own name by default.",
+            "type": "string"
+          },
+          "for_each": {
+            "description": "A list-of-objects parameter: the step runs once per item.",
+            "type": "string"
+          },
+          "max_affected_rows": {
+            "description": "The most rows the step may change, else too_many_rows_affected.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "name": {
+            "description": "Unique in the version; later steps use its row as :name.col.",
+            "type": "string"
+          },
+          "returns": {
+            "default": "many",
+            "description": "How many rows it must give back - another number rolls the call back with step_rows. A step whose row a later step uses is one.",
+            "enum": [
+              "one",
+              "many",
+              "none"
+            ],
+            "type": "string"
+          },
+          "sql": {
+            "description": "One statement. :param, :step.column, :item.field.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "sql"
+        ],
+        "type": "object"
+      },
       "QuerySummary": {
         "properties": {
           "cache_ttl": {
@@ -4768,6 +4850,11 @@
             "description": "Whether run history keeps each run's parameter values (default false: a value may be personal data).",
             "type": "boolean"
           },
+          "result": {
+            "description": "With steps: the step whose rows a call answers with.",
+            "nullable": true,
+            "type": "string"
+          },
           "result_columns": {
             "description": "Its result columns and their types (ADR 0034, experimental): described when it was saved, by its first run, or by POST .../describe. Null until one of those has.",
             "nullable": true,
@@ -4885,6 +4972,14 @@
               "previous"
             ],
             "type": "string"
+          },
+          "steps": {
+            "description": "A query with steps (ADR 0040, experimental): its statements, in place of sql.",
+            "items": {
+              "$ref": "#/components/schemas/QueryStep"
+            },
+            "nullable": true,
+            "type": "array"
           },
           "successor": {
             "description": "What to use instead: a saved query's name, a path or a URL - sent as Link: <...>; rel=\"successor-version\". Needs deprecated.",
@@ -5076,9 +5171,22 @@
             "description": "Keep each run's parameter values in run history (default false: a value may be personal data). Toggle later with PATCH on the version.",
             "type": "boolean"
           },
-          "sql": {
-            "description": "Required for query_type 'sql'.",
+          "result": {
+            "description": "With steps: the step whose rows a call answers with (the last by default).",
             "type": "string"
+          },
+          "sql": {
+            "description": "Required for query_type 'sql', unless it has steps.",
+            "type": "string"
+          },
+          "steps": {
+            "description": "In place of sql (ADR 0040, experimental): up to 16 statements on connection_name, run in order in one transaction. Not with cache_ttl, keyset, agent_writes or column_types.",
+            "items": {
+              "$ref": "#/components/schemas/QueryStep"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "type": "array"
           },
           "successor": {
             "description": "What to use instead: a saved query's name, a path or a URL - sent as Link: <...>; rel=\"successor-version\". Needs deprecated.",

@@ -50,14 +50,15 @@ _VAR_UNSAFE_RE = re.compile(r'[^A-Z0-9]+')
 _QUERY_FIELDS = frozenset({'name', 'description', 'author', 'tags', 'query_type', 'sql', 'connection_name',
                            'parameters', 'cache_ttl', 'columns', 'agent_writes', 'max_affected_rows', 'collection',
                            'mask', 'mcp', 'record_parameters', 'mongo_collection', 'mongo_filter', 'mongo_projection',
-                           'mongo_sort', 'column_types', 'keyset', *query_service.QUERY_LIMIT_FIELDS,
+                           'mongo_sort', 'column_types', 'keyset', 'steps', 'result', *query_service.QUERY_LIMIT_FIELDS,
                            *query_service.LIFECYCLE_FIELDS})
 # What a saved query's definition is compared on - its v1 shape (query_service.to_version()), less what isn't its
 # definition (version, status, timestamps) and `author`, compared only when the file gives one - as `mask` and `mcp`
 # are: a file that leaves them out keeps the query's own (_KEPT_UNLESS_GIVEN), so a file written before it could hold
 # them never takes a query's masking off or puts it back on MCP. A query's own limits likewise: a file that leaves them
 # out never lifts the limits protecting a database (null clears one).
-_QUERY_COMPARED = ('description', 'tags', 'query_type', 'sql', 'mongo', 'connection_name', 'parameters', 'cache_ttl',
+_QUERY_COMPARED = ('description', 'tags', 'query_type', 'sql', 'steps', 'result', 'mongo', 'connection_name',
+                   'parameters', 'cache_ttl',
                    'columns', 'column_types', 'agent_writes', 'max_affected_rows', 'mask', 'mcp', 'keyset',
                    'record_parameters', *query_service.QUERY_LIMIT_FIELDS, *query_service.LIFECYCLE_FIELDS)
 # whether history keeps parameter values too: a file written before it existed never switches it off
@@ -1089,6 +1090,10 @@ def _query_entry(name, content):
     if shape['query_type'] == 'mongo':
         entry['query_type'] = 'mongo'
         entry.update(shape['mongo'])
+    elif shape['steps']:  # ADR 0040
+        entry['steps'] = shape['steps']
+        if data.get('result'):
+            entry['result'] = data['result']
     else:
         entry['sql'] = shape['sql']
     if data.get('query_parameters'):

@@ -1,7 +1,8 @@
 # ADR 0040: Multi-query transactions: a saved query's steps, run in one transaction
 
-- **Status:** Proposed (2026-12-13)
-- **Date:** 2026-12-13
+- **Status:** Accepted (2026-12-14), after a spike; see [Spike results](#spike-results-2026-12-14). Proposed
+  2026-12-13.
+- **Date:** 2026-12-14
 - **Backlog:** #113.
 - **Builds on:** agent writes in an explicit transaction ([ADR 0008](0008-mcp-write-tools-with-approval.md),
   `runners.WRITE_RUNNERS`), parameter rules and list parameters (`params.py`), `Idempotency-Key` (BACKLOG #107),
@@ -75,9 +76,22 @@ in one transaction, committed only if every step succeeds. Callers see one API w
 - **`returns`** says how many rows a step must give back: `"one"`, `"many"` (the default) or `"none"`. A step that
   gives back the wrong number rolls the whole call back with `step_rows`. A step whose values a later step uses must
   be `"one"`.
-- **`result`** names the step whose rows the call answers with; the default is the last step.
+- **`result`** names the step whose rows the call answers with; the default is the last step. The answer has the
+  shape of any saved query's: that step's rows.
 - **Only one connection.** All steps run on the version's connection, as one database transaction. Steps across two
   connections would need two-phase commit; see [Alternatives considered](#alternatives-considered).
+- **At most 16 steps.** A higher cap can come later; a lower one would break saved queries.
+- **No `if`.** A step runs every time. An optional child is a list with `max_items: 1`, and `for_each` over an empty
+  list runs nothing.
+- **The new id on MySQL.** MySQL has no `RETURNING` (MariaDB 10.5+ has), so the id comes from a step of its own, on
+  the same connection and in the same transaction:
+
+  ~~~json
+  {"name": "insert_person", "sql": "INSERT INTO person (full_name, email) VALUES (:full_name, :email)", "returns": "none"},
+  {"name": "person", "sql": "SELECT LAST_INSERT_ID() AS id", "returns": "one"}
+  ~~~
+
+  SQLite before 3.35 does the same with `SELECT last_insert_rowid() AS id`.
 
 ### 2. Values: parameters, earlier steps, and each item
 
@@ -87,10 +101,16 @@ A step's SQL takes values three ways, and all three are bound by the driver, nev
 - `:person.id`, a column of an earlier step's row (that step `returns: "one"`);
 - `:contact.kind`, a field of the current item when the step has `for_each`.
 
-Dotted names are new to the parameter parser. They are checked when the query is saved: the step and column must
-exist before this step (columns are known from typed result columns, ADR 0034, or from `RETURNING`), and an item
-field must be in the list's `items`. A name that resolves to nothing refuses the save, as an unused parameter does
-today.
+Dotted names are new to the parameter parser. They are checked when the query is saved: the step must come before
+this one and be `returns: "one"`, and the column must be in that step's explicit column list (`RETURNING id`,
+`SELECT LAST_INSERT_ID() AS id`), read from the SQL by sqlglot, so nothing is run to learn it. `RETURNING *` can't be
+referenced. An item field must be in the list's `items`. A name that resolves to nothing refuses the save, as an
+unused parameter does today.
+
+Before binding, each dotted name is rewritten to a reserved flat name (`:person.id` becomes `:qag__person__id`),
+found with the same marker pattern as plain parameters, so text in string literals and comments, PostgreSQL's `::`
+casts and slices like `arr[1:2]` are left alone. No declared parameter may start with `qag__`. The binder itself
+doesn't change.
 
 ### 3. Lists of objects
 
@@ -99,14 +119,20 @@ A `list` parameter's `items` can be an object: field names, each with the rules 
 `400` naming the item and the field (`contacts[1].kind`), and nothing is written.
 
 This also closes the gap the JSON-text pattern leaves: the children's fields are checked by QueryAPIGate, not only by
-the database. A list of objects is allowed in steps and, as a JSON value, in plain saved queries.
+the database. In phase 1 a list of objects is for a step's `for_each` only; a plain saved query refuses one. Taking
+it as a JSON value in a plain query can come later. Its `min_items` can be `0`.
 
 ### 4. `for_each`: a step per item
 
-A step with `for_each` runs once for each item of that list parameter, in order; an empty list runs it no times. The
-items are sent in one batch where the driver can (`psycopg2.extras.execute_batch`, MySQL's `executemany`, which
-rewrites an `INSERT` into one statement), otherwise one statement per item. `max_items` caps it, as for lists today
-(at most `MAX_LIST_ITEMS`, 1,000).
+A step with `for_each` runs once for each item of that list parameter, in order; an empty list runs it no times.
+`max_items` caps it, as for lists today (at most `MAX_LIST_ITEMS`, 1,000).
+
+When the step is a plain `INSERT ... VALUES (...)` with nothing after the row, `returns: "none"` and no
+`max_affected_rows`, its items are sent as one multi-row `INSERT ... VALUES (...), (...)`, each row's markers renamed
+per item and bound as usual. That is one round trip for all of them, on every database alike, with an exact row
+count; large lists go in chunks under the database's limit on bound values. Otherwise each item is one statement. A
+batch saves a round trip per item, which counts once the database is across a network (see
+[Spike results](#spike-results-2026-12-14)). A batched step that fails names the step but not the item.
 
 ### 5. Running it
 
@@ -116,14 +142,18 @@ all back:
 | What failed | Answer |
 |---|---|
 | a parameter or an item breaks a rule | `400`, before anything runs |
-| the database refuses a step (a constraint, a foreign key) | `500 query_failed`, with `step` (and `item`, for `for_each`) |
+| the database refuses a step (a constraint, a foreign key) | `500 query_failed`, with `step` (and `item`, for a `for_each` step run item by item) |
 | a step gave back the wrong number of rows | `409 step_rows`, with `step` |
 | a step changed more rows than its `max_affected_rows` | `409 too_many_rows_affected`, with `step` |
-| the time ran out | `504`, as today: the time limit (the server's, or a key's `query_timeout`) is for the whole transaction, not each step |
+| the time ran out | `504`, as today. Each statement is held to the time limit (the server's, or a key's `query_timeout`), and the call stops between steps once the limit has passed since it began |
 
 - **Nothing waits on the client mid-transaction.** All values arrive with the call, so locks are held only for as
   long as the statements take.
-- **Isolation** is the database's default (READ COMMITTED on PostgreSQL, REPEATABLE READ on MySQL).
+- **Isolation** is the database's default (READ COMMITTED on PostgreSQL, REPEATABLE READ on MySQL). A version
+  can't choose another: a stricter level needs retries on serialization failures, and a form insert doesn't need it.
+- **SQLite checks foreign keys** in a steps transaction (`PRAGMA foreign_keys=ON`). SQLite leaves them off by default,
+  and with them off a child pointing at no parent is accepted. Other SQLite writes, agent writes among them, keep
+  today's behaviour.
 - **First on** PostgreSQL, MySQL/MariaDB, SQLite and DuckDB, the databases `WRITE_RUNNERS` already covers. Saving
   steps on ClickHouse, Trino or MongoDB is refused; JDBC connections come in a later phase.
 
@@ -134,12 +164,15 @@ all back:
   `allowed_write_ops` and `allowed_tables`.
 - **One call is one run:** one rate-limit count, one `Idempotency-Key` (the whole transaction runs once), one history
   entry that lists its steps (name, rows, milliseconds), one `saved_query_calls_total`, and a trace span per step.
+  A steps query runs only on its own connection: `?connection_name=` naming another is refused.
 - **Masking** applies to the rows the call answers with.
 - **MCP:** the query is one tool, its input schema with arrays of objects. Agent approval (ADR 0008) shows every
   step's SQL and the values each would run with. `max_affected_rows` can be set per step.
 - **Async jobs** (ADR 0035) can run it as a write job; like any write job, it is never retried after a lapse.
 - **Live queries** are told about each step's write.
 - **The data plane** doesn't change. Writes are served by Python already, and so are steps.
+- **Refused at save** for a steps version, because each assumes one read statement: `cache_ttl`, `keyset`,
+  streaming, live queries and scheduled exports, and connections to MongoDB, ClickHouse and Trino.
 
 ### 7. Console
 
@@ -151,12 +184,16 @@ value. History shows a run's steps.
 
 Listed in `experimental.py` as `query_steps`. Each phase ships, and is used, before the next starts:
 
-1. Steps, `returns`, values from earlier steps, lists of objects, `for_each`; served on `/q/` and as async jobs, on
-   PostgreSQL, MySQL/MariaDB, SQLite and DuckDB. Created through the API and `config`.
-2. MCP tools and approval, the Console's Designer and Query flow.
+1. Steps, `returns`, values from earlier steps, lists of objects, `for_each` (batched where it can be); served on
+   `/q/` and as async jobs, on PostgreSQL, MySQL/MariaDB, SQLite and DuckDB. Created through the API and `config`;
+   the Console shows steps read-only and runs them with a JSON body. A steps query isn't an MCP tool, or in a Postman
+   export (whose requests carry values in the query string), yet.
+2. MCP tools and approval, the Console's Designer and Query flow, plan checks per step, and `"result": "*"` (every
+   step's rows) if use shows the need.
 3. JDBC connections.
 
-A store schema change adds `steps` and `result` to query versions.
+No store schema change: a version keeps its fields as JSON (`saved_query_versions.fields_json`), and `steps` and
+`result` are fields like `sql_query`.
 
 ## Consequences
 
@@ -186,16 +223,60 @@ A store schema change adds `steps` and `result` to query versions.
 - **A pre-write hook** (an HTTP call to the user's own service before a write, which can allow, refuse or change
   values) answers a different need, business logic in code. It isn't an ADR yet; it could run before the first step.
 
-## Open questions
+## Decided questions
 
-- Should a step run only when a parameter was given (`"if": "phone"`), or is `for_each` over an empty list enough?
-- Should the call answer with every step's rows (`{"person": [...], "contacts": [...]}`) as an option, not only the
-  `result` step's?
-- Should a version be allowed to choose a stricter isolation level (`"isolation": "serializable"`), with retries on a
-  serialization failure?
-- Is 16 steps the right cap?
-- How should typed result columns (ADR 0034) describe a step that only `RETURNING` gives columns for, without running
-  the write?
+The questions this ADR was proposed with, as decided on 2026-12-14:
+
+| Question | Decision |
+|---|---|
+| A step that runs only when a parameter is given (`"if": "phone"`) | No: `for_each` over an empty list, or a list with `max_items: 1`. `if` can come if use shows the need. |
+| Answer with every step's rows | Not in phase 1: the `result` step's rows. `"result": "*"` may come in phase 2; it is additive. |
+| A stricter isolation level per version | No: the database's default. |
+| 16 steps | Kept. |
+| Columns of a step that only `RETURNING` gives | Read at save from the SQL's explicit column list. Types come later, from ADR 0034. |
+
+## Spike results (2026-12-14)
+
+A throwaway branch ran the shape on real databases before this ADR was accepted.
+
+**Values.** The dotted-name rewrite leaves string literals (MySQL's backslash escapes too), comments, `::` casts and
+`arr[1:2]` alone on every dialect, and the binder needed no change.
+
+**One transaction.** A person with two contacts was saved by steps on PostgreSQL 16, MySQL 8, MariaDB 11.4, SQLite
+3.45 and DuckDB. A contact refused by a `CHECK` at item 1 left no person and no contact on all five, a step giving the
+wrong number of rows was refused with `step_rows`, and a foreign key to a missing person was refused. Three things
+the spike found:
+
+- **MySQL ignores `REFERENCES` written in a column's definition.** Only a table-level `FOREIGN KEY` is enforced. The
+  guide says so.
+- **SQLite doesn't check foreign keys unless asked**, so a steps transaction turns them on (see
+  [Running it](#5-running-it)).
+- **DuckDB answers a write with a count row.** The runner keeps that for a writing step only, so a reading step keeps
+  its rows.
+
+**Speed.** A person and 5 contacts. In-process, through the connection pool; then over HTTP, through gunicorn
+(gthread, one worker), with client, server and databases on separate pinned cores, on AC power with the performance
+profile. Medians of 15 interleaved rounds; the databases are local containers.
+
+| PostgreSQL 16 | In-process | Over HTTP |
+|---|---|---|
+| A writable CTE, one statement | 0.56 ms | 1.88 ms |
+| Steps, a statement per contact | 1.04 ms | about 2.37 ms (1.26x the CTE) |
+| Steps, contacts in one statement | 0.97 ms | about 2.30 ms (1.22x) |
+| 6 transactions, or 6 calls | 2.33 ms | 9.98 ms (5.3x) |
+
+| MySQL 8 | In-process |
+|---|---|
+| Steps, a statement per contact (with the `LAST_INSERT_ID()` step) | 1.91 ms |
+| Steps, contacts in one statement | 1.62 ms |
+| 6 transactions | 6.99 ms |
+
+The HTTP column for steps adds the in-process difference to the measured CTE call, since the spike didn't route
+steps through `/q/`. Steps meet the bar set for the spike: within 1.5x of the CTE, and about 4x faster than 6 calls.
+
+On a local database, a round trip costs about 0.06 ms. Across a network it costs more, say 0.5 ms, and then each
+statement counts: a statement per contact puts steps near 2x the CTE, while contacts sent in one round trip keep
+them near 1.4x. That is why `for_each` is batched where it can be.
 
 ## Reference: ways to insert today
 

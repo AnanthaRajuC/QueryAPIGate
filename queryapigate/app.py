@@ -62,6 +62,7 @@ from . import (
     settingnames,
     sqltools,
     sso,
+    steps,
     store,
     tracing,
 )
@@ -1246,6 +1247,9 @@ def _run_saved(ref, body, url_params, url_lists=None):
     output_format = get_output_format(body)
     timeout = get_timeout(body)
 
+    if saved.get('steps'):
+        return run_saved_steps(saved, path, number, ref, query_name, connection_name, raw, output_format, timeout,
+                               body)
     if saved.get('query_type') == 'mongo':
         return run_saved_mongo(saved, path, number, ref, connection_name, raw, output_format, timeout)
 
@@ -1406,6 +1410,63 @@ def _run_saved(ref, body, url_params, url_lists=None):
                                config.allow_writes() and effective_allow_writes, cached=cached)
         if plan is not None:
             response.headers[dataplane.PLAN_HEADER] = dataplane.encode(plan)
+    return response
+
+
+def run_saved_steps(saved, path, number, ref, query_name, connection_name, raw, output_format, timeout, body):
+    """A steps version (ADR 0040, steps.py): every step in one transaction, answered with the result step's rows.
+    Checked as any saved query's call - the caller's writes, write operations and tables, per step - with one
+    Idempotency-Key, one run in history (listing its steps) and one job when asked for. Not cached, streamed, paged,
+    live, or served over MCP."""
+    if connection_name != saved.get('connection_name'):
+        raise ApiError('A query with steps runs on its own connection only', code='connection_fixed')
+    transport = g.get('transport', 'rest')
+    if transport == 'mcp':
+        raise ApiError(f"'{query_name}' has steps, which aren't served over MCP yet", 404, code='mcp_disabled')
+    if transport == 'live':
+        raise ApiError("A query with steps can't be a live query", 403, code='read_only')
+    if get_stream_flag():
+        raise ApiError("A query with steps answers in one response: it can't be streamed", code='invalid_paging')
+    effective_allow_writes = g.permission.allow_writes or apikeys.can_write_query(g.permission, query_name)
+    values = param_rules.resolve(saved.get('query_parameters'), raw,
+                                 used=set(steps.used_parameters(saved['steps'])))
+    g.recorded_parameters = history.recorded_parameters(saved, values)
+    effective_mask = (saved.get('mask') or []) + (g.permission.mask or []) or None
+    dialect = store.get_connection(connection_name)['db']
+    writes = any(not sqltools.is_read_only(step['sql'], dialect) for step in saved['steps'])
+    as_job = jobs.wanted()
+    if (request.headers.get(idempotency.HEADER) is not None and transport == 'rest'
+            and (as_job or (effective_allow_writes and writes))):
+        # the whole transaction runs once: a retried call gets its first answer back (idempotency.py)
+        replay = idempotency.begin(caller_key_name(), {'query': query_name, 'version': number,
+                                                       'connection': connection_name, 'values': values,
+                                                       'format': output_format,
+                                                       **({'async': True} if as_job else {})})
+        if replay is not None:
+            return replay
+    if as_job:  # checked as the run would check it, then queued (jobs.py, ADR 0035)
+        engine.check_steps(saved, connection_name, allow_writes=effective_allow_writes,
+                           allowed_write_ops=g.permission.allowed_write_ops,
+                           allowed_tables=g.permission.allowed_tables, mask=effective_mask)
+        return jobs.submit('saved', ref, query_name, number, connection_name, output_format, writes, body)
+    entry = run_entry(connection_name)
+    try:
+        (result, timings), elapsed_ms = engine.timed(
+            engine.execute_steps, saved, connection_name, values, timeout, allow_writes=effective_allow_writes,
+            key_name=metrics_key_name(), allowed_write_ops=g.permission.allowed_write_ops,
+            allowed_tables=g.permission.allowed_tables, mask=effective_mask, query_limits=g.get('query_limits'))
+    except ApiError as error:
+        _record_and_broadcast(path, number, {**entry, 'status': 'error', 'error': error.message, 'code': error.code,
+                                             **{key: error.extra[key] for key in ('step', 'item')
+                                                if key in error.extra}})
+        raise
+    tracing.set_attributes(g.get('query_span'), queryapigate__rows=len(result.rows),
+                           queryapigate__steps=len(timings), queryapigate__masked=bool(result.masked))
+    limit, _, page = get_pagination()
+    response = render(result, output_format, page, limit)
+    _record_and_broadcast(path, number, {**entry, 'status': 'success', 'rows': len(result.rows),
+                                         'duration_ms': elapsed_ms, 'serialization_ms': g.serialization_ms,
+                                         'steps': timings, **masked_entry(result.masked)})
     return response
 
 
@@ -1822,11 +1883,11 @@ def metrics_endpoint():
 
 
 def _is_runnable(data):
-    """Whether a saved-query version has something to actually execute - a SQL string, or (query_type
-    'mongo') a Mongo collection - so a definition left mid-edit or otherwise malformed never gets listed
+    """Whether a saved-query version has something to actually execute - a SQL string, steps (ADR 0040), or
+    (query_type 'mongo') a Mongo collection - so a definition left mid-edit or otherwise malformed never gets listed
     somewhere a caller might then try to run it."""
-    return isinstance(data.get('sql_query'), str) or (data.get('query_type') == 'mongo'
-                                                       and isinstance(data.get('mongo_collection'), str))
+    return (isinstance(data.get('sql_query'), str) or isinstance(data.get('steps'), list)
+            or (data.get('query_type') == 'mongo' and isinstance(data.get('mongo_collection'), str)))
 
 
 def describe_saved_queries(permission):
