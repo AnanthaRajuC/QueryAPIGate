@@ -200,6 +200,14 @@ test('a record and its children: a store and its staff in one call, linked by th
   expect(res.status()).toBe(200);
   const [store] = (await res.json()) as { store_id: number }[];
   expect(store!.store_id).toBeGreaterThan(0);
+  // Query flow: each value to its column, the new id from the first step to the second
+  await page.goto('/console/queries/store_with_staff');
+  await page.getByRole('tab', { name: 'SQL', exact: true }).click();
+  const steps = page.getByRole('region', { name: 'Steps, in one transaction' });
+  await expect(steps.getByRole('listitem', { name: 'Step 3: staff_rows' })).toContainText(':store.store_id');
+  await expect(page.getByRole('region', { name: 'The call sends' })).toContainText('0 to 1000 items');
+  await expect(page.getByRole('region', { name: 'The call gets back' })).toContainText('store_id');
+  await expect(page.locator('.wf-loop')).toHaveCount(1);
   // a missing field refuses the call before anything is written
   const bad = await api(page, 'POST', '/q/store_with_staff', {
     params: { city: 'Porto', country: 'Portugal', staff: [{ first_name: 'Eva' }] },

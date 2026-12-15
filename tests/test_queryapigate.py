@@ -288,7 +288,7 @@ class SavedQueryTests(ApiTestCase):
         data = res.get_json()
         self.assertEqual(data, {'tables': [], 'sources': [], 'joins': [], 'formatted': None, 'columns': [],
                                 'parameters': [], 'outputs': [], 'ctes': [], 'reads': [], 'clauses': [],
-                                'error': "SQL analysis isn't available for this query"})
+                                'changes': [], 'error': "SQL analysis isn't available for this query"})
 
     def test_query_flow_requires_admin(self):
         self.save('q')

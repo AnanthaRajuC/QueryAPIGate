@@ -1,16 +1,19 @@
-import { Fragment, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import type { Query, QueryVersion } from './api';
 import { useQueryFlow } from './api';
+import { breakable } from './breakable';
 import { QF_MAX, queryFlowModel, related, type QfModel } from './queryFlowModel';
 import { AccessPill, type Reach } from './reach';
-import { StepsFlow } from './stepsFlow';
+import { WriteFlow } from './writeFlow';
+import { isWriteFlow } from './writeFlowModel';
 
 // The SQL and Access tabs' "Query flow": what a version's SQL reads and where it goes, left to right - the tables
 // (each with the columns read from it), its CTEs, its joins and parameters, the query, and then its result columns
 // (SQL tab) or the keys and roles that can call it (Access tab). Boxes are HTML; only the lines are SVG, drawn from
 // the boxes' measured positions, again when the panel's size changes. Pointing at a box (or focusing it) lights the
-// way its data travels and dims the rest. Best effort: from sqlflow.describe_flow, never the execution path.
+// way its data travels and dims the rest. Best effort: from sqlflow.describe_flow, never the execution path. A version
+// that writes, or runs steps, is drawn by writeFlow.tsx instead: which value goes into which column.
 
 const CLAUSE_WORDS: Record<string, string> = {
   SUBQUERY: 'subquery',
@@ -27,7 +30,7 @@ const CLAUSE_WORDS: Record<string, string> = {
 export function QueryFlowPanel({ query, v, reach }: { query: Query; v: QueryVersion; reach: Reach | null }) {
   const flow = useQueryFlow(query.name, v.version, v.query_type === 'sql');
   const model = useMemo(
-    () => (flow.data && !flow.data.error && !flow.data.steps ? queryFlowModel(flow.data, v) : null),
+    () => (flow.data && !flow.data.error && !isWriteFlow(flow.data) ? queryFlowModel(flow.data, v) : null),
     [flow.data, v],
   );
   const note = (
@@ -45,10 +48,10 @@ export function QueryFlowPanel({ query, v, reach }: { query: Query; v: QueryVers
           <div className="hint">Analyzing…</div>
         ) : flow.isError ? (
           <div className="hint">{flow.error.message}</div>
+        ) : isWriteFlow(flow.data) ? (
+          <WriteFlow flow={flow.data} v={v} reach={reach} />
         ) : flow.data.error ? (
           <div className="hint">{flow.data.error}</div>
-        ) : flow.data.steps ? (
-          <StepsFlow flow={flow.data} v={v} />
         ) : !model ? (
           <div className="hint">No tables detected.</div>
         ) : (
@@ -325,20 +328,6 @@ function QueryFlowDiagram({ model, name, reach }: { model: QfModel; name: string
       <div className="hint qf-summary">{parts.join(' · ')} - point at a box to follow its data</div>
     </>
   );
-}
-
-/** A snake_case name that wraps only after an underscore, never mid-word. */
-function breakable(name: string) {
-  return name.split('_').map((part, i) => (
-    <Fragment key={i}>
-      {i > 0 && (
-        <>
-          _<wbr />
-        </>
-      )}
-      {part}
-    </Fragment>
-  ));
 }
 
 function Lane({ title, children }: { title: string; children: ReactNode }) {

@@ -65,6 +65,15 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 - **CI:** the upgrade fixtures from 0.60.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.60.0.
+- **Query flow of an API that writes** (Console, a query's SQL and Access tabs) is drawn anew, for a query with steps
+  and for one statement: what the call sends, each value and its type, a list apart with its items' fields; each
+  statement in the order it runs, the table it changes and a row for every column with the value that goes in, its
+  conditions and what it does when the row exists; and what the call gets back. A line joins each value to the columns
+  it goes into, and a new id loops from the step that made it to those that use it. Statements stand one under
+  another, so steps no longer run off the panel. An `UPDATE` or `DELETE` with no condition says it changes every row.
+  A single write was drawn as a read of the table it writes, and a step listed the values it takes but not where they
+  go. Behind it, `GET /api/v1/queries/{name}/versions/{n}/flow` answers `changes`, for H2 and JDBC connections too,
+  and names a written parameter's clause `VALUES`, `SET` or `ON CONFLICT` (it said `SELECT`).
 - **The data plane** is built with rustls 0.23.49 (from 0.23.46). Its own TLS to databases stays on *ring*.
 
 ### Fixed

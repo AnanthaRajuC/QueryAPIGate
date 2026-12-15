@@ -3849,6 +3849,13 @@
       },
       "QueryFlow": {
         "properties": {
+          "changes": {
+            "description": "What a write does to data: one entry per INSERT, UPDATE, DELETE or MERGE, in the order they run - a writable CTE's before the statement's own. Empty for a read. Best effort, as the rest; read for H2 and JDBC connections too.",
+            "items": {
+              "$ref": "#/components/schemas/QueryFlowChange"
+            },
+            "type": "array"
+          },
           "clauses": {
             "description": "Which clauses it has, each by its SQL keyword in capitals - a CTE (WITH), a subquery (SUBQUERY), a join, a filter, grouping, HAVING, a window, UNION, DISTINCT, sorting, LIMIT; API.md lists them.",
             "items": {
@@ -3994,7 +4001,7 @@
             "items": {
               "properties": {
                 "clause": {
-                  "description": "The clause it is in, by its SQL keyword in capitals: the filter's, HAVING, JOIN, LIMIT, OFFSET, ORDER BY, GROUP BY or the result list's (API.md lists them).",
+                  "description": "The clause it is in, by its SQL keyword in capitals: the filter's, HAVING, JOIN, LIMIT, OFFSET, ORDER BY, GROUP BY or the result list's; in a write, VALUES, SET or ON CONFLICT (API.md lists them).",
                   "type": "string"
                 },
                 "name": {
@@ -4114,7 +4121,141 @@
           "outputs",
           "ctes",
           "reads",
-          "clauses"
+          "clauses",
+          "changes"
+        ],
+        "type": "object"
+      },
+      "QueryFlowChange": {
+        "properties": {
+          "columns": {
+            "description": "Each column it sets, in order, and what it is set to.",
+            "items": {
+              "properties": {
+                "name": {
+                  "description": "null for an INSERT that lists no columns.",
+                  "nullable": true,
+                  "type": "string"
+                },
+                "parameters": {
+                  "description": "The parameters in it.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "sources": {
+                  "description": "The columns it reads, as table.column, or a CTE's (p.id).",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "value": {
+                  "description": "As written - :title, lower(:email), now() - or null when the SQL doesn't spell it out.",
+                  "nullable": true,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "value",
+                "parameters",
+                "sources"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "conflict": {
+            "description": "What an INSERT does when the row exists already, as written.",
+            "nullable": true,
+            "properties": {
+              "parameters": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "text",
+              "parameters"
+            ],
+            "type": "object"
+          },
+          "cte": {
+            "description": "The CTE it is in; null for the statement's own.",
+            "nullable": true,
+            "type": "string"
+          },
+          "gives": {
+            "description": "The columns it gives back.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "operation": {
+            "description": "INSERT, UPDATE, DELETE or MERGE.",
+            "type": "string"
+          },
+          "rows": {
+            "description": "How many rows its VALUES lists - columns are those of the first; null without VALUES.",
+            "nullable": true,
+            "type": "integer"
+          },
+          "schema": {
+            "nullable": true,
+            "type": "string"
+          },
+          "table": {
+            "description": "The table it changes.",
+            "type": "string"
+          },
+          "where": {
+            "description": "Which rows an UPDATE or DELETE changes: each condition of its filter. Empty when it has none - every row.",
+            "items": {
+              "properties": {
+                "parameters": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "sources": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "text",
+                "parameters",
+                "sources"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "operation",
+          "cte",
+          "schema",
+          "table",
+          "columns",
+          "where",
+          "conflict",
+          "rows",
+          "gives"
         ],
         "type": "object"
       },

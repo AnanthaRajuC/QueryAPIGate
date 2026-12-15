@@ -140,14 +140,17 @@ def describe_flow(sql, dialect):
       filters, grouping as well as the result), in the order of `sources`; a column the SQL leaves unqualified in a
       query of several tables isn't placed without the table's schema, and is left out;
     - `parameters`: [{'name', 'clause', 'text'}] - where each bound parameter is used: the clause (WHERE, HAVING,
-      JOIN, LIMIT, ...) and the condition it is in, as written (`f.category = :category`);
+      JOIN, LIMIT, ...; VALUES and SET in a write) and the condition it is in, as written (`f.category = :category`);
     - `outputs`: [{'name', 'sources', 'expression'}] - each result column traced to the table columns it comes from
       (`film.title`; `orders.*` for a `SELECT *` the SQL doesn't spell out), and the expression computing it when it
       isn't a column as it is (`COUNT(*)`, `RANK() OVER (...)`); the first 64;
     - `ctes`: [{'name', 'reads'}] - each CTE and the tables or earlier CTEs it reads; `reads`: what the statement
       outside its CTEs reads;
     - `clauses`: the shape of it - which of WITH, SUBQUERY, JOIN, WHERE, GROUP BY, HAVING, WINDOW, UNION, DISTINCT,
-      ORDER BY and LIMIT it has.
+      ORDER BY and LIMIT it has;
+    - `changes`: what a write does, one entry per INSERT, UPDATE, DELETE or MERGE, in the order they run - a writable
+      CTE's before the statement's own (_changes()). Read for H2 and JDBC connections too, whose `error` says the rest
+      isn't: these statements are plain enough for sqlglot's own dialect.
 
     And each join's `left` is the table its condition joins to, where extract_flow() has the table before it in the
     FROM: `rental r JOIN film f ON ... JOIN customer c ON c.customer_id = r.customer_id` joins customer to rental,
@@ -157,7 +160,9 @@ def describe_flow(sql, dialect):
     milliseconds for a wide query."""
     flow = dict(extract_flow(sql, dialect))
     if flow['error']:
-        flow.update(EMPTY_DETAIL)
+        flow.update(copy.deepcopy(EMPTY_DETAIL))
+        if dialect not in _DIALECT_MAP:
+            flow['changes'] = _plain_changes(sql, dialect)
         return flow
     detail = _detail(sql, dialect)
     lefts = detail.pop('join_lefts')
@@ -187,6 +192,7 @@ def describe_steps(query_steps, dialect):
         for output in flow['outputs']:
             if output.get('expression'):
                 output['expression'] = _unflatten(output['expression'])
+        flow['changes'] = _unflatten_all(flow['changes'])
         if flow.get('formatted'):
             flow['formatted'] = _unflatten(flow['formatted'])
         for name, column in steps.references(step['sql'], dialect):
@@ -214,8 +220,16 @@ def _unflatten(text):
     return re.sub(r'\bqag__([A-Za-z_]\w*?)__([A-Za-z_]\w*)', r'\1.\2', text)
 
 
+def _unflatten_all(value):
+    if isinstance(value, str):
+        return _unflatten(value)
+    if isinstance(value, list):
+        return [_unflatten_all(v) for v in value]
+    return {k: _unflatten_all(v) for k, v in value.items()} if isinstance(value, dict) else value
+
+
 EMPTY_DETAIL: dict[str, list] = {'columns': [], 'parameters': [], 'outputs': [], 'ctes': [], 'reads': [],
-                                 'clauses': []}
+                                 'clauses': [], 'changes': []}
 
 
 @functools.lru_cache(maxsize=256)
@@ -249,15 +263,14 @@ def _detail_uncached(sql, dialect):
         return {**EMPTY_DETAIL, 'join_lefts': []}
     read = _DIALECT_MAP[dialect]
 
-    def text(node):
-        written = _MARK_RE.sub(lambda m: ':' + names.get(m.group(0), '?'), node.sql(dialect=read))
-        return written if len(written) <= _TEXT_MAX else written[:_TEXT_MAX - 1] + '…'
+    text = _writer(names, read)
     out = {**EMPTY_DETAIL, 'join_lefts': []}
     for key, part in (('join_lefts', lambda: _join_lefts(parsed)),
                       ('parameters', lambda: _parameters(parsed, names, text)),
                       ('clauses', lambda: _clauses(parsed)),
                       ('ctes', lambda: _ctes(parsed)),
                       ('reads', lambda: _reads(parsed)),
+                      ('changes', lambda: _changes(parsed, names, text)),
                       ('columns', lambda: _columns(parsed, read)),
                       ('outputs', lambda: _outputs(parsed, read, text))):
         try:
@@ -291,7 +304,7 @@ def _parameters(parsed, names, text):
     from sqlglot import exp
     clause_of = ((exp.Where, 'WHERE'), (exp.Having, 'HAVING'), (exp.Join, 'JOIN'), (exp.Limit, 'LIMIT'),
                  (exp.Fetch, 'LIMIT'), (exp.Offset, 'OFFSET'), (exp.Order, 'ORDER BY'), (exp.Group, 'GROUP BY'),
-                 (exp.Select, 'SELECT'))
+                 (exp.Select, 'SELECT'), (exp.OnConflict, 'ON CONFLICT'), (exp.Values, 'VALUES'), (exp.Update, 'SET'))
     arithmetic = (exp.DPipe, exp.Add, exp.Sub, exp.Mul, exp.Div, exp.Connector)
     found = []
     for literal in parsed.find_all(exp.Literal):
@@ -308,6 +321,128 @@ def _parameters(parsed, names, text):
             found.append(use)
     order = list(names.values())
     return sorted(found, key=lambda use: order.index(use['name']))
+
+
+def _plain_changes(sql, dialect):
+    """`changes` for a connection sqlglot has no dialect for (H2, JDBC), read as standard SQL - the INSERT inside H2's
+    and DB2's `FINAL TABLE (...)`, SQL Server's `OUTPUT INSERTED` too. Empty when it can't be."""
+    try:
+        import sqlglot
+
+        from . import steps
+        span = steps._delta_table(sql)
+        inner = sql if span is None else sql[span[0]:span[1]].split('(', 1)[1][:-1]
+        marked, names = _marked(inner, dialect)
+        read = 'tsql' if steps._OUTPUT_RE.search(inner) else None
+        parsed = sqlglot.parse_one(marked, read=read)
+        changes = _changes(parsed, names, _writer(names, read))
+        if span is not None and changes:  # what it gives back is the select around it
+            changes[-1]['gives'] = _selected(sqlglot.parse_one(steps._without_delta_table(sql)))
+        return changes
+    except Exception:
+        return []
+
+
+def _selected(node):
+    return [e.alias_or_name or '*' for e in node.expressions]
+
+
+def _writer(names, read):
+    """A node as SQL text, its parameters by name, cut at _TEXT_MAX."""
+    def text(node):
+        written = _MARK_RE.sub(lambda m: ':' + names.get(m.group(0), '?'), node.sql(dialect=read))
+        return written if len(written) <= _TEXT_MAX else written[:_TEXT_MAX - 1] + '…'
+    return text
+
+
+def _changes(parsed, names, text):
+    """What a write does: for each INSERT, UPDATE, DELETE or MERGE - a writable CTE's first, then the statement's own -
+    {'operation', 'cte' (its name, or None), 'schema', 'table', 'columns', 'where', 'conflict', 'rows', 'gives'}:
+
+    - `columns`: [{'name', 'value', 'parameters', 'sources'}] - each column it sets, in order, with the value as
+      written, the parameters in it and the columns it reads (`film.category`; `p.id` for a CTE's). `name` is None for
+      an INSERT that lists no columns, `value` None for one whose SELECT is a `*`;
+    - `where`: each condition of its filter, split at AND, as {'text', 'parameters', 'sources'};
+    - `conflict`: what it does when the row exists, as written (`ON CONFLICT(id) DO NOTHING`);
+    - `rows`: how many rows its VALUES lists - `columns` are the first one's - or None when it has none;
+    - `gives`: the columns its RETURNING names."""
+    from sqlglot import exp
+    kinds = {exp.Insert: 'INSERT', exp.Update: 'UPDATE', exp.Delete: 'DELETE', exp.Merge: 'MERGE'}
+    nodes = [(cte.alias_or_name, cte.this) for cte in parsed.find_all(exp.CTE) if type(cte.this) in kinds]
+    if type(parsed) in kinds:
+        nodes.append((None, parsed))
+
+    def used(node):
+        found = []
+        for literal in node.find_all(exp.Literal):
+            if literal.this in names and names[literal.this] not in found:
+                found.append(names[literal.this])
+        return found
+
+    def described(node, aliases, only):
+        sources = []
+        for column in node.find_all(exp.Column):
+            table = aliases.get(column.table) if column.table else only
+            source = f'{table}.{column.name}'
+            if table and column.name and column.name != '*' and source not in sources:
+                sources.append(source)
+        return {'parameters': used(node), 'sources': sources}
+
+    changes = []
+    for cte, node in nodes:
+        target = node.this.this if isinstance(node.this, exp.Schema) else node.this
+        if not isinstance(target, exp.Table):
+            continue
+        value = node.args.get('expression')
+        from_ = [sqltools.sqlglot_arg(node, 'from'), node.args.get('using')]
+        tables = [target] if not isinstance(node, exp.Insert) else []
+        for scope in [*from_, *(target.args.get('joins') or []), value]:
+            if isinstance(scope, exp.Expression) and not isinstance(scope, exp.Values):
+                tables += list(scope.find_all(exp.Table))
+        aliases = {}
+        for table in tables:
+            aliases.setdefault(table.alias_or_name, table.name)
+            aliases.setdefault(table.name, table.name)
+        only = tables[0].name if len({t.name for t in tables}) == 1 else None
+        pairs, rows = [], None
+        if isinstance(node, exp.Insert):
+            listed = [c.name for c in node.this.expressions] if isinstance(node.this, exp.Schema) else []
+            first = value
+            while isinstance(first, (exp.Union, exp.Subquery)):
+                first = first.this if isinstance(first, exp.Subquery) else first.left
+            if isinstance(first, exp.Values):
+                rows = len(first.expressions)
+                values = list(first.expressions[0].expressions) if rows else []
+            else:
+                values = [e.unalias() for e in first.expressions] if isinstance(first, exp.Select) else []
+                if node.args.get('by_name') and isinstance(first, exp.Select):  # DuckDB: matched by the result's names
+                    listed = [e.alias_or_name for e in first.expressions]
+            if any(isinstance(v, exp.Star) or (isinstance(v, exp.Column) and v.name == '*') for v in values):
+                values = []  # which column gets what depends on the table it reads
+            pairs = [(listed[i] if i < len(listed) else None, values[i] if i < len(values) else None)
+                     for i in range(max(len(listed), len(values)))]
+        elif isinstance(node, exp.Update):
+            for item in node.expressions:
+                if isinstance(item, exp.EQ) and isinstance(item.this, exp.Tuple) \
+                        and isinstance(item.expression, exp.Tuple):  # SET (a, b) = (1, 2)
+                    pairs += [(c.name, v) for c, v in zip(item.this.expressions, item.expression.expressions,
+                                                          strict=False)]
+                elif isinstance(item, exp.EQ):
+                    pairs.append((item.this.name or text(item.this), item.expression))
+        filters = []
+        where = node.args.get('where')
+        if where is not None:
+            filters = list(where.this.flatten()) if isinstance(where.this, exp.And) else [where.this]
+        conflict, returning = node.args.get('conflict'), node.args.get('returning')
+        changes.append({
+            'operation': kinds[type(node)], 'cte': cte, 'schema': target.db or None, 'table': target.name,
+            'columns': [{'name': name, 'value': None if v is None else text(v),
+                         **({'parameters': [], 'sources': []} if v is None else described(v, aliases, only))}
+                        for name, v in pairs],
+            'where': [{'text': text(f), **described(f, aliases, only)} for f in filters],
+            'conflict': {'text': text(conflict), 'parameters': used(conflict)} if conflict is not None else None,
+            'rows': rows, 'gives': _selected(returning) if returning is not None else []})
+    return changes
 
 
 def _clauses(parsed):

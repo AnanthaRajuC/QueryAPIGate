@@ -362,6 +362,8 @@ class SQLiteSteps(StepsScenarios, unittest.TestCase):
         self.assertEqual((contacts['writes'], contacts['for_each'], contacts['as']), ('INSERT', 'contacts', 'contact'))
         self.assertEqual([use['name'] for use in contacts['parameters']],
                          ['person.id', 'contact.kind', 'contact.detail'])
+        self.assertEqual([(c['name'], c['value']) for c in contacts['changes'][0]['columns']],
+                         [('person_id', ':person.id'), ('kind', ':contact.kind'), ('detail', ':contact.detail')])
         saved = next(step for step in flow['steps'] if step['name'] == 'saved')
         self.assertIsNone(saved['writes'])
         self.assertEqual(saved['gives'], ['contacts', 'full_name', 'id'])
@@ -769,6 +771,11 @@ class H2Steps(_ServerSteps, unittest.TestCase):
         self.assertEqual([(step['name'], step['writes']) for step in flow['steps']],
                          [('person', 'INSERT'), ('contacts', 'INSERT'), ('saved', None)])
         self.assertIn({'from': 'person', 'column': 'id', 'to': 'contacts'}, flow['links'])
+        person, contacts, saved = (step['changes'] for step in flow['steps'])  # what each writes is read all the same
+        self.assertEqual([(c['table'].lower(), c['gives']) for c in person], [('qag_steps_person', ['id'])])
+        self.assertEqual([(c['name'], c['value']) for c in contacts[0]['columns']],
+                         [('person_id', ':person.id'), ('kind', ':contact.kind'), ('detail', ':contact.detail')])
+        self.assertEqual(saved, [])
 
 
 class JdbcSteps(H2Steps):

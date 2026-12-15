@@ -1410,9 +1410,48 @@ SCHEMAS = {
                                     'error': _NULLABLE_STRING}}},
         },
     },
+    'QueryFlowChange': {
+        'type': 'object', 'required': ['operation', 'cte', 'schema', 'table', 'columns', 'where', 'conflict', 'rows',
+                                       'gives'],
+        'properties': {
+            'operation': {'type': 'string', 'description': 'INSERT, UPDATE, DELETE or MERGE.'},
+            'cte': {'type': 'string', 'nullable': True, 'description': "The CTE it is in; null for the statement's "
+                                                                       'own.'},
+            'schema': _NULLABLE_STRING,
+            'table': {'type': 'string', 'description': 'The table it changes.'},
+            'columns': {'type': 'array', 'description': 'Each column it sets, in order, and what it is set to.',
+                        'items': {'type': 'object', 'required': ['name', 'value', 'parameters', 'sources'],
+                                  'properties': {
+                                      'name': {'type': 'string', 'nullable': True,
+                                               'description': 'null for an INSERT that lists no columns.'},
+                                      'value': {'type': 'string', 'nullable': True,
+                                                'description': 'As written - :title, lower(:email), now() - or null '
+                                                               "when the SQL doesn't spell it out."},
+                                      'parameters': {'type': 'array', 'items': {'type': 'string'},
+                                                     'description': 'The parameters in it.'},
+                                      'sources': {'type': 'array', 'items': {'type': 'string'},
+                                                  'description': "The columns it reads, as table.column, or a CTE's "
+                                                                 '(p.id).'}}}},
+            'where': {'type': 'array', 'description': 'Which rows an UPDATE or DELETE changes: each condition of its '
+                                                      'filter. Empty when it has none - every row.',
+                      'items': {'type': 'object', 'required': ['text', 'parameters', 'sources'],
+                                'properties': {'text': {'type': 'string'},
+                                               'parameters': {'type': 'array', 'items': {'type': 'string'}},
+                                               'sources': {'type': 'array', 'items': {'type': 'string'}}}}},
+            'conflict': {'type': 'object', 'nullable': True, 'required': ['text', 'parameters'],
+                         'description': 'What an INSERT does when the row exists already, as written.',
+                         'properties': {'text': {'type': 'string'},
+                                        'parameters': {'type': 'array', 'items': {'type': 'string'}}}},
+            'rows': {'type': 'integer', 'nullable': True,
+                     'description': 'How many rows its VALUES lists - columns are those of the first; null without '
+                                    'VALUES.'},
+            'gives': {'type': 'array', 'items': {'type': 'string'},
+                      'description': 'The columns it gives back.'},
+        },
+    },
     'QueryFlow': {
         'type': 'object', 'required': ['tables', 'sources', 'joins', 'formatted', 'error', 'columns', 'parameters',
-                                       'outputs', 'ctes', 'reads', 'clauses'],
+                                       'outputs', 'ctes', 'reads', 'clauses', 'changes'],
         'properties': {
             'tables': {'type': 'array', 'items': {'type': 'string'},
                        'description': 'Every table name in the SQL, bare - CTE names included.'},
@@ -1446,7 +1485,8 @@ SCHEMAS = {
                                          'clause': {'type': 'string',
                                                     'description': "The clause it is in, by its SQL keyword in "
                                                                    "capitals: the filter's, HAVING, JOIN, LIMIT, "
-                                                                   "OFFSET, ORDER BY, GROUP BY or the result list's "
+                                                                   "OFFSET, ORDER BY, GROUP BY or the result list's; "
+                                                                   'in a write, VALUES, SET or ON CONFLICT '
                                                                    '(API.md lists them).'},
                                          'text': {'type': 'string',
                                                   'description': 'The condition it is in, as written: '
@@ -1474,6 +1514,11 @@ SCHEMAS = {
                         'description': 'Which clauses it has, each by its SQL keyword in capitals - a CTE (WITH), '
                                        'a subquery (SUBQUERY), a join, a filter, grouping, HAVING, a window, UNION, '
                                        'DISTINCT, sorting, LIMIT; API.md lists them.'},
+            'changes': {'type': 'array', 'description': "What a write does to data: one entry per INSERT, UPDATE, "
+                                                        "DELETE or MERGE, in the order they run - a writable CTE's "
+                                                        "before the statement's own. Empty for a read. Best effort, as "
+                                                        'the rest; read for H2 and JDBC connections too.',
+                        'items': _ref('QueryFlowChange')},
             'steps': {'type': 'array', 'description': 'A query with steps (ADR 0040): each step\'s own flow, in order. '
                                                       'The top level then lists every step\'s tables, and no joins '
                                                       'or detail of its own.',

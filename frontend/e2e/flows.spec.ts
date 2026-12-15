@@ -516,9 +516,10 @@ test('a query with steps: saved through the API, shown read-only, run with a JSO
     .getByRole('tablist', { name: 'SQL sections' })
     .getByRole('tab', { name: 'Query flow', exact: true })
     .click();
-  const lanes = page.getByRole('list', { name: 'Steps, in the order they run' });
-  await expect(lanes.getByRole('listitem', { name: 'Step 1: film' })).toContainText('id → labels');
-  await expect(lanes.getByRole('listitem', { name: 'Step 2: labels' })).toContainText(':film.id ← film');
+  const steps = page.getByRole('region', { name: 'Steps, in one transaction' });
+  await expect(steps.getByRole('listitem', { name: 'Step 1: film' })).toContainText('film_id = :film_id');
+  await expect(steps.getByRole('listitem', { name: 'Step 2: labels' })).toContainText(':film.id');
+  await expect(page.locator('.wf-loop')).toHaveCount(1); // the film's id, taken by the second step
 
   await page.getByRole('tab', { name: 'Run', exact: true }).click();
   await page.getByLabel('film_id').fill('1');

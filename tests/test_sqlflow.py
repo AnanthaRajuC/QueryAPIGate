@@ -154,8 +154,79 @@ class DescribeFlowTests(unittest.TestCase):
             with self.subTest(dialect=dialect):
                 flow = sqlflow.describe_flow(sql, dialect)
                 self.assertIsNotNone(flow['error'])
-                for part in ('columns', 'parameters', 'outputs', 'ctes', 'reads', 'clauses'):
+                for part in ('columns', 'parameters', 'outputs', 'ctes', 'reads', 'clauses', 'changes'):
                     self.assertEqual(flow[part], [])
+
+    def changes(self, sql, dialect='postgres'):
+        return sqlflow.describe_flow(sql, dialect)['changes']
+
+    def test_an_insert_says_what_goes_into_each_column(self):
+        sql = ("INSERT INTO crm.customer (id, email, country) VALUES (:id, lower(:email), 'India') "
+               'ON CONFLICT (id) DO UPDATE SET email = :email RETURNING id')
+        for dialect in ('postgres', 'sqlite', 'duckdb'):
+            with self.subTest(dialect=dialect):
+                self.assertEqual(self.changes(sql, dialect), [{
+                    'operation': 'INSERT', 'cte': None, 'schema': 'crm', 'table': 'customer',
+                    'rows': 1, 'gives': ['id'],
+                    'columns': [{'name': 'id', 'value': ':id', 'parameters': ['id'], 'sources': []},
+                                {'name': 'email', 'value': 'LOWER(:email)', 'parameters': ['email'], 'sources': []},
+                                {'name': 'country', 'value': "'India'", 'parameters': [], 'sources': []}],
+                    'where': [],
+                    'conflict': {'text': 'ON CONFLICT(id) DO UPDATE SET email = :email', 'parameters': ['email']}}])
+        self.assertEqual({(p['name'], p['clause']) for p in sqlflow.describe_flow(sql, 'postgres')['parameters']},
+                         {('id', 'VALUES'), ('email', 'VALUES'), ('email', 'ON CONFLICT')})
+
+    def test_an_insert_from_a_select_traces_each_column(self):
+        change, = self.changes('INSERT INTO tag (name, n) SELECT f.category || :suffix, minutes FROM film f')
+        self.assertEqual([(c['name'], c['value'], c['parameters'], c['sources']) for c in change['columns']],
+                         [('name', 'f.category || :suffix', ['suffix'], ['film.category']),
+                          ('n', 'minutes', [], ['film.minutes'])])
+        self.assertIsNone(change['rows'])
+
+    def test_an_insert_that_names_no_columns_or_copies_every_one(self):
+        change, = self.changes('INSERT INTO t VALUES (:a, 1), (:b, 2)')
+        self.assertEqual([(c['name'], c['value']) for c in change['columns']], [(None, ':a'), (None, '1')])
+        self.assertEqual(change['rows'], 2)
+        change, = self.changes('INSERT INTO t (a) SELECT * FROM u')
+        self.assertEqual(change['columns'], [{'name': 'a', 'value': None, 'parameters': [], 'sources': []}])
+
+    def test_an_update_and_a_delete_say_which_rows(self):
+        change, = self.changes('UPDATE film SET (a, b) = (:a, 2), n = n + :n FROM shop '
+                               'WHERE film.shop = shop.id AND (shop.x = :x OR shop.y = 1)')
+        self.assertEqual([(c['name'], c['value'], c['parameters']) for c in change['columns']],
+                         [('a', ':a', ['a']), ('b', '2', []), ('n', 'n + :n', ['n'])])
+        self.assertEqual([(w['text'], w['parameters']) for w in change['where']],
+                         [('film.shop = shop.id', []), ('shop.x = :x OR shop.y = 1', ['x'])])
+        change, = self.changes('DELETE FROM film WHERE id = :id', 'mysql')
+        self.assertEqual((change['operation'], change['where']),
+                         ('DELETE', [{'text': 'id = :id', 'parameters': ['id'], 'sources': ['film.id']}]))
+        self.assertEqual(self.changes('DELETE FROM film')[0]['where'], [])  # every row
+
+    def test_a_writable_cte_comes_before_the_statement_that_reads_it(self):
+        first, second = self.changes('WITH p AS (INSERT INTO person (name) VALUES (:name) RETURNING id) '
+                                     "INSERT INTO contact (person_id, kind) SELECT p.id, 'phone' FROM p")
+        self.assertEqual((first['cte'], first['table'], first['gives']), ('p', 'person', ['id']))
+        self.assertEqual((second['cte'], second['columns'][0]['sources']), (None, ['p.id']))
+        only, = self.changes('WITH p AS (INSERT INTO person (name) VALUES (:name) RETURNING id) SELECT id FROM p')
+        self.assertEqual(only['cte'], 'p')
+
+    def test_changes_are_read_where_the_rest_is_not(self):
+        flow = sqlflow.describe_flow('SELECT id FROM FINAL TABLE (INSERT INTO t (n) VALUES (:n))', 'h2')
+        self.assertIsNotNone(flow['error'])
+        change, = flow['changes']
+        self.assertEqual((change['table'], change['columns'][0]['parameters'], change['gives']), ('t', ['n'], ['id']))
+        change, = self.changes('INSERT INTO t (n) OUTPUT INSERTED.id VALUES (:n)', 'jdbc')  # SQL Server
+        self.assertEqual((change['table'], change['gives']), ('t', ['id']))
+        self.assertEqual(self.changes('MERGE INTO t VALUES ((', 'jdbc'), [])
+
+    def test_a_steps_changes_name_its_values_as_written(self):
+        flow = sqlflow.describe_steps([
+            {'name': 'person', 'sql': 'INSERT INTO person (name) VALUES (:name) RETURNING id'},
+            {'name': 'contacts', 'for_each': 'contacts', 'as': 'c',
+             'sql': 'INSERT INTO contact (person_id, kind) VALUES (:person.id, upper(:c.kind))'}], 'sqlite')
+        self.assertEqual([(c['name'], c['value'], c['parameters']) for c in flow['steps'][1]['changes'][0]['columns']],
+                         [('person_id', ':person.id', ['person.id']), ('kind', 'UPPER(:c.kind)', ['c.kind'])])
+        self.assertEqual(flow['changes'], [])  # the top level has no detail of its own
 
     def test_one_part_that_fails_leaves_the_rest(self):
         with mock.patch.object(sqlflow, '_outputs', side_effect=RecursionError):
