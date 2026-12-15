@@ -1,0 +1,1 @@
+--8<-- "documentation/adr/0043-review-before-publish.md"

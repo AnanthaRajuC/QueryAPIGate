@@ -61,10 +61,45 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ## [Unreleased]
 
+### Added
+
+- **Reports in Apache Superset:** a guide,
+  [Build reports in Superset](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/how-to/72-build-reports-in-superset.md),
+  and the example it runs, `deploy/superset`: Superset reads saved queries through DuckDB as Parquet, for charts,
+  dashboards whose filters become the API's parameters, and scheduled emails, with a read-only key and no database
+  password. The Console's Integrations has a card for it under Delivery, and **Connect an app** writes the dataset's
+  SQL for any published query that only reads.
+
 ### Changed
 
 - **CI:** the upgrade fixtures from 0.60.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.60.0.
+- **Query flow of an API that writes** (Console, a query's SQL and Access tabs) is drawn anew, for a query with steps
+  and for one statement: what the call sends, each value and its type, a list apart with its items' fields; each
+  statement in the order it runs, the table it changes and a row for every column with the value that goes in, its
+  conditions and what it does when the row exists; and what the call gets back. A line joins each value to the columns
+  it goes into, and a new id loops from the step that made it to those that use it. Statements stand one under
+  another, so steps no longer run off the panel. An `UPDATE` or `DELETE` with no condition says it changes every row.
+  A single write was drawn as a read of the table it writes, and a step listed the values it takes but not where they
+  go. Behind it, `GET /api/v1/queries/{name}/versions/{n}/flow` answers `changes`, for H2 and JDBC connections too,
+  and names a written parameter's clause `VALUES`, `SET` or `ON CONFLICT` (it said `SELECT`).
+- **The data plane** is built with rustls 0.23.49 (from 0.23.46). Its own TLS to databases stays on *ring*.
+
+### Fixed
+
+- **A draft passed over for a newer version stays a draft.** With version 1 published, version 2 saved as a draft and
+  version 3 published, any key that may run the query could run version 2 with `?version=2`, though it was never
+  published; and deleting version 3 put version 2 live. The store now records when each version is first published
+  (schema 26, one nullable column). A version that never was answers callers `404 version_not_found`, shows as `draft`
+  in `/api/v1` and the Console, and is never what deleting the published version falls back to. Versions saved before
+  the upgrade can't be told apart, so those older than the published one stay runnable: **delete any no caller should
+  reach.**
+- **Insert a row** and **A record and its children** (Console, API, Templates) gave a new row's key back with
+  `RETURNING` on SQLite, which SQLite before 3.35 - Red Hat Enterprise Linux 9's, say - can't run. They now insert the
+  row, then read it by `last_insert_rowid()` in the same transaction, which every version runs, so an API made on one
+  server works on another with an older SQLite. APIs saved from them before keep their steps.
+- The benchmark scripts `run.py`, `latency.py`, `pooling.py` and `caching.py` start again: they wrote their connection
+  to a file the server no longer reads, and now create it through the Management API.
 
 ## [0.60.0] - 2026-12-15
 

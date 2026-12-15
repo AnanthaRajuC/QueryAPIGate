@@ -342,23 +342,28 @@ An AI agent's insert over MCP has its own `idempotency_key` argument ([MCP.md](M
 ### Drafts and publishing
 
 Every saved query has at most one **published** version: the one `/q/<name>` runs, and the one the catalog,
-`/openapi.json`, MCP tools, Postman and bundle exports describe. A version newer than the published one is a
-**draft**, and so is every version of a query with nothing published. A query with nothing published isn't served
-at all: `/q/<name>` answers 404.
+`/openapi.json`, MCP tools, Postman and bundle exports describe. A version that was never published is a
+**draft**, also once a newer one is published over it. So is a version newer than the published one (after a
+rollback), and every version of a query with nothing published. A query with nothing published isn't served at all:
+`/q/<name>` answers 404.
 
 - **Drafts are invisible to callers.** Only the admin key can run one, and only by asking for it by number
   (`?version=3`), to test it before publishing. For any other key, a draft's number answers the same 404 as a
   version that never existed.
-- **Older versions stay runnable** with `?version=`, as before: each was live once.
+- **Older versions that were live stay runnable** with `?version=`.
 - **A new version is a draft unless saved with `"publish": true`.** The Management API also publishes,
   unpublishes and rolls back to any earlier version. `queryapigate collection import` and `examples load` publish
   what they save.
-- **Deleting the published version** falls back to the newest version older than it, never to a draft. With none
-  older, the query is left unpublished.
+- **Deleting the published version** falls back to the newest older version that was live, never to a draft. With
+  none, the query is left unpublished.
 - `GET /api/v1/queries` shows each query's `published_version` (`null` when nothing is published).
 
 Stores created before this (schema 3 and older) are upgraded on first start with every query published at its
 newest version, so nothing a caller sees changes.
+
+Until 0.60 the store didn't record which versions had been live, and a draft that a newer version was published over
+could be run with `?version=`. Upgrading can't tell such a draft from a version that was live, so every version older
+than the published one counts as having been live then. Delete the ones no caller should reach.
 
 `POST /execute_sql_from_file` and `POST /execute_sql_with_parameters_from_file`, which ran a saved query named in
 the body, were deprecated in 0.14 and removed in 0.15 - use `/q/{name}`.
@@ -545,7 +550,7 @@ tag.
 | `DELETE /api/v1/queries/{name}/versions/{n}` | Delete one version; see [Drafts and publishing](#drafts-and-publishing) for what happens to the published one. |
 | `POST /api/v1/queries/{name}/publish` | `{"version": n}`: publish a draft, or an older version to roll back. |
 | `POST /api/v1/queries/{name}/unpublish` | Stop serving it; every version is kept. |
-| `GET /api/v1/queries/{name}/versions/{version}/flow` | The tables and joins the version's SQL touches, and the SQL formatted. `sources` lists the real tables it reads (no CTEs), each with the `schema` (or database) and `catalog` it's named with - `null` where the SQL leaves that to the connection; each join's `left` is the table its condition joins to. And what it does with them: `columns` (the columns read from each table), `parameters` (where each bound parameter is used: its clause and the condition, as written), `outputs` (each result column traced to the `table.column`s it comes from, or the `expression` computing it), `ctes` (each with what it reads), `reads` (what the statement reads outside its CTEs) and `clauses` (WITH, SUBQUERY, JOIN, WHERE, GROUP BY, HAVING, WINDOW, UNION, DISTINCT, ORDER BY, LIMIT). Best effort: a query that can't be analyzed (Mongo, an unsupported dialect, a parse failure) has an `error` and no tables; a part that can't be told is empty. |
+| `GET /api/v1/queries/{name}/versions/{version}/flow` | The tables and joins the version's SQL touches, and the SQL formatted. `sources` lists the real tables it reads (no CTEs), each with the `schema` (or database) and `catalog` it's named with - `null` where the SQL leaves that to the connection; each join's `left` is the table its condition joins to. And what it does with them: `columns` (the columns read from each table), `parameters` (where each bound parameter is used: its clause and the condition, as written), `outputs` (each result column traced to the `table.column`s it comes from, or the `expression` computing it), `ctes` (each with what it reads), `reads` (what the statement reads outside its CTEs), `clauses` (WITH, SUBQUERY, JOIN, WHERE, GROUP BY, HAVING, WINDOW, UNION, DISTINCT, ORDER BY, LIMIT) and `changes`: what a write does, one entry per INSERT, UPDATE, DELETE or MERGE (a writable CTE's first) - its `operation` and `table`, each column it sets with the `value`, `parameters` and source columns that go in, each condition of its `where`, its `conflict` clause, and what it `gives` back. In a write, a parameter's clause is VALUES, SET or ON CONFLICT where it isn't a filter. Best effort: a query that can't be analyzed (Mongo, an unsupported dialect, a parse failure) has an `error` and no tables; a part that can't be told is empty. `changes` is read for H2 and JDBC connections too. |
 | `GET /api/v1/queries/{name}/history` | Its runs, newest first. Paged with `limit` and `cursor` (`next_cursor` in the response); filters `version`, `status`, `key`, `since`, `until`. A run of a version with `record_parameters` on carries `parameters`, the values it was bound with (text cut at 200 characters); no run keeps them otherwise ([Data protection](DATA_PROTECTION.md)). |
 | `GET /api/v1/queries/{name}/stats` | Its figures from every run counted, by the hour: `runs`, `errors`, `avg_duration_ms`, `max_duration_ms`, `avg_rows` (per successful run), `last_run_at`, `days` (runs and errors per day, in the server's time zone), `last_24_hours`, and `since`, the first hour counted. `version` for one version; every version without it. History keeps each version's newest runs (`QUERYAPIGATE_HISTORY_LIMIT`, 50) or a sample of them (`QUERYAPIGATE_HISTORY_SAMPLE_RATE`), so totals are read here, not from it: every run is counted, sampled out or not, served by Python or a data plane. Kept 400 days; counting starts at the upgrade to 0.55, from the runs history held then. |
 | `GET /api/v1/queries/{name}/metrics` | Its figures over `window` - `24h` (the default), `7d`, `30d` or `90d` - what the Console's Metrics tab draws: a `summary` (`runs`, `errors`, `availability` in percent, `avg_ms`, `max_ms`, `p50`, `p75`, `p90`, `p95`, `p99`, `avg_rows`, `rows`), a `series` with every hour (24h, 7d) or day (30d, 90d) of the window - `at`, its start on the server's clock, and the same figures - `versions` (runs a point of each version, with every version), the top 20 `callers` and `other_callers`, and `sources`: runs by the door they came through (`rest`, `mcp`, `export`, `dataplane`). Percentiles are read from latency buckets - within a quarter of the true value, never above `max_ms`. `detail_since` is the first hour with latency and callers: hours counted before the upgrade to schema 24 have totals only. `version` for one version; every version without it. |
@@ -2560,8 +2565,8 @@ In every case nothing is changed.
 - **On H2 and JDBC connections** autocommit is off for the call's transaction. A generic `jdbc` connection sends a
   `for_each` step's items one by one - Oracle, say, has no multi-row `VALUES` - and, as for any of its statements,
   holds them to no time limit of its own: the call stops between steps once the limit has passed. Agents can't write
-  through them over MCP (as for one statement), and their plans aren't checked; Query flow lists their steps, what
-  each writes and the links between them, without the SQL analysis. Tested on H2, and on SQL Server 2022 through
+  through them over MCP (as for one statement), and their plans aren't checked; Query flow shows what each step writes,
+  column by column, and the links between them, but not what a reading step does with its tables. Tested on H2, and on SQL Server 2022 through
   Microsoft's JDBC driver.
 - **Isolation** is the database's default (READ COMMITTED on PostgreSQL, REPEATABLE READ on MySQL). On SQLite, a
   steps transaction checks foreign keys (`PRAGMA foreign_keys=ON`), which SQLite otherwise leaves off. MySQL enforces a
@@ -2582,13 +2587,15 @@ In every case nothing is changed.
   `max_affected_rows` is refused. The write request has `steps` in place of `sql`, and `rows_affected` is every
   writing step's rows together.
 - **Query flow** (`GET /api/v1/queries/{name}/versions/{version}/flow`) has each step's own flow under `steps` - with
-  `writes`, `for_each`, `as` and `gives` (the columns it gives back) - and `links`: each `:step.column` a later step
+  `writes`, `for_each`, `as`, `gives` (the columns it gives back) and `changes` (what goes into each column, the
+  values named as written) - and `links`: each `:step.column` a later step
   takes. **Plan check** (`POST .../plan`) explains each step that reads as the call runs it, a value from an earlier
   step or an item bound to `'1'`; a step that writes isn't checked, and when every step writes it is `not_checked`.
 - **The Console** edits steps in New API and New version (What it runs: One statement or Steps): a card per step, and
   under each the values it uses, linked to the earlier step or the list they come from. The SQL tab shows them
-  read-only, the Query flow a lane per step, the Query plan each step's check; the Run tab calls it with a JSON body (a
-  list of objects as a JSON array), and Approvals shows a write request's steps.
+  read-only, the Query flow which value goes into which column of which table, step by step, the Query plan each step's
+  check; the Run tab calls it with a JSON body (a list of objects as a JSON array), and Approvals shows a write
+  request's steps.
 
 A walkthrough: [Save a record and its children in one call](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/how-to/71-save-a-record-and-its-children-in-one-call.md).
 

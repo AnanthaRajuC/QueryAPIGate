@@ -198,6 +198,34 @@ describe('Integrations', () => {
       );
     });
 
+    it('gives Superset a query to read, opened from its card', async () => {
+      fakeBackend(
+        appRoutes({
+          'GET /api/v1/queries/rentals': () => ({
+            ...FILMS,
+            ...summary('rentals', 2, 2),
+            versions: [
+              version(2, 'published', { sql: 'DELETE FROM rental', placeholders: [], parameters: {} }),
+            ],
+          }),
+        }),
+      );
+      renderAt('/integrations/delivery');
+      await userEvent.click(await screen.findByRole('button', { name: 'Connect: Apache Superset' }));
+      const card = within(await screen.findByRole('article', { name: 'Apache Superset' }));
+      expect(await card.findByLabelText('Superset dataset')).toHaveTextContent(
+        `SELECT * FROM read_parquet( '${window.location.origin}/q/films?stream=true&format=parquet&film_id=1')`,
+      );
+      expect(card.getByRole('link', { name: /guide/ })).toHaveAttribute(
+        'href',
+        expect.stringContaining('how-to/72-build-reports-in-superset.md'),
+      );
+      // one that writes can't be a dataset
+      await userEvent.selectOptions(screen.getByLabelText('Query'), 'rentals');
+      expect(await card.findByText(/Pick one that only reads/)).toBeInTheDocument();
+      expect(card.queryByLabelText('Superset dataset')).toBeNull();
+    });
+
     it("shows a developer only what's theirs", async () => {
       fakeBackend({
         ...appRoutes({

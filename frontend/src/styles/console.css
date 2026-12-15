@@ -1623,6 +1623,9 @@ body.side-collapsed .side-toggle-icon i {
   border-radius: 8px;
   background: var(--surface);
 }
+.ca-card.asked {
+  border-color: var(--accent);
+}
 .ca-card .ig-head {
   flex-wrap: wrap;
 }
@@ -6928,81 +6931,164 @@ table.agent-calls td {
   font-size: 12px;
   color: var(--ink-2);
 }
-/* Query flow for a query with steps (ADR 0040): a lane per step, in order */
-.steps-flow {
-  display: flex;
-  gap: 10px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  overflow-x: auto;
-}
-.steps-flow > li {
-  position: relative;
-  flex: 1 0 200px;
-  max-width: 320px;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface);
-  transition: opacity 0.15s;
-}
-.steps-flow > li + li::before {
-  content: '→';
-  position: absolute;
-  left: -10px;
-  top: 12px;
-  width: 10px;
-  text-align: center;
-  color: var(--ink-3);
-}
-.steps-flow > li.lit {
-  border-color: var(--accent);
-}
-.steps-flow > li.dim {
-  opacity: 0.45;
-}
-.steps-flow-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 6px;
-}
-.steps-flow-n {
-  display: inline-grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 11px;
-  font-weight: 600;
-}
 .tag.warn-tag {
   border-color: var(--warn);
   color: var(--warn);
   background: transparent;
 }
-.steps-flow-facts {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 4px 8px;
-  margin: 8px 0 0;
-  font-size: 12px;
+
+/* Query flow for an API that writes or runs steps (writeFlow.tsx): what the call sends, each statement with a row per
+   column it sets, and what the call gets back. Lines join rows, a new id's looping down the statements' right. */
+.wf {
+  position: relative;
+  overflow-x: auto;
+  padding: 2px 2px 6px;
 }
-.steps-flow-facts dt {
-  color: var(--ink-3);
+.wf-cols {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  gap: 28px;
+  align-items: flex-start;
 }
-.steps-flow-facts dd {
+.wf-in {
+  flex: 0 1 190px;
+  min-width: 132px;
+}
+.wf-statements {
+  flex: 1 1 260px;
+  min-width: 216px;
+  max-width: 460px;
+}
+.wf-out {
+  flex: 0 1 190px;
+  min-width: 120px;
+}
+/* beside the last step, when that is the one that answers */
+.wf-out.last {
+  align-self: flex-end;
+}
+.wf-in .qf-lane-body,
+.wf-statements .qf-lane-body,
+.wf-out .qf-lane-body {
+  justify-content: flex-start;
+  gap: 12px;
+}
+.wf-tx {
+  padding: 8px 26px 10px 10px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 10px;
+}
+.wf-tx .qf-lane-body {
+  gap: 10px;
+}
+.wf-tx-h {
+  margin-bottom: 8px;
+  font-size: 11.5px;
+  color: var(--ink-2);
+}
+.wf-alone {
+  padding-right: 16px;
+}
+.wf-box {
+  padding: 0 0 4px;
+}
+.wf-head {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 4px 6px;
+  align-items: center;
+  padding: 7px 9px 6px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.wf-head .qf-sub {
+  flex-basis: 100%;
   margin: 0;
 }
-.tag.step-take.step,
-.tag.step-give {
-  border-color: var(--accent);
+.wf-n {
+  display: inline-grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: color-mix(in oklab, var(--lane) 16%, transparent);
+  color: var(--lane);
+  font: 600 10.5px var(--sans);
+}
+.wf-verb {
+  font: 700 10px var(--sans);
+  letter-spacing: 0.05em;
+  color: var(--lane);
+}
+.wf-insert {
+  --lane: var(--accent);
+}
+.wf-update,
+.wf-merge,
+.wf-other {
+  --lane: var(--warn);
+}
+.wf-delete {
+  --lane: var(--danger);
+}
+.wf-read {
+  --lane: light-dark(oklch(0.56 0.12 230), oklch(0.76 0.11 230));
+}
+.wf-warn {
+  flex-basis: 100%;
+  font-size: 11.5px;
+  color: var(--danger);
+}
+.wf-rows {
+  margin: 0;
+  padding: 3px 0 0;
+  list-style: none;
+}
+.wf-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 2px 9px 2px 12px;
+  font: 11.5px var(--mono);
+  transition:
+    opacity 0.12s,
+    background 0.12s;
+}
+.wf-row > span {
+  overflow-wrap: anywhere;
+}
+.wf-value {
+  color: var(--ink-3);
+}
+.wf-row.linked .wf-value {
   color: var(--accent);
+}
+.wf-row.clause {
+  justify-content: flex-start;
+}
+.wf-row.clause .wf-value {
+  color: var(--ink-2);
+}
+.wf-row .qf-type {
+  align-self: center;
+}
+.wf-row.on {
+  background: color-mix(in oklab, var(--lane, var(--accent)) 14%, transparent);
+}
+.wf-row.dim {
+  opacity: 0.38;
+}
+.wf-gives {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.wf-gives > .qf-kicker {
+  padding: 0 9px 0 12px;
+}
+.wf-opt {
+  color: var(--ink-3);
+  font: 10.5px var(--sans);
 }

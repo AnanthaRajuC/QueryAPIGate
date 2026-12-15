@@ -544,3 +544,7 @@ Two limits:
 - **Upgrade one minor version at a time** (0.15 -> 0.16, not 0.15 -> 0.17) when rolling: the guarantee is about the
   release just before. A release that can't keep it says so under **Breaking** in its changelog entry, and then all
   instances must be stopped before the first one starts on it.
+
+While an instance still runs 0.60 or older, publish from an upgraded one: from schema 26 the store records which
+versions have been live, and the older release doesn't. Two versions published in a row from it would leave the first
+one a draft, so `?version=` answers 404 for it until it's published again.

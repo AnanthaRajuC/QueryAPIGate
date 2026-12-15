@@ -22,12 +22,13 @@ import { SetupForm } from './SetupForm';
 // The search looks in every tab. A role sees the buttons it may use; the integrations set in the server's environment,
 // only who may read its settings.
 
-const NEEDS: Record<Action['type'], string> = {
+const NEEDS: Record<Action['type'], string | null> = {
   connection: 'connections.write',
   destination: 'destinations.write',
   cdc: 'connections.write',
   webhook: 'webhooks.write',
   mcp: 'observe',
+  app: null, // Connect an app is everyone's
   setup: 'settings.read',
 };
 
@@ -94,6 +95,9 @@ export function IntegrationsPage() {
         navigate(`/integrations/agents?client=${action.client}`);
         document.getElementById('agent-connect')?.scrollIntoView?.({ block: 'nearest' });
         return;
+      case 'app': // Connect an app, at this one's card
+        setQ('');
+        return navigate(`/integrations/app#${action.card}`);
       case 'setup':
         return openDrawer({
           title: `Set up ${item.name}`,
@@ -131,7 +135,10 @@ export function IntegrationsPage() {
 
   const card = (item: Integration) => {
     const connected = list.filter((c) => c.item.id === item.id);
-    const actions = item.actions.filter((a) => can(NEEDS[a.type]));
+    const actions = item.actions.filter((a) => {
+      const needs = NEEDS[a.type];
+      return needs === null || can(needs);
+    });
     return (
       <article
         key={item.id}

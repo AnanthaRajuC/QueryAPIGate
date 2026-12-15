@@ -1,0 +1,1 @@
+--8<-- "documentation/adr/0042-record-ingest-to-object-storage.md"

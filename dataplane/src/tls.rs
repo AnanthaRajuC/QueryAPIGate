@@ -293,6 +293,9 @@ pub fn mysql(details: &Map<String, Json>) -> Result<MyTls, String> {
 // Verifying as libpq verifies
 // --------------------------------------------------------------------------------------
 
+/// *ring*, as sqlx, redis and clickhouse use here too. rustls 0.23.48 deprecates it for having no post-quantum key
+/// exchange; moving to aws-lc-rs changes the crypto library under every TLS connection, so it is a change of its own.
+#[allow(deprecated)]
 fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }

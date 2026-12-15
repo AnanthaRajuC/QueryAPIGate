@@ -1,6 +1,6 @@
 // What QueryAPIGate connects to, as the Integrations screen lists it. Each entry says how it is connected:
 //  - with a form the Console already has (a connection, a destination, a CDC source, a webhook), opened filled in;
-//  - by pointing an AI client at the MCP server: what to paste into it;
+//  - by pointing an AI client at the MCP server, or a reporting tool at a saved query: what to paste into it;
 //  - by server settings - environment variables, read at startup. The Console can't set those (they hold what would let
 //    an administrator redirect sign-in or the audit log), so it builds the lines to add to the deployment.
 
@@ -29,6 +29,8 @@ export type Action =
   | { type: 'cdc' }
   | { type: 'webhook' }
   | { type: 'mcp'; client: 'claude' | 'cursor' | 'vscode' | 'other' }
+  /** A card of Connect an app, which has what to paste (ConnectApp.tsx). */
+  | { type: 'app'; card: 'superset' }
   | { type: 'setup'; fields: SetupField[]; note?: string; after?: string };
 
 export interface Integration {
@@ -66,6 +68,9 @@ export interface Category {
   /** Sub-tabs by section - All, then one a section - at /integrations/<id>/<section id>. */
   kinds?: boolean;
 }
+
+/** Superset's guide: its card here, and the one on Connect an app. */
+export const SUPERSET_DOC = 'how-to/72-build-reports-in-superset.md';
 
 const CACHE_DOC = 'documentation/INSTALLATION_AND_SETUP.md#shared-response-cache-redis';
 /** A Redis-compatible server for the response cache and shared rate limits: an instance you run already, named by
@@ -410,7 +415,7 @@ export const CATALOG: Category[] = [
   {
     id: 'delivery',
     title: 'Delivery',
-    line: 'Saved query results delivered as files, on a schedule or on demand.',
+    line: 'Saved query results delivered as files, on a schedule or on demand, or read by a reporting tool.',
     sections: [
       {
         title: 'Files',
@@ -422,6 +427,20 @@ export const CATALOG: Category[] = [
             also: 'destination bucket s3 gcs r2 minio schedule partner',
             doc: 'how-to/44-deliver-a-daily-file-to-a-partners-bucket.md',
             actions: [{ type: 'destination' }],
+          },
+        ],
+      },
+      {
+        title: 'Reports and dashboards',
+        items: [
+          {
+            id: 'superset',
+            name: 'Apache Superset',
+            logo: 'apachesuperset',
+            line: 'Charts, dashboards and emailed reports that read your saved queries.',
+            also: 'bi reporting charts dashboard duckdb parquet preset',
+            doc: SUPERSET_DOC,
+            actions: [{ type: 'app', card: 'superset' }],
           },
         ],
       },

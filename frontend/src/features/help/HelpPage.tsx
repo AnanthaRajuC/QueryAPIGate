@@ -459,6 +459,12 @@ const DOCS = [
     path: 'how-to/71-save-a-record-and-its-children-in-one-call.md',
     group: 'How-to guides',
   },
+  {
+    id: 'howto-72',
+    title: 'Build reports in Superset',
+    path: 'how-to/72-build-reports-in-superset.md',
+    group: 'How-to guides',
+  },
 ];
 
 type Doc = (typeof DOCS)[number];

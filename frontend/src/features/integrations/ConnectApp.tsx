@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Link, useLocation, useSearchParams } from 'react-router';
 
 import { useAllQueries, useCan } from '@/app/data';
 import { Field, Loading, copyText, useFeedback } from '@/app/feedback';
@@ -12,12 +12,14 @@ import {
   curlSnippet,
   languageSnippet,
   openApiSnippet,
+  parquetSnippet,
   prometheusSnippet,
   type Language,
 } from './callSnippet';
+import { REPO, SUPERSET_DOC } from './catalog';
 import { Logo } from './Logo';
 
-// Integrations > Connect an app: how an application, Postman or Prometheus reaches this server - what to paste, for its
+// Integrations > Connect an app: how an application, Postman, Superset or Prometheus reaches this server - what to paste, for its
 // address and one of its published queries. An AI agent's is on the AI agents tab (AgentConnect), with the clients.
 // The other tabs are the other way round: what this server reaches.
 
@@ -156,6 +158,26 @@ export function ConnectApp({ settings }: { settings: Setting[] }) {
           >
             <Snippet what="OpenAPI commands" text={openApiSnippet(address)} />
           </Card>
+          <Card
+            id="superset"
+            title="Apache Superset"
+            logo="apachesuperset"
+            line={
+              <>
+                Superset reads a saved query through DuckDB, as a dataset for charts, dashboards and reports.{' '}
+                <a href={`${REPO}/${SUPERSET_DOC}`} target="_blank" rel="noreferrer">
+                  Set up Superset with the guide
+                </a>{' '}
+                first: that gives it the key, and keeps DuckDB from reading anything else.
+              </>
+            }
+          >
+            {!call ? null : version!.steps || call.method === 'POST' ? (
+              <p className="ig-line">This query writes or runs steps. Pick one that only reads.</p>
+            ) : (
+              <Snippet what="Superset dataset" text={parquetSnippet(call)} />
+            )}
+          </Card>
           {token && (
             <Card
               title="Prometheus"
@@ -190,20 +212,29 @@ function parseBase(text: string): URL | null {
 }
 
 function Card({
+  id,
   title,
   logo,
   line,
   choice,
   children,
 }: {
+  /** What a link to it names: /integrations/app#superset. */
+  id?: string;
   title: string;
   logo: string;
   line: ReactNode;
   choice?: ReactNode;
   children: ReactNode;
 }) {
+  const { hash } = useLocation();
+  const asked = id !== undefined && hash === `#${id}`;
+  const card = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (asked) card.current?.scrollIntoView?.({ block: 'center' });
+  }, [asked]);
   return (
-    <article className="ca-card" aria-label={title}>
+    <article id={id} ref={card} className={asked ? 'ca-card asked' : 'ca-card'} aria-label={title}>
       <div className="ig-head">
         <Logo name={title} logo={logo} />
         <h3>{title}</h3>

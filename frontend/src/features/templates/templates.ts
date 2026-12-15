@@ -501,8 +501,9 @@ export function removeJoin(base: Table, c: Choices, alias: string): Choices {
 const STEPS_DIALECTS = new Set(['postgres', 'mysql', 'sqlite', 'duckdb', 'h2', 'jdbc']);
 const NO_STEPS =
   'Inserts run as steps, on PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, H2 and JDBC connections - not on this one.';
-/** Those that give an inserted row's columns back with RETURNING. */
-const RETURNING = new Set(['postgres', 'sqlite', 'duckdb']);
+/** Those that give an inserted row's columns back with RETURNING. SQLite does from 3.35 only (RHEL 9 has 3.34), and a
+ * saved API may move to a server with an older one, so its rows are read back by last_insert_rowid() on any version. */
+const RETURNING = new Set(['postgres', 'duckdb']);
 /** Writes are off on a server until this is on - and a key needs write access too. */
 const WRITES: Need[] = [{ env: 'QUERYAPIGATE_ALLOW_WRITES', what: 'Writes' }];
 /** Items a list of rows takes at most in one call. */
@@ -551,9 +552,20 @@ const insertSql = (dialect: string | undefined, table: Table, columns: string[],
     `VALUES (${values.join(', ')})`,
   );
 
+/** Whether the caller gives the whole key, so the new row can be found by it. SQLite makes a key left null (`id INTEGER
+ * PRIMARY KEY` takes one), so there it must be NOT NULL too - as it always is in a table WITHOUT ROWID. */
+function keyGiven(dialect: string | undefined, table: Table, columns: string[]) {
+  const pk = table.columns.filter((c) => c.primary_key);
+  return (
+    pk.length > 0 &&
+    pk.every((c) => columns.includes(c.name) && (dialect !== 'sqlite' || c.nullable === false))
+  );
+}
+
 /** Steps that insert one row and give back its `back` columns, the way the database does - RETURNING, FINAL TABLE,
- * or LAST_INSERT_ID() and a read in the same transaction - as one row of the step `name`. `back` is null when this
- * connection can't give them back: no key to find the row by, or a JDBC database the template can't tell. */
+ * or LAST_INSERT_ID() / last_insert_rowid() and a read in the same transaction - as one row of the step `name`.
+ * `back` is null when this connection can't give them back: no key to find the row by, or a JDBC database the template
+ * can't tell. */
 function insertOne(
   dialect: string | undefined,
   table: Table,
@@ -574,15 +586,16 @@ function insertOne(
       back,
     };
   }
-  // the key the row is found by: the one it was given, or the one MySQL made
+  // the key the row is found by: the one it was given, or the one the database made
   const pk = primaryKey(table);
   const gen = generatedKey(table);
-  const given = pk.length > 0 && pk.every((k) => columns.includes(k));
-  const where = given
+  const where = keyGiven(dialect, table, columns)
     ? pk.map((k) => `${ident(dialect, k)} = ${values[columns.indexOf(k)]}`).join(' AND ')
-    : dialect === 'mysql' && gen
-      ? `${ident(dialect, gen)} = LAST_INSERT_ID()`
-      : '';
+    : dialect === 'sqlite'
+      ? 'rowid = last_insert_rowid()'
+      : dialect === 'mysql' && gen
+        ? `${ident(dialect, gen)} = LAST_INSERT_ID()`
+        : '';
   if (!where) return { steps: [{ name, sql: insert, returns: 'none' }], back: null };
   return {
     steps: [
@@ -595,9 +608,8 @@ function insertOne(
 
 /** Whether an insert of these columns can give the new row's columns back on this connection (insertOne). */
 function canGiveBack(dialect: string | undefined, table: Table, columns: string[]) {
-  if (RETURNING.has(dialect ?? '') || dialect === 'h2') return true;
-  const pk = primaryKey(table);
-  if (pk.length > 0 && pk.every((k) => columns.includes(k))) return true;
+  if (RETURNING.has(dialect ?? '') || dialect === 'h2' || dialect === 'sqlite') return true;
+  if (keyGiven(dialect, table, columns)) return true;
   return dialect === 'mysql' && Boolean(generatedKey(table));
 }
 

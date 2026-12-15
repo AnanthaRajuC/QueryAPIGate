@@ -130,6 +130,7 @@ export function baseRoutes(): Record<string, (call: { search: URLSearchParams })
       ctes: [],
       reads: ['film'],
       clauses: ['WHERE'],
+      changes: [],
     }),
     // Activity sparklines (KeyActivity/ConnectionActivity/etc.) read this; empty by default, overridden per test.
     'GET /api/v1/history': () => ({ items: [], next_cursor: null }),

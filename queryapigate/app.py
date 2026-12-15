@@ -1189,9 +1189,10 @@ def _run_saved(ref, body, url_params, url_lists=None):
     """Execute a saved query (its published version unless one is requested) and record the run - or, for one
     with a cache_ttl whose SQL is read-only, serve a cached response instead.
 
-    A draft - a version newer than the published one, or any version of a query with none published - runs only
-    for the admin key, and only when asked for by number (to test it before publishing). For anyone else it
-    doesn't exist: the same 404 as a version number that was never used, so drafts can't be discovered."""
+    A draft - a version that was never published, one newer than the published one, or any version of a query with
+    none published - runs only for an administrator, and only when asked for by number (to test it before publishing:
+    store.is_draft()). For anyone else it doesn't exist: the same 404 as a version number that was never used, so
+    drafts can't be discovered."""
     path = store.resolve_saved_file(ref, check_exists=False)  # load_versions() 404s the same, one read fewer
     content = store.load_versions(path, with_history=False)
     _refuse_unreachable(path, content)

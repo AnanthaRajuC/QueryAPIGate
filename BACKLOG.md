@@ -3445,7 +3445,7 @@ change today's behaviour.
 `QUERYAPIGATE_REDIS_URL` holds every cached response, for the whole server. That keeps a hot API's small responses on
 the same server as a few large analytics results, which can evict them, and gives a team no way to use its own server.
 
-- **Named cache servers** kept in the store (schema 26) and added from Integrations → Cache, without a restart.
+- **Named cache servers** kept in the store and added from Integrations → Cache, without a restart.
   Passwords are references or encrypted, as a connection's are.
 - **`cache_server` on a query version,** beside `cache_ttl`, changed in place. It is chosen in the Cache tab and in API
   Designer, and absent means the server-wide default.
@@ -3533,3 +3533,72 @@ administrator's data role reaches every connection of each workspace where they 
 **Who it helps:** teams that want IAM-style limits on who may query which database, without a workspace per
 boundary. **Notes:** six open questions; needs a security review before it graduates.
 
+## 115. Record ingest to object storage
+
+**Status: proposed in [ADR 0042](documentation/adr/0042-record-ingest-to-object-storage.md) (2026-12-15), not built.**
+An app's users post records at high volume, and the team wants them in its own object storage (SeaweedFS, or any S3).
+Today they go through PostgreSQL: a saved write query, then an incremental export to Parquet. That works, and stays the
+recommendation for most teams, but the database grows with records it only passes on.
+
+- **A dataset:** a named place to post records to, with rules for each field and a destination.
+  `POST /ingest/datasets/<name>` takes one record, an array or NDJSON.
+- **Saved means in object storage:** posts are batched for up to 50 ms and answered after the batch is written. The
+  server keeps nothing, and storage being down is a `503`.
+- **Compaction to Parquet** about once a minute, under a lease, from a recorded plan, so a crash can't store a batch
+  twice.
+- **At least once:** clients retry. An optional `id_field` drops repeats within a file.
+- **A grant of its own** (`datasets`), metrics and a backlog alert instead of a history row per post.
+- **In phases, experimental:** the server, the Console, then the Rust data plane, which is where high volume at one
+  record per post would come from.
+
+**Who it helps:** teams collecting events or readings from many users into their own storage. **Notes:** the peak rate
+decides whether it's worth building; erasing one person's records from files is hard; seven open questions. Files,
+rather than records, are #109's uploads by reference.
+
+## 116. A gRPC API
+
+**Status: parked 2026-12-15.** Not before 1.0, and after it only when a real team asks. The idea was to serve saved
+queries over gRPC beside REST and MCP.
+
+**Why it's parked:**
+
+- **Little speed to gain on lookups.** The data plane answers one in roughly 0.1-0.7 ms, and little of that is JSON. In
+  a quick test in Python with made-up rows, decoding one row took 0.4 µs as Protobuf and 2.0 µs as JSON.
+- **Large results already have better options.** 10,000 rows were 1.26 MB as JSON and 0.60 MB as Protobuf, but 165 KB
+  and 156 KB once gzipped, and bulk reads can be Parquet.
+- **It fits saved queries badly.** gRPC clients are generated from a fixed contract, while APIs here are created and
+  changed on a running server, so a publish could mean a new `.proto` and new client code. Typed clients can already
+  be generated from `/openapi.json`.
+- **Browsers can't call it directly.** They need gRPC-Web, usually with a proxy.
+- **It's another front door to keep safe.** Keys, workspaces, limits, masking and history would all have to hold there
+  too, with the parity test REST and MCP have.
+
+**What would reopen it:**
+
+- **A team that can't use REST.** Start with reading saved queries only, in the Rust data plane, with the `.proto`
+  generated from the typed result columns (ADR 0034).
+- **Record ingest (#115) at very high volume,** where long-lived streams suit the work.
+- **Analytics clients moving millions of rows.** That points to Arrow Flight SQL, which runs on gRPC and has ODBC and
+  JDBC drivers, rather than a gRPC API of our own. Arrow output over HTTP (#81) is the smaller first step.
+
+**Who it helps:** companies whose internal services speak only gRPC. Today they can put a small gRPC service of their
+own in front of the REST API.
+
+## 117. Review before publish
+
+**Status: proposed in [ADR 0043](documentation/adr/0043-review-before-publish.md) (2026-12-15); only its
+first phase is built.** Every developer can publish their own work. Teams that publish data to partners want a second
+person to look first.
+
+- **First, record what was live: done 2026-12-15** (schema 26). A draft skipped by a newer published version was never
+  live, yet any key granted the query could run it with `?version=`, and deleting the live version could make it live.
+- **`require_review` on a workspace,** off by default. A version goes live after a named owner or admin, who didn't
+  write it or ask for the review, approves exactly that content.
+- **Every way to publish goes through one check:** publishing, saving with `publish`, collection import, exposing to
+  agents. Going back to a version that was live, and taking an API down, need no review.
+- **Emergencies:** an owner may publish without a review, with a reason, an audit entry and an alert.
+- **A badge that is earned:** who approved it and when in the Console, only the date in `/catalog`.
+
+**Who it helps:** teams that publish to partners or work under change control, without putting every author in Git.
+**Notes:** five open questions, the first being whether developers may review each other. Pull requests with
+`QUERYAPIGATE_CONFIG_LOCKED` (guide 55) cover part of this today.

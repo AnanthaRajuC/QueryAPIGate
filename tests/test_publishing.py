@@ -81,6 +81,52 @@ class DraftTests(PublishingTestCase):
         self.assertEqual(self.served(self.scoped), 1)
         self.assertEqual(self.client.get('/q/q?version=2', headers=self.scoped).status_code, 404)
 
+    def status(self):
+        detail = self.client.get('/api/v1/queries/q', headers=ADMIN).get_json()
+        return {v['version']: v['status'] for v in detail['versions']}
+
+    def test_a_draft_passed_over_for_a_newer_version_stays_a_draft(self):
+        self.save(1)
+        self.save(2, publish=False)
+        self.save(3)
+        self.assertEqual(self.served(self.scoped), 3)
+        self.assertEqual(self.served(self.scoped, '?version=1'), 1)  # it was live
+        res = self.client.get('/q/q?version=2', headers=self.scoped)
+        never = self.client.get('/q/q?version=99', headers=self.scoped).get_json()
+        self.assertEqual(res.status_code, 404)
+        self.assertEqual(res.get_json() | {'request_id': '-'},
+                         never | {'error': 'Version 2 not found', 'request_id': '-'})
+        self.assertEqual(self.client.post('/q/q', json={'version': 2}, headers=self.scoped).status_code, 404)
+        self.assertEqual(self.served(ADMIN, '?version=2'), 2)
+        self.assertEqual(self.status(), {1: 'previous', 2: 'draft', 3: 'published'})
+
+    def test_publishing_a_draft_passed_over_makes_it_one_that_was_live(self):
+        self.save(1)
+        self.save(2, publish=False)
+        self.save(3)
+        store.publish_version('q', 2)
+        self.assertEqual(self.served(self.scoped), 2)
+        store.publish_version('q', 3)
+        self.assertEqual(self.served(self.scoped, '?version=2'), 2)
+        self.assertEqual(self.status(), {1: 'previous', 2: 'previous', 3: 'published'})
+
+    def test_a_version_that_was_live_is_remembered_while_nothing_is_published(self):
+        self.save(1)
+        self.save(2, publish=False)
+        store.unpublish('q')
+        self.assertEqual(self.status(), {1: 'draft', 2: 'draft'})
+        self.save(3)
+        self.assertEqual(self.status(), {1: 'previous', 2: 'draft', 3: 'published'})
+
+    def test_when_a_version_was_first_published_never_changes(self):
+        with mock.patch.object(store, 'now', return_value='2026-01-01 00:00:00'):
+            self.save(1)
+        self.save(2)
+        store.publish_version('q', 1)
+        content = store.load_versions('q')
+        self.assertEqual(content['1']['first_published_at'], '2026-01-01 00:00:00')
+        self.assertNotIn('2026-01-01', content['2']['first_published_at'])
+
     def test_an_unpublished_query_is_not_served_at_all(self):
         self.save(1)
         self.assertEqual(store.unpublish('q'), 1)
@@ -139,6 +185,21 @@ class DeletionTests(PublishingTestCase):
         self.assertEqual(store.read_published(store.load_versions('q')), 1)
         self.assertEqual(self.served(self.scoped), 1)
 
+    def test_deleting_the_published_version_never_falls_back_to_a_draft_passed_over(self):
+        self.save(1)
+        self.save(2, publish=False)
+        self.save(3)
+        store.delete_saved('q', 3)
+        self.assertEqual(store.read_published(store.load_versions('q')), 1)
+        self.assertEqual(self.served(self.scoped), 1)
+
+    def test_with_only_a_draft_passed_over_left_the_query_is_unpublished(self):
+        self.save(1, publish=False)
+        self.save(2)
+        store.delete_saved('q', 2)
+        self.assertIsNone(store.read_published(store.load_versions('q')))
+        self.assertEqual(self.served(self.scoped), 404)
+
     def test_deleting_the_only_published_version_leaves_the_query_unpublished(self):
         self.save(1)
         self.save(2, publish=False)
@@ -174,6 +235,39 @@ class UpgradeTests(unittest.TestCase):
                 self.assertEqual(store.read_published(store.load_versions('b')), 1)
             self.assertEqual(db.connection().execute('SELECT version FROM schema_version').fetchone()[0],
                          db.SCHEMA_VERSION)
+
+    def to_schema_25(self):
+        conn = db.connection()
+        conn.execute('ALTER TABLE saved_query_versions DROP COLUMN first_published_at')
+        conn.execute('UPDATE schema_version SET version = 25')
+
+    @needs_sqlite_335
+    def test_schema_25_counts_every_version_up_to_the_published_one_as_live(self):
+        """Nothing recorded which had been, so what a caller could run before the upgrade it still can."""
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {'QUERYAPIGATE_HOME': home}):
+            create_app()
+            for value in (1, 2, 3, 4):
+                store.save_version('a', {'sql_query': f'SELECT {value}'}, publish=value in (1, 3))
+            store.save_version('never', {'sql_query': 'SELECT 1'}, publish=False)
+            self.to_schema_25()
+            for _ in range(2):  # safe to run again, and only the upgrade assumes
+                db.init_schema()
+                content = store.load_versions('a')
+                self.assertEqual([content[str(n)]['first_published_at'] for n in (1, 2, 3, 4)], ['', '', '', None])
+                self.assertEqual([store.is_draft(content, n) for n in (1, 2, 3, 4)], [False, False, False, True])
+                self.assertIsNone(store.load_versions('never')['1']['first_published_at'])
+            store.save_version('a', {'sql_query': 'SELECT 5'})
+            self.assertTrue(store.is_draft(store.load_versions('a'), 4))  # from here on it's known
+
+    def test_what_an_older_release_published_is_recorded_when_it_is_replaced(self):
+        """A 0.60 process, running through a rolling upgrade, publishes without recording it."""
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {'QUERYAPIGATE_HOME': home}):
+            create_app()
+            store.save_version('a', {'sql_query': 'SELECT 1'})
+            db.connection().execute('UPDATE saved_query_versions SET first_published_at = NULL')
+            self.assertFalse(store.is_draft(store.load_versions('a'), 1))  # it's what is served
+            store.save_version('a', {'sql_query': 'SELECT 2'})
+            self.assertFalse(store.is_draft(store.load_versions('a'), 1))
 
 
 if __name__ == '__main__':

@@ -39,6 +39,7 @@ const TOP: QueryFlow = {
   ctes: [],
   reads: ['rental', 'film'],
   clauses: ['SUBQUERY', 'JOIN', 'WHERE', 'GROUP BY', 'WINDOW', 'ORDER BY'],
+  changes: [],
 };
 
 const V = version(1, 'published', {
