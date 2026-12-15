@@ -12,6 +12,10 @@ declared column types are read. A describe never fails a save: what went wrong i
 run, a refresh (POST .../describe) or `queryapigate describe` fills the types in later. MongoDB has none but what a
 definition declares (`column_types`, which may only fill what a describe couldn't type).
 
+A steps version (ADR 0040) answers with its result step's rows, so that step is what is described: as it is when it
+reads, and as `SELECT <what it gives back> FROM <the table written>` when it writes with RETURNING (or OUTPUT
+INSERTED, or from a FINAL TABLE) - never by running the write. Its dotted values are bound to NULL.
+
 The types are kept per version in `query_result_columns`, outside the definition: they're derived, and change on a
 refresh while the version doesn't. Served per caller - the caller's masking applied - in /openapi.json, MCP's output
 schemas and /catalog.
@@ -345,13 +349,13 @@ def _describe_sqlite(details, sql):
 
 # ---- The describe ----
 
-def _bound_values(data):
-    """What each parameter is bound to for a describe: its default, else its example, else NULL. A `{name}` text
-    placeholder becomes part of the SQL text, so one with neither can't be described."""
+def _bound_values(data, sql):
+    """What each parameter is bound to for a describe: its default, else its example, else NULL - and a steps
+    version's dotted values (:person.id) NULL. A `{name}` text placeholder becomes part of the SQL text, so one with
+    neither can't be described."""
     values = {}
     for name, spec in param_rules.read_definitions(data.get('query_parameters')).items():
         values[name] = spec['default'] if spec['has_default'] else spec['example'] if spec['has_example'] else None
-    sql = data['sql_query']
     for name in sqltools.placeholder_names(sql):
         values.setdefault(name, None)
     for name in set(re.findall(r'\{(\w+)\}', sql)):
@@ -368,17 +372,20 @@ def describe(data):
     if data.get('query_type') == 'mongo':
         raise ApiError('A MongoDB query has no column types of its own - declare them in column_types',
                        code='not_described')
-    if data.get('steps'):  # ADR 0040: its result step may be a write's RETURNING; described in a later phase
-        raise ApiError('A query with steps is not described yet', code='not_described')
     connection_name = data.get('connection_name')
     if not connection_name:
         raise ApiError('The query names no connection', code='not_described')
     details = store.get_connection(connection_name)
     dialect = details['db']
-    if not sqltools.is_read_only(data['sql_query'], dialect):
-        raise ApiError('Only a statement that reads is described - this one writes', code='not_described')
-    values = _bound_values(data)
-    sql = sqltools.fill_placeholders(data['sql_query'], values)
+    if data.get('steps'):  # ADR 0040: the result step's rows - a write's RETURNING read as the SELECT it equals
+        from . import steps
+        statement = steps.result_as_select(data, dialect)
+    else:
+        statement = data['sql_query']
+        if not sqltools.is_read_only(statement, dialect):
+            raise ApiError('Only a statement that reads is described - this one writes', code='not_described')
+    values = _bound_values(data, statement)
+    sql = sqltools.fill_placeholders(statement, values)
     if dialect == 'sqlite':
         # a view holds no parameters: each :name becomes NULL - types don't depend on values - found as a run finds
         # them, never inside a string or a comment
@@ -577,7 +584,12 @@ def masked_actions(permission, data, connection_name):
         return {}
     try:
         dialect = store.get_connection(connection_name)['db']
-        described = masking.describe(rules, data.get('sql_query') or '', connection_name, dialect)
+        if data.get('steps'):  # ADR 0040: the result step's rows, masked as a call masks them (engine.check_steps())
+            from . import steps
+            sql = steps.result_sql(data, dialect)
+        else:
+            sql = data.get('sql_query') or ''
+        described = masking.describe(rules, sql, connection_name, dialect)
     except ApiError:
         return None
     if described.get('refused'):

@@ -25,7 +25,15 @@ import {
 } from './api';
 import { reportError } from './shared';
 import { StepsEditor } from './StepsEditor';
-import { draftsOf, newStep, objectLists, stepParameters, stepsBody, type StepDraft } from './stepsModel';
+import {
+  draftsOf,
+  newStep,
+  objectLists,
+  stepParameters,
+  stepsBody,
+  type QueryStep,
+  type StepDraft,
+} from './stepsModel';
 
 // The classic API Repository drawers (ui.py openQueryForm, openMoveForm, openNewCollectionForm,
 // openRenameCollectionForm) - same fields, labels and hints. One addition: "Save as draft", because a version is
@@ -77,6 +85,10 @@ export interface QueryStarter {
   extra?: Pick<QueryVersionInput, 'cache_ttl' | 'rate_limit' | 'columns'>;
   /** A webhook to make once it's saved (an Events template's): New webhook opens with these, only its events. */
   webhook?: { types: string[]; suffix: string; description: string };
+  /** Steps in one transaction (ADR 0040) instead of `sql` - an Insert template's - and the one that answers, when
+   * not the last. */
+  steps?: QueryStep[];
+  result?: string;
   /** Said beside Save, with the cautions. */
   note?: string;
   notes?: string[];
@@ -136,13 +148,15 @@ export function QueryForm({
     return given && Object.keys(given).length ? JSON.stringify(given, null, 2) : '';
   });
   // one statement, or steps in one transaction (ADR 0040)
-  const [shape, setShape] = useState<'one' | 'steps'>(prefill?.steps ? 'steps' : 'one');
+  const startSteps = prefill ? prefill.steps : starter?.steps;
+  const startResult = prefill ? prefill.result : starter?.result;
+  const [shape, setShape] = useState<'one' | 'steps'>(startSteps?.length ? 'steps' : 'one');
   const [stepDrafts, setStepDrafts] = useState<StepDraft[]>(() =>
-    prefill?.steps ? draftsOf(prefill.steps) : [newStep([])],
+    startSteps?.length ? draftsOf(startSteps) : [newStep([])],
   );
   const [result, setResult] = useState(() => {
-    const last = prefill?.steps?.[prefill.steps.length - 1]?.name;
-    return prefill?.result && prefill.result !== last ? prefill.result : '';
+    const last = startSteps?.[startSteps.length - 1]?.name;
+    return startResult && startResult !== last ? startResult : '';
   });
 
   const dialect = connections.data?.find((c) => c.name === connection)?.db;

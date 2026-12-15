@@ -13,6 +13,8 @@ import { ColumnBoxes, Joins } from './sourceFields';
 import { MiniFlow } from './TemplatesPage';
 import {
   addJoin,
+  childTables,
+  childWritable,
   initialChoices,
   isDate,
   isNumber,
@@ -189,6 +191,8 @@ function WhereSection({ template, children }: { template: Template; children: Re
   );
 }
 
+const RETURNS = { one: 'one row', many: 'its rows', none: 'no rows' } as const;
+
 const SUBS: Record<Ask, [string, string]> = {
   key: ['What a caller gives', 'The column a row is looked up by.'],
   filters: ['What a caller may filter on', 'Each is an optional parameter: left out, it filters nothing.'],
@@ -206,6 +210,7 @@ const SUBS: Record<Ask, [string, string]> = {
   group: ['Of each kind', 'A total for each value of this column, or one for every event together.'],
   bucket: ['Per', 'The hour or the day each event is counted in.'],
   notify: ['Then a webhook', 'Once the API is saved, New webhook opens filled in.'],
+  child: ['Its children', 'A table whose foreign key points to this one, and what each of its rows gives.'],
 };
 
 function Choose({
@@ -224,13 +229,13 @@ function Choose({
   top: ReactNode;
 }) {
   const navigate = useNavigate();
-  const [c, setC] = useState<Choices>(() => initialChoices(template, table));
+  const [c, setC] = useState<Choices>(() => initialChoices(template, table, tables));
   const set = (next: Partial<Choices>) => setC((prev) => ({ ...prev, ...next }));
   const pk = primaryKey(table);
   const src = makeSource(dialect, table, c.joins);
   const joined = c.joins.length > 0;
   const problem =
-    template.problem?.(table, c) ?? (c.columns.length ? undefined : 'Pick at least one column.');
+    template.problem?.(table, c, dialect) ?? (c.columns.length ? undefined : 'Pick at least one column.');
   const built = problem ? null : template.build(dialect, table, c);
   const sub = (ask: Ask) => template.labels?.[ask] ?? SUBS[ask];
   const { tab, setTab } = useFormTabs('where');
@@ -243,7 +248,9 @@ function Choose({
           ? c.filters.length
           : ask === 'mask'
             ? c.masked.length
-            : null;
+            : ask === 'child' && c.child
+              ? c.childColumns.length
+              : null;
     return n === null ? undefined : n;
   };
 
@@ -389,6 +396,40 @@ function Choose({
             ))}
           </div>
         );
+      case 'child': {
+        const children = childTables(table, tables);
+        const key = (k: { table: Table; column: string }) => `${tableLabel(k.table)}.${k.column}`;
+        if (!children.length)
+          return <p className="hint">No table refers to {table.name} with a foreign key.</p>;
+        const child = c.child;
+        return (
+          <>
+            <select
+              aria-label="Child table"
+              value={child ? key(child) : ''}
+              onChange={(e) => {
+                const next = children.find((k) => key(k) === e.target.value) ?? null;
+                set({ child: next, childColumns: next ? childWritable(next) : [] });
+              }}
+            >
+              {children.map((k) => (
+                <option key={key(k)} value={key(k)}>
+                  {tableLabel(k.table)} (its {k.column} is the {table.name}'s {k.to})
+                </option>
+              ))}
+            </select>
+            {child && (
+              <ColumnBoxes
+                name={`${child.table.name} columns`}
+                src={makeSource(dialect, child.table)}
+                picked={c.childColumns}
+                onPick={(childColumns) => set({ childColumns })}
+                from={makeSource(dialect, child.table).columns.filter((col) => col.name !== child.column)}
+              />
+            )}
+          </>
+        );
+      }
       case 'notify':
         return (
           <label className="switch">
@@ -405,6 +446,8 @@ function Choose({
     const starter: QueryStarter = {
       connection,
       sql: built.sql,
+      steps: built.steps,
+      result: built.result,
       parameters: built.parameters,
       mask: built.mask,
       name: built.name,
@@ -474,9 +517,29 @@ function Choose({
         <MiniFlow steps={template.flow} />
         {built ? (
           <>
-            <pre className="tp-sql" aria-label="SQL">
-              {built.sql}
-            </pre>
+            {built.steps ? (
+              <ol className="tp-steps" aria-label="Steps">
+                {built.steps.map((step) => (
+                  <li key={step.name}>
+                    <div className="tp-step-head">
+                      <span className="mono">{step.name}</span>
+                      <span className="dim">
+                        {step.for_each ? `for each of ${step.for_each}, ` : ''}
+                        {RETURNS[step.returns ?? 'many']}
+                        {step.name === (built.result ?? built.steps!.at(-1)!.name) && step.returns !== 'none'
+                          ? ' - the answer'
+                          : ''}
+                      </span>
+                    </div>
+                    <pre className="tp-sql">{step.sql}</pre>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <pre className="tp-sql" aria-label="SQL">
+                {built.sql}
+              </pre>
+            )}
             <p className="hint">
               Values stay <span className="mono">:name</span> parameters, bound by the database - never
               written into the SQL.
@@ -488,9 +551,9 @@ function Choose({
                   <div key={name}>
                     <dt className="mono">{name}</dt>
                     <dd>
-                      {rule.type}
+                      {rule.type === 'list' ? `list of {${Object.keys(rule.items).join(', ')}}` : rule.type}
                       {rule.required === false ? ', optional' : ', required'}
-                      {rule.pattern ? `, ${rule.pattern}` : ''}
+                      {rule.type !== 'list' && rule.pattern ? `, ${rule.pattern}` : ''}
                     </dd>
                   </div>
                 ))}

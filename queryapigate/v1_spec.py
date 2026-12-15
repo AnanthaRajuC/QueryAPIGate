@@ -308,8 +308,8 @@ SCHEMAS = {
             'sql': {'type': 'string', 'description': "Required for query_type 'sql', unless it has steps."},
             'steps': {'type': 'array', 'items': _ref('QueryStep'), 'minItems': 1, 'maxItems': 16,
                       'description': 'In place of sql (ADR 0040, experimental): up to 16 statements on '
-                                     'connection_name, run in order in one transaction. Not with cache_ttl, keyset, '
-                                     'agent_writes or column_types.'},
+                                     'connection_name, run in order in one transaction. Not with cache_ttl or '
+                                     'keyset.'},
             'result': {'type': 'string', 'description': 'With steps: the step whose rows a call answers with (the '
                                                        'last by default).'},
             'connection_name': {'type': 'string'},

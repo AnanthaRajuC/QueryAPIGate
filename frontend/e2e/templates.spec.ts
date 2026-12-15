@@ -178,3 +178,40 @@ test('an async report, once saved, opens New webhook for its job.finished events
   await hook.getByRole('link', { name: 'Cancel' }).click();
   await expect(page).toHaveURL(/\/console\/queries\/payment_report$/);
 });
+
+test('a record and its children: a store and its staff in one call, linked by the new id', async ({
+  page,
+}) => {
+  await useTemplate(page, 'A record and its children', 'store', 'store_with_staff', async () => {
+    await tab(page, 'Its children');
+    await expect(page.getByRole('combobox', { name: 'Child table' })).toHaveValue('staff.store_id');
+    await expect(page.getByRole('list', { name: 'Steps' })).toContainText('RETURNING store_id');
+  });
+  const res = await api(page, 'POST', '/q/store_with_staff', {
+    params: {
+      city: 'Lisbon',
+      country: 'Portugal',
+      staff: [
+        { first_name: 'Ana', last_name: 'Silva' },
+        { first_name: 'Rui', last_name: 'Costa' },
+      ],
+    },
+  });
+  expect(res.status()).toBe(200);
+  const [store] = (await res.json()) as { store_id: number }[];
+  expect(store!.store_id).toBeGreaterThan(0);
+  // a missing field refuses the call before anything is written
+  const bad = await api(page, 'POST', '/q/store_with_staff', {
+    params: { city: 'Porto', country: 'Portugal', staff: [{ first_name: 'Eva' }] },
+  });
+  expect(bad.status()).toBe(400);
+});
+
+test('a bulk insert adds every row of a list in one call', async ({ page }) => {
+  await useTemplate(page, 'Bulk insert', 'category', 'category_bulk_insert');
+  const res = await api(page, 'POST', '/q/category_bulk_insert', {
+    params: { rows: [{ name: 'Documentary' }, { name: 'Musical' }, { name: 'Western' }] },
+  });
+  expect(res.status()).toBe(200);
+  expect(await res.json()).toEqual([]);
+});

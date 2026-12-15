@@ -5545,6 +5545,20 @@ table.busiest .bar-cell {
   font: 11.5px/1.5 var(--mono);
   white-space: pre-wrap;
 }
+.tp-steps {
+  display: grid;
+  gap: 8px;
+  margin-block: 0;
+  padding: 0;
+  list-style: none;
+}
+.tp-step-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 12px;
+}
 .tp-params {
   display: grid;
   gap: 4px;

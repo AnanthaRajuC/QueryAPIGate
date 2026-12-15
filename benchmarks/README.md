@@ -15,6 +15,7 @@ occasionally).
 | `oltp.py` | Two git refs side by side on PostgreSQL OLTP: throughput, latency against load, scale-out, where the time goes | Yes |
 | `tpcc_mysql.py` | Several git refs on MySQL with TPC-C data split into six databases: per-user cross-database joins, direct against through the gateway | Yes |
 | `live.py` | Live queries (ADR 0033): what a re-run costs, how many groups one events server keeps fresh, delivery lag to 1,000 streams, `/q/` while re-runs happen, ingest throughput | Yes |
+| `steps.py` | Query steps (ADR 0040): a record and N children saved in one call, against a writable CTE and N + 2 separate calls | No |
 
 Shared plumbing (`common.py`): a real queryapigate subprocess hit over real HTTP - not the Flask test
 client, so there's an actual separate OS process whose RSS (`/proc/<pid>/status`) can be sampled, the same
@@ -220,3 +221,36 @@ python benchmarks/live.py --out /tmp/qag-live setup all teardown   # about 15 mi
 
 The 2026-11-16 run is in [results/live-2026-11-16/](results/live-2026-11-16/README.md).
 
+---
+
+## `steps.py` - a record and its children in one call
+
+Query steps (ADR 0040) measured on the checkout it runs from: a person and N contacts saved four ways, one submit after
+another over a kept-alive connection to gunicorn (one gthread worker), the server on CPUs 0-3 and the client on 8-9,
+the database container pinned apart (`--cpuset-cpus 4-7`). Every variant answers with the new id; the row counts are
+checked at the end.
+
+| Variant | Calls | What it is |
+|---|---|---|
+| `steps_batched` | 1 | The person's insert gives its id; the contacts go as one multi-row INSERT |
+| `steps_one_by_one` | 1 | The same, the contact step written as `INSERT ... SELECT` so it can't be batched |
+| `cte` | 1 | One writable-CTE statement over `jsonb_to_recordset` - PostgreSQL only |
+| `separate_calls` | N + 2 | Insert the person, look its id up, one call per contact - and not atomic |
+
+~~~bash
+python benchmarks/steps.py --dialect postgres   # also mysql, sqlite; --items 2,10,100 --calls 300 by default
+~~~
+
+The 2026-12-14 run (i7-12700H, AC power, `performance` profile; PostgreSQL 16, MySQL 8.4, SQLite), p50 in ms:
+
+| N contacts | Steps, batched | Steps, one by one | Writable CTE | Separate calls |
+|---|---|---|---|---|
+| 2 | 1.72 / 2.57 / 2.65 | 1.67 / 2.68 / 2.71 | 1.61 | 6.28 / 7.86 / 8.50 |
+| 10 | 1.85 / 2.83 / 2.70 | 2.22 / 3.31 / 2.70 | 1.86 | 20.81 / 26.23 / 27.82 |
+| 100 | 3.75 / 5.18 / 4.23 | 7.87 / 10.19 / 5.14 | 2.27 | 164.63 / 223.73 / 253.47 |
+
+(PostgreSQL / MySQL / SQLite.) One steps call is 3-4x faster than separate calls at 2 children, about 10x at 10 and 43-60x at
+100, and atomic. Batching halves a step's cost at 100 items over a network (PostgreSQL, MySQL); SQLite, in-process,
+gains less. The writable CTE matches steps up to 10 children and is 1.65x faster at 100: it parses one JSON value
+inside the database, where steps bind 300 values. Full tables: [results/steps-postgres-2026-12-14.md](results/steps-postgres-2026-12-14.md),
+[results/steps-mysql-2026-12-14.md](results/steps-mysql-2026-12-14.md), [results/steps-sqlite-2026-12-14.md](results/steps-sqlite-2026-12-14.md).

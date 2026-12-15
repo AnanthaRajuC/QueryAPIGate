@@ -32,8 +32,7 @@ PREFIX = 'qag__'
 MAX_STEP_AFFECTED_ROWS = 100_000  # as an agent write's (definitions.MAX_AGENT_AFFECTED_ROWS)
 # Fields of a version that assume one statement that reads: refused with steps
 REFUSED_WITH_STEPS = {'cache_ttl': 'a cached answer would skip the writes',
-                      'keyset': 'keyset pages one statement that reads',
-                      'column_types': 'result column types are described for one statement'}
+                      'keyset': 'keyset pages one statement that reads'}
 _STEP_KEYS = ('name', 'sql', 'returns', 'for_each', 'as', 'max_affected_rows')
 _NAME_RE = re.compile(r'^[A-Za-z_]\w*$')
 _FIELD_RE = re.compile(r'\.([A-Za-z_]\w*)')
@@ -63,12 +62,12 @@ _DELTA_TABLE_RE = re.compile(r'\b(?:FINAL|NEW|OLD)\s+TABLE\s*\(', re.I)
 _OUTPUT_RE = re.compile(r'\bOUTPUT\s+INSERTED\.', re.I)
 
 
-def _without_delta_table(sql):
-    """`SELECT id FROM FINAL TABLE (INSERT ...)` with the delta table as a plain name - sqlglot reads no delta
-    table, and its select list is all that is read here. Quotes inside the parentheses are skipped."""
+def _delta_table(sql):
+    """(start, end) of a data change delta table - `FINAL TABLE (INSERT ...)` - with its parentheses, or None. Quotes
+    inside the parentheses are skipped."""
     match = _DELTA_TABLE_RE.search(sql)
     if match is None:
-        return sql
+        return None
     depth, at, quote = 1, match.end(), None
     while at < len(sql) and depth:
         char = sql[at]
@@ -81,7 +80,14 @@ def _without_delta_table(sql):
         elif char == ')':
             depth -= 1
         at += 1
-    return sql if depth else sql[:match.start()] + 'qag_delta_table' + sql[at:]
+    return None if depth else (match.start(), at)
+
+
+def _without_delta_table(sql):
+    """`SELECT id FROM FINAL TABLE (INSERT ...)` with the delta table as a plain name - sqlglot reads no delta
+    table, and its select list is all that is read here."""
+    span = _delta_table(sql)
+    return sql if span is None else sql[:span[0]] + 'qag_delta_table' + sql[span[1]:]
 
 
 def column(row, field):
@@ -296,6 +302,65 @@ def with_agent_ceilings(saved, dialect):
 def result_step(saved):
     """The name of the step whose rows a call answers with."""
     return saved.get('result') or saved['steps'][-1]['name']
+
+
+def result_sql(saved, dialect):
+    """The result step's SQL, its dotted values flattened - as check_steps() masks it."""
+    name = result_step(saved)
+    return flatten(next(step['sql'] for step in saved['steps'] if step['name'] == name), dialect)
+
+
+_TARGET_RE = re.compile(r'^\s*(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO)\s+'
+                        r'((?:"[^"]+"|`[^`]+`|\[[^\]]+\]|[\w$]+)(?:\s*\.\s*(?:"[^"]+"|`[^`]+`|\[[^\]]+\]|[\w$]+))*)',
+                        re.I)
+
+
+def result_as_select(saved, dialect):
+    """The result step's rows as one statement that reads, for describing their columns (ADR 0034) without running
+    a write: the step itself when it reads; `SELECT <what it gives back> FROM <the table written>` for a write's
+    RETURNING, SQL Server's OUTPUT INSERTED, or a select from a data change delta table (`FINAL TABLE (INSERT ...)`,
+    H2 and DB2). ApiError(not_described) for a write that gives no rows, or one whose rows can't be read so."""
+    sql = result_sql(saved, dialect)
+    name = result_step(saved)
+    span = _delta_table(sql)
+    if span is not None:
+        target = _TARGET_RE.match(sql[span[0]:span[1]][sql[span[0]:span[1]].index('(') + 1:])
+        if target is None:
+            raise ApiError(f"The result step '{name}' selects from a change whose table can't be read",
+                           code='not_described')
+        return sql[:span[0]] + target.group(1) + sql[span[1]:]
+    if sqltools.is_read_only(sql, dialect):
+        return sql
+    from .sqlflow import _DIALECT_MAP
+    try:
+        import sqlglot
+        from sqlglot import exp
+    except ImportError:
+        raise ApiError('Describing a write needs sqlglot', code='not_described') from None
+    text = sqltools.substitute_placeholders(sql, dialect)
+    parsed = None
+    for read in (_DIALECT_MAP.get(dialect), *(('tsql',) if _OUTPUT_RE.search(text) else ())):
+        try:
+            parsed = sqlglot.parse_one(text, read=read)
+            break
+        except Exception:
+            continue
+    returning = parsed.args.get('returning') if parsed is not None else None
+    if returning is None:
+        raise ApiError(f"The result step '{name}' writes and gives back no rows", code='not_described')
+    target = parsed.this.this if isinstance(parsed.this, exp.Schema) else parsed.this  # INSERT INTO t (cols)
+    if not isinstance(target, exp.Table) or sqltools.sqlglot_arg(parsed, 'from') or parsed.args.get('using') \
+            or parsed.args.get('joins'):
+        raise ApiError(f"The result step '{name}' gives back what a change to more than one table returns",
+                       code='not_described')
+    expressions = []
+    for expression in returning.expressions:
+        expression = expression.copy()
+        for column in expression.find_all(exp.Column):  # SQL Server's INSERTED.id is the table's id
+            if column.table.lower() in ('inserted', 'deleted'):
+                column.set('table', None)
+        expressions.append(expression)
+    return exp.select(*expressions).from_(target.copy()).sql(dialect=_DIALECT_MAP.get(dialect))
 
 
 def batch_parts(sql, dialect):

@@ -1,8 +1,9 @@
 """A saved query's steps (ADR 0040, steps.py): statements run in order in one transaction, committed only if every step
 succeeds - a person and their contacts in one call, on every database that has transactions.
 
-SQLite and DuckDB run everywhere. PostgreSQL, MySQL and MariaDB run when CI's integration variables name them
-(QUERYAPIGATE_IT_POSTGRES / _MYSQL / _MARIADB, see test_integration.py); they create and drop qag_steps_* tables."""
+SQLite and DuckDB run everywhere. PostgreSQL, MySQL, MariaDB and H2 run when CI's integration variables name them
+(QUERYAPIGATE_IT_POSTGRES / _MYSQL / _MARIADB / _H2, see test_integration.py); they create and drop qag_steps_* tables.
+SQL Server runs when QUERYAPIGATE_IT_SQLSERVER names its JDBC driver jar and a server (SqlServerSteps) - not in CI."""
 import json
 import os
 import sqlite3
@@ -45,7 +46,9 @@ class StepsScenarios:
     auto_id = 'INTEGER PRIMARY KEY'
     returning = True  # whether INSERT ... RETURNING gives the new id; else a step asks for it (last_id)
     batched = True  # whether a plain INSERT ... VALUES step's items go as one multi-row INSERT
+    capitals = False  # whether the database names an unquoted column in capitals (H2, Oracle, DB2)
     last_id = None
+    new_id_kind = 'integer'  # the new id's typed result column
 
     def target(self):
         raise NotImplementedError
@@ -176,6 +179,46 @@ class StepsScenarios:
         self.assertEqual((res.get_json()['code'], res.get_json()['step']), ('step_rows', 'found'))
         self.assertEqual(self.counts(), (0, 0))
 
+    # ---- typed result columns (ADR 0034): the result step's, described without running a step ----
+
+    def described(self, name='register_person'):
+        detail = self.client.get(f'/api/v1/queries/{name}', headers=ADMIN).get_json()
+        return detail['versions'][-1]['result_columns']
+
+    def kinds(self, record):
+        return {column['name'].lower(): column['kind'] for column in record['columns']}
+
+    def test_the_result_steps_columns_are_typed_at_save(self):
+        record = self.described()
+        self.assertIsNone(record['error'], record)
+        kinds = self.kinds(record)
+        self.assertEqual(set(kinds), {'id', 'full_name', 'contacts'})
+        self.assertEqual((kinds['id'], kinds['full_name']), ('integer', 'string'))
+        self.assertEqual(self.counts(), (0, 0))
+
+    def test_a_result_step_that_writes_is_typed_by_what_it_gives_back(self):
+        # RETURNING id (an INSERT, read as SELECT id FROM the table), FINAL TABLE on H2, or MySQL's LAST_INSERT_ID()
+        self.save('add_person', self.first_steps(), parameters={k: PARAMETERS[k] for k in ('full_name', 'email')})
+        record = self.described('add_person')
+        self.assertIsNone(record['error'], record)
+        self.assertEqual(self.kinds(record), {'id': self.new_id_kind})
+        self.assertEqual(self.counts(), (0, 0))  # the INSERT never ran to describe it
+
+    def test_a_result_step_that_gives_back_no_rows_has_no_columns(self):
+        self.save('touch_only', [{'name': 'touch', 'sql': "UPDATE qag_steps_person SET full_name = 'x' WHERE 1 = 0",
+                                  'returns': 'none'}], parameters={})
+        record = self.described('touch_only')
+        self.assertEqual(record['columns'], [])
+        self.assertEqual(record['error'], "The result step 'touch' writes and gives back no rows")
+
+    def test_column_types_with_steps(self):
+        capitals = self.capitals  # as the database names them
+        self.save('typed_person', self.person_steps(), column_types={'CONTACTS' if capitals else 'contacts': 'integer'})
+        self.assertEqual(self.kinds(self.described('typed_person'))['contacts'], 'integer')
+        res = self.save('mistyped_person', self.person_steps(),
+                        column_types={'FULL_NAME' if capitals else 'full_name': 'date'}, expect=400)
+        self.assertIn('but the database says', res.get_json()['error'])
+
     def test_a_step_changing_more_rows_than_allowed_rolls_back(self):
         self.call()
         self.call(email='bob@example.com')
@@ -195,6 +238,7 @@ class SQLiteSteps(StepsScenarios, unittest.TestCase):
     db = 'sqlite'
     returning = sqlite3.sqlite_version_info >= (3, 35)
     last_id = 'SELECT last_insert_rowid() AS id'
+    new_id_kind = 'integer' if returning else 'unknown'  # SQLite types columns, not a function's result
 
     def target(self):
         path = os.path.join(self.tmp.name, 'crm.db')
@@ -248,6 +292,14 @@ class SQLiteSteps(StepsScenarios, unittest.TestCase):
         res = self.call('register_masked')
         self.assertEqual(res.status_code, 200, res.get_data(as_text=True))
         self.assertNotEqual(res.get_json()[0]['full_name'], 'Ada')
+        # the typed row (ADR 0034) follows the result step's masking, as the answer does
+        from queryapigate import resultcolumns, store
+        from queryapigate.services import queries
+        _, content = queries.load('register_masked')
+        data = content[str(store.read_published(content))]
+        self.assertEqual(resultcolumns.masked_actions(None, data, 'crm'), {'full_name': 'mask'})
+        spec = json.dumps(self.client.get('/openapi.json', headers=ADMIN).get_json())
+        self.assertIn('"contacts"', spec)
 
     def test_runs_as_a_job(self):
         jobs.AUTO_START = False
@@ -563,6 +615,28 @@ class DottedValues(unittest.TestCase):
         self.assertEqual(steps.column({'id': 1, 'ID': 2}, 'ID'), 2)  # the exact name first
         self.assertTrue(steps.has_column({'ID'}, 'id'))
 
+    def test_the_result_step_is_described_as_a_read(self):
+        def described(sql, dialect, **extra):
+            return steps.result_as_select({'steps': [{'name': 'person', 'sql': sql}], **extra}, dialect)
+
+        self.assertEqual(described(INSERT_PERSON + ' RETURNING id, full_name AS name', 'postgres'),
+                         'SELECT id, full_name AS name FROM qag_steps_person')
+        self.assertEqual(described(f'SELECT id FROM FINAL TABLE ({INSERT_PERSON})', 'h2'),
+                         'SELECT id FROM qag_steps_person')
+        self.assertEqual(described('INSERT INTO person (name) OUTPUT INSERTED.id VALUES (:name)', 'jdbc'),
+                         'SELECT id FROM person')
+        self.assertEqual(described('SELECT full_name FROM qag_steps_person WHERE id = :person.id', 'sqlite'),
+                         'SELECT full_name FROM qag_steps_person WHERE id = :qag__person__id')
+        with self.assertRaises(ApiError) as caught:
+            described('DELETE FROM qag_steps_person WHERE 1 = 0', 'postgres')
+        self.assertEqual(caught.exception.code, 'not_described')
+        with self.assertRaises(ApiError) as caught:  # what a change joining another table gives back
+            described('UPDATE t SET a = s.a FROM s WHERE t.id = s.id RETURNING s.a', 'postgres')
+        self.assertIn('more than one table', caught.exception.message)
+        two = {'steps': [{'name': 'person', 'sql': INSERT_PERSON + ' RETURNING id'},
+                         {'name': 'contacts', 'sql': INSERT_CONTACT}], 'result': 'person'}
+        self.assertEqual(steps.result_as_select(two, 'postgres'), 'SELECT id FROM qag_steps_person')
+
     def test_a_generic_jdbc_insert_is_never_batched(self):
         self.assertIsNone(steps.batch_parts('INSERT INTO c (a) VALUES (:x)', 'jdbc'))  # Oracle has no multi-row VALUES
         self.assertIsNotNone(steps.batch_parts('INSERT INTO c (a) VALUES (:x)', 'h2'))
@@ -645,6 +719,7 @@ class H2Steps(_ServerSteps, unittest.TestCase):
     write, whose ID column a later step reads as :person.id."""
     db, env_var, auto_id = 'h2', 'QUERYAPIGATE_IT_H2', 'INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY'
     returning = True  # the step that inserts the person is `person` itself
+    capitals = True
 
     def first_steps(self):
         return [{'name': 'person', 'sql': f'SELECT id FROM FINAL TABLE ({INSERT_PERSON})', 'returns': 'one'}]
@@ -694,6 +769,36 @@ class JdbcSteps(H2Steps):
                 'password': details.get('password')}
 
     batched = False
+
+
+class SqlServerSteps(JdbcSteps):
+    """SQL Server through its own JDBC driver, as a generic jdbc connection: the new id from `OUTPUT INSERTED.id`,
+    one statement. Runs when QUERYAPIGATE_IT_SQLSERVER names the driver jar and the server:
+    {"jar": ".../mssql-jdbc.jar", "jdbc_url": "jdbc:sqlserver://localhost:1433;encrypt=false", "user": "sa",
+    "password": "..."}."""
+    env_var, auto_id = 'QUERYAPIGATE_IT_SQLSERVER', 'INT IDENTITY PRIMARY KEY'
+    capitals = False  # SQL Server keeps a name as it is written
+
+    def target(self):
+        raw = os.environ.get(self.env_var)
+        if not raw:
+            # not worded as the others' skips: the integration job fails on those, and it has no SQL Server
+            self.skipTest(f'SQL Server is not in CI - set {self.env_var} to run it')
+        details = {'db': 'jdbc', 'driver_class': 'com.microsoft.sqlserver.jdbc.SQLServerDriver', **json.loads(raw)}
+        import jpype
+        if jpype.isJVMStarted() and details['jar'] not in str(jpype.java.lang.System.getProperty('java.class.path')):
+            # one JVM per process, its classpath fixed when it starts (runners._jvm_classpath): H2 started it here
+            self.skipTest('the JVM started without the SQL Server driver: run SqlServerSteps in a process of its own')
+        return details
+
+    def first_steps(self):
+        insert = INSERT_PERSON.replace(' VALUES', ' OUTPUT INSERTED.id VALUES')
+        return [{'name': 'person', 'sql': insert, 'returns': 'one'}]
+
+    def test_the_new_id_comes_back_in_capitals_and_is_found(self):
+        res = self.call()
+        self.assertEqual(res.status_code, 200, res.get_data(as_text=True))
+        self.assertEqual(int(res.get_json()[0]['contacts']), 2)  # in lower case, as written
 
 
 if __name__ == '__main__':
