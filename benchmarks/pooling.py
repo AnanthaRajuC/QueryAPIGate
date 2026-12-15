@@ -29,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import dataset  # noqa: E402,I001
-from common import Server, build_connections_file, get_connection_details, native_close, native_connect, save_query  # noqa: E402,I001
+from common import Server, get_connection_details, native_close, native_connect, save_connection, save_query  # noqa: E402,I001
 from queryapigate import __version__ as queryapigate_version  # noqa: E402,I001
 
 RESULTS_DIR = Path(__file__).parent / 'results'
@@ -147,10 +147,10 @@ def run_dialect(dialect, levels, window_s, pool_size, port):
     with tempfile.TemporaryDirectory() as home_str:
         home = Path(home_str)
         file_path = seed(dialect, details, home)
-        build_connections_file(home, dialect, details, file_path)
 
         server = Server(home, port, pool_size=pool_size)
         try:
+            save_connection(server, dialect, details, file_path)
             save_query(server, 'bench_lookup', 'SELECT * FROM bench_data WHERE id = :id',
                       query_parameters={'id': {'type': 'integer', 'required': True}})
             # Warm the pool once before measuring, so the first real level isn't paying cold-connect cost.

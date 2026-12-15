@@ -1,6 +1,6 @@
 """Shared plumbing for every benchmarks/*.py script: a real queryapigate subprocess hit over real HTTP (not
 the Flask test client - see benchmarks/README.md for why), native driver connections for fast seeding, and
-the small pieces of orchestration (connection file, dialect env var) every benchmark needs regardless of
+the small pieces of orchestration (the connection, dialect env var) every benchmark needs regardless of
 which question it answers. Split out of run.py once a second and third benchmark (BACKLOG #25) needed the
 same plumbing rather than a copy of it.
 """
@@ -13,7 +13,6 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from pathlib import Path
 
 SAMPLE_INTERVAL = 0.2  # seconds between RSS samples while a request is in flight
 
@@ -141,7 +140,7 @@ class Sampler:
 
 # --------------------------------------------------------------------------------------
 # Orchestration shared by every benchmark: which dialect, which connection details, where
-# the temp home/connections file live.
+# the connection is created.
 # --------------------------------------------------------------------------------------
 
 def get_connection_details(dialect):
@@ -153,18 +152,27 @@ def get_connection_details(dialect):
     return json.loads(raw)
 
 
-def build_connections_file(home, dialect, details, file_path=None, name='bench'):
-    if dialect == 'sqlite':
-        entry = {'db': 'sqlite', 'database': file_path, 'active': True}
-    elif dialect == 'duckdb':
-        entry = {'db': 'duckdb', 'database': file_path, 'active': True}
+def _post(server, path, payload):
+    req = urllib.request.Request(f'http://127.0.0.1:{server.port}{path}', data=json.dumps(payload).encode(),
+                                 headers={'Content-Type': 'application/json'}, method='POST')
+    with urllib.request.urlopen(req, timeout=30) as res:
+        if res.status != 201:
+            raise RuntimeError(f'POST {path} failed: HTTP {res.status}')
+
+
+def save_connection(server, dialect, details, file_path=None, name='bench'):
+    """Creates the benchmark's connection over the real Management API (POST /api/v1/connections). A server started
+    again on the same home (run.py, once per width) has it already."""
+    if dialect in ('sqlite', 'duckdb'):
+        entry = {'db': dialect, 'database': file_path}
     else:
         entry = {'db': dialect, 'host': details['host'], 'port': details.get('port'), 'user': details.get('user'),
-                 'password': details.get('password', ''), 'database': details['database'], 'active': True}
-    conn_file = Path(home) / 'db_connections.json'
-    existing = json.loads(conn_file.read_text()) if conn_file.exists() else {'connections': {}}
-    existing['connections'][name] = entry
-    conn_file.write_text(json.dumps(existing))
+                 'password': details.get('password', ''), 'database': details['database']}
+    try:
+        _post(server, '/api/v1/connections', {'name': name, **entry})
+    except urllib.error.HTTPError as error:
+        if error.code != 409:  # 409: it exists already
+            raise
 
 
 def save_query(server, filename, sql_query, connection_name='bench', cache_ttl=None, query_parameters=None):
@@ -178,16 +186,9 @@ def save_query(server, filename, sql_query, connection_name='bench', cache_ttl=N
     if cache_ttl is not None:
         body['cache_ttl'] = cache_ttl
 
-    def post(path, payload):
-        req = urllib.request.Request(f'http://127.0.0.1:{server.port}{path}', data=json.dumps(payload).encode(),
-                                     headers={'Content-Type': 'application/json'}, method='POST')
-        with urllib.request.urlopen(req, timeout=30) as res:
-            if res.status != 201:
-                raise RuntimeError(f'save_query failed: HTTP {res.status}')
-
     try:
-        post('/api/v1/queries', {'name': filename, **body})
+        _post(server, '/api/v1/queries', {'name': filename, **body})
     except urllib.error.HTTPError as error:
         if error.code != 409:  # 409: it exists already - add a version instead
             raise
-        post(f'/api/v1/queries/{urllib.parse.quote(filename)}/versions', body)
+        _post(server, f'/api/v1/queries/{urllib.parse.quote(filename)}/versions', body)

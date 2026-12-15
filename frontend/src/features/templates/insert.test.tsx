@@ -109,6 +109,15 @@ describe('Insert templates - the steps they build', () => {
       },
       { name: 'orders', sql: 'SELECT id\nFROM orders\nWHERE id = LAST_INSERT_ID()', returns: 'one' },
     ]);
+    // SQLite before 3.35 has no RETURNING: the row is read back, whatever its key is
+    expect(build('insert-row', 'sqlite').steps).toEqual([
+      {
+        name: 'insert_orders',
+        sql: 'INSERT INTO orders (customer, note)\nVALUES (:customer, :note)',
+        returns: 'none',
+      },
+      { name: 'orders', sql: 'SELECT id\nFROM orders\nWHERE rowid = last_insert_rowid()', returns: 'one' },
+    ]);
     // a generic JDBC database: no way the template can tell - it says how
     const jdbc = build('insert-row', 'jdbc');
     expect(jdbc.steps).toEqual([
@@ -125,6 +134,23 @@ describe('Insert templates - the steps they build', () => {
       sql: 'SELECT id\nFROM orders\nWHERE id = :id',
       returns: 'one',
     });
+  });
+
+  it('finds a SQLite row by a given key only when that key can’t be null', () => {
+    const last = (nullable: boolean) => {
+      const table: Table = {
+        name: 'country',
+        columns: [
+          { name: 'code', type: 'text', primary_key: true, nullable },
+          { name: 'name', type: 'text', nullable: false },
+        ],
+      };
+      return build('insert-row', 'sqlite', { columns: ['code', 'name'] }, table).steps!.at(-1)!.sql;
+    };
+    // as in a table WITHOUT ROWID, which has no rowid to find the row by
+    expect(last(false)).toBe('SELECT code\nFROM country\nWHERE code = :code');
+    // id INTEGER PRIMARY KEY takes a null and makes the id: the value given wouldn't find the row
+    expect(last(true)).toBe('SELECT code\nFROM country\nWHERE rowid = last_insert_rowid()');
   });
 
   it('refuses a database steps don’t run on', () => {
@@ -230,8 +256,8 @@ describe('Insert templates - the screens', () => {
     ]);
     await userEvent.click(screen.getByRole('link', { name: 'Use template: A record and its children' }));
     const steps = await screen.findByRole('list', { name: 'Steps' });
-    expect(within(steps).getAllByRole('listitem')).toHaveLength(2);
-    expect(steps).toHaveTextContent('RETURNING id');
+    expect(within(steps).getAllByRole('listitem')).toHaveLength(3);
+    expect(steps).toHaveTextContent('WHERE rowid = last_insert_rowid()');
     expect(steps).toHaveTextContent('for each of order_lines, no rows');
     expect(screen.getByText('list of {sku, qty}, optional')).toBeInTheDocument();
     expect(screen.getByRole('complementary', { name: 'What it makes' })).toHaveTextContent(
@@ -262,6 +288,7 @@ describe('Insert templates - the screens', () => {
     expect(body.sql).toBeUndefined();
     expect(body.result).toBe('orders');
     expect(body.steps).toEqual([
+      expect.objectContaining({ name: 'insert_orders', returns: 'none' }),
       expect.objectContaining({ name: 'orders', returns: 'one' }),
       expect.objectContaining({
         name: 'order_lines_rows',

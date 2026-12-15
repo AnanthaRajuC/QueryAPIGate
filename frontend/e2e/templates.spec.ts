@@ -185,7 +185,7 @@ test('a record and its children: a store and its staff in one call, linked by th
   await useTemplate(page, 'A record and its children', 'store', 'store_with_staff', async () => {
     await tab(page, 'Its children');
     await expect(page.getByRole('combobox', { name: 'Child table' })).toHaveValue('staff.store_id');
-    await expect(page.getByRole('list', { name: 'Steps' })).toContainText('RETURNING store_id');
+    await expect(page.getByRole('list', { name: 'Steps' })).toContainText('last_insert_rowid()');
   });
   const res = await api(page, 'POST', '/q/store_with_staff', {
     params: {

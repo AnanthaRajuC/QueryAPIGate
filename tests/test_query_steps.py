@@ -255,6 +255,24 @@ class SQLiteSteps(StepsScenarios, unittest.TestCase):
         self.assertEqual(res.status_code, 500, res.get_data(as_text=True))
         self.assertIn('FOREIGN KEY', res.get_json()['detail'])
 
+    def test_the_console_templates_steps_run_on_every_sqlite(self):
+        # what Insert a row and A record and its children write for SQLite (templates.ts): no RETURNING, which 3.35
+        # added, and the id read from its column, so it is typed
+        insert = [{'name': 'insert_person', 'sql': INSERT_PERSON, 'returns': 'none'},
+                  {'name': 'person', 'sql': 'SELECT id\nFROM qag_steps_person\nWHERE rowid = last_insert_rowid()',
+                   'returns': 'one'}]
+        self.save('person_create', insert, parameters={k: PARAMETERS[k] for k in ('full_name', 'email')})
+        record = self.described('person_create')
+        self.assertIsNone(record['error'], record)
+        self.assertEqual(self.kinds(record), {'id': 'integer'})
+        children = {'name': 'contacts', 'sql': INSERT_CONTACT, 'for_each': 'contacts', 'as': 'contact',
+                    'returns': 'none'}
+        self.save('person_create_with_contacts', [*insert, children], result='person')
+        for expected in (1, 2):
+            res = self.call('person_create_with_contacts')
+            self.assertEqual((res.status_code, res.get_json()), (200, [{'id': expected}]))
+        self.assertEqual(self.counts(), (2, 4))
+
     def test_the_answer_is_the_result_steps_rows(self):
         self.save('register_answer_person', self.person_steps(), result='person')
         res = self.call('register_answer_person')

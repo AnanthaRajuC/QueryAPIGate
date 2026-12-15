@@ -29,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import dataset  # noqa: E402,I001
-from common import Sampler, Server, build_connections_file, get_connection_details, native_close, native_connect  # noqa: E402,I001
+from common import Sampler, Server, get_connection_details, native_close, native_connect, save_connection  # noqa: E402,I001
 from queryapigate import __version__ as queryapigate_version  # noqa: E402,I001
 
 RESULTS_DIR = Path(__file__).parent / 'results'
@@ -126,10 +126,10 @@ def run_dialect(dialect, rows, widths, repeats, port):
         for width in widths:
             print(f'  seeding {width} ({dataset.WIDTHS[width]}-char payload)...', flush=True)
             file_path = seed(dialect, details, home, rows, width)
-            build_connections_file(home, dialect, details, file_path)
 
             server = Server(home, port, max_page_size=rows + 10)
             try:
+                save_connection(server, dialect, details, file_path)
                 for mode in ('buffered', 'streamed'):
                     print(f'  {width}/{mode}: ', end='', flush=True)
                     results = []

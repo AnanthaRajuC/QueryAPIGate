@@ -65,6 +65,16 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 - **CI:** the upgrade fixtures from 0.60.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.60.0.
+- **The data plane** is built with rustls 0.23.49 (from 0.23.46). Its own TLS to databases stays on *ring*.
+
+### Fixed
+
+- **Insert a row** and **A record and its children** (Console, API, Templates) gave a new row's key back with
+  `RETURNING` on SQLite, which SQLite before 3.35 - Red Hat Enterprise Linux 9's, say - can't run. They now insert the
+  row, then read it by `last_insert_rowid()` in the same transaction, which every version runs, so an API made on one
+  server works on another with an older SQLite. APIs saved from them before keep their steps.
+- The benchmark scripts `run.py`, `latency.py`, `pooling.py` and `caching.py` start again: they wrote their connection
+  to a file the server no longer reads, and now create it through the Management API.
 
 ## [0.60.0] - 2026-12-15
 
