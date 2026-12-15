@@ -200,9 +200,12 @@ documentation. #99 workspaces only if asked for.
 47. **0.59: Workspaces graduate** - workspaces are stable, under the compatibility promise, after a third boundary
     review, their limits written down and a staged two-team run (ADR 0023); a live Home, per-API metrics, Integrations,
     and the API Designer's Save as API in the Console. (0.59.0, 2026-12-12.)
-48. **1.0.0-rc1:** freeze; invite external users to upgrade real stores and report back. AWS against AWS graduates
+48. **0.60: Query steps and API templates** - a saved query's statements in one transaction, over REST, MCP and async
+    jobs, experimental (ADR 0040); seventeen API templates and a query builder in the Console, and its MCP server,
+    Agents, Approvals and Audit log screens rebuilt. (0.60.0, 2026-12-15.)
+49. **1.0.0-rc1:** freeze; invite external users to upgrade real stores and report back. AWS against AWS graduates
     `aws_secrets` whenever an account to test it in exists - it doesn't hold up the freeze.
-49. **1.0.0.**
+50. **1.0.0.**
 
 ## 1. Per-key API permissions
 
@@ -3493,7 +3496,7 @@ servers, and dbt users (ADR 0038). **Notes:** Jinja2 already comes with Flask; t
 
 ## 113. Multi-query transactions
 
-**Status: accepted in [ADR 0040](documentation/adr/0040-multi-query-transactions.md) (2026-12-14, after a spike), phase 1 in progress.** A
+**Status: shipped (experimental) in 0.60.0, all three phases** - [ADR 0040](documentation/adr/0040-multi-query-transactions.md). A
 saved query is one statement and each call its own transaction, so a form that writes a record and the rows that
 point at it (a person and their contacts, an order and its lines) is atomic only through a PostgreSQL writable CTE, a
 stored procedure or a trigger. Otherwise it takes several calls, and a failed child leaves the parent behind.
@@ -3508,7 +3511,7 @@ stored procedure or a trigger. Otherwise it takes several calls, and a failed ch
   Console; then JDBC. Experimental.
 
 **Who it helps:** anyone capturing forms with related tables, on any database with transactions, without moving the
-logic into procedures or triggers. **Notes:** builds on agent writes' transactions (ADR 0008); five open questions.
+logic into procedures or triggers. **Notes:** builds on agent writes' transactions (ADR 0008).
 The ADR keeps a reference of the ways to insert today.
 
 ## 114. Administrator data scopes

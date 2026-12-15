@@ -61,6 +61,18 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ## [Unreleased]
 
+## [0.60.0] - 2026-12-15
+
+A form that writes a record and the rows that belong to it is now one call: a saved query can hold several statements,
+run in one transaction and committed only if every step succeeds, over REST, over MCP and as an async job (query steps,
+experimental). The Console gains API templates - seventeen shapes of an API, from a paginated list to a record and its
+children, that fill in New API from a table - and Build, a query put together without SQL; its MCP server, Agents,
+Approvals and Audit log screens are rebuilt, and Query flow traces each result column to where it comes from. One fix
+may change what a query does: a write that starts with `WITH` and has no `RETURNING` wrote only its first page of rows,
+and now writes them all. The metadata store stays at schema 25, so there is nothing to migrate. 0.59.0 can still open
+the store if you go back to it, but answers a query saved with steps with a 500; so does an instance not yet upgraded
+during a rolling upgrade, so save the first such query once every instance runs 0.60.0.
+
 ### Added
 
 - **Query steps** (experimental, [ADR 0040](documentation/adr/0040-multi-query-transactions.md)): a saved query
@@ -214,7 +226,7 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   rest** (it said "an interrupted load" and **Finish loading**); `queryapigate examples status` names the complete
   scenarios.
 - A query's **SQL** tab lists its sections down the left, as Metrics and Access do: Parameters, Result columns,
-  Query, Query plan (SQL queries) and Query flow, one shown at a time, opening on Parameters. The experimental ones say
+  Query, Query plan (SQL queries) and Query flow, one shown at a time, opening on Query flow. The experimental ones say
   so under their name, and Parameters and Result columns carry their count.
 - API Catalog has a **Details** column beside the identifier: its eye opens that API's Flow tab in a popup - who
   calls it, what applies, its cache, database and tables, at the version that is served - with **Open in API
@@ -296,7 +308,8 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 - **CI:** the upgrade fixtures from 0.59.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.59.0.
-- **The image:** the data plane is built with Rust 1.100.1 (from 1.100.0), in the image and in CI.
+- **The image:** the data plane is built with Rust 1.100.1 (from 1.100.0), in the image and in CI, with newer
+  `redis`, `hyper`, `bytes` and `sha2` crates.
 
 ### Fixed
 
@@ -4969,7 +4982,8 @@ First public release, restructured from the original single-file application.
 - JSON column order is preserved; Decimal, date and driver-specific number types serialise correctly.
 - Concurrent saves can no longer lose a version.
 
-[Unreleased]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.59.0...HEAD
+[Unreleased]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.60.0...HEAD
+[0.60.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.59.0...v0.60.0
 [0.59.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.58.0...v0.59.0
 [0.58.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.57.0...v0.58.0
 [0.57.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.56.0...v0.57.0
