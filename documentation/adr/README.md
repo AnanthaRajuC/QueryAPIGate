@@ -50,6 +50,7 @@ one it supersedes.
 | [0039](0039-jinja-templates-in-saved-queries.md) | Jinja templates in saved queries: rendered when saved, and a fixed set of variants per call | Proposed |
 | [0040](0040-multi-query-transactions.md) | Multi-query transactions: a saved query's steps, run in one transaction | Accepted |
 | [0041](0041-administrator-data-scopes.md) | Administrator data scopes: an administrator limited to some connections and tables | Proposed |
+| [0042](0042-record-ingest-to-object-storage.md) | Record ingest: posted records, saved to object storage | Proposed |
 
 Statuses: **Proposed** (under discussion) → **Accepted** (in effect) → optionally **Superseded by NNNN** or
 **Deprecated**.

@@ -3533,3 +3533,24 @@ administrator's data role reaches every connection of each workspace where they 
 **Who it helps:** teams that want IAM-style limits on who may query which database, without a workspace per
 boundary. **Notes:** six open questions; needs a security review before it graduates.
 
+## 115. Record ingest to object storage
+
+**Status: proposed in [ADR 0042](documentation/adr/0042-record-ingest-to-object-storage.md) (2026-12-15), not built.**
+An app's users post records at high volume, and the team wants them in its own object storage (SeaweedFS, or any S3).
+Today they go through PostgreSQL: a saved write query, then an incremental export to Parquet. That works, and stays the
+recommendation for most teams, but the database grows with records it only passes on.
+
+- **A dataset:** a named place to post records to, with rules for each field and a destination.
+  `POST /ingest/datasets/<name>` takes one record, an array or NDJSON.
+- **Saved means in object storage:** posts are batched for up to 50 ms and answered after the batch is written. The
+  server keeps nothing, and storage being down is a `503`.
+- **Compaction to Parquet** about once a minute, under a lease, from a recorded plan, so a crash can't store a batch
+  twice.
+- **At least once:** clients retry. An optional `id_field` drops repeats within a file.
+- **A grant of its own** (`datasets`), metrics and a backlog alert instead of a history row per post.
+- **In phases, experimental:** the server, the Console, then the Rust data plane, which is where high volume at one
+  record per post would come from.
+
+**Who it helps:** teams collecting events or readings from many users into their own storage. **Notes:** the peak rate
+decides whether it's worth building; erasing one person's records from files is hard; seven open questions. Files,
+rather than records, are #109's uploads by reference.
