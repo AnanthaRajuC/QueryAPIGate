@@ -142,7 +142,9 @@ class RateLimitTests(QueryLimitsTestCase):
         self.assertGreaterEqual(int(refused.headers['Retry-After']), 1)
 
     def test_a_burst_caps_the_runs_at_once(self):
-        self.save(rate_limit='600/minute', rate_limit_burst=2)
+        # 6/minute refills one call in 10 s: never during the three, however slow the runner (600/minute, one every
+        # 0.1 s, let the third through when a call took 0.18 s under FIPS)
+        self.save(rate_limit='6/minute', rate_limit_burst=2)
         self.assertEqual([self.client.get('/q/heavy', headers=ADMIN).status_code for _ in range(3)], [200, 200, 429])
 
     def test_a_cached_answer_is_not_a_run(self):
