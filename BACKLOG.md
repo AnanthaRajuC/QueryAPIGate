@@ -3583,3 +3583,22 @@ queries over gRPC beside REST and MCP.
 
 **Who it helps:** companies whose internal services speak only gRPC. Today they can put a small gRPC service of their
 own in front of the REST API.
+
+## 117. Review before publish
+
+**Status: proposed in [ADR 0043](documentation/adr/0043-review-before-publish.md) (2026-12-15), not built.** Every
+developer can publish their own work. Teams that publish data to partners want a second person to look first.
+
+- **First, record what was live,** which is a fix in its own right: a draft skipped by a newer published version was
+  never live, yet any key granted the query can run it with `?version=`, and deleting the live version can make it
+  live. Best done before 1.0, separately from the rest.
+- **`require_review` on a workspace,** off by default. A version goes live after a named owner or admin, who didn't
+  write it or ask for the review, approves exactly that content.
+- **Every way to publish goes through one check:** publishing, saving with `publish`, collection import, exposing to
+  agents. Going back to a version that was live, and taking an API down, need no review.
+- **Emergencies:** an owner may publish without a review, with a reason, an audit entry and an alert.
+- **A badge that is earned:** who approved it and when in the Console, only the date in `/catalog`.
+
+**Who it helps:** teams that publish to partners or work under change control, without putting every author in Git.
+**Notes:** six open questions, the first being whether developers may review each other. Pull requests with
+`QUERYAPIGATE_CONFIG_LOCKED` (guide 55) cover part of this today.

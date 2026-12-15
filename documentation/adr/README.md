@@ -51,6 +51,7 @@ one it supersedes.
 | [0040](0040-multi-query-transactions.md) | Multi-query transactions: a saved query's steps, run in one transaction | Accepted |
 | [0041](0041-administrator-data-scopes.md) | Administrator data scopes: an administrator limited to some connections and tables | Proposed |
 | [0042](0042-record-ingest-to-object-storage.md) | Record ingest: posted records, saved to object storage | Proposed |
+| [0043](0043-review-before-publish.md) | Review before publish: an API goes live after a second person approves it | Proposed |
 
 Statuses: **Proposed** (under discussion) → **Accepted** (in effect) → optionally **Superseded by NNNN** or
 **Deprecated**.
