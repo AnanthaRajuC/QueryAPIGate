@@ -61,6 +61,11 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ## [Unreleased]
 
+### Changed
+
+- **CI:** the upgrade fixtures from 0.60.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
+  rolling-upgrade and Helm checks now start from 0.60.0.
+
 ## [0.60.0] - 2026-12-15
 
 A form that writes a record and the rows that belong to it is now one call: a saved query can hold several statements,
