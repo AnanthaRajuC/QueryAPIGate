@@ -2,7 +2,15 @@ import { describe, expect, it } from 'vitest';
 
 import { FILMS, version } from '@/test/fixtures';
 
-import { callTo, curlSnippet, fullUrl, languageSnippet, prometheusSnippet, writes } from './callSnippet';
+import {
+  callTo,
+  curlSnippet,
+  fullUrl,
+  languageSnippet,
+  parquetSnippet,
+  prometheusSnippet,
+  writes,
+} from './callSnippet';
 
 const query = (extra: Parameters<typeof version>[2]) => ({
   ...FILMS,
@@ -38,6 +46,16 @@ describe('a saved query, as a call to paste', () => {
     expect(c.toFill).toEqual([]);
     expect(fullUrl(c)).toBe(
       'https://api.example.com/q/films?id=3&rate=0.5&kind=PG&since=2026-01-01&ids=1&ids=1&flag=true',
+    );
+  });
+
+  it('is SQL that DuckDB reads, every row of it', () => {
+    const c = call({
+      placeholders: ['who'],
+      parameters: { who: { type: 'string', required: true, example: "O'Brien" } },
+    });
+    expect(parquetSnippet(c)).toBe(
+      "SELECT * FROM read_parquet(\n  'https://api.example.com/q/films?stream=true&format=parquet&who=O''Brien')",
     );
   });
 

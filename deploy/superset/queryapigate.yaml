@@ -1,0 +1,49 @@
+# What the Superset example serves, applied when QueryAPIGate starts (QUERYAPIGATE_CONFIG_FILE, ADR 0014): the shop's
+# database, two APIs for its reports, and the key Superset calls them with.
+format: queryapigate-config
+format_version: 1
+
+connections:
+  - name: shop
+    db: postgres
+    host: postgres
+    port: 5432
+    user: postgres
+    password: ${SHOP_PASSWORD}   # from the server's environment: this file never holds a password
+    database: shop
+
+queries:
+  - name: orders_report
+    connection_name: shop
+    collection: reports
+    description: Orders placed between two days, one region's or every region's
+    sql: >-
+      SELECT id, ordered_at, region, category, quantity, total FROM orders
+      WHERE ordered_at >= CAST(:since AS date) AND ordered_at < CAST(:until AS date) + 1
+      AND (CAST(:region AS text) IS NULL OR region = :region)
+      ORDER BY id
+    parameters:
+      since: {type: str, pattern: '\d{4}-\d{2}-\d{2}', default: "2026-01-01", description: "First day, YYYY-MM-DD"}
+      until: {type: str, pattern: '\d{4}-\d{2}-\d{2}', default: "2026-12-31", description: "Last day, YYYY-MM-DD"}
+      region: {type: str, required: false, enum: [North, South, East, West], description: "One region; all without it"}
+
+  - name: revenue_by_month
+    connection_name: shop
+    collection: reports
+    description: Orders and revenue per month, region and category
+    sql: >-
+      SELECT date_trunc('month', ordered_at)::date AS month, region, category, count(*) AS orders,
+      sum(total) AS revenue
+      FROM orders GROUP BY 1, 2, 3 ORDER BY 1, 2, 3
+
+roles:
+  # A reporting tool: the report APIs, and nothing else - no connection, so no SQL of its own
+  - name: reporting
+    connections: []
+    collections: [reports]
+
+api_keys:
+  # Its secret is superset-example-key - published here, so for trying this out only. A real key's file holds only its
+  # hash: `queryapigate config new-key` makes one.
+  - {name: superset, role: reporting,
+     secret_sha256: 1be4d3dfec7e919d01cc85614ab178d025a0109d18864691eca127c6b3e5eea9}

@@ -164,6 +164,14 @@ export function languageSnippet(language: Language, call: Call): string {
   }
 }
 
+/** The call as SQL for DuckDB, which Superset reads this server through: every row, as Parquet. */
+export function parquetSnippet(call: Call): string {
+  const all: Call = { ...call, params: [['stream', 'true'], ['format', 'parquet'], ...call.params] };
+  return `SELECT * FROM read_parquet(\n  ${sqlQuote(fullUrl(all))})`;
+}
+
+const sqlQuote = (text: string) => `'${text.replace(/'/g, "''")}'`;
+
 /** The queries a key may run, as OpenAPI - and TypeScript types from it. */
 export function openApiSnippet(base: string): string {
   const url = `${base.replace(/\/+$/, '')}/openapi.json`;

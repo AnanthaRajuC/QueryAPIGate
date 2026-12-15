@@ -124,6 +124,8 @@ guide covers one scenario end to end, and every command and response in it was r
     Connect → CLI.
 44. [**Deliver a daily file to a partner's bucket**](44-deliver-a-daily-file-to-a-partners-bucket.md) -
     a destination, an incremental export, a schedule, and what happens when a run fails.
+72. [**Build reports in Superset**](72-build-reports-in-superset.md) - Apache Superset reading saved queries through
+    DuckDB, in Docker Compose: charts, a dashboard's filters as parameters, emailed reports, and locking it down.
 
 ## Operating in production
 

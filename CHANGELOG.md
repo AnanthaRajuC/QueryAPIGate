@@ -61,6 +61,15 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ## [Unreleased]
 
+### Added
+
+- **Reports in Apache Superset:** a guide,
+  [Build reports in Superset](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/how-to/72-build-reports-in-superset.md),
+  and the example it runs, `deploy/superset`: Superset reads saved queries through DuckDB as Parquet, for charts,
+  dashboards whose filters become the API's parameters, and scheduled emails, with a read-only key and no database
+  password. The Console's Integrations has a card for it under Delivery, and **Connect an app** writes the dataset's
+  SQL for any published query that only reads.
+
 ### Changed
 
 - **CI:** the upgrade fixtures from 0.60.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the

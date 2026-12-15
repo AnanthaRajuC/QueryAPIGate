@@ -1623,6 +1623,9 @@ body.side-collapsed .side-toggle-icon i {
   border-radius: 8px;
   background: var(--surface);
 }
+.ca-card.asked {
+  border-color: var(--accent);
+}
 .ca-card .ig-head {
   flex-wrap: wrap;
 }
