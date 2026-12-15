@@ -78,7 +78,8 @@ pub fn digest(rows: &[Vec<Value>]) -> String {
 const KEY_SQL: &str = "SELECT workspace, name, hash, active, expires_at, created_at, details_json, previous_hash, \
     previous_expires_at FROM api_keys WHERE hash = ? OR previous_hash = ?";
 const QUERY_SQL: &str = "SELECT q.collection, q.example, q.published_version, v.version, v.uuid, v.status, \
-    v.created_at, v.last_modified_at, v.fields_json FROM saved_queries q LEFT JOIN saved_query_versions v \
+    v.created_at, v.last_modified_at, v.fields_json, v.first_published_at \
+    FROM saved_queries q LEFT JOIN saved_query_versions v \
     ON v.workspace = q.workspace AND v.query_name = q.name WHERE q.workspace = ? AND q.name = ? \
     ORDER BY v.version";
 const CONNECTION_SQL: &str = "SELECT db, active, created_at, updated_at, details_json FROM connections \

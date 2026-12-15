@@ -29,7 +29,7 @@ import time
 
 from . import config
 
-SCHEMA_VERSION = 25  # 3: execution_history.status/key_name; 4: saved_queries.published_version;
+SCHEMA_VERSION = 26  # 3: execution_history.status/key_name; 4: saved_queries.published_version;
 #                    5: ad-hoc runs in execution_history (query_name/version nullable); 6: instances;
 #                    7: administrators and admin_tokens; 8: destinations, exports, server_secrets;
 #                    9: descriptions; 10: admin_sessions, sso_logins; 11: write_requests;
@@ -38,7 +38,7 @@ SCHEMA_VERSION = 25  # 3: execution_history.status/key_name; 4: saved_queries.pu
 #                    16: events; 17: workspaces; 18: run_store, run_writer_leases; 19: cdc_sources;
 #                    20: query_result_columns; 21: idempotency_keys; 22: query_run_hours;
 #                    23: jobs, webhooks, webhook_deliveries; 24: query_run_latency, query_caller_hours;
-#                    25: instances.cache_url/cache_server
+#                    25: instances.cache_url/cache_server; 26: saved_query_versions.first_published_at
 #                    - see _upgrade()
 
 _local = threading.local()
@@ -94,6 +94,7 @@ CREATE TABLE IF NOT EXISTS saved_query_versions (
   created_at TEXT NOT NULL,
   last_modified_at TEXT NOT NULL,
   fields_json TEXT NOT NULL,
+  first_published_at TEXT,  -- NULL: never live, so a draft; '': live before schema 26 recorded when (_upgrade())
   PRIMARY KEY (workspace, query_name, version),
   FOREIGN KEY (workspace, query_name) REFERENCES saved_queries(workspace, name) ON DELETE CASCADE
 );
@@ -541,6 +542,7 @@ CREATE TABLE IF NOT EXISTS saved_query_versions (
   created_at TEXT NOT NULL,
   last_modified_at TEXT NOT NULL,
   fields_json TEXT NOT NULL,
+  first_published_at TEXT,
   PRIMARY KEY (workspace, query_name, version),
   FOREIGN KEY (workspace, query_name) REFERENCES saved_queries(workspace, name) ON DELETE CASCADE
 );
@@ -1214,7 +1216,12 @@ def _upgrade(conn, postgres):
         upgraded.
     25: instances.cache_url and cache_server (instances.py) - nullable columns: which Redis-compatible server each
         process keeps its cache and rate limits in. An instance that started before the upgrade has none until it
-        restarts."""
+        restarts.
+    26: saved_query_versions.first_published_at - nullable: when a version first went live, NULL while it never has
+        (store.is_draft()). Nothing said which older versions had been live, so every one up to the published version
+        is taken to have been ('', a time nobody recorded): what a caller can run before the upgrade, it can after.
+        Additive: a 0.60 process publishes without recording it; the next change of what is live, made by an upgraded
+        one, records it for the version it replaces (store._set_live())."""
     if 'entry_json' not in _columns(conn, 'execution_history', postgres):
         _replace_placeholder_history(conn, postgres)
     if 'status' not in _columns(conn, 'execution_history', postgres):
@@ -1264,7 +1271,14 @@ def _upgrade(conn, postgres):
             conn.execute('CREATE INDEX IF NOT EXISTS idx_execution_history_qv '
                          'ON execution_history(query_name, version, executed_at)')
             conn.execute('CREATE INDEX IF NOT EXISTS idx_execution_history_time ON execution_history(executed_at)')
+    unrecorded = 'first_published_at' not in _columns(conn, 'saved_query_versions', postgres)
+    if unrecorded:
+        conn.execute('ALTER TABLE saved_query_versions ADD COLUMN first_published_at TEXT')
     _add_workspaces(conn, postgres)
+    if unrecorded:
+        conn.execute("UPDATE saved_query_versions SET first_published_at = '' WHERE version <= (SELECT "
+                     'q.published_version FROM saved_queries AS q WHERE q.workspace = saved_query_versions.workspace '
+                     'AND q.name = saved_query_versions.query_name)')
     _start_event_log(conn, postgres)
     if postgres:
         _link_result_columns(conn)
@@ -1674,7 +1688,7 @@ _MIGRATED_TABLES = (
     ('connections', ('workspace', 'name', 'db', 'active', 'created_at', 'updated_at', 'details_json'), 'name'),
     ('saved_queries', ('workspace', 'name', 'collection', 'example', 'published_version'), 'name'),
     ('saved_query_versions', ('workspace', 'query_name', 'version', 'uuid', 'status', 'created_at', 'last_modified_at',
-                              'fields_json'), 'query_name, version'),
+                              'fields_json', 'first_published_at'), 'query_name, version'),
     ('query_result_columns', ('workspace', 'query_name', 'version', 'columns_json', 'source', 'described_at', 'error'),
      'query_name, version'),
     ('query_run_hours', ('workspace', 'query_name', 'version', 'hour', 'runs', 'errors', 'timed', 'duration_ms',

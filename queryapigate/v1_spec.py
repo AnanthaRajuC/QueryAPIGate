@@ -202,9 +202,9 @@ SCHEMAS = {
         'properties': {
             'version': {'type': 'integer'},
             'status': {'type': 'string', 'enum': ['published', 'draft', 'previous'],
-                       'description': 'published: served now; draft: never served (newer than the published '
-                                      'version, or nothing is published); previous: served once, still runnable '
-                                      'with ?version='},
+                       'description': 'published: served now; draft: run only by an administrator (never '
+                                      'published, newer than the published version, or nothing is published); '
+                                      'previous: served once, still runnable with ?version='},
             'uuid': _NULLABLE_STRING,
             'author': _NULLABLE_STRING,
             'description': {'type': 'string'},

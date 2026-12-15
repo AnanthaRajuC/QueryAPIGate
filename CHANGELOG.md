@@ -87,6 +87,13 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ### Fixed
 
+- **A draft passed over for a newer version stays a draft.** With version 1 published, version 2 saved as a draft and
+  version 3 published, any key that may run the query could run version 2 with `?version=2`, though it was never
+  published; and deleting version 3 put version 2 live. The store now records when each version is first published
+  (schema 26, one nullable column). A version that never was answers callers `404 version_not_found`, shows as `draft`
+  in `/api/v1` and the Console, and is never what deleting the published version falls back to. Versions saved before
+  the upgrade can't be told apart, so those older than the published one stay runnable: **delete any no caller should
+  reach.**
 - **Insert a row** and **A record and its children** (Console, API, Templates) gave a new row's key back with
   `RETURNING` on SQLite, which SQLite before 3.35 - Red Hat Enterprise Linux 9's, say - can't run. They now insert the
   row, then read it by `last_insert_rowid()` in the same transaction, which every version runs, so an API made on one

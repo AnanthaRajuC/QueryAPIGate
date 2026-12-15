@@ -38,7 +38,7 @@ with the same value.
 
 ### 1. Cache servers are named, kept in the store, and added from the Console
 
-A new table, `cache_servers` (schema 26), holds named Redis-compatible servers. Each row has:
+A new table, `cache_servers` (a new schema version), holds named Redis-compatible servers. Each row has:
 
 - a `name`;
 - a `url` (`redis://` or `rediss://` only);

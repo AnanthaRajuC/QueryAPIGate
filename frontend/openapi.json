@@ -5223,7 +5223,7 @@
             "type": "string"
           },
           "status": {
-            "description": "published: served now; draft: never served (newer than the published version, or nothing is published); previous: served once, still runnable with ?version=",
+            "description": "published: served now; draft: run only by an administrator (never published, newer than the published version, or nothing is published); previous: served once, still runnable with ?version=",
             "enum": [
               "published",
               "draft",

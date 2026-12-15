@@ -537,11 +537,13 @@ def load_versions(name, with_history=True):
         history.flush()
     workspace = scope.current()
     # The query and its versions in one round trip: a run reads this on every call. A query with no versions yet
-    # still has its one row, with every v.* column NULL.
+    # still has its one row, with every v.* column NULL. The data plane reads these same columns, in this order: it
+    # serves from a plan only while its rows digest the same (dataplane/src/store.rs, QUERY_SQL).
     def load():
         return db.connection().execute(
             'SELECT q.collection, q.example, q.published_version, v.version, v.uuid, v.status, v.created_at, '
-            'v.last_modified_at, v.fields_json FROM saved_queries q LEFT JOIN saved_query_versions v '
+            'v.last_modified_at, v.fields_json, v.first_published_at '
+            'FROM saved_queries q LEFT JOIN saved_query_versions v '
             'ON v.workspace = q.workspace AND v.query_name = q.name WHERE q.workspace = ? AND q.name = ? '
             'ORDER BY v.version', (workspace, name)).fetchall()
     # Only a run (no history) may be served from metacache.py: what the Console reads while editing is always fresh.
@@ -584,6 +586,7 @@ def load_versions(name, with_history=True):
             **fields,
             'created_at': v['created_at'],
             'last_modified_at': v['last_modified_at'],
+            'first_published_at': v['first_published_at'],
             'status': v['status'],
             'version': v['version'],
             'execution_history': [json.loads(h['entry_json']) for h in history_rows],
@@ -603,11 +606,27 @@ def read_published(content):
 
 
 def is_draft(content, version):
-    """Whether ``version`` was never live: newer than the published version, or the query has none. Versions older
-    than the published one were each live once (the newest version used to always be served), so they stay
-    runnable with ?version=, as before."""
+    """Whether ``version`` is a draft, which only an administrator can run: newer than the published version (so a
+    release rolled back is one again), any version while nothing is published, or an older one that was never live -
+    saved, then passed over for a newer one. Older versions that were live stay runnable with ?version=.
+    A number the query has no version of isn't a draft: it's refused as not found."""
     published = read_published(content)
-    return published is None or version > published
+    if published is None or version > published:
+        return True
+    data = content.get(str(version))
+    # None: never live. '' is a version that was before schema 26, which didn't record when (db._upgrade())
+    return version != published and isinstance(data, dict) and data.get('first_published_at') is None
+
+
+def _set_live(conn, ws, name, version):
+    """Make ``version`` the one the query serves (None: none), in the caller's transaction, recording when a version
+    is first live - the only place published_version is written. The version it replaces is recorded too when it
+    isn't: a process of an older release, still running through a rolling upgrade, published it without."""
+    conn.execute('UPDATE saved_query_versions SET first_published_at = ? WHERE workspace = ? AND query_name = ? '
+                 'AND first_published_at IS NULL AND (version = ? OR version = (SELECT published_version '
+                 'FROM saved_queries WHERE workspace = ? AND name = ?))', (now(), ws, name, version, ws, name))
+    conn.execute('UPDATE saved_queries SET published_version = ? WHERE workspace = ? AND name = ?',
+                 (version, ws, name))
 
 
 def select_version(content, version=None, default='published'):
@@ -700,8 +719,7 @@ def save_version(filename, fields, collection=_UNSET, example=False, publish=Tru
         if example:
             conn.execute('UPDATE saved_queries SET example = 1 WHERE workspace = ? AND name = ?', (ws, name))
         if publish:
-            conn.execute('UPDATE saved_queries SET published_version = ? WHERE workspace = ? AND name = ?',
-                         (number, ws, name))
+            _set_live(conn, ws, name, number)
     return query_uuid, number
 
 
@@ -717,8 +735,7 @@ def publish_version(ref, version):
             raise ApiError(f'Version {version} not found', 404, code='version_not_found')
         previous = conn.execute('SELECT published_version FROM saved_queries WHERE workspace = ? AND name = ?',
                                 (ws, name)).fetchone()['published_version']
-        conn.execute('UPDATE saved_queries SET published_version = ? WHERE workspace = ? AND name = ?',
-                     (version, ws, name))
+        _set_live(conn, ws, name, version)
     return previous
 
 
@@ -729,7 +746,7 @@ def unpublish(ref):
     with db.transaction() as conn:
         previous = conn.execute('SELECT published_version FROM saved_queries WHERE workspace = ? AND name = ?',
                                 (ws, name)).fetchone()['published_version']
-        conn.execute('UPDATE saved_queries SET published_version = NULL WHERE workspace = ? AND name = ?', (ws, name))
+        _set_live(conn, ws, name, None)
     return previous
 
 
@@ -920,12 +937,15 @@ def _delete_version(conn, ws, name, version):
     if remaining is None:
         conn.execute('DELETE FROM saved_queries WHERE workspace = ? AND name = ?', (ws, name))
         return
-    # Deleting the published version falls back to the newest version *older* than it - one that was live
-    # before - never to a newer draft; with none older, the query is left unpublished.
-    conn.execute('UPDATE saved_queries SET published_version = (SELECT MAX(version) FROM saved_query_versions '
-                 'WHERE workspace = ? AND query_name = ? AND version < ?) '
-                 'WHERE workspace = ? AND name = ? AND published_version = ?',
-                 (ws, name, version, ws, name, version))
+    # Deleting the published version falls back to the newest version *older* than it that was live before - never to
+    # a draft, newer or passed over; with none, the query is left unpublished.
+    published = conn.execute('SELECT published_version FROM saved_queries WHERE workspace = ? AND name = ?',
+                             (ws, name)).fetchone()['published_version']
+    if published == version:
+        older = conn.execute('SELECT MAX(version) AS m FROM saved_query_versions WHERE workspace = ? '
+                             'AND query_name = ? AND version < ? AND first_published_at IS NOT NULL',
+                             (ws, name, version)).fetchone()
+        _set_live(conn, ws, name, older['m'])
 
 
 def record_execution(path, version, entry, live=True):

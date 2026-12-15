@@ -342,23 +342,28 @@ An AI agent's insert over MCP has its own `idempotency_key` argument ([MCP.md](M
 ### Drafts and publishing
 
 Every saved query has at most one **published** version: the one `/q/<name>` runs, and the one the catalog,
-`/openapi.json`, MCP tools, Postman and bundle exports describe. A version newer than the published one is a
-**draft**, and so is every version of a query with nothing published. A query with nothing published isn't served
-at all: `/q/<name>` answers 404.
+`/openapi.json`, MCP tools, Postman and bundle exports describe. A version that was never published is a
+**draft**, also once a newer one is published over it. So is a version newer than the published one (after a
+rollback), and every version of a query with nothing published. A query with nothing published isn't served at all:
+`/q/<name>` answers 404.
 
 - **Drafts are invisible to callers.** Only the admin key can run one, and only by asking for it by number
   (`?version=3`), to test it before publishing. For any other key, a draft's number answers the same 404 as a
   version that never existed.
-- **Older versions stay runnable** with `?version=`, as before: each was live once.
+- **Older versions that were live stay runnable** with `?version=`.
 - **A new version is a draft unless saved with `"publish": true`.** The Management API also publishes,
   unpublishes and rolls back to any earlier version. `queryapigate collection import` and `examples load` publish
   what they save.
-- **Deleting the published version** falls back to the newest version older than it, never to a draft. With none
-  older, the query is left unpublished.
+- **Deleting the published version** falls back to the newest older version that was live, never to a draft. With
+  none, the query is left unpublished.
 - `GET /api/v1/queries` shows each query's `published_version` (`null` when nothing is published).
 
 Stores created before this (schema 3 and older) are upgraded on first start with every query published at its
 newest version, so nothing a caller sees changes.
+
+Until 0.60 the store didn't record which versions had been live, and a draft that a newer version was published over
+could be run with `?version=`. Upgrading can't tell such a draft from a version that was live, so every version older
+than the published one counts as having been live then. Delete the ones no caller should reach.
 
 `POST /execute_sql_from_file` and `POST /execute_sql_with_parameters_from_file`, which ran a saved query named in
 the body, were deprecated in 0.14 and removed in 0.15 - use `/q/{name}`.

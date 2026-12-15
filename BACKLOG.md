@@ -3445,7 +3445,7 @@ change today's behaviour.
 `QUERYAPIGATE_REDIS_URL` holds every cached response, for the whole server. That keeps a hot API's small responses on
 the same server as a few large analytics results, which can evict them, and gives a team no way to use its own server.
 
-- **Named cache servers** kept in the store (schema 26) and added from Integrations → Cache, without a restart.
+- **Named cache servers** kept in the store and added from Integrations → Cache, without a restart.
   Passwords are references or encrypted, as a connection's are.
 - **`cache_server` on a query version,** beside `cache_ttl`, changed in place. It is chosen in the Cache tab and in API
   Designer, and absent means the server-wide default.
@@ -3586,12 +3586,12 @@ own in front of the REST API.
 
 ## 117. Review before publish
 
-**Status: proposed in [ADR 0043](documentation/adr/0043-review-before-publish.md) (2026-12-15), not built.** Every
-developer can publish their own work. Teams that publish data to partners want a second person to look first.
+**Status: proposed in [ADR 0043](documentation/adr/0043-review-before-publish.md) (2026-12-15); only its
+first phase is built.** Every developer can publish their own work. Teams that publish data to partners want a second
+person to look first.
 
-- **First, record what was live,** which is a fix in its own right: a draft skipped by a newer published version was
-  never live, yet any key granted the query can run it with `?version=`, and deleting the live version can make it
-  live. Best done before 1.0, separately from the rest.
+- **First, record what was live: done 2026-12-15** (schema 26). A draft skipped by a newer published version was never
+  live, yet any key granted the query could run it with `?version=`, and deleting the live version could make it live.
 - **`require_review` on a workspace,** off by default. A version goes live after a named owner or admin, who didn't
   write it or ask for the review, approves exactly that content.
 - **Every way to publish goes through one check:** publishing, saving with `publish`, collection import, exposing to
@@ -3600,5 +3600,5 @@ developer can publish their own work. Teams that publish data to partners want a
 - **A badge that is earned:** who approved it and when in the Console, only the date in `/catalog`.
 
 **Who it helps:** teams that publish to partners or work under change control, without putting every author in Git.
-**Notes:** six open questions, the first being whether developers may review each other. Pull requests with
+**Notes:** five open questions, the first being whether developers may review each other. Pull requests with
 `QUERYAPIGATE_CONFIG_LOCKED` (guide 55) cover part of this today.

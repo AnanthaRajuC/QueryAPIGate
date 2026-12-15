@@ -1,6 +1,6 @@
 # ADR 0043: Review before publish: an API goes live after a second person approves it
 
-- **Status:** Proposed (2026-12-15)
+- **Status:** Proposed (2026-12-15). Phase 1 is built (2026-12-15); reviews are not.
 - **Date:** 2026-12-15
 - **Backlog:** #117.
 - **Builds on:** drafts and publishing ([ADR 0001](0001-console-and-management-api.md)), named administrators and
@@ -27,12 +27,13 @@ nothing. What teams need here is a gate.
 - **Approvals.** An AI agent's write waits for a named person, who can't approve their own. That is the model to
   follow, but it approves one call, not an API.
 
-**Three facts in the code get in the way.** Each was checked on a test server on 2026-12-15:
+**Three facts in the code got in the way.** Each was checked on a test server on 2026-12-15. The first is fixed since
+(phase 1):
 
-1. **A draft that was skipped can be called.** Publish version 1, save version 2 as a draft, then publish version 3.
-   Version 2 was never live, yet a partner's key now gets its result from `/q/q?version=2`. Deleting version 3 then
-   makes version 2 the live one. `store.is_draft()` treats every version older than the published one as having been
-   live, which stopped being true when drafts arrived. With reviews, a **rejected** version would become callable.
+1. **A draft that was skipped could be called.** Publish version 1, save version 2 as a draft, then publish version 3.
+   Version 2 was never live, yet a partner's key then got its result from `/q/q?version=2`. Deleting version 3 made
+   version 2 the live one. `store.is_draft()` treated every version older than the published one as having been live,
+   which stopped being true when drafts arrived. With reviews, a **rejected** version would have become callable.
 2. **A version number can be reused.** Delete version 3 and the next one saved is version 3 again, with different SQL.
    An approval of "version 3" would pass to it.
 3. **`author` is free text** sent by the caller, so it can't say who wrote a version.
@@ -46,8 +47,8 @@ it or ask for the review approves exactly that version.
 
 Useful without reviews, and needed for them:
 
-- **Each version records** who saved it (`created_by`, the signed-in caller, not `author`) and when it was first
-  published (`first_published_at`).
+- **Each version records** when it was first published (`first_published_at`, built). Reviews also need who saved it
+  (`created_by`, the signed-in caller, not `author`), which comes with phase 2.
 - **A version that was never published is a draft,** whatever its number. It answers `404` to every caller but an
   administrator, and deleting the live version falls back only to one that has been live.
 - **Versions already in a store** can't be told apart, so upgrading marks every version older than the published one
@@ -118,10 +119,10 @@ A review is only worth what the reviewer looks at, so this is the part to get ri
 | A configuration file | Allowed, and recorded as the file's hash. Its review is the pull request. See question 2. |
 | The bundled examples | Allowed, and recorded as examples |
 
-**One function writes `published_version`.** Today saving, publishing, unpublishing and deleting each do. They go
-through a single function that takes the reason (approved, was live before, emergency, configuration file, examples,
-reviews off), checks it in the same transaction, and stores it with the version. A test fails if any other code writes that
-column. Without this, the next way to publish that someone adds would skip the review.
+**One function writes `published_version`.** Saving, publishing, unpublishing and deleting go through
+`store._set_live()` since phase 1. With reviews it also takes the reason (approved, was live before, emergency,
+configuration file, examples, reviews off), checks it in the same transaction, and stores it with the version. A test
+fails if any other code writes that column. Without this, the next way to publish that someone adds would skip the review.
 
 **Callers pay nothing.** `/q/` and the Rust data plane read `published_version` as they do now.
 
@@ -166,8 +167,8 @@ This is the part Superset has, except that it is earned:
 
 ### 11. Phases
 
-1. **Record what was live** (section 1). It closes the gap in the first fact above, for everyone, and should ship on its
-   own, before 1.0, because it changes which versions answer `?version=`.
+1. **Record what was live** (section 1). **Built 2026-12-15,** schema 26, on its own: it closes the gap in the first
+   fact above for everyone, and it changes which versions answer `?version=`, so it had to come before 1.0.
 2. **Reviews on the server:** the setting, operations, events, alerts and CLI. Experimental.
 3. **The Console:** the review page, the Approvals tab and the badge.
 
@@ -199,8 +200,8 @@ shape.
 - **CI that publishes through the API breaks in that workspace** until it asks for reviews or moves to configuration
   files. That is why it is off by default, and per workspace.
 - **A new status to learn:** approved, but not live.
-- **In the store:** two columns on versions for section 1, one more for the reason, a table of reviews, and a schema
-  version.
+- **In the store:** one column on versions for section 1, two more for who saved it and the reason, a table of
+  reviews, and a schema version.
 - **For [ADR 0041](0041-administrator-data-scopes.md),** the review operations need a scope rule. An administrator
   limited to some tables must not approve a query that reads others.
 
@@ -216,4 +217,3 @@ shape.
 4. **Should granting access be reviewed too?** Giving a partner's key an API is often the riskier step. Proposed: a
    separate design, if people ask.
 5. **Do 30 days and two days suit real teams,** or should they be settings?
-6. **Should phase 1 go out now, by itself?** Proposed: yes.
