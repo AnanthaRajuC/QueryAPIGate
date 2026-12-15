@@ -3554,3 +3554,32 @@ recommendation for most teams, but the database grows with records it only passe
 **Who it helps:** teams collecting events or readings from many users into their own storage. **Notes:** the peak rate
 decides whether it's worth building; erasing one person's records from files is hard; seven open questions. Files,
 rather than records, are #109's uploads by reference.
+
+## 116. A gRPC API
+
+**Status: parked 2026-12-15.** Not before 1.0, and after it only when a real team asks. The idea was to serve saved
+queries over gRPC beside REST and MCP.
+
+**Why it's parked:**
+
+- **Little speed to gain on lookups.** The data plane answers one in roughly 0.1-0.7 ms, and little of that is JSON. In
+  a quick test in Python with made-up rows, decoding one row took 0.4 µs as Protobuf and 2.0 µs as JSON.
+- **Large results already have better options.** 10,000 rows were 1.26 MB as JSON and 0.60 MB as Protobuf, but 165 KB
+  and 156 KB once gzipped, and bulk reads can be Parquet.
+- **It fits saved queries badly.** gRPC clients are generated from a fixed contract, while APIs here are created and
+  changed on a running server, so a publish could mean a new `.proto` and new client code. Typed clients can already
+  be generated from `/openapi.json`.
+- **Browsers can't call it directly.** They need gRPC-Web, usually with a proxy.
+- **It's another front door to keep safe.** Keys, workspaces, limits, masking and history would all have to hold there
+  too, with the parity test REST and MCP have.
+
+**What would reopen it:**
+
+- **A team that can't use REST.** Start with reading saved queries only, in the Rust data plane, with the `.proto`
+  generated from the typed result columns (ADR 0034).
+- **Record ingest (#115) at very high volume,** where long-lived streams suit the work.
+- **Analytics clients moving millions of rows.** That points to Arrow Flight SQL, which runs on gRPC and has ODBC and
+  JDBC drivers, rather than a gRPC API of our own. Arrow output over HTTP (#81) is the smaller first step.
+
+**Who it helps:** companies whose internal services speak only gRPC. Today they can put a small gRPC service of their
+own in front of the REST API.
