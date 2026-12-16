@@ -61,6 +61,22 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ## [Unreleased]
 
+### Security
+
+- **A table-restricted key could reach a table that differs from one it's allowed only in case.** `allowed_tables`
+  compared names lower-cased on every dialect, so on a server that treats case as significant - ClickHouse, MySQL
+  with `lower_case_table_names=0` (the default on Linux), a quoted PostgreSQL `"Customer"` - a key allowed `customer`
+  also reached a distinct `Customer`. Names are now folded the way each database compares them: SQLite, DuckDB and
+  Trino stay case-insensitive (lower-cased); PostgreSQL lower-cases an unquoted name and keeps a quoted one's case;
+  ClickHouse and MySQL keep case. Found by the 2026-12-16 audit (F-01); fixed with tests that fail without it.
+
+### Breaking
+
+- **`allowed_tables` now matches table names case-sensitively on ClickHouse and MySQL, and honours quoting on
+  PostgreSQL** (see Security). If a grant and the query that uses it are written in different cases on one of these
+  databases, add the grant in the case the query uses. A quoted PostgreSQL table is granted by quoting it in the
+  grant too, e.g. `"Customer"`. All-lower-case setups, and SQLite/DuckDB/Trino, are unaffected.
+
 ### Changed
 
 - **CI:** the upgrade fixtures from 0.61.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the

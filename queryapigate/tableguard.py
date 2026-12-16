@@ -18,9 +18,13 @@ Every other dialect's are ``schema.table`` - the schema being MySQL's or ClickHo
 DuckDB's schema, SQLite's attached database - with a reference's catalog, where the dialect has one, kept as a third
 part (``memory.main.orders``) so it only matches a grant naming it. What an unqualified name resolves to is the
 connection's default (``engine._table_defaults``); on PostgreSQL, where that depends on ``search_path``, a
-table-restricted call pins ``search_path`` to it (runners.py). Known, accepted limitation: names are compared
-lower-cased, so on a server that treats case as significant (MySQL's ``lower_case_table_names=0``, a quoted
-PostgreSQL ``"Customer"``) two tables differing only in case are one grant.
+table-restricted call pins ``search_path`` to it (runners.py). Names are folded the way each database compares
+them (``_fold``), never harder - folding two distinct tables together would let one grant reach both. SQLite,
+DuckDB and Trino are case-insensitive, so names lowercase; PostgreSQL lowercases an unquoted name and keeps a
+quoted ``"Customer"``'s case; ClickHouse and MySQL keep case (a MySQL table name is case-sensitive wherever
+``lower_case_table_names=0`` - the default on Linux - which can't be known here, so the safe side is taken, at the
+cost of a grant possibly needing the reference's case on a case-insensitive server). A grant names its table in
+that same case; a quoted PostgreSQL table is granted by quoting it in the grant too (``"Customer"``).
 
 A table-valued function names no table, so one that reads data - DuckDB's ``read_parquet(...)``, ``read_csv(...)``,
 ``glob(...)``, a ClickHouse ``url(...)`` - is refused outright for a table-restricted key; only pure generators
@@ -36,18 +40,47 @@ from .errors import ApiError
 _DIALECT_MAP = {'mysql': 'mysql', 'postgres': 'postgres', 'clickhouse': 'clickhouse',
                 'sqlite': 'sqlite', 'duckdb': 'duckdb', 'trino': 'trino'}  # kept in sync with sqlflow.py's own map
 
+# Dialects whose identifiers are case-insensitive, so a name folds to lowercase to match whatever case it's written
+# in. Every other dialect is case-sensitive to some degree (see _fold()), where lowercasing would fold two distinct
+# tables into one grant - the case-folding hole fixed 2026-12-16.
+_CASE_INSENSITIVE = {'sqlite', 'duckdb', 'trino'}
+
+
+def _fold(name, quoted, dialect):
+    """Fold an identifier to the form its database compares it by, so two names match here only where the server
+    treats them as one table - never folding more than the server does. SQLite, DuckDB and Trino are case-insensitive,
+    so a name lowercases. PostgreSQL lowercases an unquoted name and keeps a quoted one's case (``"Customer"`` is a
+    table distinct from ``customer``). ClickHouse is case-sensitive; so are MySQL's table names wherever
+    ``lower_case_table_names=0`` (the default on Linux) - that setting can't be known here, so case is kept, the safe
+    side even if a case-insensitive server then needs a grant in the reference's own case."""
+    if dialect in _CASE_INSENSITIVE:
+        return name.lower()
+    if dialect == 'postgres':
+        return name if quoted else name.lower()
+    return name  # mysql, clickhouse: compared case-sensitively
+
+
+def _fold_grant_part(part, dialect):
+    """Fold one dotted part of an ``allowed_tables`` grant. A part wrapped in double quotes names a quoted identifier,
+    its case kept on PostgreSQL - the way ``"Customer"`` must be written to grant an ORM's quoted table; any other
+    part folds the way an unquoted reference would (``_fold``)."""
+    if len(part) >= 2 and part.startswith('"') and part.endswith('"'):
+        return _fold(part[1:-1], True, dialect)
+    return _fold(part, False, dialect)
+
 
 def extract_tables(sql, dialect, default_catalog=None, default_schema=None):
-    """The real base tables ``sql`` touches, lowercased - see _extract_tables(). Cached: the answer is a pure function
-    of these four arguments, and a saved query's SQL never changes between calls, so parsing it again on every call
-    of a table-restricted key was wasted work. A frozenset, so no caller can change the cached answer; a query that
-    is refused isn't cached and raises again each time."""
+    """The real base tables ``sql`` touches, case-folded per dialect - see _extract_tables(). Cached: the answer is a
+    pure function of these four arguments, and a saved query's SQL never changes between calls, so parsing it again on
+    every call of a table-restricted key was wasted work. A frozenset, so no caller can change the cached answer; a
+    query that is refused isn't cached and raises again each time."""
     return _extract_tables(sql, dialect, default_catalog, default_schema)
 
 
 @functools.lru_cache(maxsize=1024)  # bounded: varied ad-hoc SQL from a table-restricted key can't grow it
 def _extract_tables(sql, dialect, default_catalog, default_schema):
-    """The real base tables ``sql`` touches, lowercased - or raises ApiError if that can't be determined for
+    """The real base tables ``sql`` touches, each case-folded the way its dialect compares identifiers (``_fold``) -
+    or raises ApiError if that can't be determined for
     this dialect or this specific query. A failure here must reject the query, never degrade quietly the
     way sqlflow.py's own extraction does for its visualization - see the module docstring.
 
@@ -97,15 +130,19 @@ def _extract_tables(sql, dialect, default_catalog, default_schema):
             name = function.sql_name().lower() if not isinstance(function, exp.Anonymous) else function.name.lower()
             raise ApiError(f'This API key may only query its allowed tables - a table function such as {name}() '
                            "reads data the allow-list can't see, so it isn't allowed", 403, code='table_not_allowed')
+    def part(ident, default):  # fold a Table node's part (its catalog/db/name Identifier), or the default if it's bare
+        if isinstance(ident, exp.Identifier):
+            return _fold(ident.this, ident.quoted, dialect)
+        return _fold(default or '', False, dialect)
     if dialect == 'trino':
         def qualify(node):  # fully-qualified catalog.schema.table, defaults filling what the reference omits
-            catalog = (node.catalog or default_catalog or '').lower()
-            schema = (node.db or default_schema or '').lower()
-            return f'{catalog}.{schema}.{node.name.lower()}'
+            return f'{part(node.args.get("catalog"), default_catalog)}.' \
+                   f'{part(node.args.get("db"), default_schema)}.{part(node.this, None)}'
     else:
         def qualify(node):  # schema.table, the default schema filling a bare name; a stated catalog stays a part
-            schema = f'{(node.db or default_schema or "").lower()}.{node.name.lower()}'
-            return f'{node.catalog.lower()}.{schema}' if node.catalog else schema
+            schema = f'{part(node.args.get("db"), default_schema)}.{part(node.this, None)}'
+            catalog = node.args.get('catalog')
+            return f'{part(catalog, None)}.{schema}' if catalog else schema
     try:
         return frozenset(_real_tables(parsed, frozenset(), qualify))
     except RecursionError:  # nested deeper than can be walked: refused, never let through
@@ -116,14 +153,15 @@ def _extract_tables(sql, dialect, default_catalog, default_schema):
 def qualify_grant(name, default_catalog, default_schema, dialect='trino'):
     """An ``allowed_tables`` grant qualified as extract_tables() qualifies a reference, so the two match: on Trino,
     ``table``, ``schema.table`` or ``catalog.schema.table`` filled to ``catalog.schema.table``; on every other dialect,
-    a bare ``table`` filled to ``schema.table`` with the connection's default schema, and a qualified one kept."""
-    parts = [p.lower() for p in name.split('.')]
+    a bare ``table`` filled to ``schema.table`` with the connection's default schema, and a qualified one kept. Each
+    part is folded the way ``extract_tables`` folds a reference (``_fold_grant_part``), so the two match."""
+    parts = [_fold_grant_part(p, dialect) for p in name.split('.')]
     if dialect != 'trino':
-        return '.'.join(parts) if len(parts) > 1 else f'{(default_schema or "").lower()}.{parts[0]}'
+        return '.'.join(parts) if len(parts) > 1 else f'{_fold(default_schema or "", False, dialect)}.{parts[0]}'
     if len(parts) == 1:
-        parts = [(default_catalog or '').lower(), (default_schema or '').lower(), parts[0]]
+        parts = [_fold(default_catalog or '', False, dialect), _fold(default_schema or '', False, dialect), parts[0]]
     elif len(parts) == 2:
-        parts = [(default_catalog or '').lower(), *parts]
+        parts = [_fold(default_catalog or '', False, dialect), *parts]
     return '.'.join(parts[-3:])
 
 
