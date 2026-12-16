@@ -1,6 +1,6 @@
 # ClusterFuzzLite's build image (https://google.github.io/clusterfuzzlite/) - by digest, so a rebuild uses the same
 # bytes (ADR 0018); Dependabot proposes each new one.
-FROM gcr.io/oss-fuzz-base/base-builder-python@sha256:519fa5a987e08af36052cb26ca80a0e6005b95b8c36acccf858b68a00b24bbd9
+FROM gcr.io/oss-fuzz-base/base-builder-python@sha256:5867ba493a4b12fc96938a23633fdd347fe06693468abc5f16b5670afe358f3d
 COPY . $SRC/queryapigate
 WORKDIR $SRC/queryapigate
 COPY .clusterfuzzlite/build.sh $SRC/
