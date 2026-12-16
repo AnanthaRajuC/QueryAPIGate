@@ -61,6 +61,11 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ## [Unreleased]
 
+### Changed
+
+- **CI:** the upgrade fixtures from 0.61.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
+  rolling-upgrade and Helm checks now start from 0.61.0.
+
 ## [0.61.0] - 2026-12-16
 
 **Upgrade for the security fixes.** Where a connection's database user can write, a key that may only read could change
