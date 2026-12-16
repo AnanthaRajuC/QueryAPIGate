@@ -93,7 +93,7 @@ def _unique(names):
 
 
 # What XML 1.0 has no way to write, escaped or not: a document holding one is refused whole by its reader
-_NOT_XML_RE = re.compile('[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]')
+_NOT_XML = dict.fromkeys((*range(0x09), 0x0b, 0x0c, *range(0x0e, 0x20), *range(0xd800, 0xe000), 0xfffe, 0xffff))
 
 
 def _cell(value):
@@ -174,7 +174,7 @@ class ResultSetDTO:
         for row in self.rows:
             item = ET.SubElement(root, 'item')
             for tag, value in zip(tags, row, strict=False):
-                ET.SubElement(item, tag).text = '' if value is None else _NOT_XML_RE.sub('', str(value))
+                ET.SubElement(item, tag).text = '' if value is None else str(value).translate(_NOT_XML)
         return Response(ET.tostring(root, encoding='unicode', method='xml'), mimetype='application/xml')
 
     def to_yaml(self):
