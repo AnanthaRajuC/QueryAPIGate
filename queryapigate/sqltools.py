@@ -4,52 +4,44 @@ import decimal
 import math
 import re
 
-from . import config
+from . import config, sqltext
 from .errors import ApiError
 
-# Quoted strings, quoted identifiers and comments - text inside these is never inspected.
-#
-# Two variants exist because MySQL and ClickHouse honour a C-style backslash escape inside '...' and "..."
-# string literals by default (\' does not close the string), while PostgreSQL, SQLite and H2 do not (under
-# their standard/default settings, a quote only escapes via doubling, '' or ""). Using the doubling-only
-# rule for a backslash-honouring database under-counts how long a string stays open: a value ending in an
-# odd number of backslashes before a quote can make that database treat what we consider "outside the
-# string" as still inside it, or vice versa, letting a semicolon or a second statement hide from this
-# guard's semicolon check while the database executes it as separate, live SQL. This was verified against
-# real MySQL and ClickHouse servers, see tests/test_sql_guard_fuzz.py. `--` comments also require the
-# character after `--` to be whitespace or end of input, matching real SQL comment syntax; a bare `--x`
-# is not a comment to any of our dialects and must stay visible to this guard.
-_COMMENT = r'--(?=[ \t\n]|\Z)[^\n]*|/\*.*?\*/'
-_ANSI_LITERAL = rf"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|`(?:[^`]|``)*`|{_COMMENT}"
-_BACKSLASH_LITERAL = rf"'(?:[^'\\]|\\.|'')*'|\"(?:[^\"\\]|\\.|\"\")*\"|`(?:[^`]|``)*`|{_COMMENT}"
-_ANSI_LITERALS_RE = re.compile(_ANSI_LITERAL, re.S)
-_BACKSLASH_LITERALS_RE = re.compile(_BACKSLASH_LITERAL, re.S)
-# Dialects whose string literals honour backslash escapes (\') by default - see the comment above.
+# Strings, quoted names and comments - text inside these is never inspected. What counts as one is the database's own
+# business, and the whole guard rests on agreeing with it: see sqltext.py, which holds each database's rules.
+# Dialects whose string literals honour backslash escapes (\') by default.
 BACKSLASH_ESCAPE_DIALECTS = frozenset({'mysql', 'clickhouse'})
 # A ":name" marker, skipping literals and Postgres "::" casts. Built per dialect for the same reason.
-_PARAM_DIALECT_LITERALS = ((None, _ANSI_LITERAL), *((d, _BACKSLASH_LITERAL) for d in BACKSLASH_ESCAPE_DIALECTS))
 _PARAM_RE = {dialect: re.compile(rf'(?P<skip>{literal}|::)|:(?P<name>[A-Za-z_]\w*)', re.S)
-            for dialect, literal in _PARAM_DIALECT_LITERALS}
+             for dialect, literal in sqltext.PATTERNS.items()}
 _BRACE_RE = re.compile(r'\{(\w+)\}')
 # A statement's own trailing row window, in every form the paginated dialects accept: LIMIT n [OFFSET m],
 # LIMIT ALL, MySQL/SQLite/ClickHouse's LIMIT m, n (offset first), OFFSET m [ROWS] alone, and the SQL-standard
 # [OFFSET m ROWS] FETCH {FIRST|NEXT} [n] {ROW|ROWS} ONLY. Each number may instead be a bound :parameter.
-# Matched against the statement with its literals and comments masked (see _window_mask()), never the raw text.
+# Matched against the statement with its literals and comments masked (see _window_mask()), never the raw text. Each
+# starts where a run of spaces does: trying every space in a long run was quadratic.
 _N = r'(\d+|:[A-Za-z_]\w*)'
 _TRAILING_WINDOW_RES = (
-    ('offset_count', re.compile(rf'\s+LIMIT\s+{_N}\s*,\s*{_N}\s*$', re.I)),
-    ('limit_offset', re.compile(rf'\s+LIMIT\s+(?:{_N}|ALL)(?:\s+OFFSET\s+{_N}(?:\s+ROWS?)?)?\s*$', re.I)),
+    ('offset_count', re.compile(rf'(?<!\s)\s+LIMIT\s+{_N}\s*,\s*{_N}\s*$', re.I)),
+    ('limit_offset', re.compile(rf'(?<!\s)\s+LIMIT\s+(?:{_N}|ALL)(?:\s+OFFSET\s+{_N}(?:\s+ROWS?)?)?\s*$', re.I)),
     ('offset_fetch', re.compile(
-        rf'\s+OFFSET\s+{_N}(?:\s+ROWS?)?(?:\s+FETCH\s+(?:FIRST|NEXT)\s+{_N}?\s*ROWS?\s+ONLY)?\s*$', re.I)),
-    ('fetch', re.compile(rf'\s+FETCH\s+(?:FIRST|NEXT)\s+{_N}?\s*ROWS?\s+ONLY\s*$', re.I)),
+        rf'(?<!\s)\s+OFFSET\s+{_N}(?:\s+ROWS?)?(?:\s+FETCH\s+(?:FIRST|NEXT)\s+{_N}?\s*ROWS?\s+ONLY)?\s*$', re.I)),
+    ('fetch', re.compile(rf'(?<!\s)\s+FETCH\s+(?:FIRST|NEXT)\s+{_N}?\s*ROWS?\s+ONLY\s*$', re.I)),
 )
+# What a {name} text placeholder may become part of the SQL as: see fill_placeholders()
 _SAFE_TEXT_RE = re.compile(r'^[\w\s.,:@%+/\-]*$')
+_PLACEHOLDER_ITEM = r'[\w.:@%+/\-]+(?: +(?:ASC|DESC))?(?: +NULLS +(?:FIRST|LAST))?'
+_PLACEHOLDER_LIST_RE = re.compile(rf'(?:{_PLACEHOLDER_ITEM}(?: *, *{_PLACEHOLDER_ITEM})*)?', re.I)
+_SQL_WORD_RE = re.compile(r'(?<![\w.])(?:UNION|SELECT|FROM|WHERE|AND|OR|NOT|XOR|IN|IS|LIKE|BETWEEN|INTO|JOIN|EXCEPT'
+                          r'|MINUS|INTERSECT|HAVING|GROUP|ORDER|LIMIT|OFFSET|FETCH|FOR|AS|ON|USING|CASE|WHEN|THEN|ELSE|END'
+                          r'|WITH|VALUES|RETURNING|SET)(?![\w.])', re.I)
+_COMMENT_MARKS = {'--', '//', '/*', '*/'}
 
 READ_ONLY_STATEMENTS = ('select', 'with', 'show', 'describe', 'desc', 'explain', 'values', 'table')
 
 
 def _literals_re(dialect):
-    return _BACKSLASH_LITERALS_RE if dialect in BACKSLASH_ESCAPE_DIALECTS else _ANSI_LITERALS_RE
+    return sqltext.literals_re(dialect)
 
 
 def _param_re(dialect):
@@ -65,8 +57,14 @@ def substitute_placeholders(sql, dialect):
     return _BRACE_RE.sub('1', sql)
 
 
+def checkable(sql, dialect):
+    """substitute_placeholders(), in SQL that a parser with its own idea of the dialect reads as the database does
+    (sqltext.plain()) - for a check that decides what a caller may read. None when there is no such text."""
+    return sqltext.plain(substitute_placeholders(sql, dialect), dialect)
+
+
 def first_keyword(sql, dialect=None):
-    match = re.match(r'[\s(]*([A-Za-z]+)', _literals_re(dialect).sub(' ', sql))
+    match = re.match(r'[\s(]*([A-Za-z]+)', sqltext.masked(sql, dialect))
     return match.group(1).lower() if match else ''
 
 
@@ -81,18 +79,44 @@ _SELECT_INTO_RE = re.compile(r'\binto\b', re.IGNORECASE)
 # MySQL), VERBOSE, SQLite's QUERY PLAN, ClickHouse's PLAN/PIPELINE/AST/SYNTAX/ESTIMATE, MySQL's FORMAT=..., (...).
 _EXPLAIN_RE = re.compile(r'\s*explain\b(?:\s*\([^)]*\)|\s+(?:analy[sz]e|verbose|query\s+plan|plan|pipeline|ast|syntax|'
                          r'estimate|extended|format\s*=?\s*\w+))*', re.IGNORECASE)
-# What a statement explained by EXPLAIN may begin with and still be a write; anything else after EXPLAIN (MySQL's
-# `EXPLAIN customers`, a table) is a read.
+# What a statement explained by EXPLAIN may begin with and still be a write. Anything else after EXPLAIN is a write too
+# unless it can only be a table: MySQL's `EXPLAIN customers`, `EXPLAIN shop.customers email`.
+_TABLE_NAME_RE = re.compile(r'\s*\w+(?:\s*\.\s*\w*)?(?:\s+[\w%]+)?\s*')
 _WRITE_KEYWORDS = {'insert', 'update', 'delete', 'merge', 'replace', 'upsert', 'copy', 'create', 'drop', 'alter',
                    'truncate', 'attach', 'detach', 'grant', 'revoke', 'call', 'do', 'set', 'reset', 'install', 'load',
                    'vacuum', 'checkpoint', 'export', 'import', 'pragma'}
 
 
-def write_operations(sql, dialect=None):
+# A data change nested in a statement that is one itself: `INSERT INTO t WITH gone AS (DELETE FROM u RETURNING *) ...`.
+# After the bracket its body opens with, so ON CONFLICT DO UPDATE and a MERGE's WHEN ... THEN DELETE don't count.
+_NESTED_WRITE_RE = re.compile(r'\(\s*(?:(insert|merge|replace)\s+into|(delete)\s+from|(update)\s+\S)', re.IGNORECASE)
+# SQL Server takes several statements in one message with nothing between them - `SELECT 1 DROP TABLE orders` - so on
+# it (and on a JDBC database that may be it) a statement's keyword counts wherever it stands. All are reserved words
+# there: none is a column's name unless quoted.
+_BATCH_RE = re.compile(r'\b(drop|truncate|alter|create|exec|execute|grant|revoke|deny|backup|restore|shutdown|kill|'
+                       r'dbcc|commit|rollback|reconfigure|writetext|updatetext|declare|bulk\s+insert|'
+                       r'(?:disable|enable)\s+trigger|use(?=\s+(?!hint\b|plan\b)\w))\b', re.IGNORECASE)
+_BATCH_CHANGE_RE = re.compile(r'\b(?:(insert|merge)\s+into|(update|delete))\b', re.IGNORECASE)
+_UPSERT_RE = re.compile(r'\b(?:do|key)\s+update\b|\bon\s+(?:update|delete)\b', re.IGNORECASE)
+
+
+def write_operations(sql, dialect=None, jdbc_url=None):
     """The write operations a statement performs - empty for a read. Its first keyword when that isn't a read-only
-    statement; otherwise any data change hidden behind one (a writable CTE, the statement `EXPLAIN ANALYZE` runs, a
-    `SELECT ... INTO`). Literals, quoted names and comments are ignored, so a word inside one never counts."""
-    masked = _literals_re(dialect).sub(' ', sql)
+    statement; any data change hidden behind one (a writable CTE, the statement `EXPLAIN ANALYZE` runs, a
+    `SELECT ... INTO`); and on SQL Server any other statement in the same message. Literals, quoted names and comments
+    are ignored, so a word inside one never counts. ``jdbc_url`` says which database a JDBC connection's is; for one
+    it doesn't name, whatever any database it could be would do."""
+    found = set()
+    for reading in sqltext.readings(dialect, jdbc_url):
+        found |= _write_operations(sql, reading, reading in sqltext.BATCHES or dialect == 'jdbc')
+    return found
+
+
+def _write_operations(sql, dialect, batches=False):
+    masked = sqltext.masked(sql, dialect)
+    others = set()
+    if batches:
+        others = {' '.join(match.group(1).lower().split()) for match in _BATCH_RE.finditer(masked)}
     keyword = first_keyword(sql, dialect)
     if keyword == 'explain':
         inner = _EXPLAIN_RE.sub('', masked, count=1)
@@ -102,22 +126,35 @@ def write_operations(sql, dialect=None):
             # level was a recursion re-scanning the whole text, so thousands of them raised RecursionError (fuzzing).
             return {'explain'}
         if inner_keyword in READ_ONLY_STATEMENTS:
-            return write_operations(inner, dialect)
-        return {inner_keyword} if inner_keyword in _WRITE_KEYWORDS else set()
+            return _write_operations(inner, dialect, batches)
+        if inner_keyword in _WRITE_KEYWORDS or (inner_keyword and not _TABLE_NAME_RE.fullmatch(inner)):
+            return {inner_keyword} | others
+        return others
     if keyword not in READ_ONLY_STATEMENTS:
-        return {keyword} if keyword else set()
+        nested = {next(group for group in match.groups() if group).lower()
+                  for match in _NESTED_WRITE_RE.finditer(masked)}
+        if batches and keyword != 'merge':
+            changes = _BATCH_CHANGE_RE.finditer(_UPSERT_RE.sub(' ', _LOCKING_RE.sub(' ', masked)))
+            nested |= {(match.group(1) or match.group(2)).lower() for match in changes}
+        return {keyword or 'unrecognized'} | nested | others
     if keyword in ('show', 'describe', 'desc'):
-        return set()
+        return others
     unlocked = _LOCKING_RE.sub(' ', masked)
     found = {(match.group(1) or match.group(2)).lower() for match in _EMBEDDED_WRITE_RE.finditer(unlocked)}
     if not found and _SELECT_INTO_RE.search(unlocked):
         found.add('select into')  # a new table (PostgreSQL), a file on the server (MySQL's INTO OUTFILE)
-    return found
+    return found | others
 
 
-def is_read_only(sql, dialect=None):
+def read_as(details):
+    """The arguments that say how a connection's database reads a statement: ``is_read_only(sql, **read_as(details))``.
+    None of them for no connection (a query saved without one)."""
+    return {'dialect': details.get('db'), 'jdbc_url': details.get('jdbc_url')} if details else {}
+
+
+def is_read_only(sql, dialect=None, jdbc_url=None):
     """Whether a statement only reads - by write_operations(), the same rule validate_sql() enforces."""
-    return not write_operations(sql, dialect)
+    return not write_operations(sql, dialect, jdbc_url)
 
 
 def is_paginated(sql, dialect=None):
@@ -136,11 +173,12 @@ def is_paginated(sql, dialect=None):
 
 
 def validate_sql(sql, dialect=None, allow_writes=None, allowed_write_ops=None, allowed_tables=None,
-                 default_catalog=None, default_schema=None):
+                 default_catalog=None, default_schema=None, jdbc_url=None):
     """Normalise a client-supplied statement and enforce the single-statement/read-only rules.
 
     ``dialect`` should be the target connection's ``db`` value, so literals are read with the rules that
-    database actually applies (see the module docstring above _ANSI_LITERAL). ``allow_writes`` defaults to
+    database actually applies (sqltext.py), and ``jdbc_url`` a JDBC connection's, which says what database that is.
+    A statement they can't account for in full is refused: ``sql_unreadable``. ``allow_writes`` defaults to
     the server-wide setting; a caller may pass an already-narrower effective value (e.g. a scoped API key
     without write access) but never a more permissive one - see ``engine.execute_sql``.
 
@@ -162,14 +200,23 @@ def validate_sql(sql, dialect=None, allow_writes=None, allowed_write_ops=None, a
     while end and (sql[end - 1] == ';' or sql[end - 1].isspace()):
         end -= 1
     sql = sql[:end]
-    if ';' in _literals_re(dialect).sub(' ', sql):
+    if allow_writes is None:
+        allow_writes = config.allow_writes()
+    executable = '/*!' in sql or '/*M!' in sql  # what MySQL and MariaDB run, and everything else takes for a comment
+    readings = sqltext.readings(dialect, jdbc_url)
+    if len(readings) > 1 and executable and allow_writes:
+        raise ApiError("This statement can't be checked, so it isn't run: some databases run what is in a /*! ... */ "
+                       'comment', code='sql_unreadable')
+    if len(readings) == 1 and not (executable and not allow_writes):  # that one is refused below, as a write
+        sqltext.refuse_unreadable(sql, readings[0])
+    if any(';' in sqltext.masked(sql, reading) for reading in readings):
         raise ApiError('Only a single SQL statement can be executed at a time', code='multiple_statements')
     # Every write the statement performs - including one hidden behind a read-only first keyword (a writable CTE,
     # EXPLAIN ANALYZE, SELECT ... INTO), which DuckDB, H2 and JDBC connections would otherwise run: they are opened
     # read-write, so this check is their only lock.
-    writes = write_operations(sql, dialect)
-    if not (config.allow_writes() if allow_writes is None else allow_writes):
-        if writes or '/*!' in sql:
+    writes = write_operations(sql, dialect, jdbc_url)
+    if not allow_writes:
+        if writes or executable:
             raise ApiError('Only read-only statements (SELECT, WITH, SHOW, DESCRIBE, EXPLAIN) are allowed - not one '
                            f"that writes ({', '.join(sorted(writes)) or 'an executable comment'}). "
                            'Set QUERYAPIGATE_ALLOW_WRITES=1 to lift this restriction.', 403, code='read_only')
@@ -211,7 +258,7 @@ def _window_mask(sql, dialect):
     a string is never taken for one."""
     def mask(match):
         text = match.group(0)
-        return ' ' * len(text) if text.startswith(('--', '/*')) else '\0' * len(text)
+        return ' ' * len(text) if sqltext.is_comment(text) else '\0' * len(text)
     return _literals_re(dialect).sub(mask, sql)
 
 
@@ -292,34 +339,67 @@ def _check_value(name, value, dialect=None):
     raise ApiError(f"Parameter '{name}' must be a string, finite number, boolean or null", code='param_invalid')
 
 
-def fill_placeholders(sql, values):
+def _quoted_spans(sql, dialect, jdbc_url):
+    """The parts of ``sql`` inside a string or a quoted name, however it is read."""
+    spans = [[m.span() for m in sqltext.literals_re(reading).finditer(sql) if not sqltext.is_comment(m.group(0))]
+             for reading in sqltext.readings(dialect, jdbc_url)]
+    return lambda position: all(any(start < position < end for start, end in found) for found in spans)
+
+
+def _placeholder_text(name, value, quoted, authored):
+    if isinstance(value, bool):
+        return 'TRUE' if value else 'FALSE'
+    if isinstance(value, (int, float)):
+        if not math.isfinite(value):
+            raise ApiError(f"Placeholder '{name}' must be a finite number", code='param_invalid')
+        return str(value)
+    if not isinstance(value, str) or not _SAFE_TEXT_RE.match(value) or '--' in value:
+        raise ApiError(f"Placeholder '{name}' is substituted into the SQL text, so it must be a number, "
+                       "boolean or a string containing only letters, digits, whitespace and . , : @ % + / - "
+                       f"(use a bound :{name} parameter for arbitrary text)", code='param_invalid')
+    if quoted or value in authored:
+        return value
+    if not _PLACEHOLDER_LIST_RE.fullmatch(value) or _SQL_WORD_RE.search(value) or '//' in value:
+        raise ApiError(f"Placeholder '{name}' is substituted into the SQL text outside quotes, so it must be one name "
+                       "or number, or a comma-separated list of them, each with ASC or DESC if it is a sort order "
+                       "(declare an enum on the parameter to allow other text)", code='param_invalid')
+    return value
+
+
+def fill_placeholders(sql, values, dialect=None, jdbc_url=None, definitions=None):
     """Substitute ``{name}`` text placeholders (legacy style; prefer bound ``:name`` parameters).
 
-    Because the value becomes part of the SQL text it is restricted to numbers, booleans and
-    plain text so it cannot break out of the query. Only placeholders present in the SQL are
-    validated, so the same dict can also carry values for bound parameters.
+    Because the value becomes part of the SQL text it is restricted to numbers, booleans and plain text. Inside
+    quotes, where none of those characters can end the string, plain text is any; elsewhere a value with spaces could
+    add a clause of its own (`0 UNION SELECT ...` needs no quote), so it is one name or a list of them - unless its
+    author wrote it: an item of the parameter's enum, or its default (``definitions``, the version's declared
+    parameters). What a name refers to is still the caller's choice, which only an enum limits.
+
+    Only placeholders present in the SQL are validated, so the same dict can also carry values for bound parameters.
+    ``dialect`` and ``jdbc_url`` say where its strings begin and end (sqltext.py).
     """
-    for key, value in values.items():
-        token = f'{{{key}}}'
-        if token not in sql:
-            continue
-        if isinstance(value, bool):
-            text = 'TRUE' if value else 'FALSE'
-        elif isinstance(value, (int, float)):
-            if not math.isfinite(value):
-                raise ApiError(f"Placeholder '{key}' must be a finite number", code='param_invalid')
-            text = str(value)
-        elif isinstance(value, str) and _SAFE_TEXT_RE.match(value) and '--' not in value:
-            text = value
-        else:
-            raise ApiError(f"Placeholder '{key}' is substituted into the SQL text, so it must be a number, "
-                           "boolean or a string containing only letters, digits, whitespace and . , : @ % + / - "
-                           f"(use a bound :{key} parameter for arbitrary text)", code='param_invalid')
-        sql = sql.replace(token, text)
-    missing = sorted(set(_BRACE_RE.findall(sql)))
+    missing = sorted(set(_BRACE_RE.findall(sql)) - set(values))
     if missing:
         raise ApiError(f"No value provided for placeholder(s): {', '.join(missing)}", code='param_required')
-    return sql
+    if not _BRACE_RE.search(sql):
+        return sql
+    from . import params
+    declared = params.read_definitions(definitions)
+    quoted = _quoted_spans(sql, dialect, jdbc_url)
+    out, position = '', 0
+    for match in _BRACE_RE.finditer(sql):
+        name, inside = match.group(1), quoted(match.start())
+        spec = declared.get(name) or {}
+        text = _placeholder_text(name, values[name], inside, [*(spec.get('enum') or ()), spec.get('default')])
+        out += sql[position:match.start()]
+        position = match.end()
+        if not inside and text:  # never a comment, or its end, made of the value and what it stands next to
+            if out[-1:] + text[0] in _COMMENT_MARKS:
+                out += ' '
+            if text[-1] + sql[position:position + 1] in _COMMENT_MARKS:
+                text += ' '
+        out += text
+    return out + sql[position:]
 
 
 def named_parameters(sql, dialect=None):
@@ -335,7 +415,7 @@ def placeholder_names(sql, dialect=None):
     wrong here can only make that bookkeeping slightly inaccurate in a rare, contrived edge case; it never
     affects what SQL is actually sent to a database. The SQL that is actually executed always goes through
     engine.execute_sql -> validate_sql and runners.py's bind_parameters, both of which do receive the
-    connection's real dialect. See the module docstring above _ANSI_LITERAL for why the dialect matters.
+    connection's real dialect. See sqltext.py for why the dialect matters.
     """
     return list(dict.fromkeys(named_parameters(sql, dialect) + _BRACE_RE.findall(sql)))
 

@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
-import { getApiKey, setApiKey } from '@/auth/apiKey';
+import { forgetSignedIn, getApiKey, setApiKey } from '@/auth/apiKey';
 import { signInUrl, signOut, useSession } from '@/auth/session';
 import { ChevronRightIcon, ChevronsUpDownIcon, KeyIcon, SignInIcon, SignOutIcon } from '@/components/icons';
 import { MenuButton, type MenuEntry } from '@/components/Menu';
@@ -259,6 +259,7 @@ function AccountMenu() {
 
   async function leave() {
     const providerSignOut = await signOut();
+    forgetSignedIn();
     // Out of the provider too, where it has a sign-out page; otherwise just back to a signed-out Console.
     if (providerSignOut) globalThis.location.assign(providerSignOut);
     else globalThis.location.reload();

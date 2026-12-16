@@ -45,7 +45,7 @@ import time
 import urllib.parse
 from datetime import datetime
 
-from . import cdcsources, config, db, engine, events, history, runstore, scope, sqltools, store, tableguard
+from . import apikeys, cdcsources, config, db, engine, events, history, runstore, scope, sqltools, store, tableguard
 from .errors import ApiError
 
 log = logging.getLogger('queryapigate')
@@ -124,8 +124,7 @@ def note_write(sql, details, connection_name):
     if not enabled():
         return
     try:
-        dialect = details['db']
-        if sqltools.is_read_only(sql, dialect):
+        if sqltools.is_read_only(sql, **sqltools.read_as(details)):
             return
         tables = tables_read(sql, details)
         history.record_event(signal_columns(connection_name, tables, 'write'), scope.current())
@@ -336,19 +335,13 @@ class _Group:
         self.not_before = 0.0     # a postponed re-run waits until then (monotonic): the caller's limits allow it
 
 
-# Per-token claims that say when and which token, not who: two tokens differing only in these may share a group
-_TOKEN_CLAIMS = frozenset({'exp', 'iat', 'nbf', 'jti', 'auth_time'})
-
-
 def group_key(permission, name, params):
-    """Which subscriptions share one re-run - and so one result: the same caller, query and parameters. A signed-in
-    user's claims are part of it, since `from_claim` parameters (app.bind_claims) come from them: two tokens for one
-    user with another tenant, say, must never see each other's rows."""
-    claims = permission.claims
-    if claims:
-        claims = hashlib.sha256(json.dumps({k: v for k, v in claims.items() if k not in _TOKEN_CLAIMS},
-                                           sort_keys=True, default=str).encode()).hexdigest()
-    return (permission.workspace, permission.name, permission.via, claims or None, name,
+    """Which subscriptions share one re-run - and so one result: the same caller, query and parameters. What the
+    caller may read is part of it (apikeys.grants_digest()): the result waiting in a group was made with the grants of
+    whoever opened it, so one whose tables were cut or columns masked since must not be handed it. So are a signed-in
+    user's claims, since `from_claim` parameters (app.bind_claims) come from them: two tokens for one user with
+    another tenant, say, must never see each other's rows."""
+    return (permission.workspace, permission.name, permission.via, apikeys.grants_digest(permission), name,
             tuple(sorted(params.items())))
 
 
@@ -369,7 +362,7 @@ class LiveQueries:
             with self._flask_app_lock:
                 if self._flask_app is None:
                     from .app import create_app
-                    self._flask_app = create_app()
+                    self._flask_app = create_app(role='events')
         return self._flask_app
 
     def start(self):
@@ -494,6 +487,8 @@ class LiveQueries:
                     _offer(queue, None)
             return
         except Exception:
+            if raise_errors:  # its first run: there is no result to open the stream with
+                raise
             log.warning('Live queries: re-running %s failed', group.name, exc_info=True)
             return
         digest = hashlib.sha256(json.dumps(result, sort_keys=True, default=str).encode()).hexdigest()

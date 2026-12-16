@@ -442,7 +442,11 @@ class SsrfTests(unittest.TestCase):
 
     def test_private_and_special_addresses_are_refused(self):
         for address in ('127.0.0.1', '10.1.2.3', '172.16.0.1', '192.168.1.1', '169.254.169.254', '100.64.0.1',
-                        '0.0.0.0', '224.0.0.1', '::1', 'fd00::1', 'fe80::1', '::ffff:127.0.0.1', '::ffff:10.0.0.1'):
+                        '0.0.0.0', '224.0.0.1', '::1', 'fd00::1', 'fe80::1', '::ffff:127.0.0.1', '::ffff:10.0.0.1',
+                        # an IPv6 address carrying a private IPv4 one: NAT64, its local prefix, 6to4, Teredo, the old
+                        # "compatible" form - and the old site-local range
+                        '64:ff9b::a9fe:a9fe', '64:ff9b:1::10.0.0.1', '2002:a9fe:a9fe::1',
+                        '2001:0:4136:e378:8000:63bf:f5ff:fffe', '::10.0.0.1', 'fec0::1'):
             with self.subTest(address=address):
                 with self.assertRaises(webhooks.Refused):
                     webhooks.target('https://hooks.example.com/x', _resolver(address))
@@ -450,6 +454,71 @@ class SsrfTests(unittest.TestCase):
     def test_a_public_address_is_allowed(self):
         found = webhooks.target('https://hooks.example.com:8443/x?a=1', _resolver('93.184.216.34'))
         self.assertEqual(found, ('https', 'hooks.example.com', 8443, '/x?a=1', ('93.184.216.34',)))
+
+    def test_a_public_address_over_ipv6_is_allowed(self):
+        for address in ('2606:2800:220:1:248:1893:25c8:1946', '64:ff9b::5db8:d822'):  # NAT64, to a public one
+            self.assertEqual(webhooks.target('https://hooks.example.com/', _resolver(address))[4], (address,))
+
+    def test_an_international_url_is_sent_as_ascii(self):
+        found = webhooks.target('https://bücher.example/größe/a b%20c?q=ü&x=[1]', _resolver('93.184.216.34'))
+        self.assertEqual(found[1], 'xn--bcher-kva.example')
+        self.assertEqual(found[3], '/gr%C3%B6%C3%9Fe/a%20b%20c?q=%C3%BC&x=[1]')
+
+    def test_a_receiver_that_drips_is_given_up_on_at_the_deadline(self):
+        """Each byte started the socket's timeout again, so one receiver held a delivery thread without end."""
+        for answer, outcome in ((b'HTTP/1.1 200 OK\r\nX-Slow: ' + b'x' * 500, (None, 'no answer within 0.6 s')),
+                                (b'HTTP/1.1 204 No Content\r\n\r\n', (204, None)),
+                                (b'HTTP/1.1 200 OK\r\nContent-Length: 400\r\n\r\n' + b'x' * 400, (200, None))):
+            whole = answer.index(b'\r\n\r\n') + 4 if b'\r\n\r\n' in answer else 0
+            listener = socket.create_server(('127.0.0.1', 0))
+            self.addCleanup(listener.close)
+
+            def drip(listener=listener, answer=answer, whole=whole):
+                conn, _ = listener.accept()
+                with conn:
+                    conn.recv(65536)
+                    try:
+                        conn.sendall(answer[:whole])
+                        for byte in answer[whole:]:
+                            conn.sendall(bytes([byte]))
+                            time.sleep(0.05)
+                    except OSError:
+                        pass
+
+            thread = threading.Thread(target=drip, daemon=True)
+            thread.start()
+            with mock.patch.dict(os.environ, {'QUERYAPIGATE_WEBHOOK_ALLOW_HTTP': '1'}), \
+                    mock.patch.object(webhooks, 'TIMEOUT', 0.6):
+                started = time.monotonic()
+                found = webhooks.post(f'http://localhost:{listener.getsockname()[1]}/in', b'{}', {},
+                                      _resolver('127.0.0.1'))
+            self.assertEqual(found, outcome)
+            self.assertLess(time.monotonic() - started, 3)
+            thread.join(5)
+
+    def test_a_slow_receiver_keeps_no_other_waiting(self):
+        from concurrent.futures import ThreadPoolExecutor
+        hold, ran = threading.Event(), []
+
+        def deliver(workspace, name):
+            ran.append(name)
+            if name == 'slow':
+                hold.wait(10)
+            elif name == 'broken':
+                raise RuntimeError('its receiver, its trouble')
+
+        pool, running = ThreadPoolExecutor(2), {}
+        self.addCleanup(pool.shutdown)
+        self.addCleanup(hold.set)
+        with mock.patch.object(webhooks, 'deliver_once', deliver), mock.patch.object(
+                webhooks, '_due', return_value=[('default', n) for n in ('slow', 'quick', 'broken')]), \
+                self.assertLogs('queryapigate', 'ERROR'):
+            for _ in range(3):
+                webhooks._submit(pool, running)
+                for (_, name), future in list(running.items()):
+                    if name != 'slow':
+                        future.exception(5)
+        self.assertEqual((ran.count('slow'), ran.count('quick'), ran.count('broken')), (1, 3, 3))
 
     def test_each_checked_address_is_tried_in_order(self):
         # localhost is ::1 first on GitHub's runners, and a receiver may listen on IPv4 only: the next address answers

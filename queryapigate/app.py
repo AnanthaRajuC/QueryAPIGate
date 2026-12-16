@@ -108,9 +108,23 @@ def new_request_id(supplied=None):
     return uuid.uuid4().hex[:12]
 
 
+MAX_JSON_DEPTH = 100
+
+
 class JSONProvider(DefaultJSONProvider):
     default = staticmethod(json_default)
     sort_keys = False  # keep result columns in the order the query returned them
+
+    def loads(self, s, **kwargs):
+        """A body nested deeper than MAX_JSON_DEPTH isn't JSON this API takes: each level is a level of recursion in
+        what reads it, and a body of nothing but brackets was a 500."""
+        try:
+            value = super().loads(s, **kwargs)
+        except RecursionError:
+            raise ValueError('nested too deeply') from None
+        if definitions.deeper_than(value, MAX_JSON_DEPTH):
+            raise ValueError('nested too deeply')
+        return value
 
 
 def apply_config_at_startup():
@@ -244,13 +258,10 @@ def _unpaired_secret_said():
                   '' if config.dataplane_secret() else ' (this server has none set)')
 
 
-def _peer_is_local():
-    """Whether the request's real socket peer is a loopback address (governance.is_loopback(), the MCP server's rule
-    too). Fails closed: in open-access mode a caller it can't place must configure a key."""
-    return governance.is_loopback(request.environ.get('queryapigate.peer_addr'))
-
-
-def create_app():
+def create_app(role='serve'):
+    """The Flask app. ``role``: which process it is in - `serve`, or the `mcp` or `events` server, which call into an
+    app of their own. Only `serve` runs the background work that reaches outside - async jobs' queries and webhooks'
+    deliveries: the other two are sized, and given network access, for their own."""
     from . import __version__
     config.check_settings()
     logging_setup.configure(log)  # before anything below logs - the legacy import's deprecation warning, for one
@@ -264,7 +275,7 @@ def create_app():
     store.refuse_legacy_home()
     experimental.warn_in_use(log, os.environ, store.read_connections())
     warn_env_references()
-    instances.register('serve')
+    instances.register(role)
     instances.warn_if_unshared(log)
     app = Flask(__name__)
     app.wsgi_app = scope.WorkspacePrefix(app.wsgi_app)  # /w/<workspace>/... - every route, in that workspace (ADR 0023)
@@ -422,8 +433,13 @@ def create_app():
         # Open-access mode (no credential configured anywhere) answers local clients only: without a key, anyone who
         # could reach the port would otherwise be an unrestricted admin. The real socket peer decides, never a
         # forgeable header. The public endpoints (health, docs, the Console shell) are reachable either way.
-        if g.permission is apikeys.OPEN and request.endpoint not in PUBLIC_ENDPOINTS and not _peer_is_local():
-            raise ApiError(governance.OPEN_ACCESS_REMOTE, 403, code='open_access_remote')
+        if g.permission is apikeys.OPEN:
+            refusal = governance.open_access_refusal(request.headers.get('Host'), request.headers.get('Origin'),
+                                                     request.environ.get('queryapigate.peer_addr'))
+            if refusal is not None:
+                if request.endpoint not in PUBLIC_ENDPOINTS:
+                    raise ApiError(refusal, 403, code='open_access_remote')
+                g.permission = None  # a public page, as any caller without a key sees it: no saved query is listed
         if g.permission is not None:
             g.permission = settle_workspace(g.permission, named)
         limited = check_key_rate_limit()
@@ -501,9 +517,10 @@ def create_app():
     app.register_blueprint(v1.bp)
     app.register_blueprint(sso.bp)
     app.register_blueprint(jobs.bp)
-    jobs.start(app)  # the runner threads, when QUERYAPIGATE_JOBS is on (ADR 0035)
-    from . import webhooks
-    webhooks.start()  # the delivery thread, when QUERYAPIGATE_WEBHOOKS is on
+    if role == 'serve':
+        from . import webhooks
+        jobs.start(app)  # the runner threads, when QUERYAPIGATE_JOBS is on (ADR 0035)
+        webhooks.start()  # the delivery thread, when QUERYAPIGATE_WEBHOOKS is on
     return app
 
 
@@ -699,6 +716,9 @@ def get_int(value, label, code):
         raise ApiError(f'{label} must be an integer', code=code) from None
 
 
+_MAX_PAGE = 10 ** 12  # with any page size, an offset a 64-bit database integer holds
+
+
 def get_pagination():
     """Return (limit, offset, page) from the ?page and ?page_size query parameters."""
     page = get_int(request.args.get('page'), 'page', 'invalid_paging')
@@ -709,6 +729,8 @@ def get_pagination():
         raise ApiError('page and page_size must be positive', code='invalid_paging')
     if page_size > config.max_page_size():
         raise ApiError(f'page_size must not exceed {config.max_page_size()}', code='invalid_paging')
+    if page > _MAX_PAGE:
+        raise ApiError(f'page must not exceed {_MAX_PAGE}', code='invalid_paging')
     page_size = limits.rows(page_size)  # the caller's own max_rows, if smaller: pages of that size (ADR 0011)
     return page_size, (page - 1) * page_size, page
 
@@ -946,7 +968,8 @@ def execute_sql_endpoint():
     output_format = get_output_format(data)
     timeout = get_timeout(data)
     as_job = jobs.wanted()
-    writes = not sqltools.is_read_only(data['sql'], store.get_connection(data['connection_name'])['db'])
+    connection = store.get_connection(data['connection_name'])
+    writes = not sqltools.is_read_only(data['sql'], **sqltools.read_as(connection))
     if request.headers.get(idempotency.HEADER) is not None and (as_job or (g.permission.allow_writes and writes)):
         # A retried write gets its first answer back (idempotency.py) - and a retried submit, its job
         replay = idempotency.begin(caller_key_name(), {'sql': data['sql'], 'params': params, 'database': database,
@@ -1248,6 +1271,10 @@ def _run_saved(ref, body, url_params, url_lists=None):
     output_format = get_output_format(body)
     timeout = get_timeout(body)
 
+    if g.get('transport') == 'mcp' and saved.get('mcp') is False:
+        # Exposure turned off for this query (BACKLOG #54): not a tool over MCP, by name or not - though it still
+        # serves over REST. Hidden from tools/list too (mcp_server.list_tools_for). Whatever kind of query it is.
+        raise ApiError(f"'{query_name}' is not available over MCP", 404, code='mcp_disabled')
     if saved.get('steps'):
         return run_saved_steps(saved, path, number, ref, query_name, connection_name, raw, output_format, timeout,
                                body)
@@ -1257,12 +1284,8 @@ def _run_saved(ref, body, url_params, url_lists=None):
     if not isinstance(saved.get('sql_query'), str):
         raise ApiError('Saved query has no SQL', 500)
     agent_write = False
-    if g.get('transport') == 'mcp' and saved.get('mcp') is False:
-        # Exposure turned off for this query (BACKLOG #54): not a tool over MCP, by name or not - though it still
-        # serves over REST. Hidden from tools/list too (mcp_server.list_tools_for).
-        raise ApiError(f"'{query_name}' is not available over MCP", 404, code='mcp_disabled')
-    if g.get('transport') == 'mcp' and not sqltools.is_read_only(saved['sql_query'],
-                                                                  store.get_connection(connection_name)['db']):
+    if g.get('transport') == 'mcp' and not sqltools.is_read_only(
+            saved['sql_query'], **sqltools.read_as(store.get_connection(connection_name))):
         # Over MCP a saved query that writes runs only as an agent write (ADR 0008): its author marked it, the
         # caller's grant allows it, on its own connection - and then through agentwrites.py, approved or insert-only.
         # Otherwise it isn't run, called by name or by version, whatever the caller's grant would allow over REST.
@@ -1272,8 +1295,8 @@ def _run_saved(ref, body, url_params, url_lists=None):
             raise ApiError('Over MCP, saved queries only read - this one writes, so it is not run here', 403,
                            code='read_only')
         agent_write = True
-    if g.get('transport') == 'live' and not sqltools.is_read_only(saved['sql_query'],
-                                                                   store.get_connection(connection_name)['db']):
+    if g.get('transport') == 'live' and not sqltools.is_read_only(
+            saved['sql_query'], **sqltools.read_as(store.get_connection(connection_name))):
         # A live query (live.py) is re-run each time its tables change: a write would be repeated with every change.
         raise ApiError('Only a saved query that reads can be a live query - this one writes', 403, code='read_only')
     # Per-query write curation (apikeys.can_write_query()) only ever adds write reach for this one named
@@ -1285,14 +1308,16 @@ def _run_saved(ref, body, url_params, url_lists=None):
     # as the caller gave them - before an embedding turns a text parameter into its vector
     g.recorded_parameters = history.recorded_parameters(saved, values)
     values = bind_embeddings(saved, values, connection_name)
-    sql = sqltools.fill_placeholders(saved['sql_query'], values)
+    connection = store.get_connection(connection_name)
+    sql = sqltools.fill_placeholders(saved['sql_query'], values, definitions=saved.get('query_parameters'),
+                                     **sqltools.read_as(connection))
     # A saved query's own mask rules (ADR 0005) apply to every caller, unioned with any the caller's key has - the
     # strictest rule wins per column (masking.py), so neither can weaken the other.
     effective_mask = (saved.get('mask') or []) + (g.permission.mask or []) or None
     if agent_write:
         return run_agent_write(saved, path, number, query_name, connection_name, values, sql, timeout)
     as_job = jobs.wanted()
-    writes = not sqltools.is_read_only(sql, store.get_connection(connection_name)['db'])
+    writes = not sqltools.is_read_only(sql, **sqltools.read_as(connection))
     if (request.headers.get(idempotency.HEADER) is not None and g.get('transport', 'rest') == 'rest'
             and (as_job or (effective_allow_writes and writes))):
         # A retried write gets its first answer back (idempotency.py) - and a retried submit, its job
@@ -1306,7 +1331,8 @@ def _run_saved(ref, body, url_params, url_lists=None):
         engine.check_sql(sql, connection_name, allow_writes=effective_allow_writes,
                          allowed_write_ops=g.permission.allowed_write_ops,
                          allowed_tables=g.permission.allowed_tables, mask=effective_mask)
-        return jobs.submit('saved', ref, query_name, number, connection_name, output_format, writes, body)
+        return jobs.submit('saved', ref, query_name, number, connection_name, output_format, writes, body,
+                           uuid=saved.get('uuid'))
 
     if get_stream_flag():
         # No caching for a streamed export - caching would require materialising the whole body anyway,
@@ -1335,12 +1361,14 @@ def _run_saved(ref, body, url_params, url_lists=None):
     cache_key = generations = None
     if ttl > 0:
         details = store.get_connection(connection_name)
-        dialect = details['db']
-        if sqltools.is_read_only(sql, dialect):
+        if sqltools.is_read_only(sql, **sqltools.read_as(details)):
             # Callers with different masking rules get different responses, so they never share one. Nor do callers
             # held to different tables: a key limited to some is refused a query that reads others, and must never be
             # handed an answer another key's run stored (on PostgreSQL its search_path is pinned too, engine.py)
-            key_parts = {'name': ref, 'version': number, 'connection': connection_name, 'format': output_format,
+            # By the version's uuid and the connection's stamp as well as their names: a query or a connection
+            # deleted and made again under the same name, or pointed at another database, is another answer
+            key_parts = {'name': ref, 'version': number, 'uuid': saved.get('uuid'), 'connection': connection_name,
+                         'database': store.connection_stamp(details), 'format': output_format,
                          'mask': masking.fingerprint(effective_mask), 'workspace': scope.current(),
                          'tables': None if g.permission.allowed_tables is None else sorted(g.permission.allowed_tables)}
             cache_key = cache.ResponseCache.key(**key_parts, values=values, page=page, page_size=limit, cursor=token)
@@ -1425,8 +1453,6 @@ def run_saved_steps(saved, path, number, ref, query_name, connection_name, raw, 
     transport = g.get('transport', 'rest')
     dialect = store.get_connection(connection_name)['db']
     writes = any(steps.writes(step, dialect) for step in saved['steps'])
-    if transport == 'mcp' and saved.get('mcp') is False:
-        raise ApiError(f"'{query_name}' is not available over MCP", 404, code='mcp_disabled')
     agent_write = transport == 'mcp' and writes
     if agent_write:  # as _run_saved()'s: marked by its author, allowed by the caller's grant (ADR 0008)
         from . import mcp_server
@@ -1460,7 +1486,8 @@ def run_saved_steps(saved, path, number, ref, query_name, connection_name, raw, 
         engine.check_steps(saved, connection_name, allow_writes=effective_allow_writes,
                            allowed_write_ops=g.permission.allowed_write_ops,
                            allowed_tables=g.permission.allowed_tables, mask=effective_mask)
-        return jobs.submit('saved', ref, query_name, number, connection_name, output_format, writes, body)
+        return jobs.submit('saved', ref, query_name, number, connection_name, output_format, writes, body,
+                           uuid=saved.get('uuid'))
     entry = run_entry(connection_name)
     try:
         (result, timings), elapsed_ms = engine.timed(
@@ -1501,26 +1528,24 @@ def run_agent_write(saved, path, number, name, connection_name, values, sql, tim
     args = g.get('agent_write_args') or {}
     caller = caller_key_name()
     tracing.set_attributes(g.get('query_span'), queryapigate__agent_write=saved['agent_writes'])
+    covers = agentwrites.scope_of(saved, connection_name, g.permission)
     if saved['agent_writes'] == 'insert':
-        hashed = None
-        if args.get('idempotency_key') is not None:
-            hashed, earlier = agentwrites.idempotent(caller, name, args['idempotency_key'])
-            if earlier is not None:
-                if earlier['_arguments_hash'] != agentwrites.arguments_hash(name, number, values):
-                    raise ApiError('This idempotency_key was used with other arguments - use a new one', 409,
-                                   code='idempotency_conflict')
-                return _agent_write_answer(earlier)
-        request = agentwrites.create(caller, name, number, saved, connection_name, values, status='running',
-                                     idempotency=hashed)
+        request, earlier = agentwrites.create_insert(caller, name, number, saved, connection_name, values,
+                                                     covers, key=args.get('idempotency_key'))
+        if earlier is not None:
+            if earlier['_arguments_hash'] != agentwrites.arguments_hash(name, number, values, covers):
+                raise ApiError('This idempotency_key was used with other arguments, or the query or its connection '
+                               'has changed since - use a new one', 409, code='idempotency_conflict')
+            return _agent_write_answer(earlier)
         return _execute_agent_write(request, saved, path, number, connection_name, values, sql, timeout)
     approval = args.get('approval')
     if not approval:
-        request = agentwrites.create(caller, name, number, saved, connection_name, values)
+        request = agentwrites.create(caller, name, number, saved, connection_name, values, covers)
         url = agentwrites.approval_url(request['id'])
         return _agent_write_answer({**request, 'status': 'approval_required'}, approve_at=url, message=(
             f"A person must approve this write before it runs. Ask them to open {url} - then call this tool again with "
             f"the same arguments and approval: \"{request['id']}\". It expires at {request['expires_at']}."))
-    state, request = agentwrites.claim(approval, caller, name, number, values)
+    state, request = agentwrites.claim(approval, caller, name, number, values, covers)
     if state == 'finished':
         return _agent_write_answer(request)
     return _execute_agent_write(request, saved, path, number, connection_name, values, sql, timeout)
@@ -1766,6 +1791,28 @@ def ingest_cdc(source):
     return '', 204
 
 
+def _caller_check():
+    """A function saying whether this request's caller would still be let in, as who they are: for a response that
+    outlives the request. It keeps what they signed in with, and needs no request context."""
+    api_key, authorization = request.headers.get('X-API-Key', ''), request.headers.get('Authorization', '')
+    session, csrf = request.cookies.get(sso.SESSION_COOKIE), request.headers.get(sso.CSRF_HEADER)
+    client_ip, permission, workspace = request.remote_addr, g.permission, g.workspace
+
+    def check():
+        from . import workspaces
+        with scope.using(workspace):
+            if permission.via == 'sso':
+                now = sso.authenticate(session, csrf)
+            else:
+                now = authenticate_headers(api_key, authorization, client_ip)
+            if now is None or (now.name, now.admin, now.via) != (permission.name, permission.admin, permission.via):
+                return False
+            if now.via is None:
+                return now.workspace == workspace
+            return workspaces.exists(workspace) and bool(now.server_wide or workspace in (now.memberships or {}))
+    return check
+
+
 @bp.route('/events', methods=['GET'])
 def stream_events():
     """Server-Sent Events: one `data: {...}` line per live event (today: a run, `query.run` - events.run_payload() -
@@ -1802,6 +1849,9 @@ def stream_events():
     subscriber = broadcaster.subscribe(key_name=None if g.permission.admin else g.permission.name,
                                        workspace=g.permission.workspace)
 
+    # The caller is asked for again now and then, as they were let in, for as long as the stream is open: a key
+    # revoked, or a session ended, ends it - as `queryapigate events` does (events._recheck())
+    still_allowed = _caller_check()
     released = []
 
     def release():
@@ -1817,7 +1867,12 @@ def stream_events():
 
     def stream():
         try:
+            next_check = time.monotonic() + events._RECHECK_SECONDS
             while True:
+                if time.monotonic() >= next_check:
+                    next_check = time.monotonic() + events._RECHECK_SECONDS
+                    if not still_allowed():
+                        return
                 try:
                     event = subscriber.get(timeout=_SSE_HEARTBEAT_SECONDS)
                 except queue.Empty:

@@ -26,7 +26,7 @@ services:
     ports:
       - "127.0.0.1:${QUERYAPIGATE_PORT:-5000}:5000"   # only reachable from this machine
     environment:
-      QUERYAPIGATE_API_KEY: demo-key                   # change it - or drop this line to run without authentication
+      QUERYAPIGATE_API_KEY: demo-key                   # the demo's - anyone can read it here: change it before anyone else can reach this
       DEMO_DB_PASSWORD: demo                           # the demo connection's password is stored as ${DEMO_DB_PASSWORD}
       QUERYAPIGATE_SECRET_ENV_VARS: DEMO_DB_PASSWORD   # the variables ${VAR} may read - unset, none
       QUERYAPIGATE_RATE_LIMIT: 120/minute

@@ -346,7 +346,8 @@ class WhyNoPlanTests(PlanTestCase):
             self.assertEqual(plan['cache'], {
                 'ttl': 60, 'fields': [],
                 # the caller's allowed_tables too: callers held to different tables never share an answer
-                'key': {'name': 'cached', 'version': 1, 'connection': 'pg', 'format': 'json', 'mask': None,
+                'key': {'name': 'cached', 'version': 1, 'uuid': plan['cache']['key']['uuid'], 'connection': 'pg',
+                        'database': plan['cache']['key']['database'], 'format': 'json', 'mask': None,
                         'workspace': 'default', 'tables': None},
                 'meta': {'name': 'cached', 'version': 1, 'connection': 'pg', 'format': 'json',
                          'workspace': 'default'}})

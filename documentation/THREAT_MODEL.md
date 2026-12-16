@@ -82,7 +82,9 @@ Every request carries (or omits) an `X-API-Key` header, checked once per request
 If `QUERYAPIGATE_API_KEY` is never set, no scoped keys or administrators exist, and JWT and MCP OAuth are off,
 QueryAPIGate treats every caller as an implicit, unrestricted admin - but **answers local (loopback) clients only**.
 A request whose real socket peer isn't a loopback address is refused `403 open_access_remote`, pointing the operator
-at `QUERYAPIGATE_API_KEY`. The peer is the actual TCP connection, read before `ProxyFix`, so a forged
+at `QUERYAPIGATE_API_KEY`. So is one whose `Host` isn't a loopback name, or whose `Origin` is another site's
+(`QUERYAPIGATE_CORS_ORIGINS` aside): a page open in a browser on the same machine connects from loopback too, and DNS
+rebinding lets it read the answers. The peer is the actual TCP connection, read before `ProxyFix`, so a forged
 `X-Forwarded-For` can't make a remote caller look local; an address that can't be parsed (or none, as over a Unix
 socket) counts as remote. The public endpoints (`/health`, `/`, `/docs`, `/openapi.json`, the Console shell) stay
 reachable, as they are even when a key is set.
@@ -327,21 +329,28 @@ This is the part worth being the most precise about, because it's also the part 
   into the target driver's native paramstyle and hands values to the driver separately from the SQL text -
   the same mechanism that makes parameterized queries safe in any language. Values never become part of
   the SQL string, so this path has no SQL-injection surface by construction.
-- **The read-only / single-statement guard is a regex-based classifier, not a SQL parser.** It strips
-  string literals and comments (dialect-aware - MySQL/ClickHouse honor backslash escapes inside string
-  literals by default, PostgreSQL/SQLite/H2 do not, and the guard accounts for the difference), checks for
-  a bare `;` outside what's left to block multi-statement smuggling, and classifies the leading keyword
+- **The read-only / single-statement guard is a regex-based classifier, not a SQL parser.** It sets aside the
+  statement's strings, quoted names and comments, checks what's left for a bare `;`, and classifies the leading keyword
   against an allow-list when writes aren't permitted - then looks behind a read-only one for writes it can hide: a
-  writable CTE (`WITH d AS (DELETE ... RETURNING *) SELECT ...`), the statement `EXPLAIN ANALYZE` runs, and
-  `SELECT ... INTO`. The same rule covers a key's `allowed_write_ops`. PostgreSQL, MySQL, ClickHouse and SQLite
-  connections also run read-only queries read-only in the database (a read-only transaction on PostgreSQL and MySQL,
-  a read-only setting or file mode on ClickHouse and SQLite), so the database refuses a write even if the guard
-  missed it; **DuckDB, H2 and JDBC connections are opened read-write, so there the guard is the only lock** - the
-  case where 0.16 closed a real gap (`EXPLAIN ANALYZE DELETE` ran on DuckDB with writes off). **This is explicitly
-  documented as defence in depth,
-  not a substitute for least-privileged database grants** - a regex can approximate a SQL parser's
-  boundaries but can never fully replace one, and the project has already found and fixed a real gap of
-  exactly this kind (see below).
+  writable CTE (`WITH d AS (DELETE ... RETURNING *) SELECT ...`), the statement `EXPLAIN ANALYZE` runs, a locking or
+  file-writing clause, and `SELECT ... INTO`. The same rule covers a key's `allowed_write_ops`.
+- **It reads the text as the connection's own database does.** Where strings and comments begin and end differs by
+  database, and wherever the guard and the database disagree, a second statement can hide. So each database has its own
+  rules, taken from its lexer (`queryapigate/sqltext.py`); a JDBC connection's come from its URL, and one whose URL
+  names no database we know must pass every database's. A statement the rules can't account for in full - a string or
+  comment left open, comments nested where versions disagree - is refused, `400 sql_unreadable`, never guessed at.
+  `tests/test_sql_reading.py` holds the rules to what real servers do, on every change.
+- **The server enforces it too, where it can.** Read-only queries run in a read-only transaction on PostgreSQL and
+  MySQL, and with a read-only setting or file mode on ClickHouse and SQLite. And one statement is all a call can run,
+  by a second lock the guard has no part in: MySQL and MariaDB are connected without multiple statements, PostgreSQL
+  has read-only text opened as a single query before it runs, DuckDB's own parser counts the statements, H2 and JDBC
+  connections run with autocommit off, so a write that got through isn't kept. One limit is known: on SQL Server,
+  which runs several statements with nothing between them, SQL that commits for itself defeats that last one, and the
+  guard stands alone there. **This is defence in depth, not a substitute for least-privileged database grants**: give
+  each connection a database user that can do no more than its callers should.
+- **Functions are the database's to refuse.** A `SELECT` can call anything its user may execute - H2's `FILE_READ` and
+  `CSVREAD`, PostgreSQL's `pg_read_file` for a superuser, a procedure with side effects. The guard doesn't know them;
+  the connection's user decides.
 - **`allowed_tables` uses a real parser** (`sqlglot`) specifically because table extraction has to be
   correct, not just approximately right - a key restricted to certain tables is refused entirely rather
   than let through on a best-effort guess when the dialect can't be parsed reliably (H2/JDBC).
@@ -363,8 +372,10 @@ This is the part worth being the most precise about, because it's also the part 
 - **DuckDB file access is enforced by DuckDB itself.** A DuckDB connection reads only its `allowed_paths` - none by
   default - because each connection's configuration is locked as it opens (`enable_external_access = false`, the
   allowed paths, `lock_configuration`): no SQL can reach another file, URL or extension, or change the setting back.
-  Object-storage prefixes are a second lock behind the credentials' own permissions, since an S3-compatible server
-  could resolve `..` in a key; web addresses must name files for the same reason. DuckDB also lets a connection read
+  Object-storage prefixes are a second lock behind the credentials' own permissions. On a connection that has one, a
+  path with a `?` or `..` is refused before DuckDB sees it, wherever the statement puts it: either could send the
+  request, signed with the connection's credentials, to another server or out of the prefix. Web addresses must name
+  files for the same reason. DuckDB also lets a connection read
   the folder it spills to, so each in-memory one has its own, inside a folder only the server's user can open.
 - **A local-folder destination is off unless the operator turns it on** (`QUERYAPIGATE_EXPORT_DIRS`), can only be a
   folder inside one listed there, and is never the server's home - so an administrator can't write a file over the
@@ -399,10 +410,12 @@ This is the part worth being the most precise about, because it's also the part 
   risks: credentials that can write more than the prefix (scope them, as for reading), and *what* is delivered -
   defining an export decides who receives which data, so only owners and admins may (`exports.write`), and every
   change to one is audited; a developer may only run one already defined.
-- **Older `{name}` text placeholders are string substitution**, not parameterization - restricted to a
-  narrow safe-character pattern (digits and plain text only) specifically because they're substituted
-  directly into the SQL text. Prefer `:name` bound parameters; `{name}` exists for cases (identifiers,
-  table/column names) that can't be a bind parameter in any SQL dialect.
+- **Older `{name}` text placeholders are string substitution**, not parameterization, so what a value may be depends on
+  where it lands. Inside quotes: letters, digits, whitespace and a few marks that can't end the quote. Outside them:
+  a number, a name (`price`, `shop.orders`), or a comma-separated list of those with `ASC`/`DESC` - never words that
+  could be SQL, unless the query's author listed that very text in the parameter's `enum` or made it the default. A
+  value can't join its neighbours into a comment either. Prefer `:name` bound parameters; `{name}` exists for what
+  can't be a bind parameter in any SQL dialect (a column to sort by).
 
 **A real bypass was found and fixed, and is worth citing as the honest version of "defence in depth":**
 the fuzz test suite (`tests/test_sql_guard_fuzz.py`) documents that MySQL/ClickHouse's backslash-escape
@@ -412,6 +425,12 @@ earlier, dialect-naive version of the guard. It happened not to be exploitable i
 but the project's own account of it calls it "a real failure of an explicitly documented guarantee" that
 "directly undermined auditability" - which is why the guard is now dialect-aware and exercised by a fuzz
 test on every change, not just trusted to keep working.
+
+**And again, in the audit of 2026-12-16:** backslashes were one difference among many. Comments, quoting and
+placeholders that a database reads in its own way let a caller who may only read run a second statement on PostgreSQL,
+DuckDB, MySQL, MariaDB, H2 and SQL Server, where the connection's user could write. Fixed in 0.61.0 by the per-database
+rules and the second locks above. The lesson kept: a rule about a database's text is worth nothing until that database
+has been asked, so the tests now ask.
 
 ### MongoDB: a find() and nothing else
 
@@ -589,7 +608,8 @@ only when started: nothing changes for a deployment that doesn't. It isn't in th
   in the boundary review of 2026-11-20).
 - **The client's address is the client's.** With the secret, `X-QAG-Peer` carries the client's own socket address,
   and Python takes it as the real peer before `ProxyFix`. So open-access mode's loopback rule, a key's `allowed_ips`
-  and `QUERYAPIGATE_TRUST_PROXY` judge the client, not the data plane's loopback connection. A peer that isn't an IP
+  and `QUERYAPIGATE_TRUST_PROXY` judge the client, not the data plane's loopback connection. A request's `Connection`
+  header can't name away the headers that say who sent it (`X-Forwarded-For` and the like). A peer that isn't an IP
   address counts as remote.
 - **Parameter values go into the SQL as literals,** as psycopg2 and mysql-connector do, so the quoting is the
   injection boundary. PostgreSQL strings are sent as pure-ASCII `E'...'` with `\u` escapes, and MySQL strings as
@@ -599,10 +619,11 @@ only when started: nothing changes for a deployment that doesn't. It isn't in th
 - **Its runs are recorded by Python.** The data plane reports each served run to `/internal/dataplane/runs`, with the
   secret and `X-QAG-Own`, and Python writes its history, event and metrics. Python trusts those entries: whoever
   holds the secret can write run history - the data plane, and nothing that only reaches it. Runs the data plane can't queue, and reports Python doesn't take, are counted as dropped in
-  `/metrics`, never lost silently. On SIGTERM it sends what it still holds before it exits, for up to 10 seconds, as
-  Python's own history writer flushes at exit; a hard kill loses up to one flush interval of runs, as Python's does.
+  `/metrics`, never lost silently. On SIGTERM it stops accepting, lets calls being answered finish for up to 20 seconds, and sends the
+  runs it still holds before it exits, for up to 10 more, as Python's own history writer flushes at exit; a hard kill loses up to one flush interval of runs, as Python's does.
 - **Resource use before the key is checked is bounded.** The data plane reads a request's body itself only when it
-  has a Content-Length of at most 64 KiB; anything larger, or chunked, streams through to Python unread. A connection
+  has a Content-Length of at most 64 KiB; anything larger, or chunked, streams through to Python unread - and
+  the body has 30 seconds to arrive. A key or query name that doesn't exist is never kept in the metadata cache. A connection
   whose database can't be reached is left to Python for 30 seconds, rather than each call waiting on a connect.
 - **A query's share of the pool (ADR 0036)** is about capacity, not access: a slow query waits for one of its own
   connections in the data plane, and is refused (`503 query_share`) past its share of Python's threads. A stream is
@@ -939,7 +960,8 @@ someone else, a queue that fills the store.
   MCP and live queries ignore the preference.
 - **A job is its caller's.** Its id is `job_` and 128 random bits, but ownership, not secrecy, protects it: another
   caller gets `404 job_not_found` by id and never sees it listed. An administrator with `jobs.read` sees status only -
-  never the call's parameters, SQL or result; with `jobs.cancel` may cancel it, audited.
+  never the call's parameters, SQL or result; with `jobs.cancel` may cancel it, audited. A signed-in user is known by
+  their subject: a later token of theirs with other claims sees the jobs sent with the earlier one.
 - **Bounded:** `QUERYAPIGATE_JOB_MAX_QUEUED` jobs per caller, `QUERYAPIGATE_JOB_RESULT_MAX_BYTES` per result (gzipped),
   kept `QUERYAPIGATE_JOB_RETENTION_HOURS`; the record a week; `QUERYAPIGATE_JOB_WORKERS` at a time per process, never on
   request threads.
@@ -959,10 +981,13 @@ A webhook makes the server send requests to a URL an administrator chose: the se
   holder can already read - and never another workspace's.
 - **Where it may point:** `https://` only (`http://` to `localhost` only with `QUERYAPIGATE_WEBHOOK_ALLOW_HTTP`). The
   host is resolved when each request is made, and every address must be global: loopback, RFC 1918 and RFC 4193,
-  link-local (`169.254.169.254`), CGNAT, multicast, unspecified and IPv4-mapped forms of them are refused unless the
+  link-local (`169.254.169.254`), CGNAT, multicast, unspecified, and IPv6 addresses that carry one of them (IPv4-mapped,
+  NAT64, 6to4, Teredo) are refused unless the
   host is listed in `QUERYAPIGATE_WEBHOOK_ALLOWED_HOSTS`. The socket connects to the address checked - one lookup per
   request, so DNS rebinding between check and connect has nothing to rebind - and TLS verifies the certificate
   against the name. Tested against a resolver that answers a private address on its second lookup.
+- **A slow receiver delays only itself:** a request has 10 seconds in all, not per byte, and webhooks are delivered
+  independently of each other.
 - **Nothing comes back:** no redirect is followed; at most 4 KiB of the response is read and discarded; only its
   status, or the connection's error, is kept. A response can't reach the API.
 - **Through a proxy** (`HTTPS_PROXY`), the request is `CONNECT host:port` after the same local check, and the proxy

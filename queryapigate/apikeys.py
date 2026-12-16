@@ -141,6 +141,28 @@ OPEN = Permission(name=None, admin=True, connections=ALL_CONNECTIONS, allow_writ
                   rate_limit=None, allowed_write_ops=None, allowed_tables=None, role='owner', via='open')
 
 
+# Claims that say when and which token, not who: two tokens differing only in these are the same caller
+TOKEN_CLAIMS = frozenset({'exp', 'iat', 'nbf', 'jti', 'auth_time'})
+# What limits how much or how often, not what may be read or changed
+_PACE = frozenset({'rate_limit', 'rate_limit_burst', 'max_concurrent', 'query_timeout', 'quota'})
+
+
+def grants_digest(permission):
+    """A digest of what a caller may reach and how they see it: the same for two callers - or one, at two moments -
+    exactly when the same call gives both the same answer. For telling whether an answer made for one may be given to
+    the other."""
+    def plain(value):
+        if isinstance(value, dict):
+            return {str(key): plain(item) for key, item in value.items()}
+        if isinstance(value, (set, frozenset)):
+            return sorted((plain(item) for item in value), key=str)
+        return [plain(item) for item in value] if isinstance(value, (list, tuple)) else value
+    fields = {name: plain(value) for name, value in permission._asdict().items() if name not in _PACE}
+    fields['claims'] = {name: value for name, value in (fields.get('claims') or {}).items()
+                        if name not in TOKEN_CLAIMS}
+    return hashlib.sha256(json.dumps(fields, sort_keys=True, default=str).encode()).hexdigest()
+
+
 def can_use(permission, connection_name):
     """Whether ``permission`` may use a connection directly - ad-hoc SQL, a find(), its schema, any saved query on it.
     Never for a claim-bound caller (Permission.claim_binding): what they reach is decided query by query."""

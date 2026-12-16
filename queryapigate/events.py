@@ -615,11 +615,13 @@ class EventServer:
             await _respond(writer, 401, {'error': 'Unauthorized'}, allow_origin)
             return None
         peer = (writer.get_extra_info('peername') or (None,))[0]
-        if permission is apikeys.OPEN and not (governance.is_loopback(client_ip) and governance.is_loopback(peer)):
+        refusal = (governance.open_access_refusal(headers.get('host'), headers.get('origin'), client_ip, peer)
+                   if permission is apikeys.OPEN else None)
+        if refusal is not None:
             # No key, administrator or JWT configured anywhere: the unrestricted OPEN caller, which only a local client
             # may be - as the main server (app.gate()) and the MCP server answer. Before, any client that could reach
             # this port saw every event and could run every saved query live, as an administrator.
-            await _respond(writer, 403, {'error': governance.OPEN_ACCESS_REMOTE, 'code': 'open_access_remote'},
+            await _respond(writer, 403, {'error': refusal, 'code': 'open_access_remote'},
                            allow_origin)
             return None
         permission = await asyncio.to_thread(_settle_workspace, permission, named)
@@ -762,8 +764,12 @@ class EventServer:
                             current = await asyncio.to_thread(_recheck, secret, client_ip, named)
                             if current is None:
                                 break  # revoked, expired, deactivated or no longer a member there, since it opened
-                            if current.name == permission.name:  # its grants as they are now, for the next re-run
+                            if current.name == permission.name and current != group.permission:
+                                # Its grants as they are now: run again as them, so a caller who may read less than
+                                # before sees that at once, not when the data next changes
                                 group.permission = current
+                                group.dirty = True
+                                self.live.wake.set()
                     if not writer.is_closing():
                         writer.write(b'0\r\n\r\n')
                 finally:

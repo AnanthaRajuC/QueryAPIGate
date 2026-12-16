@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router';
 
+import { ErrorBoundary } from './ErrorBoundary';
 import { DrawerHost, ErrorBanner, FeedbackProvider, Toasts, useFeedback } from './feedback';
 import { Header } from './Header';
 import { useSidebarCollapse } from './sidebarCollapse';
@@ -18,7 +19,8 @@ export function AppShell() {
   const side = useSidebarCollapse();
   // The classic section id (tab-queries, tab-run, ...): some classic.css rules key on it, e.g. the API Designer's
   // full-width page (main:has(> #tab-run.active)).
-  const section = activeItem(useLocation().pathname);
+  const path = useLocation().pathname;
+  const section = activeItem(path);
   // A server that needs a sign-in shows only that, once it has said so (401 from /api/v1/me).
   const me = useMe();
   useSettleWorkspace();
@@ -46,7 +48,9 @@ export function AppShell() {
         <ErrorBanner />
         <main>
           <section className="active" id={section ? `tab-${section.tab}` : undefined}>
-            <Outlet />
+            <ErrorBoundary of={path}>
+              <Outlet />
+            </ErrorBoundary>
           </section>
         </main>
       </div>

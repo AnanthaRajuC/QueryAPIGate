@@ -72,6 +72,17 @@ class JobsTests(unittest.TestCase):
 
     # ---- submitting and fetching ----
 
+    def test_a_query_made_again_under_the_same_name_is_not_the_one_asked_for(self):
+        self.assertEqual(self.submit().status_code, 202)
+        self.assertEqual(self.client.delete('/api/v1/queries/orders', headers=ADMIN,
+                                            json={'reason': 'r'}).status_code, 204)
+        self.assertEqual(save_query(self.client, {
+            'filename': 'orders', 'sql_query': 'SELECT price FROM orders WHERE id <= :upto', 'connection_name': 'shop',
+            'description': 'another'}, headers=ADMIN).status_code, 201)
+        self.run_all()
+        job = self.client.get('/api/v1/jobs', headers=self.reader).get_json()['items'][0]
+        self.assertEqual((job['status'], job['error']['code']), ('failed', 'query_not_found'))
+
     def test_a_job_is_accepted_run_and_its_result_fetched(self):
         res = self.submit()
         self.assertEqual(res.status_code, 202, res.get_data(as_text=True))

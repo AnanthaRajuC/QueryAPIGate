@@ -546,6 +546,12 @@ class WorkspaceClaimTests(_WorkspaceJwtBase):
     def test_no_claim_on_the_token_falls_back_to_the_default_workspace(self):
         self.assertEqual(self.items(self.client.get('/q/my_orders', headers=bearer(token()))), ['apples', 'avocados'])
 
+    def test_a_claim_that_names_no_workspace_is_refused(self):
+        """Not taken for no claim: a token meant for another workspace isn't let in to the default one."""
+        for value in (['team-b'], {'name': 'team-b'}, 7, '', ' ', False):
+            with self.subTest(value=value):
+                self.assertEqual(self.client.get('/q/my_orders', headers=bearer(token(tenant=value))).status_code, 401)
+
     def test_a_workspace_with_no_such_role_is_refused(self):
         # tenant names a workspace that has no `mobile` role: a plain 401, like any token that maps to no role
         self.assertEqual(self.client.get('/q/my_orders', headers=bearer(token(tenant='nonesuch'))).status_code, 401)

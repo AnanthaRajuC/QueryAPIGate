@@ -30,11 +30,13 @@ mod tls;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use tokio::net::TcpListener;
+use tokio::sync::watch;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -64,8 +66,10 @@ fn main() {
         println!("{}", runtime.block_on(probe_query(&input)));
         return;
     }
-    let config = match config::Config::from_env() {
-        Ok(config) => config,
+    let read = config::Env::load(|name| std::env::var(name).ok())
+        .and_then(|env| config::Config::from(|name| env.get(name)).map(|config| (env, config)));
+    let (env, config) = match read {
+        Ok(found) => found,
         Err(message) => {
             eprintln!("queryapigate-dataplane: {message}");
             std::process::exit(2);
@@ -76,10 +80,10 @@ fn main() {
         .enable_all()
         .build()
         .expect("the Tokio runtime");
-    runtime.block_on(serve(config));
+    runtime.block_on(serve(config, env));
 }
 
-async fn serve(config: config::Config) {
+async fn serve(config: config::Config, env: config::Env) {
     let listener = match TcpListener::bind(config.listen).await {
         Ok(listener) => listener,
         Err(error) => {
@@ -90,11 +94,7 @@ async fn serve(config: config::Config) {
             std::process::exit(2);
         }
     };
-    let get = |name: &str| {
-        std::env::var(name)
-            .ok()
-            .filter(|value| !value.trim().is_empty())
-    };
+    let get = |name: &str| env.get(name);
     let settings = serve::Settings::from(get);
     // Without the store every call is forwarded: the front still works, the data plane serves nothing
     let store = match store::Store::open(get, config.threads as u32 * 2).await {
@@ -129,34 +129,92 @@ async fn serve(config: config::Config) {
     app.check_connections().await;
     let shutdown = shutdown_signal();
     tokio::pin!(shutdown);
+    // Each connection, and each call being answered, holds a receiver: told when to close, and counted until it has
+    let (closing, open) = watch::channel(());
+    let mut last_error: Option<Instant> = None;
     loop {
         let (stream, peer) = tokio::select! {
             accepted = listener.accept() => match accepted {
                 Ok(accepted) => accepted,
                 Err(error) => {
-                    eprintln!("queryapigate-dataplane: accept failed: {error}");
+                    // Out of file descriptors, usually: the connection stays in the queue, so trying again at once
+                    // fails at once - a core spinning and a log filling its disk until one is closed
+                    if last_error.is_none_or(|at| at.elapsed() >= ACCEPT_LOG_EVERY) {
+                        eprintln!("queryapigate-dataplane: accept failed: {error}");
+                        last_error = Some(Instant::now());
+                    }
+                    tokio::time::sleep(ACCEPT_RETRY).await;
                     continue;
                 }
             },
             () = &mut shutdown => break,
         };
         let _ = stream.set_nodelay(true);
-        tokio::spawn(connection(app.clone(), stream, peer));
+        tokio::spawn(connection(app.clone(), stream, peer, open.clone()));
+    }
+    // New connections are refused, an idle one is closed, and a call being answered is let finish
+    drop(listener);
+    drop(open);
+    let _ = closing.send(());
+    if tokio::time::timeout(CLOSE_FOR, closing.closed())
+        .await
+        .is_err()
+    {
+        eprintln!(
+            "queryapigate-dataplane: stopping with {} connections and calls still open after {} s",
+            closing.receiver_count(),
+            CLOSE_FOR.as_secs()
+        );
     }
     app.drain().await;
     app.release_lease().await;
 }
 
-async fn connection(app: Arc<serve::App>, stream: tokio::net::TcpStream, peer: SocketAddr) {
+/// How long calls being answered at shutdown have to finish: with App::drain()'s, less than the 30 s gunicorn gives
+/// its own.
+const CLOSE_FOR: Duration = Duration::from_secs(20);
+const ACCEPT_RETRY: Duration = Duration::from_millis(50);
+const ACCEPT_LOG_EVERY: Duration = Duration::from_secs(10);
+
+async fn connection(
+    app: Arc<serve::App>,
+    stream: tokio::net::TcpStream,
+    peer: SocketAddr,
+    mut closing: watch::Receiver<()>,
+) {
+    let answering = closing.clone();
     let service = service_fn(move |request| {
-        let app = app.clone();
-        async move { Ok::<_, std::convert::Infallible>(app.handle(request, peer).await) }
+        let (app, answering) = (app.clone(), answering.clone());
+        async move {
+            // In a task of its own: hyper drops this future when the client hangs up, and a call dropped halfway left
+            // its slot taken, its run out of the history and its database connection mid-transaction
+            let call = tokio::spawn(async move {
+                let answer = app.handle(request, peer).await;
+                drop(answering);
+                answer
+            });
+            Ok::<_, std::convert::Infallible>(call.await.unwrap_or_else(|error| {
+                eprintln!("queryapigate-dataplane: a call from {peer} failed: {error}");
+                forward::error_response(
+                    hyper::StatusCode::INTERNAL_SERVER_ERROR,
+                    "Internal server error",
+                    "internal_error",
+                )
+            }))
+        }
     });
-    let served = http1::Builder::new()
+    let serving = http1::Builder::new()
         .timer(TokioTimer::new())
         .keep_alive(true)
-        .serve_connection(TokioIo::new(stream), service)
-        .await;
+        .serve_connection(TokioIo::new(stream), service);
+    tokio::pin!(serving);
+    let served = tokio::select! {
+        served = serving.as_mut() => served,
+        _ = closing.changed() => {
+            serving.as_mut().graceful_shutdown();
+            serving.await
+        }
+    };
     if let Err(error) = served
         && !error.is_incomplete_message()
     {

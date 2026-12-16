@@ -25,7 +25,7 @@ press the button, never on its own. It says one of:
 | | Result |
 |---|---|
 | No MCP server running | *Not reachable on port 5001* |
-| `queryapigate mcp` running | *Running, v0.60.0* - and, when that differs from the Console's server, *the Console runs v...* |
+| `queryapigate mcp` running | *Running, v0.61.0* - and, when that differs from the Console's server, *the Console runs v...* |
 | Something else on that port | *Something else answers on port 5001* |
 
 > These are the values the *Console's* server was started with - start both processes with the same variables (one
@@ -65,7 +65,7 @@ match yours, its own docs say where the URL and header go.
 
 ```bash
 curl http://127.0.0.1:5000/api/v1/mcp/status -H 'X-API-Key: demo-key'
-# {"reachable": true, "port": 5001, "version": "0.60.0"}
+# {"reachable": true, "port": 5001, "version": "0.61.0"}
 
 curl http://127.0.0.1:5000/api/v1/mcp/server -H 'X-API-Key: demo-key'
 # {"port": 5001, "resource_url": null, "oauth": false, "max_rows": 200, "writes": false, ...}
@@ -91,7 +91,7 @@ curl http://127.0.0.1:5000/api/v1/api-keys/example-partner/mcp-tools -H 'X-API-K
 
   ```bash
   curl http://127.0.0.1:5001/health
-  # {"status": "ok", "version": "0.60.0"}
+  # {"status": "ok", "version": "0.61.0"}
   ```
 
 - **Running, not serving every client.** *Running* means `queryapigate mcp` answers its `/health` on this host - not

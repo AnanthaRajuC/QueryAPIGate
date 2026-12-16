@@ -111,7 +111,11 @@ def load(text):
         doc = yaml.safe_load(text)
     except yaml.YAMLError as error:
         raise ConfigInvalid([f'Not valid YAML or JSON: {error}']) from None
+    except RecursionError:
+        raise ConfigInvalid(['Not a configuration file: it is nested too deeply']) from None
     _check_size(doc)
+    if definitions.deeper_than(doc, 100):
+        raise ConfigInvalid(['Not a configuration file: it is nested too deeply'])
     if not isinstance(doc, dict) or doc.get('format') != FORMAT:
         raise ConfigInvalid([f"Not a QueryAPIGate configuration file (expected format: {FORMAT})"])
     if doc.get('format_version') != FORMAT_VERSION:

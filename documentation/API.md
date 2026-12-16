@@ -493,8 +493,15 @@ In the Console's Run tab a list is typed comma-separated and sent as the name re
 ### Text placeholders (legacy)
 
 Saved SQL may also contain `{name}` placeholders, which are substituted **as text** before the query runs. Because the
-value becomes part of the SQL it must be a number, a boolean, or a string made only of letters, digits, whitespace and
-`. , : @ % + / -`; anything else is rejected. Prefer bound `:name` parameters.
+value becomes part of the SQL, what it may be depends on where the placeholder stands:
+
+- **inside quotes** (`'{city}%'`): a number, a boolean, or a string made only of letters, digits, whitespace and
+  `. , : @ % + / -`;
+- **outside them** (`ORDER BY {column}`): a number, a boolean, a name (`price`, `shop.orders`), or a comma-separated list
+  of those, each with `ASC`, `DESC` and `NULLS FIRST`/`LAST` if you like. Any other text - an expression, a condition -
+  only if the parameter's `enum` lists it or it is the parameter's `default`: then it is yours, not the caller's.
+
+Anything else is rejected. Prefer bound `:name` parameters.
 
 ## List, change and delete saved queries
 
@@ -1769,6 +1776,9 @@ Table names are matched case-insensitively and **qualified** (from 0.43; Trino's
 | `postgres` | `public.customer`, or the connection's `options.schema` instead of `public` |
 | `sqlite`, `duckdb` | `main.customer` |
 
+Because case doesn't count, two tables that differ in nothing else - quoted names on PostgreSQL, MySQL on Linux - share a
+grant: don't keep something secret in one while granting the other.
+
 So `["customer"]` doesn't reach `billing.customer`: grant that as `billing.customer`. A query naming a catalog too
 (`shop.public.orders`) needs a grant written the same way. On PostgreSQL, a table-restricted call runs with
 `search_path` set to that default schema, so its unqualified names resolve where they were checked, whatever the
@@ -1817,6 +1827,11 @@ expand `SELECT *`; one computed from a masked column is masked as a whole (`lowe
 `/q/<name>` and `/execute_sql` in every format, paged or streamed, MCP tools and exports; a cached response is kept per
 set of rules. A query's own rules and the caller's are **unioned** - per column the strictest action wins - so a
 query-level mask can only ever tighten what a caller sees, never loosen it.
+
+**A query's own rules are the version's.** They apply to the version they were saved with, so a caller asking for an
+older one that was published (`?version=1`) gets it as it was then, unmasked. When you add a rule to hide something,
+delete the versions without it (`DELETE /api/v1/queries/{name}/versions/{n}`) - or put the rule on the callers' keys or
+roles, where it applies to every version.
 
 **Refused, never served unmasked** (`403 mask_unresolvable`, before the query runs): a result column that can't be
 traced - table functions, whole-row references (`SELECT c FROM customer c`), a table alias that renames columns,
@@ -1997,7 +2012,8 @@ instance and the cache to a miss, and taking every instance out at once when Red
 a degraded service. It says which check failed, never why (an error can name a host): the log has that. Both need no
 key and aren't rate limited; `/ready`'s answer is reused for a second, so probes cost the store at most a query a
 second. The MCP server and `queryapigate events` answer both on their own ports. The Helm chart, the Kubernetes
-manifest and the scale-out Caddyfile probe readiness on `/ready` and liveness on `/health`.
+manifest and the scale-out Caddyfile probe readiness on `/ready`. `/health` is answered by a request thread, so while slow
+queries hold all of them it waits: the chart checks that the API server's port accepts a connection instead.
 
 ## Observability
 
@@ -3145,8 +3161,8 @@ Both are off unless the server enables them (`QUERYAPIGATE_RATE_LIMIT`, `QUERYAP
 - **CORS.** For listed origins the server answers preflight (`OPTIONS`) requests and adds
   `Access-Control-Allow-Origin` to responses, exposing `X-Page`, `X-Page-Size`, `X-Has-More`, `X-RateLimit-*`
   (server-wide and per-key), `Retry-After`, `X-Request-Id`, `X-Cache`, `ETag`, `Deprecation` and `Link` to the page's
-  JavaScript. Allowed methods are `GET, POST, PATCH, DELETE, OPTIONS`; allowed request headers are `Content-Type`,
-  `X-API-Key`, `Authorization` and `X-Request-Id`. Credentials (cookies) are not used.
+  JavaScript. Allowed methods are `GET, POST, PUT, PATCH, DELETE, OPTIONS`; allowed request headers are `Content-Type`,
+  `X-API-Key`, `Authorization`, `X-Request-Id`, `Idempotency-Key`, `Prefer`, `If-Match` and `If-None-Match`. Credentials (cookies) are not used.
 
 ## Admin UI
 
@@ -3614,7 +3630,8 @@ An error with no more specific code gets the one for its status: `invalid_reques
 | `invalid_steps` | 400 | A [query's steps](#query-steps) can't be saved: the message names the step and why |
 | `unknown_field` | 400 | The body has a field this route doesn't take |
 | `invalid_name` | 400 | A query, key, role, collection or connection name with characters it can't have |
-| `invalid_paging` | 400 | `page`/`page_size` not a positive whole number, or `page_size` over `QUERYAPIGATE_MAX_PAGE_SIZE` - or `cursor` and `page` together |
+| `sql_unreadable` | 400 | The statement can't be read as its database would read it - a string, quoted name or comment left open, or a form that versions of the database read differently - so it can't be checked, and isn't run |
+| `invalid_paging` | 400 | `page`/`page_size` not a positive whole number, `page` over 1,000,000,000,000, or `page_size` over `QUERYAPIGATE_MAX_PAGE_SIZE` - or `cursor` and `page` together |
 | `invalid_cursor` | 400 | `cursor` isn't one this query gave - from another query, or from before its keyset changed |
 | `cursor_unavailable` | 400 | A cursor on a query whose keyset column is masked for the caller - page it with `page` |
 | `invalid_idempotency_key` | 400 | `Idempotency-Key` isn't 1 to 255 visible ASCII characters |
@@ -3650,7 +3667,7 @@ An error with no more specific code gets the one for its status: `invalid_reques
 | `unauthorized` | 401 | Missing or wrong `X-API-Key` or bearer token |
 | `insufficient_scope` | 403 | On the MCP server: a valid access token that doesn't carry `QUERYAPIGATE_MCP_SCOPE` |
 | `admin_only` | 403 | Only an administrator may do this (manage the server, query or browse another database) |
-| `open_access_remote` | 403 | Open-access mode (no API key, administrator, JWT or MCP OAuth configured) answers only local clients; set `QUERYAPIGATE_API_KEY` to allow other hosts |
+| `open_access_remote` | 403 | Open-access mode (no API key, administrator, JWT or MCP OAuth configured) answers only local clients, asking for a local address (`localhost`, `127.0.0.1`) and not from another site's page; set `QUERYAPIGATE_API_KEY` to allow other hosts |
 | `role_forbidden` | 403 | The administrator's role can't do this; `capability` names what it needed, `role` the caller's role. For a move or merge that would widen access, `gaining` lists the keys and roles |
 | `workspace_required` | 403 | An administrator with no role in the workspace the call is for - only in others, which `workspaces` lists ([Workspaces](#workspaces)) |
 | `connection_forbidden` | 403 | This key may not use this connection |
@@ -3711,12 +3728,12 @@ An error with no more specific code gets the one for its status: `invalid_reques
 | `approval_pending` | 409 | An agent's write isn't approved yet |
 | `approval_rejected` | 403 | A person rejected the agent's write; the message gives their reason |
 | `approval_expired` | 409 | The agent's write wasn't approved, or run once approved, in time - ask again |
-| `approval_mismatch` | 403 | The arguments aren't the ones a person approved - an approval is for exactly one write |
+| `approval_mismatch` | 403 | The arguments aren't the ones a person approved - or the query, its connection or what the caller may do has changed since: an approval is for exactly one write |
 | `write_request_closed` | 409 | Approving or rejecting a write request that isn't pending |
 | `write_running` | 409 | That approved write is running now |
 | `own_write` | 403 | Approving or rejecting a write asked for under your own name - another approver must |
 | `too_many_pending_writes` | 429 | An agent has 100 writes waiting for approval already |
-| `idempotency_conflict` | 409 | An insert's idempotency key was used before with other arguments |
+| `idempotency_conflict` | 409 | An insert's idempotency key was used before with other arguments, or before the query, its connection or the caller's grants changed |
 | `idempotency_in_progress` | 409 | A write with this `Idempotency-Key` is still running; retry when it finishes (`Retry-After: 1`) |
 | `idempotency_response_not_kept` | 409 | This `Idempotency-Key`'s write already ran, and its answer was too large to keep |
 | `query_sunset` | 410 | The saved query's `sunset` has come: it no longer answers. The message names its successor, if it has one |
@@ -3725,7 +3742,7 @@ An error with no more specific code gets the one for its status: `invalid_reques
 | `last_owner` | 409 | The change would leave no active owner while `QUERYAPIGATE_API_KEY` isn't set |
 | `examples_conflict` | 409 | Loading the examples would overwrite things that aren't examples |
 | `precondition_failed` | 412 | `If-Match` names a version of the resource that is no longer current |
-| `idempotency_key_reused` | 422 | This `Idempotency-Key` was used with another request - a new write needs a new key |
+| `idempotency_key_reused` | 422 | This `Idempotency-Key` was used with another request, or before the caller's grants changed - a new write needs a new key |
 | `rate_limited` | 429 | Over `QUERYAPIGATE_RATE_LIMIT` or the key's own `rate_limit`; retry after `retry_after` seconds |
 | `quota_exceeded` | 429 | The caller's usage quota for this period is used up; `quota` says which (`calls`, `rows`), `resets_at` when it resets |
 | `too_many_concurrent` | 429 | The caller already has `max_concurrent` queries running; retry when one finishes (`Retry-After: 1`) |

@@ -38,6 +38,15 @@ class InstancesTests(unittest.TestCase):
         self.assertEqual(res.status_code, 200, res.get_data(as_text=True))
         return res.get_json()
 
+    def test_only_the_api_server_runs_jobs_and_sends_webhooks(self):
+        """The MCP and events servers call into an app of their own: it must not take the API server's work with it."""
+        for role, started in (('serve', True), ('mcp', False), ('events', False)):
+            with mock.patch('queryapigate.jobs.start') as jobs, mock.patch('queryapigate.webhooks.start') as webhooks, \
+                    mock.patch('queryapigate.instances.register') as register:
+                create_app(role=role)
+            self.assertEqual((jobs.called, webhooks.called), (started, started), role)
+            register.assert_called_once_with(role)
+
     def test_a_server_records_itself(self):
         [me] = self.listing()['items']
         self.assertEqual((me['role'], me['version'], me['this'], me['shared_limits'], me['pid']),

@@ -61,6 +61,73 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ## [Unreleased]
 
+## [0.61.0] - 2026-12-16
+
+**Upgrade for the security fixes.** Where a connection's database user can write, a key that may only read could change
+data through it on PostgreSQL, DuckDB, MySQL, MariaDB, H2 and SQL Server. Until you upgrade, give such connections a
+database user that can only read - which is right afterwards too.
+
+This release follows an outside review and an audit of the whole project: how each database reads a statement, what an
+approval, a cached answer or a stream stays tied to, which files and hosts a connection can reach, and how the server,
+the data plane and the Helm chart behave under load and while stopping. It also adds a guide and an example for reports
+in Apache Superset. Before upgrading, read **Breaking**: a `{name}` placeholder outside quotes no longer takes any
+expression, and the Helm chart refuses some values it accepted. Approvals still waiting must be asked for again. The
+metadata store moves to schema 26 when it first starts; an older release refuses an upgraded store, as with every
+schema change, so back it up first
+([how](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/how-to/33-back-up-and-restore.md)).
+
+### Security
+
+Found by an outside review and an audit of the whole project on 2026-12-16. Every one is fixed with a test that fails
+without it.
+
+- **A read-only key could run a second statement, or a write.** The check on a statement read its strings and comments
+  by one set of rules, and databases differ. Each database now has its own rules, checked against real servers in CI,
+  and a statement they can't account for is refused (`400 sql_unreadable`). The database enforces it too: MySQL and
+  MariaDB accept one statement a call, PostgreSQL opens read-only text as one query, DuckDB counts the statements, H2
+  and JDBC keep nothing that wasn't meant to write.
+- **A `{name}` text placeholder could carry SQL**, letters and spaces being all it takes. Outside quotes a value is now a
+  number, a name, or a list of names with `ASC`/`DESC` (see Breaking).
+- **A key limited to some tables** could name others where the check read the text otherwise than the database.
+- **An approved agent's write, a cached answer, a queued job and a used `Idempotency-Key` outlived what they were for.**
+  Each was tied to a query's name and version, or to its arguments: delete the query and make another under the name, or
+  point the connection at another database, and the old approval or rows served the new one. Each is now tied to the
+  query itself, the database its connection reaches and what the caller may do. After the upgrade, approvals still
+  waiting must be asked for again, and the cache starts empty.
+- **A stream kept the grants it was opened with.** `/events` and live queries now apply a key's changed tables, masks and
+  workspace within a minute, and a busy stream is rechecked as a quiet one is.
+- **Open access and the browser:** a server with no key answers local clients only, and a web page open on the same
+  machine is one. A request for another host name, or from another site's page, is now refused, over REST and MCP.
+- **MCP behind a TLS proxy** answered `/mcp` with a redirect to `http://`, which some clients followed with their key. Both
+  `/mcp` and `/mcp/` now answer directly.
+- **A workspace claim that names no workspace** (`QUERYAPIGATE_JWT_WORKSPACE_CLAIM` set, the claim empty or not text) put
+  the user in `default`. The token is now refused. A token without the claim still means `default`.
+- **A connection could reach files that aren't its own:** the server's own store through a relative path, another file
+  through `ATTACH` or `VACUUM INTO` on SQLite with writes on, and a server of the caller's choosing through a DuckDB
+  object-storage path with a `?` in it - which also sent it a request signed with the connection's credentials.
+- **Webhooks** may no longer reach a private IPv4 address written inside an IPv6 one (NAT64, 6to4, Teredo).
+- **The data plane** let a request's `Connection` header remove the address its proxy had written, so limits and
+  `allowed_ips` judged the proxy; and didn't read secrets given as files (`QUERYAPIGATE_MASK_KEY_FILE`), so a hash mask
+  there gave other values than Python's.
+- **An Excel file** holds text that starts with `=` as text, not as a formula. CSV has no such marking: import a CSV of
+  data others wrote as text.
+- The SQLite store and its backups are made readable by the server's account alone. Files that exist keep their
+  permissions: `chmod 600` them.
+- A saved MongoDB query not exposed over MCP could still be called there by name.
+- Signing out of the Console forgets the SQL run and typed in the API Designer in that tab.
+- The Helm chart refuses eight more secrets in `config`, which is plain text in the Deployment.
+
+### Breaking
+
+- **`{name}` placeholders outside quotes** take a number, a name, or a comma-separated list of names with `ASC`, `DESC`
+  and `NULLS FIRST`/`LAST`. An expression is refused unless the parameter's `enum` lists it or it is the `default`. Add
+  the texts you allow to an `enum`.
+- **Two columns of one name** beside a third called `name_2` came out as one: `a, a, a_2` lost a value. The repeated one
+  now takes the next free number, `a_3`.
+- **Helm:** `events.enabled` or `mcp.enabled` with the SQLite store is refused - those pods started on an empty store of
+  their own - as is `mcp.replicas` above 1 without Redis.
+- **`page`** is at most 1,000,000,000,000, and a JSON body nests at most 100 deep; past either the answer was a 500.
+
 ### Added
 
 - **Reports in Apache Superset:** a guide,
@@ -70,8 +137,22 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   password. The Console's Integrations has a card for it under Delivery, and **Connect an app** writes the dataset's
   SQL for any published query that only reads.
 
+- **Helm:** `events.workspaces` sends each named workspace's `/events` and `/live` to the events server.
+- `QUERYAPIGATE_EMBEDDING_API_KEY_FILE` and `QUERYAPIGATE_DATAPLANE_SECRET_FILE`: those secrets from files, as the others.
+- **How many database connections** a deployment opens is worked out in
+  [Tune the connection pool](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/how-to/37-tune-the-connection-pool.md#sizing-it):
+  the sum it gave left out most of them.
+
 ### Changed
 
+- **MCP tool calls run on threads** (`QUERYAPIGATE_THREADS` of them): one slow query held up every other client, and the
+  health check.
+- **Only the API server runs async jobs and sends webhooks.** The MCP and events servers did as well.
+- **Kubernetes:** the API server's liveness check opens a connection instead of asking `/health`, which waits for a free
+  request thread - so slow queries on all of them had a working pod killed. The MCP and events pods pause before they
+  stop, as the API server's do.
+- **CORS** allows `PUT`, `Prefer`, `If-Match` and `If-None-Match`.
+- **The quick start** publishes the container on `127.0.0.1`.
 - **CI:** the upgrade fixtures from 0.60.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.60.0.
 - **Query flow of an API that writes** (Console, a query's SQL and Access tabs) is drawn anew, for a query with steps
@@ -100,6 +181,16 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   server works on another with an older SQLite. APIs saved from them before keep their steps.
 - The benchmark scripts `run.py`, `latency.py`, `pooling.py` and `caching.py` start again: they wrote their connection
   to a file the server no longer reads, and now create it through the Management API.
+- **The data plane** finishes the calls it is answering when it is told to stop, for up to 20 seconds; it gave them
+  one. A client that hangs up no longer leaves its query's slot taken and its run out of the history. Running out of
+  file descriptors no longer takes a core and fills the log.
+- **The Console after an upgrade:** a tab opened before it went blank on the next page. It now reloads once, and a page
+  that can't be shown says so.
+- **Webhooks:** a receiver that answers a byte at a time has 10 seconds in all, and delays no other webhook. A URL with
+  letters outside ASCII is delivered to.
+- XML output leaves out the control characters XML can't hold, which made the document unreadable.
+- A live query whose first run fails with an unexpected error answers with that error.
+- Importing a Spring repository whose constants are built from each other stops at 100,000 characters.
 
 ## [0.60.0] - 2026-12-15
 
@@ -5022,7 +5113,8 @@ First public release, restructured from the original single-file application.
 - JSON column order is preserved; Decimal, date and driver-specific number types serialise correctly.
 - Concurrent saves can no longer lose a version.
 
-[Unreleased]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.60.0...HEAD
+[Unreleased]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.61.0...HEAD
+[0.61.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.60.0...v0.61.0
 [0.60.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.59.0...v0.60.0
 [0.59.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.58.0...v0.59.0
 [0.58.0]: https://github.com/AnanthaRajuC/QueryAPIGate/compare/v0.57.0...v0.58.0

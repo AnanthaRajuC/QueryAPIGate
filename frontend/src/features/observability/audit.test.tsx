@@ -12,11 +12,17 @@ vi.mock('@/components/SqlEditor', () => ({ SqlEditor: () => <textarea aria-label
 
 afterEach(() => vi.unstubAllGlobals());
 
-const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString().replace(/\.\d+Z$/, 'Z');
+const stamp = (at: number) => new Date(at).toISOString().replace(/\.\d+Z$/, 'Z');
+const ago = (hours: number) => stamp(Date.now() - hours * 3_600_000);
+/** A time today, `part` of the way from midnight to now: an hour ago was yesterday, run just after midnight. */
+const today = (part: number) => {
+  const midnight = new Date().setHours(0, 0, 0, 0);
+  return stamp(midnight + (Date.now() - midnight) * part);
+};
 
 const entries = [
   {
-    timestamp: ago(1),
+    timestamp: today(0.9),
     actor: 'maria',
     via: 'token',
     action: 'update_key',
@@ -27,7 +33,7 @@ const entries = [
     hash: 'sha256:' + 'a'.repeat(64),
   },
   {
-    timestamp: ago(2),
+    timestamp: today(0.5),
     actor: 'admin',
     via: 'break-glass',
     action: 'delete_role',

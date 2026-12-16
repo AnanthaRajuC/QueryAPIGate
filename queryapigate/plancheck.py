@@ -84,7 +84,7 @@ def check(data, rows=ROWS):
     values = sample_values(data.get('query_parameters'), data['sql_query'])
     out['values'] = _shown(values)
     out['plan'], out['findings'], out['error'] = _explain(data['sql_query'], connection_name, dialect, values, rows,
-                                                          paged=True)
+                                                          paged=True, definitions=data.get('query_parameters'))
     return out
 
 
@@ -92,12 +92,12 @@ def _shown(values):
     return {name: list(value) if isinstance(value, tuple) else value for name, value in values.items()}
 
 
-def _explain(sql, connection_name, dialect, values, rows, paged):
+def _explain(sql, connection_name, dialect, values, rows, paged, definitions=None):
     """(plan, findings, error): EXPLAIN of `sql` bound to `values` - the first page's window when `paged`. A database's
     own error is the error, never raised."""
     from . import sqltools
     try:
-        sql = sqltools.fill_placeholders(sql, values)
+        sql = sqltools.fill_placeholders(sql, values, dialect, definitions=definitions)
         if paged:
             sql = sqltools.paginate(sql, FIRST_PAGE, 0, values, dialect)
         plan, findings = (_postgres if dialect == 'postgres' else _mysql)(sql, connection_name, values, rows)

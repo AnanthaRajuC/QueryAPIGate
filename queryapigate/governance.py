@@ -11,12 +11,17 @@ process - `queryapigate serve`, `queryapigate mcp`, `queryapigate events` - shar
 (BACKLOG #55); without it each process counts on its own.
 """
 import ipaddress
+import urllib.parse
 from dataclasses import dataclass
 
-from . import admins, alerts, apikeys, config, jwtauth, metrics, ratelimit
+from . import admins, alerts, apikeys, config, cors, jwtauth, metrics, ratelimit
 
 OPEN_ACCESS_REMOTE = ('This server has no API key set, so it answers only local clients. Set QUERYAPIGATE_API_KEY '
                       'to allow access from other hosts.')
+
+
+OPEN_ACCESS_HOST = ('This server has no API key set, so it answers only requests made to localhost or 127.0.0.1, and '
+                    'from pages served there. Set QUERYAPIGATE_API_KEY to use another name.')
 
 
 @dataclass(frozen=True)
@@ -37,6 +42,33 @@ def is_loopback(peer):
         return False
 
 
+def _names_this_host(host):
+    """Whether a Host header's name, or an Origin's, is loopback: localhost, a name under it, or such an address."""
+    try:
+        name = urllib.parse.urlsplit(f'//{host}').hostname or ''
+    except ValueError:
+        return False
+    name = name.rstrip('.').lower()
+    return name == 'localhost' or name.endswith('.localhost') or is_loopback(name)
+
+
+def open_access_refusal(host, origin, *addresses):
+    """Why an open server doesn't answer this request, or None: its client isn't on this machine (each of `addresses`
+    must be loopback) - or is a browser on it, sent by somebody else's page. A page can't reach another site's
+    answers, but its own name can be made to point at 127.0.0.1 (DNS rebinding): the browser then sends this server
+    that name as the Host, where a local client says localhost. And any page can make a browser send a request whose
+    answer it never sees: its Origin gives it away. An origin in QUERYAPIGATE_CORS_ORIGINS is one that may."""
+    if not all(is_loopback(address) for address in addresses):
+        return OPEN_ACCESS_REMOTE
+    if not _names_this_host(host or ''):
+        return OPEN_ACCESS_HOST
+    if origin:
+        scheme, _, name = origin.partition('://')
+        if not (scheme in ('http', 'https') and _names_this_host(name)) and cors.allow_origin_value(origin) is None:
+            return OPEN_ACCESS_HOST
+    return None
+
+
 def authenticate(api_key, authorization, client_ip):
     """The caller's Permission: a matched key (admin or scoped), a signed-in user's verified bearer token
     (jwtauth.py), the unrestricted OPEN default when no key is configured anywhere, or None when a key is required
@@ -55,7 +87,10 @@ def authenticate(api_key, authorization, client_ip):
     return None if apikeys.auth_required() else apikeys.OPEN
 
 
-def authenticate_mcp(api_key, authorization, client_ip, peer=None):
+_LOCAL = object()
+
+
+def authenticate_mcp(api_key, authorization, client_ip, peer=None, host=_LOCAL, origin=None):
     """(Permission, None) for a caller the MCP server lets in, else (None, refusal) - a jwtauth.McpRefusal saying
     401 or 403 and why. An API key is judged as everywhere. A bearer token, with OAuth on for the MCP server
     (ADR 0006), must be one issued for it - a REST token isn't, however valid; with OAuth off, REST's JWT settings
@@ -65,10 +100,13 @@ def authenticate_mcp(api_key, authorization, client_ip, peer=None):
     in."""
     if api_key or not authorization or not config.mcp_oauth_enabled():
         permission = authenticate(api_key, authorization, client_ip)
-        if permission is apikeys.OPEN and not (is_loopback(client_ip) and (peer is None or is_loopback(peer))):
+        if permission is apikeys.OPEN:
             # No key, administrator, JWT or OAuth configured anywhere: the unrestricted OPEN caller, which only a local
             # client may be - as REST's gate refuses it (app.py). Before 0.47 the MCP server let any client in as it.
-            return None, jwtauth.McpRefusal(403, 'open_access_remote', OPEN_ACCESS_REMOTE)
+            refusal = open_access_refusal('localhost' if host is _LOCAL else host, origin, client_ip,
+                                          *(() if peer is None else (peer,)))
+            if refusal is not None:
+                return None, jwtauth.McpRefusal(403, 'open_access_remote', refusal)
         if permission is not None:
             return permission, None
         return None, jwtauth.McpRefusal(401, 'unauthorized', 'Unauthorized: missing or invalid X-API-Key or bearer '

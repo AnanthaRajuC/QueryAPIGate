@@ -7,8 +7,9 @@ from flask import Response
 
 from . import config
 
-ALLOWED_METHODS = 'GET, POST, PATCH, DELETE, OPTIONS'
-ALLOWED_HEADERS = 'Content-Type, X-API-Key, Authorization, X-Request-Id, Idempotency-Key'
+ALLOWED_METHODS = 'GET, POST, PUT, PATCH, DELETE, OPTIONS'
+ALLOWED_HEADERS = ('Content-Type, X-API-Key, Authorization, X-Request-Id, Idempotency-Key, Prefer, If-Match, '
+                   'If-None-Match')
 # Browsers hide response headers a page has not been told about, and pagination depends on these.
 EXPOSED_HEADERS = ('X-Page, X-Page-Size, X-Has-More, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Key-Limit, '
                    'X-RateLimit-Key-Remaining, Retry-After, X-Request-Id, X-Cache, ETag, Deprecation, Sunset, Link, '

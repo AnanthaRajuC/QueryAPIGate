@@ -46,6 +46,11 @@ NAMINGS = ('spring', 'standard')
 MAX_SOURCES = 1000
 MAX_SOURCE_CHARACTERS = 2_000_000
 
+# Strings, quoted names and comments of a native query as its Java source has it - so before `#{#entityName}` is filled
+# in, which MySQL would read as a comment. What these make is checked as any statement is when it is saved.
+_COMMENT = r'--(?=[ \t\n]|\Z)[^\n]*|/\*.*?\*/'
+_ANSI_LITERAL = rf"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|`(?:[^`]|``)*`|{_COMMENT}"
+_BACKSLASH_LITERAL = rf"'(?:[^'\\]|\\.|'')*'|\"(?:[^\"\\]|\\.|\"\")*\"|`(?:[^`]|``)*`|{_COMMENT}"
 _REPOSITORY_BASES = frozenset({'Repository', 'CrudRepository', 'ListCrudRepository', 'PagingAndSortingRepository',
                                'ListPagingAndSortingRepository', 'JpaRepository'})
 # A query method's parameters that aren't values: QueryAPIGate pages every call itself (?page=, page_size, a cursor)
@@ -185,6 +190,9 @@ def _list_rule(base):
     return rule
 
 
+_MAX_CONSTANT = 100_000  # characters of a @Query's text: constants of constants can double it at every level
+
+
 class _Sources:
     """Every declaration in the sources, the entities and enums among them, and the constants a @Query may name."""
 
@@ -200,6 +208,7 @@ class _Sources:
             self.by_name.setdefault(decl.name, []).append(decl)
         self.enums = {decl.name: decl.constants for decl in self.types if decl.kind == 'enum'}
         self._entities: dict[int, _Entity] = {}
+        self._constants: dict[int, str] = {}  # by the field: a constant of constants is worked out once
 
     def find(self, name, context=None):
         """The declaration a type name means where `context` names it: a qualified name, else the one in the same
@@ -221,7 +230,12 @@ class _Sources:
         if isinstance(value, str):
             return value
         if isinstance(value, Concat):
-            return ''.join(self.constant(part, context, depth) for part in value.parts)
+            text = ''
+            for part in value.parts:
+                text += self.constant(part, context, depth)
+                if len(text) > _MAX_CONSTANT:
+                    raise _Skip(f'its query is longer than {_MAX_CONSTANT:,} characters')
+            return text
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             return str(value)
         if isinstance(value, Ref) and depth < 20:
@@ -240,7 +254,9 @@ class _Sources:
                 found = next((f for f in owner.fields if f.name == simple and f.value is not None
                               and (owner.kind == 'interface' or {'static', 'final'} <= f.modifiers)), None)
                 if found is not None:
-                    return self.constant(found.value, owner, depth + 1)
+                    if id(found) not in self._constants:
+                        self._constants[id(found)] = self.constant(found.value, owner, depth + 1)
+                    return self._constants[id(found)]
             raise _Skip(f'its query names {value.name}, a constant not found among the sources')
         raise _Skip("its query isn't text this importer can read (a constant expression it can't evaluate)")
 
@@ -786,8 +802,7 @@ class _Importer:
 
     # -- native queries --
     def native(self, sql, method, query):
-        literal = sqltools._BACKSLASH_LITERAL if self.dialect in sqltools.BACKSLASH_ESCAPE_DIALECTS \
-            else sqltools._ANSI_LITERAL
+        literal = _BACKSLASH_LITERAL if self.dialect in sqltools.BACKSLASH_ESCAPE_DIALECTS else _ANSI_LITERAL
         marker = re.compile(rf'(?P<skip>{literal}|::)|(?P<spel>[:?]?#\{{)|:(?P<name>[A-Za-z_]\w*)|\?(?P<pos>\d+)'
                             r'|(?P<bare>\?)', re.S)
         by_name = {query.java_name(p): p for p in query.values}
@@ -951,7 +966,7 @@ def _masked(sql, dialect):
         strings = r"'(?:[^'\\]|\\.|'')*'|\"(?:[^\"\\]|\\.|\"\")*\""
     else:
         strings = r"'(?:[^']|'')*'"
-    return re.sub(f'{strings}|{sqltools._COMMENT}', lambda m: ' ' * len(m.group()), sql, flags=re.S)
+    return re.sub(f'{strings}|{_COMMENT}', lambda m: ' ' * len(m.group()), sql, flags=re.S)
 
 
 def _tables_named(masked):

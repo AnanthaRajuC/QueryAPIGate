@@ -73,13 +73,27 @@ def dumps_rows(value):
 
 
 def _unique(names):
-    """Disambiguate repeated column names (e.g. ``SELECT a.id, b.id``) so no data is lost."""
-    seen, result = {}, []
+    """Disambiguate repeated column names (e.g. ``SELECT a.id, b.id``) so no data is lost: `id`, `id_2` - or the next
+    number free, when the result has an `id_2` of its own."""
+    names = [str(name) for name in names]
+    taken, seen, result = set(names), {}, []
     for name in names:
-        name = str(name)
-        seen[name] = seen.get(name, 0) + 1
-        result.append(name if seen[name] == 1 else f'{name}_{seen[name]}')
+        if name not in seen:
+            seen[name] = 1
+            result.append(name)
+            continue
+        while True:
+            seen[name] += 1
+            numbered = f'{name}_{seen[name]}'
+            if numbered not in taken:
+                break
+        taken.add(numbered)
+        result.append(numbered)
     return result
+
+
+# What XML 1.0 has no way to write, escaped or not: a document holding one is refused whole by its reader
+_NOT_XML_RE = re.compile('[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]')
 
 
 def _cell(value):
@@ -160,7 +174,7 @@ class ResultSetDTO:
         for row in self.rows:
             item = ET.SubElement(root, 'item')
             for tag, value in zip(tags, row, strict=False):
-                ET.SubElement(item, tag).text = '' if value is None else str(value)
+                ET.SubElement(item, tag).text = '' if value is None else _NOT_XML_RE.sub('', str(value))
         return Response(ET.tostring(root, encoding='unicode', method='xml'), mimetype='application/xml')
 
     def to_yaml(self):
@@ -173,9 +187,14 @@ class ResultSetDTO:
     def to_xlsx(self):
         wb = Workbook()
         ws = wb.active
-        ws.append(self.columns)
-        for row in self.rows:
-            ws.append([_xlsx_cell(v) for v in row])
+        for row in (self.columns, *self.rows):
+            values = [_xlsx_cell(v) for v in row]
+            ws.append(values)
+            for column, value in enumerate(values, 1):
+                if isinstance(value, str) and value[:1] in ('=', '#'):
+                    # The library takes `=...` for a formula and `#N/A` for an error. It is data - often written by
+                    # someone else than the reader - so it is text: Excel shows it and evaluates nothing.
+                    ws.cell(ws.max_row, column).data_type = 's'
         excel_data = BytesIO()
         wb.save(excel_data)
         return Response(

@@ -467,6 +467,44 @@ class CacheHeaderTests(AppTestCase):
         self.assertEqual(post_res.get_data(), get_res.get_data())
 
 
+class AnotherAnswerTests(AppTestCase):
+    """An entry is for the version and the database that made it, not for whatever has their names since."""
+
+    def hit(self):
+        self.client.get('/q/q?id=1')
+        res = self.client.get('/q/q?id=1')
+        self.assertEqual((res.headers['X-Cache'], res.get_json()), ('HIT', [{'id': 1, 'name': 'a'}]))
+
+    def test_a_query_deleted_and_made_again_is_run(self):
+        self.save(cache_ttl=60)
+        self.hit()
+        self.assertEqual(self.client.delete('/api/v1/queries/q', json={'reason': 'r'}).status_code, 204)
+        self.save(sql='SELECT id FROM t WHERE id = :id', cache_ttl=60)
+        res = self.client.get('/q/q?id=1')
+        self.assertEqual((res.headers['X-Cache'], res.get_json()), ('MISS', [{'id': 1}]))
+
+    def test_a_connection_pointed_at_another_database_is_asked(self):
+        self.save(cache_ttl=60)
+        self.hit()
+        other = self.db_path + '.other'
+        with sqlite3.connect(other) as conn:
+            conn.execute('CREATE TABLE t (id INTEGER, name TEXT)')
+            conn.execute("INSERT INTO t VALUES (1, 'elsewhere')")
+        conn.close()
+        write_connections({'lite': {'db': 'sqlite', 'database': other, 'active': True}})
+        res = self.client.get('/q/q?id=1')
+        self.assertEqual((res.headers['X-Cache'], res.get_json()), ('MISS', [{'id': 1, 'name': 'elsewhere'}]))
+
+    def test_a_stamp_changes_with_where_and_whom_not_with_a_secret(self):
+        from queryapigate import store
+        details = {'db': 'postgres', 'host': 'a', 'user': 'u', 'password': 'p', 'database': 'd',
+                   'updated_at': '2026-12-16 10:00:00'}
+        stamp = store.connection_stamp(details)
+        for changed in ({'host': 'b'}, {'user': 'v'}, {'database': 'e'}, {'updated_at': '2026-12-16 10:00:01'}):
+            self.assertNotEqual(stamp, store.connection_stamp({**details, **changed}), changed)
+        self.assertEqual(stamp, store.connection_stamp({**details, 'password': 'q'}))
+
+
 class RedisBackedAppCacheTests(AppTestCase):
     """Swaps in a RedisResponseCache (backed by the fake client, no real Redis server) after create_app()
     and re-runs the core miss/hit/304 flow through real HTTP requests - proving the two backends are

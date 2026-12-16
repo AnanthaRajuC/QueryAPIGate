@@ -143,8 +143,9 @@ distinct connection setting, default 8, `0` disables pooling) and `QUERYAPIGATE_
 - **Changes take effect.** Creating, changing or deleting a connection closes all idle pooled connections immediately. If you edit
   `queryapigate.db` directly (e.g. via `sqlite3`), old connections are dropped as they reach the idle timeout.
 - **Sizing.** The pool bounds *idle* connections, not concurrent ones. Each server process has its own pool, so the
-  most idle connections your database sees is roughly `QUERYAPIGATE_POOL_SIZE` x distinct connections x worker processes;
-  keep that below the database's `max_connections`.
+  most idle connections your database sees is roughly `QUERYAPIGATE_POOL_SIZE` x distinct settings x processes - read-only
+  and read-write calls count as two settings of one connection. Keep that, and the calls running beside it, below the
+  database's `max_connections`: [the sum, worked out](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/how-to/37-tune-the-connection-pool.md#sizing-it).
 - **Streaming exports hold their connection for the whole download, not just the query.** `?stream=true` (see
   [Streaming exports](API.md#streaming-exports)) checks a connection out of the pool exactly like any other
   request, but does not release it back until the client has received the *entire* result - which, for a slow

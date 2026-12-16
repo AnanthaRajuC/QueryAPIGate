@@ -9,6 +9,7 @@ from unittest import mock
 
 from queryapigate import cli, config, cors, create_app
 from queryapigate.ratelimit import KeyRateLimiters, RateLimiter
+from tests.helpers import write_connections
 
 ORIGIN = 'https://app.example.com'
 
@@ -159,6 +160,38 @@ class OpenAccessTests(AppTestCase):
     def test_a_remote_caller_cannot_look_local_with_a_forged_header(self):
         res = self.get('/api/v1/connections', '10.0.0.5', **{'X-Forwarded-For': '127.0.0.1'})
         self.assertEqual(res.status_code, 403)  # X-Forwarded-For isn't trusted (no proxy), and never the peer anyway
+
+    def test_a_page_in_a_local_browser_is_refused(self):
+        """The peer is local, but not whoever sent it: a page whose name was pointed at 127.0.0.1 (DNS rebinding), or
+        one making the browser send what it can't read the answer to."""
+        for headers in ({'Host': 'evil.example'}, {'Host': 'evil.example:5000'}, {'Host': '127.0.0.1.evil.example'},
+                        {'Origin': 'https://evil.example'}, {'Origin': 'null'}):
+            with self.subTest(headers=headers):
+                res = self.get('/api/v1/connections', '127.0.0.1', **headers)
+                self.assertEqual((res.status_code, res.get_json()['code']), (403, 'open_access_remote'))
+        for headers in ({'Host': '127.0.0.1:5000'}, {'Host': '[::1]:5000'}, {'Host': 'LOCALHOST'},
+                        {'Origin': 'http://localhost:5173'}, {'Host': 'api.localhost'}):
+            with self.subTest(headers=headers):
+                self.assertEqual(self.get('/api/v1/connections', '127.0.0.1', **headers).status_code, 200)
+        with mock.patch.dict(os.environ, {'QUERYAPIGATE_CORS_ORIGINS': 'https://app.example'}):
+            self.assertEqual(self.get('/api/v1/connections', '127.0.0.1', Origin='https://app.example').status_code,
+                             200)
+
+    def test_with_a_key_any_name_and_origin_do(self):
+        with mock.patch.dict(os.environ, {'QUERYAPIGATE_API_KEY': 'k3y'}):
+            res = self.get('/api/v1/connections', '10.0.0.5', **{'X-API-Key': 'k3y', 'Host': 'api.example.com',
+                                                                 'Origin': 'https://elsewhere.example'})
+            self.assertEqual(res.status_code, 200)
+
+    def test_the_api_description_lists_no_saved_query_to_a_remote_client(self):
+        client = self.client()
+        local = {'REMOTE_ADDR': '127.0.0.1'}
+        write_connections({'lite': {'db': 'sqlite', 'database': ':memory:', 'active': True}})
+        self.assertEqual(client.post('/api/v1/queries', environ_base=local, json={
+            'name': 'payroll', 'description': 'd', 'sql': 'SELECT 1', 'connection_name': 'lite',
+            'publish': True}).status_code, 201)
+        self.assertIn('payroll', client.get('/openapi.json', environ_base=local).text)
+        self.assertNotIn('payroll', client.get('/openapi.json', environ_base={'REMOTE_ADDR': '10.0.0.5'}).text)
 
     def test_public_endpoints_stay_reachable_from_anywhere(self):
         for path in ('/health', '/', '/openapi.json'):

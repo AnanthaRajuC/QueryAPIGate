@@ -110,8 +110,10 @@ class BackslashBoundaryFuzzTests(BaseGuardTest):
                 with self.assertRaises(ApiError, msg=f'dialect={dialect} sql={sql!r}'):
                     sqltools.validate_sql(sql, dialect=dialect)
             else:
-                # nothing dangerous in the gap: must still be usable as an ordinary single statement
-                sqltools.validate_sql(sql, dialect=dialect)
+                # the last quote opens a string these databases never see closed: refused, whatever the gap holds
+                with self.assertRaises(ApiError) as caught:
+                    sqltools.validate_sql(sql, dialect=dialect)
+                self.assertIn(caught.exception.code, ('sql_unreadable', 'read_only'))
 
     @given(prefix=plain_filler, dangerous=_dangerous_no_quotes)
     @settings(max_examples=100)
@@ -314,13 +316,25 @@ class BindParametersFuzzTests(unittest.TestCase):
 class FillPlaceholdersFuzzTests(unittest.TestCase):
     @given(value=st.text(alphabet="abcXYZ019 .,:@%+/-", max_size=30))
     @settings(max_examples=200)
-    def test_safe_text_is_accepted_and_spliced_in_verbatim(self, value):
+    def test_safe_text_is_spliced_in_verbatim_inside_quotes(self, value):
         if '--' in value:
             with self.assertRaises(ApiError):
-                sqltools.fill_placeholders('SELECT {v}', {'v': value})
+                sqltools.fill_placeholders("SELECT '{v}'", {'v': value})
             return
-        result = sqltools.fill_placeholders('SELECT {v}', {'v': value})
-        self.assertEqual(result, f'SELECT {value}')
+        self.assertEqual(sqltools.fill_placeholders("SELECT '{v}'", {'v': value}), f"SELECT '{value}'")
+
+    @given(value=st.lists(st.sampled_from(['a', 'b.c', '1', ' ', '  ', ',', '-', '/', 'UNION', 'SELECT', 'FROM', 'OR',
+                                           'DESC', 'x1', '\n']), max_size=8).map(''.join))
+    @settings(max_examples=300)
+    def test_outside_quotes_it_is_names_and_sort_orders_only(self, value):
+        try:
+            result = sqltools.fill_placeholders('SELECT 1 + {v} FROM t', {'v': value})
+        except ApiError:
+            return
+        self.assertNotIn('--', result)
+        words = [item.split() for item in value.split(',')]
+        self.assertTrue(all(len(item) < 2 or item[1:] == ['DESC'] for item in words), value)
+        self.assertFalse({word for item in words for word in item} & {'UNION', 'SELECT', 'FROM', 'OR'}, value)
 
     @given(value=st.text(alphabet="abc'\";\\()[]<>!&|$\n", min_size=1, max_size=15))
     @settings(max_examples=200)

@@ -7,7 +7,8 @@ A saved query its author marked `agent_writes` is a write tool for callers whose
   and version, the exact arguments - and answers `approval_required` with where a person approves it. An administrator
   whose role has `writes.approve` approves or rejects it (/api/v1/write-requests, the Console's Approvals). The agent
   then calls again with the same arguments and `approval` set to the request: it runs if the request was approved, for
-  this caller, with these arguments (compared by hash - approving one write never lets another run), before it expires.
+  this caller, with these arguments, while the query and its connection are what they were (compared by hash - approving
+  one write never lets another run), before it expires.
   It runs once: another call with the same approval gets the first one's result.
 - **"insert"**: a single INSERT runs at once - it can add rows, never change or remove one - with an optional
   `idempotency_key`, so a retried call within a day returns the first one's result instead of inserting again.
@@ -35,9 +36,24 @@ def _hash(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
 
-def arguments_hash(name, version, values):
-    """What an approval is for: the query, its version and the exact arguments it will run with."""
-    return _hash(json.dumps({'query': name, 'version': version, 'values': values}, sort_keys=True, default=str))
+# What a version does when an agent calls it. A name and a version number alone don't say: both are free again once a
+# query is deleted, for one that does something else.
+_DOES = ('sql_query', 'steps', 'agent_writes', 'max_affected_rows', 'mask')
+
+
+def scope_of(saved, connection_name, permission):
+    """What an approval covers beside the arguments: what the version does, to which database, for which caller - the
+    API key itself, not a newer one given a deleted key's name."""
+    from . import jobs
+    who = {field: value for field, value in jobs.identity(permission).items() if field != 'claims'}
+    return {'does': {field: saved.get(field) for field in _DOES}, 'connection': connection_name, 'caller': who,
+            'database': store.connection_stamp(store.get_connection(connection_name))}
+
+
+def arguments_hash(name, version, values, covers):
+    """What an approval is for: the query, its version, the exact arguments it will run with, and scope_of()."""
+    return _hash(json.dumps({'query': name, 'version': version, 'values': values, **covers}, sort_keys=True,
+                            default=str))
 
 
 def _row(row):
@@ -131,7 +147,7 @@ def _write_details(conn, request_id, **changes):
                                                                             request_id))
 
 
-def create(caller, name, version, saved, connection_name, values, status='pending', idempotency=None):
+def create(caller, name, version, saved, connection_name, values, covers, status='pending', idempotency=None):
     """A new write request; pending ones expire after QUERYAPIGATE_WRITE_APPROVAL_MINUTES."""
     if status == 'pending':
         waiting = db.connection().execute("SELECT COUNT(*) FROM write_requests WHERE workspace = ? AND caller = ? "
@@ -151,7 +167,7 @@ def create(caller, name, version, saved, connection_name, values, status='pendin
     else:
         shape = {'sql': saved['sql_query'], 'max_affected_rows': saved.get('max_affected_rows') or 1}
     details = {'mode': saved.get('agent_writes'), 'connection_name': connection_name, **shape,
-               'arguments': values, 'arguments_hash': arguments_hash(name, version, values)}
+               'arguments': values, 'arguments_hash': arguments_hash(name, version, values, covers)}
     with db.transaction() as conn:
         _sweep(conn)
         conn.execute(f'INSERT INTO write_requests (workspace, {_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -212,15 +228,17 @@ def decide(request_id, approve, actor, via, reason=None):
     return get(request_id)
 
 
-def claim(request_id, caller, name, version, values):
+def claim(request_id, caller, name, version, values, covers):
     """The approved request a second call names, claimed to run now - or the reason it can't run, as an ApiError.
     A request already run returns its stored result instead (`('done', request)`), so a retry never writes twice."""
     request = get(request_id) if isinstance(request_id, str) and request_id else None
     if request is None or request['caller'] != caller or request['query'] != name:
         raise ApiError("No write request by that id for this caller and tool - call without `approval` to ask for "
                        'one', 404, code='write_request_not_found')
-    if request['_arguments_hash'] != arguments_hash(name, version, values) or request['version'] != version:
-        raise ApiError('These arguments are not the ones approved - an approval is for exactly one write. Call '
+    if (request['version'] != version
+            or request['_arguments_hash'] != arguments_hash(name, version, values, covers)):
+        raise ApiError('This is not the write that was approved - other arguments, or the query or its connection has '
+                       'changed since. An approval is for exactly one write. Call '
                        'without `approval` to ask for this one', 403, code='approval_mismatch')
     if request['status'] in ('done', 'failed'):
         return 'finished', request
@@ -242,7 +260,21 @@ def claim(request_id, caller, name, version, values):
     return 'claimed', request
 
 
-def idempotent(caller, name, key):
+def create_insert(caller, name, version, saved, connection_name, values, covers, key=None):
+    """(request, earlier) for an insert that runs at once: a new request, `running` - or, with an idempotency key a
+    call in the last day used, that call's. Looked for and added under one lock: two calls at once with one key, as a
+    client's retry makes, would otherwise both find nothing and both insert."""
+    with db.transaction():
+        hashed = None
+        if key is not None:
+            hashed, earlier = _idempotent(caller, name, key)
+            if earlier is not None:
+                return None, earlier
+        return create(caller, name, version, saved, connection_name, values, covers, status='running',
+                      idempotency=hashed), None
+
+
+def _idempotent(caller, name, key):
     """The hash an insert's idempotency key is kept under, and the request a previous call with it made (if any, in
     the last day)."""
     if not isinstance(key, str) or not 1 <= len(key) <= 200:

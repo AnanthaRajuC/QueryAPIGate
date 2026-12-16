@@ -26,6 +26,13 @@ updates:
     directory: /dataplane
     schedule:
       interval: weekly
+  - package-ecosystem: npm  # the Console
+    directory: /frontend
+    schedule:
+      interval: weekly
+    groups:
+      npm-minor-and-patch:   # one PR a week for these; a major comes on its own
+        update-types: ["minor", "patch"]
   - package-ecosystem: docker
     directory: /
     schedule:

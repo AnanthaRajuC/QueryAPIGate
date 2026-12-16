@@ -79,8 +79,9 @@ class OpenAccessTests(McpTestCase):
         self.addCleanup(client.__exit__, None, None, None)
         return client
 
-    def initialize(self, client, headers=None):
-        return client.post('/mcp/', headers={'Accept': 'application/json, text/event-stream', **(headers or {})},
+    def initialize(self, client, headers=None, path='/mcp/'):
+        return client.post(path, headers={'Accept': 'application/json, text/event-stream', 'Host': 'localhost:5001',
+                                          **(headers or {})},
                            json={'jsonrpc': '2.0', 'id': 1, 'method': 'initialize',
                                  'params': {'protocolVersion': '2025-06-18', 'capabilities': {},
                                             'clientInfo': {'name': 'test', 'version': '1'}}})
@@ -97,6 +98,54 @@ class OpenAccessTests(McpTestCase):
         for peer in ('127.0.0.1', '::1'):
             with self.subTest(peer=peer):
                 self.assertEqual(self.initialize(self.http(peer)).status_code, 200)
+
+    def test_a_page_in_a_local_browser_is_refused(self):
+        """Somebody else's page, its name pointed at 127.0.0.1 (DNS rebinding) - or sending what it can't read."""
+        client = self.http('127.0.0.1')
+        for headers in ({'Host': 'evil.example'}, {'Host': 'evil.example:5001'}, {'Host': 'localhost.evil.example'},
+                        {'Origin': 'https://evil.example'}, {'Origin': 'null'}):
+            with self.subTest(headers=headers):
+                res = self.initialize(client, headers)
+                self.assertEqual((res.status_code, res.json()['code']), (403, 'open_access_remote'))
+        for headers in ({'Host': '127.0.0.1:5001'}, {'Host': '[::1]:5001'}, {'Origin': 'http://localhost:6274'}):
+            with self.subTest(headers=headers):
+                self.assertEqual(self.initialize(client, headers).status_code, 200)
+
+    def test_both_spellings_are_served_and_neither_redirects(self):
+        """A redirect's Location is absolute: behind a proxy that ends TLS it named http://, where a client that
+        followed it sent its key in the clear."""
+        client = self.http('127.0.0.1')
+        for path in ('/mcp', '/mcp/'):
+            with self.subTest(path=path):
+                self.assertEqual(self.initialize(client, path=path).status_code, 200)
+                self.assertEqual(client.get(path, headers={'Host': 'evil.example'}, follow_redirects=False).status_code,
+                                 403)
+
+    def test_one_slow_call_holds_up_nobody(self):
+        """The server has one event loop: a tool call made on it stopped every other client's, and /health."""
+        client, started, go_on, answers = self.http('127.0.0.1'), threading.Event(), threading.Event(), []
+
+        def slow(*_args, **_kwargs):
+            started.set()
+            go_on.wait(20)
+            return {'content': [{'type': 'text', 'text': 'late'}], 'isError': False}
+
+        def call():
+            answers.append(client.post('/mcp/', headers={
+                'Accept': 'application/json, text/event-stream', 'Host': 'localhost'}, json={
+                    'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'q1', 'arguments': {}}}))
+        with mock.patch.object(mcp_server, 'call_as', side_effect=slow):
+            thread = threading.Thread(target=call)
+            thread.start()
+            try:
+                self.assertTrue(started.wait(10))
+                self.assertEqual(client.get('/health').status_code, 200)
+                self.assertEqual(self.initialize(client).status_code, 200)
+                self.assertEqual(answers, [])
+            finally:
+                go_on.set()
+                thread.join(20)
+        self.assertIn('late', answers[0].text)
 
     def test_a_tool_call_and_the_tool_listing_judge_the_peer_too(self):
         refused = mcp_server.handle_call(self.app, '', '', '203.0.113.9', 'q1', {})

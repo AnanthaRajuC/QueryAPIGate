@@ -45,7 +45,7 @@ def prepare(query, raw_params, connection=None):
     `raw_params` - every value checked against its declared parameter, as /q/<name> does. For a `mongo` query,
     `sql` is a mongodocs.Find, its parameters already in its filter - open_stream() runs either."""
     from .params import resolve as resolve_params
-    from .sqltools import fill_placeholders, placeholder_names
+    from .sqltools import fill_placeholders, placeholder_names, read_as
     path = store.resolve_saved_file(query)
     version, saved = store.select_version(store.load_versions(path), None)
     connection_name = connection or saved.get('connection_name')
@@ -65,7 +65,9 @@ def prepare(query, raw_params, connection=None):
         raise ApiError('Saved query has no SQL', 500)
     used = set(placeholder_names(sql))
     values = resolve_params(saved.get('query_parameters'), raw_params, used=used)
-    return path, version, connection_name, fill_placeholders(sql, values), values
+    sql = fill_placeholders(sql, values, definitions=saved.get('query_parameters'),
+                            **read_as(store.database_of(connection_name)))
+    return path, version, connection_name, sql, values
 
 
 def _declared(path, version, masked):

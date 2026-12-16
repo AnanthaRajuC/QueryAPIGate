@@ -83,10 +83,12 @@ ingress:
     nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
 
 # Live events for many clients (`queryapigate events`), routed at /events through the ingress - and live queries
-# at /live.
+# at /live. Each workspace but `default` has its own, /w/<workspace>/events and /live: name them in `workspaces`, as an
+# Ingress path can't match them all - one left out is answered by the API server instead, a thread for each client.
 events:
   enabled: false
   replicas: 1
+  workspaces: []   # e.g. [sales, support]
   resources:
     requests: {cpu: 100m, memory: 128Mi}
     limits: {memory: 512Mi}

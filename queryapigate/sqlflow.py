@@ -200,8 +200,8 @@ def describe_steps(query_steps, dialect):
                 links.append({'from': name, 'column': column, 'to': step['name']})
         # what it does to data - an INSERT inside SELECT ... FROM FINAL TABLE (INSERT ...) too
         writes = None if sqltools.is_read_only(flat, dialect) else (
-            ', '.join(sorted(op.upper() for op in sqltools.write_operations(flat)))
-            or (sqltools.first_keyword(flat) or 'SQL').upper())
+            ', '.join(sorted(op.upper() for op in sqltools.write_operations(flat, dialect)))
+            or (sqltools.first_keyword(flat, dialect) or 'SQL').upper())
         described.append({'name': step['name'], 'writes': writes, 'for_each': step.get('for_each'),
                           'as': step.get('as') or step.get('for_each'),
                           'gives': sorted(steps.columns_of(step['sql'], dialect) or []), **flow})

@@ -41,7 +41,7 @@ import secrets
 import threading
 import time
 
-from . import config, db, metacache, sqltools, store
+from . import config, db, metacache, sqltools, store, tableguard
 from .errors import ApiError
 
 log = logging.getLogger('queryapigate')
@@ -282,12 +282,18 @@ def trace(sql, dialect, tables):
             schema.setdefault(table['name'], {}).update(columns)
         if table.get('type') == 'view':
             views.add(table['name'].lower())
+    text = sqltools.checkable(sql, dialect)
+    if text is None:
+        raise _refuse('This query names something in U&"..." escapes, which masking can\'t trace')
     try:
-        parsed = sqlglot.parse_one(sqltools.substitute_placeholders(sql, dialect), read=read)
+        parsed = sqlglot.parse_one(text, read=read)
     except Exception as error:
         raise _refuse(f"This query's result columns can't be traced to their sources for masking: "
                       f'{str(error).splitlines()[0]}') from None
     _refuse_shapes(parsed)
+    reader = tableguard.reads_elsewhere(parsed)
+    if reader:
+        raise _refuse(f"{reader}() reads what its arguments name, so masking can't tell what it returns")
     known = {name.lower(): {c.lower() for c in columns} for name, columns in schema.items()}
     try:
         qualified = qualify(parsed, schema=schema or None, dialect=read)
@@ -635,8 +641,11 @@ def returning_as_select(sql, dialect):
         from sqlglot import exp
     except ImportError:
         return sql  # trace() says what's missing
+    text = sqltools.checkable(sql, dialect)
+    if text is None:
+        raise _refuse('This statement names something in U&"..." escapes, which masking can\'t trace')
     try:
-        parsed = sqlglot.parse_one(sqltools.substitute_placeholders(sql, dialect), read=_DIALECT_MAP.get(dialect))
+        parsed = sqlglot.parse_one(text, read=_DIALECT_MAP.get(dialect))
     except Exception:
         raise _refuse("This statement can't be read to mask what it returns") from None
     returning = parsed.args.get('returning')

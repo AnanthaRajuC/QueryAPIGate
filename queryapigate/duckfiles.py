@@ -18,6 +18,11 @@ URL as written, so `https://host/public/../private/x` would pass a `https://host
 (`s3://`, `gs://`, `r2://`) and local folders take prefixes. A bucket prefix is still only a second lock: an
 S3-compatible server could resolve `..` in a key too, so the credentials' own permissions are the real boundary.
 
+An object's URL can also carry settings - `s3://sales/x.parquet?s3_endpoint=other.example` - and DuckDB then asks that
+host, whatever the connection's own is: any address this server can reach, for a path still under an allowed prefix.
+It has a setting that turns this off, and wildcards with it, so refuse_rerouted() refuses a `?` in what a statement
+reads instead - and a `..`, which the HTTP client resolves after DuckDB has compared the prefix.
+
 Credentials for object storage reuse the connection's `user` (access key id) and `password` (secret), so the secret
 is masked, encrypted at rest and `${VAR}`-capable like any password. `views` ({name: SELECT ...}) are created as
 temporary views on each new connection, giving the schema browser and `allowed_tables` names to work with.
@@ -28,6 +33,7 @@ machine's, unless QUERYAPIGATE_DUCKDB_MEMORY_LIMIT is set), a thread per core an
 per pooled connection let eight of them ask for over six times the machine's memory.
 """
 import atexit
+import functools
 import hashlib
 import hmac
 import json
@@ -320,6 +326,160 @@ def _configure(conn, details):
     conn.execute('SET autoload_known_extensions = false')
     conn.execute('SET enable_external_access = false')
     conn.execute('SET lock_configuration = true')
+
+
+# ---- a URL that names its own server ----
+
+# In DuckDB's own list of the folders it allows, where it may have taken one for a path under the current folder
+_OBJECT_STORE_RE = re.compile(r'(?:^|/)(?:s3|gs|gcs|r2):/', re.I)
+# Table functions that open nothing their arguments name
+_OPENS_NOTHING_RE = re.compile(r'(?:range|generate_series|unnest|repeat|repeat_row|json_each|json_tree|summary'
+                               r'|duckdb_\w+|pragma_\w+|test_all_types|icu_calendar_names)')
+# ... and those that run SQL given as text, or encoded: what it reads can't be seen here
+_RUNS_TEXT = frozenset({'query', 'json_execute_serialized_sql', 'from_substrait', 'from_substrait_json'})
+# What a path may be put together with: none of them makes a `?` out of text that has none, as chr(63) does
+_PLAIN = frozenset({'||', 'concat', 'concat_ws', 'list_value', 'array_value', 'struct_pack', 'row', 'map', '-', '+',
+                    'strftime', 'now', 'today', 'current_date', 'get_current_timestamp', 'current_timestamp',
+                    'date_trunc', 'year', 'month', 'day', 'lpad', 'lower', 'upper', 'to_days', 'to_months', 'to_hours'})
+_FILE_FUNCTION_RE = re.compile(r'\b(?:read_\w+|parquet_\w+|\w+_scan|glob|sniff_csv|query|query_table|json_execute\w*'
+                               r'|from_substrait\w*)\s*\(', re.I)
+_REROUTED = ("This connection reads object storage, so a path in its SQL is text and parameters joined together, with "
+             "no '?' (DuckDB reads settings after one, the server to ask among them) and no '..': {}")
+
+
+def _refuse(what):
+    raise ApiError(_REROUTED.format(what), 403, code='path_not_allowed')
+
+
+def _strays(text):
+    """Whether a piece of a path could take it elsewhere: by a `?`, or by a `..`, which the HTTP client resolves before
+    it asks - out of the prefix that DuckDB compared. Two pieces make one when the first ends in a dot: refused too,
+    where `.parquet`, which starts with one, is what most paths end in."""
+    return '?' in text or '..' in text or text.endswith('.')
+
+
+def _plain_text(value):
+    """What a constant of a parsed statement says, however deep in a list or a struct."""
+    if isinstance(value, dict):
+        return [text for item in value.values() for text in _plain_text(item)]
+    if isinstance(value, list):
+        return [text for item in value for text in _plain_text(item)]
+    return [value] if isinstance(value, str) else []
+
+
+def _path_parameters(tree):
+    """The parameters (DuckDB's own numbers for them) a parsed statement puts in what it reads - refusing a path that
+    has a `?`, or could be given one by something other than a parameter."""
+    found = set()
+
+    def path(node):
+        if isinstance(node, list):
+            for item in node:
+                path(item)
+            return
+        kind = node.get('class')
+        if kind == 'CONSTANT':
+            if any(_strays(text) for text in _plain_text((node.get('value') or {}).get('value'))):
+                _refuse('one here has')
+        elif kind == 'PARAMETER':
+            found.add(str(node.get('identifier')))
+        elif kind == 'CAST':
+            path(node['child'])
+        elif kind == 'FUNCTION' and str(node.get('function_name')).lower() in _PLAIN:
+            path(node.get('children') or [])
+        else:
+            _refuse(f"{node.get('function_name') or kind or 'an expression'} isn't one of the ways to make one")
+
+    def walk(node):
+        if isinstance(node, list):
+            for item in node:
+                walk(item)
+            return
+        if not isinstance(node, dict):
+            return
+        if any(_strays(str(node.get(part) or '')) for part in ('catalog_name', 'schema_name', 'table_name')):
+            _refuse('one here has')
+        if node.get('type') == 'TABLE_FUNCTION':
+            function = node.get('function') or {}
+            name = str(function.get('function_name')).lower()
+            if name in _RUNS_TEXT:
+                _refuse(f'{name}() runs SQL of its own')
+            if not _OPENS_NOTHING_RE.fullmatch(name):
+                for argument in function.get('children') or []:
+                    if not (argument.get('type') == 'COMPARE_EQUAL'  # an option: delim = '?', never a path
+                            and (argument.get('left') or {}).get('class') == 'COLUMN_REF'):
+                        path(argument)
+        for value in node.values():
+            walk(value)
+    walk(tree)
+    return frozenset(found)
+
+
+@functools.lru_cache(maxsize=512)
+def _checked(sql, parse):
+    """_path_parameters() of a statement - through the query in it, for one DuckDB writes out only that part of."""
+    from . import sqltext
+    tree = parse(sql)
+    if tree is not None:
+        return _path_parameters(tree)
+    masked = sqltext.literals_re('duckdb').sub(lambda m: ' ' * len(m.group(0)), sql)  # positions kept
+    start = re.search(r'\b(?:with|select|from|values)\b', masked, re.I)
+    head = sql[:start.start()] if start else sql
+    def strays(text):
+        return any(_strays(m.group(0)[:-1]) for m in sqltext.literals_re('duckdb').finditer(text)
+                   if not sqltext.is_comment(m.group(0)))
+    if strays(head):
+        _refuse('one here has')
+    tree = parse(sql[start.start():]) if start else None
+    if tree is not None:
+        before = masked[:start.start()].count('?')  # parameters in the part DuckDB didn't number
+        return frozenset(str(int(number) + before) if number.isdigit() else number
+                         for number in _path_parameters(tree))
+    if (_FILE_FUNCTION_RE.search(masked) or re.search(r'\bto\s*\(', masked, re.I)
+            or strays(sql)):
+        _refuse("what this statement reads can't be told")
+    return frozenset()
+
+
+def refuse_rerouted(session, sql, args):
+    """Refuse a statement that would have DuckDB ask another server than the connection's for an object - see above.
+    ``sql`` and ``args`` are as DuckDB is given them. Asked of a connection that has an object storage prefix only: a
+    whole object's URL in allowed_paths is matched as written, `?` and all."""
+    conn = session.conn
+    reads = session.state.get('reads_object_storage')
+    if reads is None:
+        prefixes = conn.execute("SELECT current_setting('allowed_directories')").fetchone()[0] or []
+        reads = session.state['reads_object_storage'] = any(
+            _OBJECT_STORE_RE.search(str(prefix)) for prefix in prefixes)
+    if not reads:
+        return
+
+    def parse(text):
+        answer = json.loads(conn.execute('SELECT json_serialize_sql(?::VARCHAR, skip_null := true)',
+                                         [text]).fetchone()[0])
+        return None if answer.get('error') else answer['statements']
+    used = _checked(sql, _Parser(parse))
+    for number in used:
+        value = args[int(number) - 1] if number.isdigit() and args and int(number) <= len(args) else '?'
+        if isinstance(value, str) and _strays(value):
+            _refuse('a parameter in one here has')
+
+
+class _Parser:
+    """A parse function that the cache above takes for any other: what a statement parses to doesn't depend on which
+    connection is asked."""
+
+    def __init__(self, parse):
+        self._parse = parse
+
+    def __call__(self, text):
+        return self._parse(text)
+
+    def __eq__(self, other):
+        return isinstance(other, _Parser)
+
+    def __hash__(self):
+        return 0
 
 
 # ---- automatic views (auto_views: true) ----

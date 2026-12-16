@@ -994,7 +994,19 @@ def _wal(conn):
             time.sleep(0.01)
 
 
+def private_file(path):
+    """Create ``path``, readable by the server's own account alone, when there is no such file: the store and its
+    backups hold everyone's runs and hashed keys, and a file made by SQLite is readable by every account of the host
+    under the usual umask. The -wal and -shm files take the database's permissions. One that exists keeps its own: its
+    operator may have given them."""
+    try:
+        os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    except OSError:  # it exists, or can't be made: opening it says which
+        pass
+
+
 def _connect(path):
+    private_file(path)
     conn = sqlite3.connect(path, isolation_level=None, timeout=_BUSY_SECONDS)
     try:
         _wal(conn)
@@ -1130,6 +1142,7 @@ def backup_sqlite(destination):
     copy is one consistent point in time and includes what is still in the write-ahead log, which copying the
     file alone can miss. Returns the copy's size in bytes."""
     source = sqlite3.connect(str(config.db_file()))
+    private_file(destination)
     target = sqlite3.connect(str(destination))
     try:
         source.backup(target)

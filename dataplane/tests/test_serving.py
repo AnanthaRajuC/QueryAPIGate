@@ -7,7 +7,9 @@ at once.
     QUERYAPIGATE_DATAPLANE_TEST_POSTGRES=127.0.0.1:55435:postgres:pw:postgres \\
     .venv/bin/python dataplane/tests/test_serving.py
 """
+import http.client
 import json
+import socket
 import sys
 import tempfile
 import time
@@ -62,7 +64,11 @@ class ServingTests(unittest.TestCase):
     def setUpClass(cls):
         seed_customers()
         cls.tmp = tempfile.TemporaryDirectory()
-        cls.pair = Pair(Path(cls.tmp.name), {'QUERYAPIGATE_API_KEY': ADMIN, 'QUERYAPIGATE_MASK_KEY': 'serving-mask'})
+        # A secret from a file, as both must read it: with another mask key, a hash mask gives another hash
+        mask_key = Path(cls.tmp.name) / 'mask-key'
+        mask_key.write_text('serving-mask\n')
+        cls.pair = Pair(Path(cls.tmp.name), {'QUERYAPIGATE_API_KEY': ADMIN,
+                                             'QUERYAPIGATE_MASK_KEY_FILE': str(mask_key)})
         cls.python = ('127.0.0.1', cls.pair.python_port)
         admin = {'X-API-Key': ADMIN}
         cls.admin = admin
@@ -321,7 +327,7 @@ class ServingTests(unittest.TestCase):
                 request('127.0.0.1', pair.port, 'GET', '/q/sleepy?s=0', {'X-API-Key': key, 'X-Request-Id': 'warm'})
             answered = []
             slow = threading.Thread(target=lambda: answered.append(request(
-                '127.0.0.1', pair.port, 'GET', '/q/sleepy?s=1', {'X-API-Key': key, 'X-Request-Id': 'in-flight'})))
+                '127.0.0.1', pair.port, 'GET', '/q/sleepy?s=3', {'X-API-Key': key, 'X-Request-Id': 'in-flight'})))
             slow.start()
             time.sleep(0.3)  # the call is running in PostgreSQL
             pair.dataplane.terminate()
@@ -333,6 +339,55 @@ class ServingTests(unittest.TestCase):
             self.assertIn('in-flight', {e.get('request_id') for e in json.loads(body)['items']})
         finally:
             pair.stop()
+
+    def test_a_connection_left_open_doesn_t_hold_up_a_shutdown(self):
+        pair = Pair(self.pair.home, {'QUERYAPIGATE_API_KEY': ADMIN, 'QUERYAPIGATE_MASK_KEY': 'serving-mask'})
+        try:
+            idle = http.client.HTTPConnection('127.0.0.1', pair.port, timeout=10)
+            self.addCleanup(idle.close)
+            idle.request('GET', '/health')
+            idle.getresponse().read()
+            started = time.monotonic()
+            pair.dataplane.terminate()
+            self.assertEqual(pair.dataplane.wait(timeout=15), 0)
+            self.assertLess(time.monotonic() - started, 5)
+        finally:
+            pair.stop()
+
+    def test_a_client_that_hangs_up_leaves_nothing_half_done(self):
+        """Its call is finished: its run in the history, its database connection given back whole."""
+        key = self.keys['plain']
+        for _ in range(2):
+            self.call('/q/sleepy?s=0', key, 'warm')
+        for i in range(3):
+            with socket.create_connection(('127.0.0.1', self.pair.port)) as client:
+                client.sendall(f'GET /q/sleepy?s=0.6 HTTP/1.1\r\nHost: x\r\nX-API-Key: {key}\r\n'
+                               f'X-Request-Id: gone-{i}\r\n\r\n'.encode())
+                time.sleep(0.2)
+        wanted, found, until = {f'gone-{i}' for i in range(3)}, set(), time.time() + 10
+        while found != wanted and time.time() < until:
+            time.sleep(0.2)
+            _s, _h, body = request(*self.python, 'GET', '/api/v1/history?query=sleepy&limit=200', self.admin)
+            found = {e.get('request_id') for e in json.loads(body)['items']} & wanted
+        self.assertEqual(found, wanted)
+
+    def test_what_python_reads_otherwise_is_forwarded(self):
+        key = self.keys['plain']
+        headers = {'X-API-Key': key, 'Content-Type': 'application/json', 'X-Request-Id': 'same-id'}
+        for body in (b'{"params": {"id": {"$serde_json::private::Number": "7"}}}',
+                     b'{"params": {"id": {"\\u0024serde_json::private::Number": "7"}}}'):
+            answers = []
+            for port in (self.pair.python_port, self.pair.port):
+                conn = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
+                conn.request('POST', '/q/by_id', body=body, headers=headers)
+                answer = conn.getresponse()
+                answers.append((answer.status, answer.read()))
+                conn.close()
+            self.assertEqual(answers[0], answers[1])
+            self.assertEqual(answers[0][0], 400)
+        direct = self.call('/q/by_name?name=%FF', key, 'same-id', host=self.python)
+        fronted = self.call('/q/by_name?name=%FF', key, 'same-id')
+        self.assertEqual(direct[:3:2], fronted[:3:2])
 
     def test_a_served_run_is_in_python_s_history(self):
         self.assertServedAsPython('/q/by_id?id=7', self.keys['plain'], request_id='history-check')

@@ -17,6 +17,7 @@ spec:
     metadata: {{- include "queryapigate.podMetadata" (dict "root" $ "component" $component) | nindent 6 }}
     spec:
       {{- include "queryapigate.podSpec" $ | nindent 6 }}
+      terminationGracePeriodSeconds: 45   # the preStop pause, and calls in flight
       containers:
         - name: {{ $component }}
           image: {{ include "queryapigate.image" $ }}
@@ -27,10 +28,14 @@ spec:
           readinessProbe:
             httpGet: {path: /ready, port: http}
             periodSeconds: 10
+            timeoutSeconds: 5
           livenessProbe:
             httpGet: {path: /health, port: http}
             periodSeconds: 30
+            timeoutSeconds: 5
             failureThreshold: 3
+          lifecycle:   # still answering while the endpoint is removed everywhere, as the API server's pods are
+            preStop: {exec: {command: ["sleep", "10"]}}
           securityContext: {{- toYaml $.Values.securityContext | nindent 12 }}
           resources: {{- toYaml $spec.values.resources | nindent 12 }}
           volumeMounts:

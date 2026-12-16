@@ -209,9 +209,10 @@ def _base(workspace):
     return '' if workspace == db.DEFAULT_WORKSPACE else f'/w/{workspace}'
 
 
-def submit(kind, ref, query_name, version, connection, output_format, writes, body):
+def submit(kind, ref, query_name, version, connection, output_format, writes, body, uuid=None):
     """Queue this request's call as a job, once every check has passed: the 202. ``kind`` 'saved' (``ref`` the name in
-    the path, ``version`` the one checked - the one that will run) or 'adhoc'; ``body`` the JSON body as sent."""
+    the path, ``version`` the one checked - the one that will run, and its
+    ``uuid``) or 'adhoc'; ``body`` the JSON body as sent."""
     from . import app as app_module
     from . import keyset
     if any(request.args.get(name) for name in ('page', 'page_size', keyset.PARAMETER)):
@@ -224,7 +225,7 @@ def submit(kind, ref, query_name, version, connection, output_format, writes, bo
     workspace = scope.current()
     args = [[name, value] for name, value in request.args.items(multi=True) if name != 'stream']
     job_id = f'job_{secrets.token_hex(16)}'
-    details = {'call': {'kind': kind, 'ref': ref, 'version': version, 'connection': connection,
+    details = {'call': {'kind': kind, 'ref': ref, 'version': version, 'uuid': uuid, 'connection': connection,
                         'format': output_format, 'writes': bool(writes), 'args': args, 'body': body or {}},
                'identity': identity(permission), 'client_ip': request.remote_addr,
                'request_id': g.get('request_id')}
@@ -392,6 +393,17 @@ def _kept_headers(response):
             if name in response.headers]
 
 
+def _version_uuid(workspace, call):
+    """The uuid of the version a job names as it is now, or None: a query deleted and made again under the same name
+    has another version 1, which isn't what the caller asked for."""
+    with scope.using(workspace):
+        try:
+            versions = store.load_versions(store.resolve_saved_file(call['ref']), with_history=False)
+        except ApiError:
+            return None
+        return (versions.get(str(call['version'])) or {}).get('uuid')
+
+
 def run(flask_app, row):
     """Run one claimed job to its end: succeeded, failed or cancelled."""
     from . import app as app_module
@@ -410,6 +422,11 @@ def run(flask_app, row):
                 return
             if row['cancel_requested']:
                 _finish(row, 'cancelled', details)
+                return
+            if call.get('uuid') is not None and _version_uuid(row['workspace'], call) != call['uuid']:
+                details['error'] = {'error': 'The query this job was sent for was deleted while it waited',
+                                    'code': 'query_not_found'}
+                _finish(row, 'failed', details)
                 return
             ctx = _replay(flask_app, row, permission)
             response = None

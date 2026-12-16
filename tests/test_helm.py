@@ -85,6 +85,28 @@ class ShapeTests(unittest.TestCase):
         env = {e['name']: e.get('value') for e in container(by_kind(docs, 'Deployment', 'qag-queryapigate')[0])['env']}
         self.assertEqual(env['QUERYAPIGATE_TRUST_PROXY'], '1')  # behind the ingress controller
 
+    def test_a_workspace_s_streams_go_to_the_events_server(self):
+        docs = render(*POSTGRES, '--set', 'ingress.enabled=true', '--set', 'events.enabled=true',
+                      '--set', 'events.workspaces={sales,support}')
+        paths = [(p['path'], p['backend']['service']['name'])
+                 for p in by_kind(docs, 'Ingress')[0]['spec']['rules'][0]['http']['paths']]
+        self.assertEqual(paths, [(path, 'qag-queryapigate-events') for path in (
+            '/events', '/live', '/w/sales/events', '/w/sales/live', '/w/support/events', '/w/support/live')]
+            + [('/', 'qag-queryapigate')])
+
+    def test_a_busy_pod_is_not_a_dead_one(self):
+        """/health waits for one of the request threads: with slow queries on all of them the liveness check timed out,
+        and the pod was killed with the work it was doing."""
+        docs = render(*POSTGRES, '--set', 'events.enabled=true', '--set', 'mcp.enabled=true')
+        server = container(by_kind(docs, 'Deployment', 'qag-queryapigate')[0])
+        self.assertEqual(server['livenessProbe']['tcpSocket'], {'port': 'http'})
+        self.assertNotIn('httpGet', server['livenessProbe'])
+        for deployment in by_kind(docs, 'Deployment'):
+            ctr = container(deployment)
+            self.assertEqual(ctr['readinessProbe']['timeoutSeconds'], 5)
+            self.assertEqual(ctr['lifecycle']['preStop']['exec']['command'], ['sleep', '10'])
+            self.assertEqual(deployment['spec']['template']['spec']['terminationGracePeriodSeconds'], 45)
+
     def test_config_becomes_the_environment(self):
         docs = render(*SECRET, '--set', 'config.QUERYAPIGATE_ALLOW_WRITES=1',
                       '--set-string', 'config.OTEL_SERVICE_NAME=gateway')
@@ -206,7 +228,11 @@ class ShapeTests(unittest.TestCase):
         # the Service's port is the data plane's; Python's, on loopback, is checked from inside its container
         self.assertEqual(dataplane['ports'], [{'name': 'http', 'containerPort': 5000}])
         self.assertNotIn('ports', python)
-        self.assertIn('127.0.0.1:5001/health', ' '.join(python['livenessProbe']['exec']['command']))
+        self.assertIn("create_connection(('127.0.0.1', 5001)", ' '.join(python['livenessProbe']['exec']['command']))
+        # Python outlives the data plane, which forwards to it and reports its last runs to it
+        pauses = [int(c['lifecycle']['preStop']['exec']['command'][1]) for c in (python, dataplane)]
+        self.assertGreater(*pauses)
+        self.assertGreaterEqual(server['spec']['template']['spec']['terminationGracePeriodSeconds'], max(pauses) + 30)
         self.assertEqual(dataplane['readinessProbe']['httpGet']['path'], '/ready')
         self.assertIn('tcpSocket', dataplane['livenessProbe'])
         self.assertEqual(sorted(m['mountPath'] for m in dataplane['volumeMounts']), ['/data', '/tmp'])
@@ -270,6 +296,11 @@ class RefusalTests(unittest.TestCase):
                 ((*SECRET, '--set', 'replicas=2'), 'runs one pod'),
                 ((*SECRET, '--set', 'store.type=postgres', '--set', 'secret.values.QUERYAPIGATE_DATABASE_URL=x',
                   '--set', 'replicas=2'), 'needs Redis'),
+                ((*SECRET, '--set', 'mcp.enabled=true'), 'empty store'),
+                ((*SECRET, '--set', 'events.enabled=true'), 'empty store'),
+                ((*SECRET, '--set', 'store.type=postgres', '--set', 'secret.values.QUERYAPIGATE_DATABASE_URL=x',
+                  '--set', 'mcp.enabled=true', '--set', 'mcp.replicas=2'), 'mcp.replicas above 1 needs Redis'),
+                ((*POSTGRES, '--set', 'events.enabled=true', '--set', 'events.workspaces={a/b}'), 'workspaces'),
                 ((), 'Set existingSecret'),
                 ((*SECRET, '--set', 'existingSecret=qag'), 'choose one'),
                 ((*SECRET, '--set', 'store.type=postgres'), 'needs QUERYAPIGATE_DATABASE_URL'),
@@ -280,6 +311,9 @@ class RefusalTests(unittest.TestCase):
                 ((*SECRET, '--set', 'config.QUERYAPIGATE_AUDIT_KEY=x'), 'QUERYAPIGATE_AUDIT_KEY is a secret'),
                 ((*POSTGRES, '--set', 'config.QUERYAPIGATE_REDIS_URL=redis://:pw@redis:6379/0'),
                  'QUERYAPIGATE_REDIS_URL is a secret'),
+                *(((*SECRET, '--set-string', f'config.{name}=x'), f'{name} is a secret') for name in (
+                    'QUERYAPIGATE_RUN_STORE_URL', 'QUERYAPIGATE_VAULT_TOKEN', 'QUERYAPIGATE_VAULT_SECRET_ID',
+                    'QUERYAPIGATE_EMBEDDING_API_KEY', 'QUERYAPIGATE_CDC_SOURCES')),
                 ((*SECRET, '--set-string', 'config.OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer x'),
                  'OTEL_EXPORTER_OTLP_HEADERS is a secret'),
                 ((*SECRET, '--set', 'extraVolumeMounts[0].name=x'), 'mountPath'),
