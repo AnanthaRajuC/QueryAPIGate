@@ -9,6 +9,7 @@ import json
 import os
 import sqlite3
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -75,6 +76,37 @@ class EventsTests(unittest.TestCase):
         res = self.client.get('/events', headers={'X-API-Key': key})
         self.assertEqual(res.status_code, 200)
         res.close()
+
+    def test_a_stream_ends_once_its_caller_would_no_longer_be_let_in(self):
+        """A busy stream too: the check doesn't wait for a quiet moment."""
+        key = self.create_scoped_key()
+        with mock.patch.object(events, '_RECHECK_SECONDS', 0.1):
+            res = self.client.get('/events', headers={'X-API-Key': key})
+            gen = iter(res.response)
+            self.next_frame(gen)
+            self.assertEqual(self.client.delete('/api/v1/api-keys/scoped', headers=self.admin_headers,
+                                                json={'reason': 'r'}).status_code, 204)
+            seen = 0
+            for _ in range(200):
+                self.broadcaster().publish(events.run_payload('q1', 1, {'status': 'error', 'key_name': 'scoped'}),
+                                           'scoped')
+                try:
+                    self.next_frame(gen)
+                except StopIteration:
+                    break
+                seen += 1
+                time.sleep(0.01)
+            self.assertLess(seen, 100)
+        self.assertEqual(self.broadcaster().subscriber_count(), 0)
+
+    def test_a_stream_stays_open_for_a_caller_still_let_in(self):
+        with mock.patch.object(events, '_RECHECK_SECONDS', 0.01):
+            for headers in (self.admin_headers, {'X-API-Key': self.create_scoped_key()}):
+                res = self.client.get('/events', headers=headers)
+                gen = iter(res.response)
+                for _ in range(5):
+                    self.assertIn('keepalive', self.next_frame(gen))
+                res.close()
 
     def test_connecting_registers_a_subscriber_and_disconnecting_removes_it(self):
         self.assertEqual(self.broadcaster().subscriber_count(), 0)

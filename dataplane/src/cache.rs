@@ -23,7 +23,7 @@ const GENERATIONS: &str = "qag:cache-generations";
 #[derive(Debug, serde::Deserialize)]
 pub struct CachePlan {
     pub ttl: u64,
-    /// connection, format, mask, name, version, workspace - as cache.ResponseCache.key() takes them
+    /// connection, database, format, mask, name, uuid, version, workspace - as cache.ResponseCache.key() takes them
     pub key: Map<String, Json>,
     /// cache_meta, but its page: name, version, connection, format, workspace
     pub meta: Map<String, Json>,

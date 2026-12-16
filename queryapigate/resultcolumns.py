@@ -382,10 +382,11 @@ def describe(data):
         statement = steps.result_as_select(data, dialect)
     else:
         statement = data['sql_query']
-        if not sqltools.is_read_only(statement, dialect):
+        if not sqltools.is_read_only(statement, **sqltools.read_as(details)):
             raise ApiError('Only a statement that reads is described - this one writes', code='not_described')
     values = _bound_values(data, statement)
-    sql = sqltools.fill_placeholders(statement, values)
+    sql = sqltools.fill_placeholders(statement, values, definitions=data.get('query_parameters'),
+                                     **sqltools.read_as(details))
     if dialect == 'sqlite':
         # a view holds no parameters: each :name becomes NULL - types don't depend on values - found as a run finds
         # them, never inside a string or a comment

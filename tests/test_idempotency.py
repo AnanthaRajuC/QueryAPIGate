@@ -106,6 +106,40 @@ class IdempotencyTests(unittest.TestCase):
         self.assertEqual(self.add(key='k').headers[idempotency.REPLAYED], 'true')
         self.assertEqual(self.count(), 1)
 
+    def test_an_answer_is_not_replayed_to_a_caller_who_changed(self):
+        """What the first answer holds was made for the caller as they were: their grants then, and that very key."""
+        writer = secret_of(create_key(self.client, headers=ADMIN, name='writer',
+                                      queries=[{'name': 'add_order', 'allow_writes': True}]))
+        headers = {'X-API-Key': writer}
+        self.assertEqual(self.add(headers=headers).status_code, 200)
+        self.assertEqual(self.add(headers=headers).headers[idempotency.REPLAYED], 'true')
+        changed = self.client.patch('/api/v1/api-keys/writer', headers=ADMIN, json={
+            'mask': [{'column': 'orders.item', 'action': 'mask'}]})
+        self.assertEqual(changed.status_code, 200, changed.text)
+        self.assertEqual(self.add(headers=headers).get_json()['code'], 'idempotency_key_reused')
+        self.assertEqual(self.count(), 1)
+
+    def test_a_write_past_its_lease_leaves_the_next_claim_alone(self):
+        claims = []
+        real = idempotency.finish
+
+        def late(response):
+            from flask import g
+            claims.append(g.idempotency)
+            with db.transaction() as conn:  # its lease ran out, and a retry has claimed the key
+                conn.execute('UPDATE idempotency_keys SET lease_until = lease_until + 500')
+            real(response)
+        with mock.patch.object(idempotency, 'finish', side_effect=late):
+            self.assertEqual(self.add().status_code, 200)
+        row = db.connection().execute('SELECT status, response_json FROM idempotency_keys').fetchone()
+        self.assertEqual((len(claims), row['status'], row['response_json']), (1, 'running', None))
+
+    def test_with_no_query_timeout_the_lease_is_a_day(self):
+        with mock.patch.dict(os.environ, {'QUERYAPIGATE_QUERY_TIMEOUT': '0'}):
+            self.assertEqual(idempotency._lease_seconds(), 24 * 3600)
+        with mock.patch.dict(os.environ, {'QUERYAPIGATE_QUERY_TIMEOUT': '20'}):
+            self.assertEqual(idempotency._lease_seconds(), 80)
+
     def test_a_server_error_releases_the_key(self):
         with mock.patch('queryapigate.engine.execute_sql', side_effect=RuntimeError('boom')), \
                 self.assertLogs('queryapigate', 'ERROR'):

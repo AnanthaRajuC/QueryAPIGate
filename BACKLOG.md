@@ -203,9 +203,12 @@ documentation. #99 workspaces only if asked for.
 48. **0.60: Query steps and API templates** - a saved query's statements in one transaction, over REST, MCP and async
     jobs, experimental (ADR 0040); seventeen API templates and a query builder in the Console, and its MCP server,
     Agents, Approvals and Audit log screens rebuilt. (0.60.0, 2026-12-15.)
-49. **1.0.0-rc1:** freeze; invite external users to upgrade real stores and report back. AWS against AWS graduates
+49. **0.61: An audit of the whole project** - each database's statements read by its own rules and held to them by the
+    server; approvals, cached answers and streams tied to the query, database and grants they were for; the data plane,
+    Helm chart and Console made steadier; reports in Apache Superset. (0.61.0, 2026-12-16.)
+50. **1.0.0-rc1:** freeze; invite external users to upgrade real stores and report back. AWS against AWS graduates
     `aws_secrets` whenever an account to test it in exists - it doesn't hold up the freeze.
-50. **1.0.0.**
+51. **1.0.0.**
 
 ## 1. Per-key API permissions
 

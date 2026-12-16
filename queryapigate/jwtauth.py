@@ -142,12 +142,18 @@ def _token_workspace(claims, mcp=False):
     the MCP server, QUERYAPIGATE_MCP_WORKSPACE_CLAIM's, else that one - or the default workspace when it is unset or
     the claim is missing. It comes from the token, never the request path, so a federated user can't reach another
     team's workspace by changing the `/w/<workspace>/` prefix - a workspace they don't belong to is a 404 in
-    settle_workspace(), as it is for an API key."""
+    settle_workspace(), as it is for an API key. None when the claim is there but names no workspace - a list, a number,
+    an empty string: a token that meant another one is refused, not let into `default`."""
     claim_name = config.mcp_workspace_claim() if mcp else config.jwt_workspace_claim()
     if not claim_name:
         return DEFAULT_WORKSPACE
     value = claim(claims, claim_name)
-    return value if isinstance(value, str) and value else DEFAULT_WORKSPACE
+    if value is None:
+        return DEFAULT_WORKSPACE
+    if not isinstance(value, str) or not value.strip():
+        log.warning("A valid token's %s claim names no workspace (%s) - refused", claim_name, type(value).__name__)
+        return None
+    return value
 
 
 def authenticate(authorization, client_ip=None):
@@ -164,6 +170,8 @@ def authenticate(authorization, client_ip=None):
     if not isinstance(user, (str, int)) or isinstance(user, bool) or str(user) == '':
         return None
     workspace = _token_workspace(claims)
+    if workspace is None:
+        return None
     with scope.using(workspace):  # the role is this user's workspace's, not the one the path happens to name
         role_name, role = _role_for(claims)
         if role is None:
@@ -241,6 +249,8 @@ def authenticate_mcp(authorization, client_ip=None):
     if not isinstance(user, str) or user == '':
         return None, McpRefusal(401, 'unauthorized', 'Unauthorized: the access token names no user (sub)')
     workspace = _token_workspace(claims, mcp=True)
+    if workspace is None:
+        return None, McpRefusal(403, 'forbidden', "This access token's workspace claim names no workspace")
     with scope.using(workspace):  # the role is this user's workspace's - the MCP server has no path to name one
         role_name, role = _role_for(claims, mcp=True)
     if role is None:

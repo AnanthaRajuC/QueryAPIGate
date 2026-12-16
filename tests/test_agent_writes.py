@@ -204,6 +204,62 @@ class FlowTests(AgentWriteTestCase):
         self.assertEqual((entry['target'], entry['changes']['arguments']), (request_id, ['id', 'status']))
         self.assertEqual(len(entry['changes']['arguments_hash']), 64)
 
+    def approved(self):
+        request_id = self.call('close_ticket', status='done', id=1)['structuredContent']['request']
+        self.decide(request_id, 'approve')
+        return request_id
+
+    def run_approved(self, request_id):
+        return self.call('close_ticket', status='done', id=1, approval=request_id)['structuredContent']
+
+    def test_an_approval_is_for_the_sql_that_was_approved(self):
+        """A query deleted and made again has the same name and version number, and other SQL."""
+        request_id = self.approved()
+        self.assertEqual(self.client.delete('/api/v1/queries/close_ticket', headers=ADMIN,
+                                            json={'reason': 'r'}).status_code, 204)
+        self.save('close_ticket', 'DELETE FROM tickets WHERE id = :id AND :status = :status', agent_writes='approval')
+        self.assertEqual(self.run_approved(request_id)['code'], 'approval_mismatch')
+        self.assertEqual(self.ticket(1), ('open', 0))
+
+    def test_an_approval_is_for_the_database_that_was_approved(self):
+        request_id = self.approved()
+        import shutil
+        other = self.db_path + '.other'
+        shutil.copy(self.db_path, other)
+        self.addCleanup(os.remove, other)
+        write_connections({'lite': {'db': 'sqlite', 'database': other, 'active': True}})
+        self.assertEqual(self.run_approved(request_id)['code'], 'approval_mismatch')
+
+    def test_an_approval_is_for_the_key_that_asked(self):
+        from queryapigate import db
+        request_id = self.approved()
+        with db.transaction() as conn:  # deleted, and another made with its name - later
+            conn.execute("UPDATE api_keys SET created_at = '2031-01-01 00:00:00' WHERE name = 'agent'")
+        self.assertEqual(self.run_approved(request_id)['code'], 'approval_mismatch')
+
+    @needs_sqlite_335
+    def test_two_inserts_at_once_with_one_key_insert_once(self):
+        """Both look for an earlier call before either has made one."""
+        import sqlite3
+        import threading
+
+        from queryapigate import agentwrites
+        real, together, answers = agentwrites.create_insert, threading.Barrier(2), []
+
+        def both(*args, **kwargs):
+            together.wait(10)
+            return real(*args, **kwargs)
+        with mock.patch.object(agentwrites, 'create_insert', side_effect=both):
+            threads = [threading.Thread(target=lambda: answers.append(
+                self.call('file_ticket', title='twice', idempotency_key='same'))) for _ in range(2)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(30)
+        self.assertEqual(len(answers), 2)
+        count = sqlite3.connect(self.db_path).execute("SELECT COUNT(*) FROM tickets WHERE title = 'twice'")
+        self.assertEqual(count.fetchone()[0], 1)
+
     def test_a_rejection_and_an_expiry(self):
         rejected = self.call('close_ticket', status='done', id=1)['structuredContent']['request']
         self.decide(rejected, 'reject', reason='Ticket 1 is still being worked on')

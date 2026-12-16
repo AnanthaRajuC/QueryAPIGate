@@ -68,6 +68,7 @@ FAILING_AFTER = 24 * 3600
 DROP_MARGIN = 600          # seconds before an event ages out of the log that a webhook gives up on it
 SETTLE = 5.0               # seconds a PostgreSQL event id waits before it is delivered (see above)
 LEASE_SECONDS = 60.0
+ROUND_SECONDS = 20.0       # one webhook's turn: with a slow receiver and a long backlog it doesn't keep the others out
 INTERVAL = 2.0
 PAGE = 200
 MAX_RESPONSE = 4096
@@ -153,9 +154,32 @@ def _allowed_host(host):
 def _allowed_address(address, host):
     if _allowed_host(host):
         return True
-    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
-        address = address.ipv4_mapped
-    return address.is_global and not address.is_multicast
+    return all(found.is_global and not found.is_multicast and not getattr(found, 'is_site_local', False)
+               for found in _reached(address))
+
+
+_NAT64 = tuple(ipaddress.ip_network(network) for network in ('64:ff9b::/96', '64:ff9b:1::/48'))
+_IPV4_COMPATIBLE = ipaddress.ip_network('::/96')
+
+
+def _reached(address):
+    """The addresses a connection to ``address`` can end at: itself - and the IPv4 address an IPv6 one carries, which a
+    translator (NAT64, 6to4, Teredo) or the kernel (::ffff:a.b.c.d) takes it to. A public-looking IPv6 address must
+    not be a way to a private IPv4 one."""
+    if not isinstance(address, ipaddress.IPv6Address):
+        return [address]
+    if address.ipv4_mapped is not None:
+        return [address.ipv4_mapped]
+    last = ipaddress.IPv4Address(int(address) & 0xffffffff)
+    if address in _NAT64[0]:
+        return [last]  # the prefix itself isn't global: what counts is where it leads
+    if address in _NAT64[1] or address in _IPV4_COMPATIBLE:
+        return [address, last]
+    if address.sixtofour is not None:
+        return [address, address.sixtofour]
+    if address.teredo is not None:
+        return [address, *address.teredo]
+    return [address]
 
 
 def validate(fields, partial=False):
@@ -521,7 +545,18 @@ def target(url, resolve=None):
     path = parts.path or '/'
     if parts.query:
         path += '?' + parts.query
-    return parts.scheme, host, port, path, tuple(addresses)
+    path = urllib.parse.quote(path, safe="%/?:@!$&'()*+,;=-._~[]")  # as a browser writes it: a request line is ASCII
+    return parts.scheme, _ascii_host(host), port, path, tuple(addresses)
+
+
+def _ascii_host(host):
+    """``host`` as DNS, the Host header and the certificate name it: an international name's `xn--` form."""
+    if host.isascii():
+        return host
+    try:
+        return host.encode('idna').decode('ascii')
+    except UnicodeError:
+        raise Refused('unresolved', f'{host} is not a host name') from None
 
 
 def _proxy():
@@ -533,14 +568,62 @@ def _proxy():
     return (parts.hostname, parts.port or 8080) if parts.hostname else None
 
 
-def _connect_pinned(addresses, port, timeout):
+class _Deadline:
+    """TIMEOUT seconds for a whole request - connecting, the TLS handshake, sending it and the answer's first line. A
+    socket's own timeout starts again with every byte, so a receiver sending one now and then held a delivery thread
+    for as long as it liked. At the deadline the connection is shut down, whatever it is doing."""
+
+    def __init__(self, seconds):
+        self._ends = time.monotonic() + seconds
+        self._lock = threading.Lock()
+        self._socket = None
+        self._over = False
+        self.passed = False
+        self._timer = threading.Timer(seconds, self._end)
+        self._timer.daemon = True
+        self._timer.start()
+
+    def connect(self, address, timeout=None, source_address=None):
+        """socket.create_connection(), in the time left. A duplicate of the socket is kept to shut it down by: TLS
+        takes the first one over."""
+        left = self._ends - time.monotonic()
+        if left <= 0:
+            raise TimeoutError
+        sock = socket.create_connection(address, left, source_address)
+        with self._lock:
+            if self._socket is not None:
+                self._socket.close()
+            self._socket = sock.dup()
+        return sock
+
+    def _end(self):
+        with self._lock:
+            if self._over:
+                return
+            self.passed = True
+            if self._socket is not None:
+                try:
+                    self._socket.shutdown(socket.SHUT_RDWR)
+                except OSError:  # closed already
+                    pass
+
+    def close(self):
+        self._timer.cancel()
+        with self._lock:
+            self._over = True
+            if self._socket is not None:
+                self._socket.close()
+                self._socket = None
+
+
+def _connect_pinned(addresses, port, timeout, connect=socket.create_connection):
     """A socket to the first of ``addresses`` - the ones checked, in the resolver's order - that answers, as
     socket.create_connection() tries each address a name has: a receiver on IPv4 only is still reached when its name
     resolves to an IPv6 address first."""
     error = None
     for address in addresses:
         try:
-            return socket.create_connection((address, port), timeout)
+            return connect((address, port), timeout)
         except OSError as failed:
             error = failed
     raise error if error is not None else OSError('no address to connect to')
@@ -555,7 +638,7 @@ class _PinnedHTTPS(http.client.HTTPSConnection):
         self._addresses = addresses
 
     def connect(self):
-        sock = _connect_pinned(self._addresses, self.port, self.timeout)
+        sock = _connect_pinned(self._addresses, self.port, self.timeout, self._create_connection)
         self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
 
 
@@ -565,7 +648,7 @@ class _PinnedHTTP(http.client.HTTPConnection):
         self._addresses = addresses
 
     def connect(self):
-        self.sock = _connect_pinned(self._addresses, self.port, self.timeout)
+        self.sock = _connect_pinned(self._addresses, self.port, self.timeout, self._create_connection)
 
 
 def _ssl_context():
@@ -577,17 +660,19 @@ def _ssl_context():
 
 
 def post(url, body, headers, resolve=None):
-    """POST ``body`` to ``url`` under the SSRF rules: (status, None) for an answer, or (None, reason) for none. Reads at
-    most MAX_RESPONSE bytes of the answer, and keeps none of it."""
+    """POST ``body`` to ``url`` under the SSRF rules: (status, None) for an answer, or (None, reason) for none - within
+    TIMEOUT seconds in all. Reads at most MAX_RESPONSE bytes of the answer, and keeps none of it."""
     try:
         scheme, host, port, path, addresses = target(url, resolve)
     except Refused as error:
         log.info('Webhook to %s refused: %s', url, error)
         return None, _REFUSED.get(error.kind, 'refused')
     default_port = 443 if scheme == 'https' else 80
-    headers = {'Host': host if port == default_port else f'{host}:{port}', 'Content-Type': 'application/json',
+    named = f'[{host}]' if ':' in host else host
+    headers = {'Host': named if port == default_port else f'{named}:{port}', 'Content-Type': 'application/json',
                'User-Agent': f'QueryAPIGate/{__version__} (webhooks)', **headers}
     proxy = _proxy() if scheme == 'https' and not _no_proxy(host) else None
+    deadline = _Deadline(TIMEOUT)
     try:
         if proxy is not None:
             conn = http.client.HTTPSConnection(proxy[0], proxy[1], timeout=TIMEOUT, context=_ssl_context())
@@ -596,16 +681,24 @@ def post(url, body, headers, resolve=None):
             conn = _PinnedHTTPS(host, port, addresses, timeout=TIMEOUT, context=_ssl_context())
         else:
             conn = _PinnedHTTP(host, port, addresses, timeout=TIMEOUT)
+        conn._create_connection = deadline.connect
         try:
             conn.request('POST', path, body=body, headers=headers)
             response = conn.getresponse()
-            response.read(MAX_RESPONSE)
+            if deadline.passed:  # shut down midway through the headers: what was read isn't the whole answer
+                raise TimeoutError
+            try:
+                response.read(MAX_RESPONSE)
+            except (OSError, http.client.HTTPException):
+                pass  # it has answered: the rest is read only to be polite
             return response.status, None
         finally:
             conn.close()
-    except (OSError, http.client.HTTPException, ssl.SSLError) as error:
+    except (OSError, http.client.HTTPException, UnicodeError) as error:
         log.info('Webhook to %s got no answer: %s: %s', url, type(error).__name__, error)
-        return None, _reason(error)
+        return None, _reason(TimeoutError() if deadline.passed else error)
+    finally:
+        deadline.close()
 
 
 def _no_proxy(host):
@@ -735,7 +828,8 @@ def _expiring(payload, now):
 
 def deliver_once(workspace, name, me=None, resolve=None, now=None):
     """One round for a webhook: take its lease, POST what's due after its cursor, in order, until one fails or none is
-    left. Returns how many were delivered, or None when it isn't due or another instance holds it."""
+    left - or ROUND_SECONDS have passed: the next round goes on from there, after the other webhooks had their turn.
+    Returns how many were delivered, or None when it isn't due or another instance holds it."""
     from . import instances
     me = me or instances.instance_id()
     details, row = _load(db.connection(), name, workspace)
@@ -749,6 +843,7 @@ def deliver_once(workspace, name, me=None, resolve=None, now=None):
         return None
     upto = _settled()
     delivered = 0
+    ends = time.monotonic() + ROUND_SECONDS
     with scope.using(workspace):
         while True:
             wanted, reached, read = _pending(workspace, details, cursor, upto)
@@ -780,6 +875,9 @@ def deliver_once(workspace, name, me=None, resolve=None, now=None):
                                 attempts=0, next_attempt=None, failing_since=None, last_error=None)
                 if not _save(workspace, name, me, cursor, delivery):  # the lease lost: another instance goes on
                     return delivered
+                if time.monotonic() >= ends:
+                    _wake.set()
+                    return delivered
             cursor = max(cursor, reached)  # past every event of the page: delivered, dropped or not wanted
             if not _save(workspace, name, me, cursor, delivery) or read < events_page():
                 return delivered
@@ -803,18 +901,28 @@ def _due():
 
 def _run():
     pool = ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix='queryapigate-webhook')
+    running: dict = {}
     while True:
         _wake.wait(INTERVAL)
         _wake.clear()
         try:
-            futures = [pool.submit(deliver_once, workspace, name) for workspace, name in _due()]
-            for future in futures:
-                try:
-                    future.result()
-                except Exception:  # noqa: BLE001 - one webhook's trouble: the next round tries again
-                    log.exception('Webhooks: a delivery round failed')
+            _submit(pool, running)
         except Exception:  # noqa: BLE001 - the store unavailable: the next round tries again
             log.exception('Webhooks: could not list webhooks to deliver')
+
+
+def _submit(pool, running):
+    """A round for every webhook that isn't in one still: they don't wait for each other, only for a free thread.
+    ``running``: {(workspace, name): its future}, kept between calls."""
+    for key, future in list(running.items()):
+        if not future.done():
+            continue
+        del running[key]
+        if future.exception() is not None:  # one webhook's trouble: its next round tries again
+            log.error('Webhooks: a delivery round failed', exc_info=future.exception())
+    for key in _due():
+        if key not in running:
+            running[key] = pool.submit(deliver_once, *key)
 
 
 def release_leases(me=None):

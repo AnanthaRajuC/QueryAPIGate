@@ -77,6 +77,15 @@ def _table_defaults(details):
     return None, 'main'
 
 
+def _runner_options(details, allowed_tables, mask=None):
+    """What a caller's restrictions ask of the runner: _search_path()'s, and on MySQL - where a server set to
+    ANSI_QUOTES takes "email" for a column, which the checks read as a string - that it refuse double quotes there
+    for a caller whose tables or columns are restricted."""
+    if details['db'] == 'mysql' and (allowed_tables is not None or mask):
+        return {'restricted': True}
+    return _search_path(details, allowed_tables)
+
+
 def _search_path(details, allowed_tables):
     """The runner options pinning what a table-restricted PostgreSQL call's unqualified names resolve to: its
     `search_path` set, inside the call, to the schema tableguard assumed - so neither a role's own search_path nor a
@@ -110,7 +119,8 @@ def check_sql(sql, connection_name, allow_writes=True, allowed_write_ops=None, d
     default_catalog, default_schema = _table_defaults(details)
     sql = validate_sql(sql, dialect=details['db'], allow_writes=config.allow_writes() and allow_writes,
                        allowed_write_ops=allowed_write_ops, allowed_tables=allowed_tables,
-                       default_catalog=default_catalog, default_schema=default_schema)
+                       default_catalog=default_catalog, default_schema=default_schema,
+                       jdbc_url=details.get('jdbc_url'))
     masking.prepare(mask, sql, connection_name, details['db'], database)
 
 
@@ -137,7 +147,8 @@ def execute_sql(sql, connection_name, limit, offset, params=None, timeout=None, 
     default_catalog, default_schema = _table_defaults(details)
     sql = validate_sql(sql, dialect=details['db'], allow_writes=effective_allow_writes,
                        allowed_write_ops=allowed_write_ops, allowed_tables=allowed_tables,
-                       default_catalog=default_catalog, default_schema=default_schema)
+                       default_catalog=default_catalog, default_schema=default_schema,
+                       jdbc_url=details.get('jdbc_url'))
     # The caller's column-masking rules (masking.py): traced before the query runs, so a query masking can't follow
     # is refused without touching the database.
     masked = masking.prepare(mask, sql, connection_name, details['db'], database)
@@ -163,7 +174,7 @@ def execute_sql(sql, connection_name, limit, offset, params=None, timeout=None, 
         with limits.acquire(timeout, query_limits), _db_span(details, sql, connection_name) as span:
             columns, rows = RUNNERS[details['db']](details, sent, sent_params, limit, offset,
                                                  not effective_allow_writes, timeout, get_pool(),
-                                                 **_search_path(details, allowed_tables))
+                                                 **_runner_options(details, allowed_tables, mask))
             tracing.set_attributes(span, db__response__returned_rows=min(len(rows), limit))
         status = 'success'
     except ApiError:
@@ -417,7 +428,8 @@ def execute_agent_write(sql, connection_name, params, max_affected_rows, timeout
     default_catalog, default_schema = _table_defaults(details)
     sql = validate_sql(sql, dialect=details['db'], allow_writes=config.allow_writes(),
                        allowed_write_ops=allowed_write_ops, allowed_tables=allowed_tables,
-                       default_catalog=default_catalog, default_schema=default_schema)
+                       default_catalog=default_catalog, default_schema=default_schema,
+                       jdbc_url=details.get('jdbc_url'))
     # Only rows a RETURNING clause gives back can carry a masked value; a write without one returns none.
     returns_rows = re.search(r'\bRETURNING\b', sql, re.IGNORECASE) is not None
     masked = masking.prepare(mask, sql, connection_name, details['db'], None) if mask and returns_rows else None
@@ -475,7 +487,8 @@ def check_steps(saved, connection_name, allow_writes=True, allowed_write_ops=Non
             sqls.append(validate_sql(steps.flatten(step['sql'], dialect), dialect=dialect,
                                      allow_writes=config.allow_writes() and allow_writes,
                                      allowed_write_ops=allowed_write_ops, allowed_tables=allowed_tables,
-                                     default_catalog=default_catalog, default_schema=default_schema))
+                                     default_catalog=default_catalog, default_schema=default_schema,
+                                     jdbc_url=details.get('jdbc_url')))
         except ApiError as error:
             error.extra.setdefault('step', step['name'])
             raise
@@ -557,7 +570,8 @@ def stream_sql(sql, connection_name, params=None, timeout=None, key_name='-', al
     details = with_database(_sql_connection(connection_name), database)
     default_catalog, default_schema = _table_defaults(details)
     sql = validate_sql(sql, dialect=details['db'], allow_writes=False, allowed_tables=allowed_tables,
-                       default_catalog=default_catalog, default_schema=default_schema)
+                       default_catalog=default_catalog, default_schema=default_schema,
+                       jdbc_url=details.get('jdbc_url'))
     # before the query runs, as execute_sql's
     masked = masking.prepare(mask, sql, connection_name, details['db'], database)
     timeout = limits.timeout(timeout)
@@ -572,7 +586,7 @@ def stream_sql(sql, connection_name, params=None, timeout=None, key_name='-', al
         # the span covers opening the stream - up to its first row's columns - not the hours a large export may take
         with _db_span(details, sql, connection_name):
             stream = STREAM_RUNNERS[details['db']](details, sql, params, timeout, get_pool(),
-                                                   **_search_path(details, allowed_tables))
+                                                   **_runner_options(details, allowed_tables, mask))
             columns = next(stream)
         status = 'success'
     except ApiError:

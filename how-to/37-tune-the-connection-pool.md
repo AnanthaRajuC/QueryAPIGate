@@ -48,11 +48,28 @@ connection idle for more than a few seconds is checked before reuse, and a dead 
 
 The most connections QueryAPIGate holds to one database is roughly:
 
-- **busy:** threads × processes (8 × 1 in the Docker image), plus one per streamed export in progress;
-- **idle:** `QUERYAPIGATE_POOL_SIZE` × processes, per connection that points at that database.
+- **busy:** one for each call running at that moment, so at most `C` per process - its request threads
+  (`QUERYAPIGATE_THREADS`, 8) plus its job workers (`QUERYAPIGATE_JOB_WORKERS`, when jobs are on). A streamed export
+  holds a request thread, so it is already counted;
+- **idle:** up to `P` (`QUERYAPIGATE_POOL_SIZE`, which follows the thread count unless you set it) for each *distinct
+  setting*: another connection to the same database, another `database` picked for it, and read-only and read-write
+  calls each keep a pool of their own.
 
-Add `queryapigate mcp` and `queryapigate events` processes if they query the same database, and keep the total below
-the database's `max_connections` - leaving room for everything else that uses it.
+With `K` such settings in use, count for each kind of process:
+
+| Process | Connections to one database, at most |
+|---|---|
+| each API server | `C + (K − 1) × min(P, C)` |
+| each data plane | `QUERYAPIGATE_DATAPLANE_POOL_SIZE` (16) for each connection: it runs reads only |
+| each `queryapigate mcp` | the same, with `C` its `QUERYAPIGATE_THREADS` |
+| each `queryapigate events` | the same, with `C` the live queries it runs at once |
+| each scheduled `queryapigate export` | 1 |
+
+Multiply by how many of each you run - plus one API server while a rolling upgrade replaces them - and keep the total
+below the database's `max_connections`, leaving room for everything else that uses it. An example: three API servers
+with 8 threads, one connection used both ways (`K` = 2), and one MCP server: 4 × (8 + 8) + (8 + 8) = 80. With the data
+plane on, 4 × 16 more - where a smaller `QUERYAPIGATE_DATAPLANE_POOL_SIZE`, or a pooler such as PgBouncer in front of the
+database, is usually the better answer than a larger `max_connections`.
 
 Symptoms and what to change:
 

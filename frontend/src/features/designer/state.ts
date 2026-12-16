@@ -1,4 +1,5 @@
 import { preferredPageSize, readPrefs } from '@/app/prefs';
+import { onSignOut, RUN_HISTORY_KEY } from '@/auth/apiKey';
 import type { MaskRule } from '@/features/access/maskRules';
 
 import type { BuilderState } from './builder';
@@ -55,10 +56,11 @@ export function saveDesignerState(state: DesignerState) {
   saved = state;
 }
 
-/** For tests: start from a clean slate. */
+/** For tests, and when someone signs out: start from a clean slate. */
 export function resetDesignerState() {
   saved = null;
 }
+onSignOut(resetDesignerState);
 
 // ---- Recent queries: this browser tab only, shared with the classic UI (ui.py RUN_HISTORY_KEY) ----
 
@@ -71,7 +73,6 @@ export interface HistoryEntry {
   duration_ms: number | null;
 }
 
-const RUN_HISTORY_KEY = 'queryapigate-run-history';
 const RUN_HISTORY_MAX = 20;
 
 export function loadRunHistory(): HistoryEntry[] {

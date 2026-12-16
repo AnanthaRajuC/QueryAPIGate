@@ -15,6 +15,22 @@ def as_object(value, label):
     return value
 
 
+def deeper_than(value, depth):
+    """Whether lists and objects are nested more than ``depth`` deep in ``value`` - walked level by level, so the
+    answer itself doesn't recurse. A value met twice (a YAML alias) is walked once a level."""
+    level = [value]
+    for _ in range(depth):
+        below = {}
+        for item in level:
+            for child in item.values() if isinstance(item, dict) else item if isinstance(item, list) else ():
+                if isinstance(child, (dict, list)):
+                    below[id(child)] = child
+        if not below:
+            return False
+        level = list(below.values())
+    return True
+
+
 def validate_cache_ttl(cache_ttl):
     """The one rule a cache_ttl must follow, however it arrives - saving a new version here, or editing an
     existing version's in place via PATCH /api/v1/queries/<name>/versions/<n> (v1.py)."""
@@ -48,12 +64,14 @@ def validate_agent_writes(data, query_type, query_steps=None):
         raise ApiError('Only SQL saved queries can be agent-writable', code='invalid_body')
     if query_steps is not None:
         return _validate_agent_steps(data, mode, ceiling, query_steps)
+    connection = store.read_connections().get(data.get('connection_name') or '')
+    read_as = sqltools.read_as(connection)
     sql = data['sql_query'].strip().rstrip(';').strip()
-    if ';' in sqltools._literals_re(None).sub(' ', sql):
+    if ';' in sqltools._literals_re(read_as.get('dialect')).sub(' ', sql):
         raise ApiError('An agent-writable query is a single statement', code='invalid_body')
-    keyword = sqltools.first_keyword(sql)
+    keyword = sqltools.first_keyword(sql, read_as.get('dialect'))
     allowed = ('insert',) if mode == 'insert' else AGENT_WRITE_STATEMENTS
-    if keyword not in allowed or sqltools.write_operations(sql) != {keyword}:
+    if keyword not in allowed or sqltools.write_operations(sql, **read_as) != {keyword}:
         what = 'an INSERT' if mode == 'insert' else 'an INSERT, UPDATE or DELETE'
         raise ApiError(f'An agent-writable query{" in insert mode" if mode == "insert" else ""} must be {what} - one '
                        'statement that changes data and nothing else', code='invalid_body')
@@ -62,7 +80,6 @@ def validate_agent_writes(data, query_type, query_steps=None):
     if not isinstance(ceiling, int) or isinstance(ceiling, bool) or not 1 <= ceiling <= MAX_AGENT_AFFECTED_ROWS:
         raise ApiError(f'max_affected_rows must be a whole number from 1 to {MAX_AGENT_AFFECTED_ROWS}',
                        code='invalid_body')
-    connection = store.read_connections().get(data.get('connection_name') or '')
     if connection is not None and connection.get('db') not in AGENT_WRITE_DIALECTS:
         raise ApiError(f"Agents can't write on '{connection.get('db')}' connections - only "
                        f"{', '.join(AGENT_WRITE_DIALECTS)}", code='invalid_body')
@@ -80,13 +97,14 @@ def _validate_agent_steps(data, mode, ceiling, query_steps):
         raise ApiError(f"Agents can't write on '{connection.get('db')}' connections - only "
                        f"{', '.join(AGENT_WRITE_DIALECTS)}", code='invalid_body')
     allowed = ('insert',) if mode == 'insert' else AGENT_WRITE_STATEMENTS
-    writing = [step for step in query_steps if not sqltools.is_read_only(steps.flatten(step['sql']))]
+    dialect = (connection or {}).get('db')
+    writing = [step for step in query_steps if steps.writes(step, dialect)]
     if not writing:
         raise ApiError('agent_writes is for a query that writes - none of these steps does', code='invalid_body')
     for step in writing:
-        sql = steps.flatten(step['sql']).strip().rstrip(';').strip()
-        keyword = sqltools.first_keyword(sql)
-        if keyword not in allowed or sqltools.write_operations(sql) != {keyword}:
+        sql = steps.flatten(step['sql'], dialect).strip().rstrip(';').strip()
+        keyword = sqltools.first_keyword(sql, dialect)
+        if keyword not in allowed or sqltools.write_operations(sql, dialect) != {keyword}:
             what, where = ('an INSERT', ' in insert mode') if mode == 'insert' else ('an INSERT, UPDATE or DELETE', '')
             raise ApiError(f"Step '{step['name']}' of an agent-writable query{where} must read, or be {what} and "
                            'nothing else', code='invalid_body')
@@ -217,7 +235,8 @@ def validate_definition(data):
         if taken is not None:
             raise ApiError(f"A query with a keyset can't have a parameter named {taken}: names starting with "
                            f"{keyset._PREFIX} hold the cursor's values", code='invalid_body')
-        if not sqltools.is_read_only(data['sql_query']):
+        connection = store.read_connections().get(data.get('connection_name') or '')
+        if not sqltools.is_read_only(data['sql_query'], **sqltools.read_as(connection)):
             raise ApiError('keyset pages a query that reads - this one writes', code='invalid_body')
     column_types = resultcolumns.validate_declared(data.get('column_types'))
     # Query-level masking (ADR 0005): rules applied to this query's result for every caller, unioned with any the

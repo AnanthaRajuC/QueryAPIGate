@@ -11,7 +11,27 @@ export function getApiKey(): string {
   }
 }
 
+/** The API Designer's recent queries, this tab's (features/designer/state.ts): the SQL someone ran, with its values. */
+export const RUN_HISTORY_KEY = 'queryapigate-run-history';
+
+const leaving = new Set<() => void>();
+
+/** Run `forget` when someone signs out of this tab: what they typed is not the next person's to read. */
+export function onSignOut(forget: () => void): void {
+  leaving.add(forget);
+}
+
+export function forgetSignedIn(): void {
+  try {
+    sessionStorage.removeItem(RUN_HISTORY_KEY);
+  } catch {
+    // ignored - see above
+  }
+  leaving.forEach((forget) => forget());
+}
+
 export function setApiKey(value: string): void {
+  if (!value && getApiKey()) forgetSignedIn(); // not for another key: that is how a rotated one is entered
   try {
     if (value) sessionStorage.setItem(STORAGE_KEY, value);
     else sessionStorage.removeItem(STORAGE_KEY);

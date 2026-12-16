@@ -398,17 +398,18 @@ def validate(data, caller):
     except ApiError as error:
         errors.append({'message': error.message, **({'parameters': error.extra['errors']}
                                                      if isinstance(error.extra.get('errors'), dict) else {})})
-    dialect = None
+    dialect, details = None, {}
     connection_name = data.get('connection_name') if isinstance(data, dict) else None
     if isinstance(connection_name, str) and connection_name:
         try:
-            dialect = store.get_connection(connection_name)['db']
+            details = store.get_connection(connection_name)
+            dialect = details['db']
         except ApiError:
             errors.append({'message': f"Connection '{connection_name}' not found", 'field': 'connection_name'})
     tables = []
     if isinstance(sql, str) and sql.strip():
         try:
-            sqltools.validate_sql(sql, dialect=dialect)
+            sqltools.validate_sql(sql, dialect=dialect, jdbc_url=details.get('jdbc_url'))
         except ApiError as error:
             errors.append({'message': error.message, 'field': 'sql'})
         flow = sqlflow.extract_flow(sql, dialect)

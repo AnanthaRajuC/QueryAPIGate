@@ -202,8 +202,29 @@ const OURS: [HeaderName; 7] = [
     OWN_HEADER,
 ];
 
+/// What a request is, and who sent it: these reach Python whatever `Connection` says.
+const END_TO_END: [&str; 14] = [
+    "authorization",
+    "content-length",
+    "content-type",
+    "cookie",
+    "forwarded",
+    "host",
+    "origin",
+    "x-api-key",
+    "x-forwarded-for",
+    "x-forwarded-host",
+    "x-forwarded-port",
+    "x-forwarded-prefix",
+    "x-forwarded-proto",
+    "x-real-ip",
+];
+
 /// Remove hop-by-hop headers, and the data plane's own (`OURS`) - spelt with `_` for `-` too: a WSGI server may read
 /// `X_QAG_Own` as `X-QAG-Own` (gunicorn before 22 did), so that spelling would reach Python as the real one.
+///
+/// `Connection` names further ones to remove, but never these: a client's `Connection: X-Forwarded-For` took out the
+/// address its proxy had just written, so the call was judged, limited and logged as the proxy's own.
 pub fn clean(headers: &mut HeaderMap) {
     let named: Vec<HeaderName> = headers
         .get_all(header::CONNECTION)
@@ -211,6 +232,7 @@ pub fn clean(headers: &mut HeaderMap) {
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(','))
         .filter_map(|name| HeaderName::from_bytes(name.trim().as_bytes()).ok())
+        .filter(|name| !END_TO_END.contains(&name.as_str()))
         .collect();
     let underscored: Vec<HeaderName> = headers
         .keys()
@@ -305,6 +327,26 @@ mod tests {
             headers.keys().map(|k| k.as_str()).collect::<Vec<_>>(),
             vec!["x-api-key"]
         );
+    }
+
+    #[test]
+    fn connection_doesn_t_name_away_who_sent_a_request() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::CONNECTION,
+            HeaderValue::from_static("X-Forwarded-For, authorization, X-Forwarded-Proto, x-other"),
+        );
+        for name in [
+            "x-forwarded-for",
+            "x-forwarded-proto",
+            "authorization",
+            "x-other",
+        ] {
+            headers.insert(HeaderName::from_static(name), HeaderValue::from_static("v"));
+        }
+        clean(&mut headers);
+        assert_eq!(headers.len(), 3);
+        assert!(!headers.contains_key("x-other"));
     }
 
     #[test]

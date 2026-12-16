@@ -7,6 +7,7 @@ Each network database is a small ``_Driver`` subclass. ``_make_runner`` turns it
 ``RUNNERS``, which either opens a connection for the single call or borrows one from the pool.
 """
 import atexit
+import collections
 import functools
 import logging
 import math
@@ -17,11 +18,20 @@ import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from typing import ClassVar
 
-from . import config, duckfiles, store
+from . import config, duckfiles, sqltext, store
 from .errors import ApiError
 from .pool import Session, close_pooled_connections
-from .sqltools import bind_parameters, inline_parameters, is_paginated, is_read_only, paginate
+from .sqltools import (
+    READ_ONLY_STATEMENTS,
+    bind_parameters,
+    first_keyword,
+    inline_parameters,
+    is_paginated,
+    is_read_only,
+    paginate,
+)
 
 log = logging.getLogger('queryapigate')
 
@@ -225,6 +235,26 @@ def _stream_cursor(cursor, sql, params, style, dialect):
 
 
 # --------------------------------------------------------------------------------------
+# One statement, and read as it was checked. sqltools.validate_sql() refuses a second statement by reading the text as
+# the database would (sqltext.py). These hold the same line where the database can be asked to, so that a mistake there
+# runs nothing: MySQL by a connection flag, DuckDB by its own parser, PostgreSQL by opening the text as one cursor.
+# --------------------------------------------------------------------------------------
+
+def _refuse_second_statement():
+    raise ApiError('Only a single SQL statement can be executed at a time', code='multiple_statements')
+
+
+def _refuse_backslash_quotes(sql, dialect, opened_by):
+    """For a session that doesn't take a backslash the way sqltext.py's rules for its database do: refuse a string
+    (one opened by a character in `opened_by`) with a backslash before a quote - the only place they part."""
+    for match in sqltext.literals_re(dialect).finditer(sql):
+        text = match.group(0)
+        if text[0] in opened_by and re.search(r'\\[\'"]', text):
+            raise ApiError("This statement can't be checked, so it isn't run: this server's settings change what a "
+                           'backslash before a quote means', code='sql_unreadable')
+
+
+# --------------------------------------------------------------------------------------
 # Drivers
 # --------------------------------------------------------------------------------------
 
@@ -345,8 +375,11 @@ class _MySQL(_Driver):
         SET SESSION TRANSACTION READ WRITE - but not the transaction it is running in, so every later call on this
         pooled connection still runs read-only. The session default is set too, as a second layer."""
         import mysql.connector
-        conn = mysql.connector.connect(connection_timeout=config.CONNECT_TIMEOUT,
-                                       **_connect_args(details, tls=MYSQL_TLS))
+        from mysql.connector.constants import ClientFlag
+        # One statement a message: the server refuses a second, which mysql-connector otherwise allows
+        conn = mysql.connector.connect(**{'connection_timeout': config.CONNECT_TIMEOUT,
+                                          **_connect_args(details, tls=MYSQL_TLS),
+                                          'client_flags': [-ClientFlag.MULTI_STATEMENTS]})
         if read_only:
             try:
                 cursor = conn.cursor()
@@ -380,8 +413,32 @@ class _MySQL(_Driver):
         elif conn.in_transaction:
             conn.rollback()
 
-    def query(self, session, sql, params, limit, offset, read_only, timeout):
+    def _check_sql_mode(self, session, sql, restricted):
+        """Two server settings change how MySQL reads quotes. NO_BACKSLASH_ESCAPES ends a string at `\\'`; ANSI_QUOTES
+        makes "email" a name, not a string. A statement either would make us misread is refused - under ANSI_QUOTES, any
+        with double quotes for a caller restricted to some tables or with masked columns. The server is asked only
+        when there is something in the statement to misread."""
+        if '\\' not in sql and not (restricted and '"' in sql):
+            return
+        modes = session.state.get('sql_mode')
+        if modes is None:
+            cursor = self._cursor(session)
+            cursor.execute('SELECT @@SESSION.sql_mode')
+            modes = session.state['sql_mode'] = cursor.fetchall()[0][0] or ''
+            if isinstance(modes, (bytes, bytearray)):
+                modes = session.state['sql_mode'] = modes.decode()
+        if 'NO_BACKSLASH_ESCAPES' in modes:
+            _refuse_backslash_quotes(sql, 'mysql', '\'"')
+        if 'ANSI_QUOTES' in modes:
+            _refuse_backslash_quotes(sql, 'mysql', '"')
+            if restricted and any(match.group(0)[0] == '"' for match in sqltext.literals_re('mysql').finditer(sql)):
+                raise ApiError('This server reads double quotes as names (ANSI_QUOTES), so a key limited to some '
+                               "tables, or with masked columns, can't use them - write names in backticks and strings "
+                               'in single quotes', 403, code='sql_unreadable')
+
+    def query(self, session, sql, params, limit, offset, read_only, timeout, restricted=False):
         import mysql.connector
+        self._check_sql_mode(session, sql, restricted)
         conn = session.conn
         cursor = self._cursor(session)
         session.state['read_only'] = read_only
@@ -402,7 +459,7 @@ class _MySQL(_Driver):
             conn.commit()
         return result
 
-    def stream(self, session, sql, params, timeout):
+    def stream(self, session, sql, params, timeout, restricted=False):
         """Unlike query(), uses an *unbuffered* cursor (mysql-connector-python's default cursor fetches and
         buffers the entire result set into the client on execute() - fine for one page, defeats the point
         of streaming for a large export) - see DATABASE_CONNECTION_CONFIGURATION.md#streaming-exports.
@@ -410,6 +467,7 @@ class _MySQL(_Driver):
         RSS sampled throughout - flat at ~49MB the entire way, against ~344MB for the same query fetched
         the ordinary (buffered) way."""
         import mysql.connector
+        self._check_sql_mode(session, sql, restricted)
         conn = session.conn
         session.state['read_only'] = True
         # Set for this export, every time: a session value left from before can't be trusted (ADR 0027)
@@ -437,9 +495,79 @@ def _postgres_prefix(read_only, timeout, search_path=None):
             + (f"""SET LOCAL search_path = "{search_path.replace('"', '""')}"; """ if search_path else ''))
 
 
+# What PostgreSQL answers query_to_xmlschema() once it has seen the text is one statement, but not a plain read: that it
+# may not run it there (feature_not_supported). More than one, and it refuses to open a cursor instead.
+_ONE_BUT_NOT_A_READ = '0A000'
+
+
 class _Postgres(_Driver):
     DIALECT = 'postgres'
     PARAM_STYLE = 'format'
+    _single: ClassVar[collections.OrderedDict] = collections.OrderedDict()  # statements found to be one, newest last
+    _SINGLE_MAX = 4096
+
+    def _settle(self, session, sql):
+        """Two session settings decide how the server reads a whole message, before the message's own `RESET ALL` runs:
+        standard_conforming_strings and client_encoding. A query can change them for the session (`set_config(...)`),
+        so if they aren't what they were when it opened, they are reset first. The server reports both as they change:
+        reading them asks it nothing."""
+        conn = session.conn
+
+        def reading():
+            return (conn.get_parameter_status('standard_conforming_strings'),
+                    conn.get_parameter_status('client_encoding'))
+        first = session.state.setdefault('reading', reading())
+        if reading() != first:
+            with conn.cursor() as cursor:
+                cursor.execute('RESET ALL')
+            if reading() != first:
+                raise RuntimeError('the session reads SQL differently from when it was opened')
+        if first[0] == 'off':
+            _refuse_backslash_quotes(sql, 'postgres', "'")
+
+    def _refuse_many(self, session, sql, params, search_path):
+        """Ask PostgreSQL itself whether `sql` is one statement, when there is a `;` anywhere in it - in a string or a
+        comment, if it was read right. query_to_xmlschema() opens the text as a cursor, which takes one statement, and
+        reads no row from it. Once per statement: its values are quoted by psycopg2, and can't add one. A data change
+        is asked about inside WITH (...); other statements (DDL) have the first check alone."""
+        if ';' not in sql or sql in self._single:
+            return
+        import psycopg2
+        from psycopg2.extensions import encodings
+        keyword = first_keyword(sql, self.DIALECT)
+        if keyword not in READ_ONLY_STATEMENTS and keyword not in ('insert', 'update', 'delete', 'merge'):
+            return
+        text, args = bind_parameters(sql, params or {}, 'format', self.DIALECT)
+        prefix = _postgres_prefix(True, config.CONNECT_TIMEOUT, search_path)
+        ask = "SELECT query_to_xmlschema(%s, false, false, '') IS NOT NULL"
+        with session.conn.cursor() as cursor:
+            statement = text if args is None else cursor.mogrify(text, args).decode(encodings[session.conn.encoding])
+            if keyword not in READ_ONLY_STATEMENTS:
+                statement = f'WITH statement AS (\n{statement}\n) SELECT 1'
+            try:
+                cursor.execute(prefix + ask, (statement,))
+            except psycopg2.Error as error:
+                if error.pgcode != _ONE_BUT_NOT_A_READ:
+                    if not self._can_ask(session):
+                        return  # a server without the function, or one that keeps it from this user
+                    if error.pgcode in ('42P11', '42601'):  # a multi-query plan; a syntax error, which `;` in WITH is
+                        _refuse_second_statement()
+                    raise
+        self._single[sql] = True
+        while len(self._single) > self._SINGLE_MAX:
+            self._single.popitem(last=False)
+
+    @staticmethod
+    def _can_ask(session):
+        import psycopg2
+        if 'can_ask' not in session.state:
+            with session.conn.cursor() as cursor:
+                try:
+                    cursor.execute("SELECT query_to_xmlschema('SELECT 1', false, false, '') IS NOT NULL")
+                    session.state['can_ask'] = True
+                except psycopg2.Error:
+                    session.state['can_ask'] = False
+        return session.state['can_ask']
 
     def connect(self, details, read_only):
         """Autocommit, so each query is one message PostgreSQL runs as one implicit transaction, ending with it - one
@@ -473,6 +601,8 @@ class _Postgres(_Driver):
         # One message (ADR 0027): the session reset, then read-only, the time limit and any pinned search_path set
         # inside the transaction the query runs in - LOCAL, so nothing outlives it - and the message commits as it
         # ends, a write included.
+        self._settle(session, sql)
+        self._refuse_many(session, sql, params, search_path)
         prefix = _postgres_prefix(read_only, timeout, search_path)
         with session.conn.cursor() as cursor:
             try:
@@ -498,6 +628,8 @@ class _Postgres(_Driver):
         MySQL above: 1M rows over real HTTP, RSS flat at ~55MB throughout, against ~564MB buffered."""
         import psycopg2.errors
         conn = session.conn
+        self._settle(session, sql)
+        self._refuse_many(session, sql, params, search_path)
         conn.autocommit = False  # a named cursor needs an explicit transaction; reset() ends it, restoring autocommit
         with conn.cursor() as setter:
             setter.execute(_postgres_prefix(True, timeout, search_path).rstrip('; '))
@@ -700,9 +832,18 @@ class _DuckDB(_Driver):
         except duckdb.TransactionException:
             pass  # autocommit already applied the last statement; there was nothing open to roll back
 
+    @staticmethod
+    def _refuse_many(conn, sql):
+        """DuckDB runs every statement in a message, so its own parser counts them. Only where there is a `;` - in a
+        string or a comment, if it was read right: a PIVOT without one is more than one to it as well."""
+        if ';' in sql and len(conn.extract_statements(sql)) != 1:
+            _refuse_second_statement()
+
     def query(self, session, sql, params, limit, offset, read_only, timeout):
         import duckdb
         conn = session.conn
+        self._refuse_many(conn, sql)
+        duckfiles.refuse_rerouted(session, *bind_parameters(sql, params or {}, 'qmark', self.DIALECT))
         timer = threading.Timer(timeout, conn.interrupt) if timeout else None
         if timer:
             timer.daemon = True
@@ -725,6 +866,7 @@ class _DuckDB(_Driver):
         execute(): the time DuckDB has worked, not the time a slow client takes to read (_WorkLimit)."""
         import duckdb
         conn = session.conn
+        self._refuse_many(conn, sql)
         limit = _WorkLimit(conn.interrupt, timeout)
 
         def work(call, *args):
@@ -741,6 +883,7 @@ class _DuckDB(_Driver):
 
         try:
             sql, args = bind_parameters(sql, params or {}, 'qmark', self.DIALECT)
+            duckfiles.refuse_rerouted(session, sql, args)
             work(conn.execute, sql, *([] if args is None else [args]))
             if not conn.description:
                 yield ()
@@ -816,6 +959,15 @@ def _jvm_classpath():
     return sorted(jars)
 
 
+def _commit_nothing(conn):
+    """A read-only JDBC session leaves nothing behind: what a statement changed is rolled back when the connection is
+    given back (reset()) - unless it commits for itself, as a DDL statement does on some databases."""
+    try:
+        conn.jconn.setAutoCommit(False)
+    except Exception:
+        log.debug('setAutoCommit() was not accepted by this JDBC driver; the guard still applies', exc_info=True)
+
+
 class _H2(_Driver):
     DIALECT = 'h2'
     PARAM_STYLE = 'qmark'
@@ -833,6 +985,8 @@ class _H2(_Driver):
         # Unlike the other drivers, H2's JDBC setReadOnly() is only a hint and does not block writes,
         # so here the read-only guarantee rests on validate_sql() alone.
         conn = _jdbc_connect('org.h2.Driver', url, [details.get('user'), details.get('password')])
+        if read_only:
+            _commit_nothing(conn)
         _register_jvm_exit_hook()
         return conn
 
@@ -928,6 +1082,7 @@ class _JDBC(_Driver):
             except Exception:
                 log.debug('setReadOnly() was not accepted by this JDBC driver; the guard still applies',
                          exc_info=True)
+            _commit_nothing(conn)
         _register_jvm_exit_hook()
         return conn
 
@@ -1084,13 +1239,26 @@ _stream_duckdb = _make_stream_runner(_DuckDB())
 _stream_trino = _make_stream_runner(_Trino())
 
 
-def _run_sqlite(details, sql, params, limit, offset, read_only, timeout=None, pool=None):
-    """SQLite is a local file, so opening it per call is cheap and it is never pooled."""
+def _open_sqlite(details, read_only):
+    """A connection to this one file. ATTACH would open another of the server's, and VACUUM INTO write one, anywhere
+    the server may - with writes on, from a caller's SQL: SQLite asks before either, and is told no."""
     path = _resolve_db_file(details, 'SQLite')
     if read_only:
         conn = sqlite3.connect(f'{Path(path).as_uri()}?mode=ro', uri=True, timeout=config.CONNECT_TIMEOUT)
     else:
         conn = sqlite3.connect(path, timeout=config.CONNECT_TIMEOUT)
+    conn.set_authorizer(_one_file_only)
+    return conn
+
+
+def _one_file_only(action, file_name, *_):
+    """VACUUM attaches a temporary database of its own, which has no name."""
+    return sqlite3.SQLITE_DENY if action == sqlite3.SQLITE_ATTACH and file_name else sqlite3.SQLITE_OK
+
+
+def _run_sqlite(details, sql, params, limit, offset, read_only, timeout=None, pool=None):
+    """SQLite is a local file, so opening it per call is cheap and it is never pooled."""
+    conn = _open_sqlite(details, read_only)
     try:
         expired = []
         if timeout:
@@ -1120,8 +1288,7 @@ def _run_sqlite(details, sql, params, limit, offset, read_only, timeout=None, po
 def _stream_sqlite(details, sql, params, timeout=None, pool=None):
     """Like _run_sqlite, never pooled - opened directly and closed once this generator is exhausted,
     errors, or is closed early. Always opened read-only (streaming never writes)."""
-    path = _resolve_db_file(details, 'SQLite')
-    conn = sqlite3.connect(f'{Path(path).as_uri()}?mode=ro', uri=True, timeout=config.CONNECT_TIMEOUT)
+    conn = _open_sqlite(details, True)
     try:
         expired = []
         if timeout:
@@ -1414,7 +1581,7 @@ def _write_duckdb(details, sql, params, ceiling, timeout=None, pool=None):
 
 
 def _write_sqlite(details, sql, params, ceiling, timeout=None, pool=None):
-    conn = sqlite3.connect(_resolve_db_file(details, 'SQLite'), timeout=config.CONNECT_TIMEOUT)
+    conn = _open_sqlite(details, False)
     try:
         expired = []
         if timeout:
@@ -1536,7 +1703,7 @@ def _steps_duckdb(details, work, timeout=None, pool=None):
 
 
 def _steps_sqlite(details, work, timeout=None, pool=None):
-    conn = sqlite3.connect(_resolve_db_file(details, 'SQLite'), timeout=config.CONNECT_TIMEOUT)
+    conn = _open_sqlite(details, False)
     try:
         # SQLite leaves foreign keys unchecked unless asked, and a child pointing at no parent would be kept. Set
         # before the transaction begins: inside one, the pragma does nothing.

@@ -73,6 +73,9 @@ pub fn access(
     request_id: &str,
     agent: &str,
 ) {
+    // A quote in a value ended its field, and what followed read as another: escaped, as gunicorn escapes it
+    let quoted = |text: &str| text.replace('"', "\\\"");
+    let (path, agent) = (quoted(path), quoted(agent));
     let now = chrono::Local::now();
     let size = if bytes == 0 {
         "-".to_string()

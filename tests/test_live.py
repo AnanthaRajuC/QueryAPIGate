@@ -9,12 +9,11 @@ import os
 import sqlite3
 import tempfile
 import time
-import types
 import unittest
 import uuid
 from unittest import mock
 
-from queryapigate import cdcsources, create_app, live
+from queryapigate import apikeys, cdcsources, create_app, live
 from queryapigate.errors import ApiError
 from tests.helpers import save_query, write_connections
 from tests.test_events_server import EventServerTestCase, Stream
@@ -114,7 +113,7 @@ class GroupKeyTests(unittest.TestCase):
 
     @staticmethod
     def caller(name='jwt:alice', claims=None, workspace='default'):
-        return types.SimpleNamespace(workspace=workspace, name=name, via=None, claims=claims)
+        return apikeys.OPEN._replace(workspace=workspace, name=name, via=None, admin=False, role=None, claims=claims)
 
     def test_the_same_caller_query_and_parameters_share_one(self):
         self.assertEqual(live.group_key(self.caller(), 'orders', {'a': '1'}),
@@ -129,6 +128,17 @@ class GroupKeyTests(unittest.TestCase):
         other = self.caller(claims={'sub': 'alice', 'tenant': 'globex', 'exp': 1})
         self.assertNotEqual(live.group_key(one, 'orders', {}), live.group_key(other, 'orders', {}))
 
+    def test_a_caller_whose_grants_changed_gets_another_group(self):
+        """The result waiting in a group was made with the grants of whoever opened it."""
+        before = self.caller()
+        for changed in ({'allowed_tables': ['orders']}, {'mask': [{'column': 'orders.email', 'action': 'mask'}]},
+                        {'connections': frozenset({'shop'})}):
+            with self.subTest(changed=changed):
+                self.assertNotEqual(live.group_key(before, 'orders', {}),
+                                    live.group_key(before._replace(**changed), 'orders', {}))
+        slower = before._replace(rate_limit=(5, 60), query_timeout=3)  # how often, not what
+        self.assertEqual(live.group_key(before, 'orders', {}), live.group_key(slower, 'orders', {}))
+
     def test_a_refreshed_token_with_the_same_claims_shares_it(self):
         one = self.caller(claims={'sub': 'alice', 'tenant': 'acme', 'iat': 1, 'exp': 2, 'jti': 'a'})
         refreshed = self.caller(claims={'sub': 'alice', 'tenant': 'acme', 'iat': 5, 'exp': 9, 'jti': 'b'})
@@ -140,8 +150,8 @@ class FlaskAppTests(unittest.TestCase):
         import threading
         built, gate = [], threading.Barrier(2)
 
-        def slow_create_app():
-            built.append(1)
+        def slow_create_app(role):
+            built.append(role)
             time.sleep(0.2)
             return object()
 
@@ -154,7 +164,7 @@ class FlaskAppTests(unittest.TestCase):
                 thread.start()
             for thread in threads:
                 thread.join()
-        self.assertEqual(len(built), 1)
+        self.assertEqual(built, ['events'])  # not `serve`: no jobs, no webhooks, from this process
         self.assertIs(apps[0], apps[1])
 
 

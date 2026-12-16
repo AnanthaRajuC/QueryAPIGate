@@ -26,7 +26,7 @@ spec:
     metadata: {{- include "queryapigate.podMetadata" (dict "root" . "component" "server") | nindent 6 }}
     spec:
       {{- include "queryapigate.podSpec" . | nindent 6 }}
-      terminationGracePeriodSeconds: 45   # the preStop pause plus gunicorn's 30 s to finish requests in flight
+      terminationGracePeriodSeconds: {{ ternary 50 45 $dataplane }}   # the preStop pause plus gunicorn's 30 s to finish requests in flight
       {{- with .Values.topologySpreadConstraints }}
       topologySpreadConstraints: {{- toYaml . | nindent 8 }}
       {{- end }}
@@ -38,8 +38,8 @@ spec:
           # Behind the data plane, on the pod's loopback: the kubelet can't reach it there, so its check runs inside
           {{- include "queryapigate.env" (dict "root" . "server" true) | nindent 10 }}
             - {name: QUERYAPIGATE_BIND, value: "127.0.0.1:5001"}
-          livenessProbe:
-            exec: {command: ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5001/health', timeout=3)"]}
+          livenessProbe:    # a connection, not a request: see below
+            exec: {command: ["python", "-c", "import socket; socket.create_connection(('127.0.0.1', 5001), 3)"]}
             periodSeconds: 30
             timeoutSeconds: 5
             failureThreshold: 3
@@ -49,15 +49,23 @@ spec:
           readinessProbe:
             httpGet: {path: /ready, port: http}
             periodSeconds: 10
+            timeoutSeconds: 5
           livenessProbe:
-            httpGet: {path: /health, port: http}
+            # A connection, not a request: /health waits for a free thread like any other call, so slow queries on
+            # every thread had a working pod killed, and its queries with it. gunicorn replaces a worker that hangs.
+            tcpSocket: {port: http}
             periodSeconds: 30
             failureThreshold: 3
           {{- end }}
           lifecycle:
             # Keep serving a few seconds after being told to stop, while the endpoint is removed everywhere -
             # otherwise a rolling update drops the requests still arriving in that moment.
+            {{- if $dataplane }}
+            # Longer than the data plane's: it forwards to this one, and reports its last runs to it, until it has gone
+            preStop: {exec: {command: ["sleep", "15"]}}
+            {{- else }}
             preStop: {exec: {command: ["sleep", "10"]}}
+            {{- end }}
           securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
           resources: {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
@@ -83,6 +91,7 @@ spec:
           readinessProbe:   # through it to Python: ready when both are
             httpGet: {path: /ready, port: http}
             periodSeconds: 10
+            timeoutSeconds: 5
           livenessProbe:    # its own: a slow Python doesn't restart it
             tcpSocket: {port: http}
             periodSeconds: 30

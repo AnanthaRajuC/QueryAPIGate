@@ -66,6 +66,12 @@ app.kubernetes.io/component: {{ .component }}
 {{- if and (eq .Values.store.type "sqlite") .Values.autoscaling.enabled -}}
 {{- fail "autoscaling needs store.type: postgres - SQLite runs one pod." -}}
 {{- end -}}
+{{- if and (eq .Values.store.type "sqlite") (or .Values.events.enabled .Values.mcp.enabled) -}}
+{{- fail "events.enabled and mcp.enabled are pods of their own, and SQLite is a file in the API server's: they would each start on an empty store. Set store.type: postgres - or run one pod, whose API server answers /events itself." -}}
+{{- end -}}
+{{- if and .Values.mcp.enabled (gt (int .Values.mcp.replicas) 1) (not (include "queryapigate.hasRedis" .)) -}}
+{{- fail "mcp.replicas above 1 needs Redis, or rate limits, max_concurrent and quotas are counted per pod: set QUERYAPIGATE_REDIS_URL in secret.values - or, if it is in your existingSecret, redis.inExistingSecret: true." -}}
+{{- end -}}
 {{- if and (gt $replicas 1) (not (include "queryapigate.hasRedis" .)) -}}
 {{- fail "More than one pod needs Redis, or rate limits, max_concurrent and quotas are counted per pod: set QUERYAPIGATE_REDIS_URL in secret.values - or, if it is in your existingSecret, redis.inExistingSecret: true." -}}
 {{- end -}}
@@ -103,7 +109,7 @@ app.kubernetes.io/component: {{ .component }}
 {{- end -}}
 {{- end -}}
 {{- /* config is plain env in the Deployment, read by anyone who can get deployments: no secrets there. */ -}}
-{{- range $name := list "QUERYAPIGATE_API_KEY" "QUERYAPIGATE_ENCRYPTION_KEY" "QUERYAPIGATE_SECRET_KEY" "QUERYAPIGATE_DATABASE_URL" "QUERYAPIGATE_DATAPLANE_SECRET" "QUERYAPIGATE_REDIS_URL" "QUERYAPIGATE_AUDIT_KEY" "QUERYAPIGATE_MASK_KEY" "QUERYAPIGATE_JWT_SECRET" "QUERYAPIGATE_SSO_CLIENT_SECRET" "OTEL_EXPORTER_OTLP_HEADERS" "OTEL_EXPORTER_OTLP_TRACES_HEADERS" "OTEL_EXPORTER_OTLP_LOGS_HEADERS" -}}
+{{- range $name := list "QUERYAPIGATE_API_KEY" "QUERYAPIGATE_ENCRYPTION_KEY" "QUERYAPIGATE_SECRET_KEY" "QUERYAPIGATE_DATABASE_URL" "QUERYAPIGATE_DATAPLANE_SECRET" "QUERYAPIGATE_REDIS_URL" "QUERYAPIGATE_AUDIT_KEY" "QUERYAPIGATE_MASK_KEY" "QUERYAPIGATE_JWT_SECRET" "QUERYAPIGATE_SSO_CLIENT_SECRET" "QUERYAPIGATE_VAULT_TOKEN" "QUERYAPIGATE_VAULT_SECRET_ID" "QUERYAPIGATE_RUN_STORE_URL" "QUERYAPIGATE_DATAPLANE_RUN_STORE_URL" "QUERYAPIGATE_CDC_SOURCES" "QUERYAPIGATE_EMBEDDING_API_KEY" "AWS_SECRET_ACCESS_KEY" "AWS_SESSION_TOKEN" "OTEL_EXPORTER_OTLP_HEADERS" "OTEL_EXPORTER_OTLP_TRACES_HEADERS" "OTEL_EXPORTER_OTLP_LOGS_HEADERS" -}}
 {{- if hasKey $.Values.config $name -}}
 {{- fail (printf "%s is a secret: put it in your existingSecret or secret.values, not config - config is plain text in the Deployment." $name) -}}
 {{- end -}}

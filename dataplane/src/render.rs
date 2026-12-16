@@ -613,18 +613,25 @@ fn json_number(text: &str) -> bool {
     i == b.len()
 }
 
-/// formats._unique(): a repeated name gets `_2`, `_3`, ...
+/// formats._unique(): a repeated name gets `_2`, `_3`, ... - the next number no column of the result has
 fn unique(names: &[&str]) -> Vec<String> {
+    let mut taken: std::collections::HashSet<String> =
+        names.iter().map(|name| name.to_string()).collect();
     let mut seen: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
     names
         .iter()
         .map(|name| {
             let count = seen.entry(name).or_insert(0);
-            *count += 1;
-            if *count == 1 {
-                name.to_string()
-            } else {
-                format!("{name}_{count}")
+            if *count == 0 {
+                *count = 1;
+                return name.to_string();
+            }
+            loop {
+                *count += 1;
+                let numbered = format!("{name}_{count}");
+                if taken.insert(numbered.clone()) {
+                    return numbered;
+                }
             }
         })
         .collect()
@@ -754,6 +761,25 @@ mod tests {
 
     /// Every value Python rendered: this renders the same body, byte for byte, or declines. Declines are counted, so
     /// a type this should render can't silently stop being served.
+    #[test]
+    fn a_repeated_name_never_takes_another_column_s() {
+        // as tests/test_outside_input.py has it for formats._unique()
+        for (names, found) in [
+            (vec!["id", "id"], vec!["id", "id_2"]),
+            (vec!["id", "id", "id_2"], vec!["id", "id_3", "id_2"]),
+            (
+                vec!["id", "id_2", "id", "id"],
+                vec!["id", "id_2", "id_3", "id_4"],
+            ),
+            (
+                vec!["id_2", "id", "id", "id_2"],
+                vec!["id_2", "id", "id_3", "id_2_2"],
+            ),
+        ] {
+            assert_eq!(unique(&names), found);
+        }
+    }
+
     #[test]
     fn renders_as_python_does_or_declines() {
         let key = b"render-vectors-key";

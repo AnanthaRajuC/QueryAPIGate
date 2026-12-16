@@ -607,9 +607,21 @@ impl App {
             );
         }
         let (parts, body) = request.into_parts();
-        let body = match body.collect().await {
-            Ok(collected) => collected.to_bytes(),
+        let body = match tokio::time::timeout(READ_BODY_FOR, body.collect()).await {
+            Ok(Ok(collected)) => collected.to_bytes(),
             Err(_) => {
+                let mut answer = forward::error_response(
+                    hyper::StatusCode::REQUEST_TIMEOUT,
+                    "The request body did not arrive in time",
+                    "invalid_body",
+                );
+                answer.headers_mut().insert(
+                    header::CONNECTION,
+                    hyper::header::HeaderValue::from_static("close"),
+                );
+                return answer;
+            }
+            Ok(Err(_)) => {
                 return forward::error_response(
                     hyper::StatusCode::BAD_REQUEST,
                     "The request body could not be read",
@@ -900,6 +912,9 @@ impl App {
             return Some(rows.clone());
         }
         let rows = Arc::new(load().await.ok()?);
+        if rows.rows.is_empty() {
+            return Some(rows); // not there: a key or a name anyone can make up, read before the caller is known
+        }
         let mut cache = self.rows.lock().expect("rows");
         if cache.len() >= MAX_PLANS {
             cache.clear();
@@ -2118,6 +2133,13 @@ fn candidate(request: &Request<Incoming>) -> bool {
 /// The largest body read before the key is checked: a `/q/` call's parameters are a few hundred bytes.
 const MAX_READ_BODY: u64 = 64 * 1024;
 
+/// How long it has to arrive: MAX_READ_BODY at a byte a minute would hold a connection for weeks.
+const READ_BODY_FOR: Duration = Duration::from_secs(30);
+
+/// The longest name looked up, in bytes as sent: no saved query has a longer one (store.py: 100 characters, each up
+/// to 12 percent-encoded).
+const MAX_NAME: usize = 1200;
+
 /// Whether a request's body is one this may read whole before the key is checked: no body, or a Content-Length of
 /// at most MAX_READ_BODY. Anything else - chunked, or larger - streams through to Python, which reads it as it would.
 fn small_body(headers: &HeaderMap) -> bool {
@@ -2134,10 +2156,21 @@ fn small_body(headers: &HeaderMap) -> bool {
     }
 }
 
+/// Whether a body may hold serde_json's own way of writing a number of any precision, an object whose one name is
+/// `$serde_json::private::Number`: it would be read as the number, where Python reads an object - and refuses it. The
+/// name can be spelt with escapes (`\u0024`), so a body escaping plain ASCII is Python's to read too.
+fn names_a_number(body: &[u8]) -> bool {
+    const NAME: &[u8] = b"$serde_json";
+    body.windows(NAME.len()).any(|w| w == NAME)
+        || body
+            .windows(5)
+            .any(|w| w.starts_with(b"\\u00") && (b'2'..=b'7').contains(&w[4]))
+}
+
 /// `/q/<name>`: the one path segment, percent-decoded as Werkzeug decodes it - or None.
 fn query_name(path: &str) -> Option<String> {
     let raw = path.strip_prefix("/q/")?;
-    if raw.is_empty() || raw.contains('/') {
+    if raw.is_empty() || raw.len() > MAX_NAME || raw.contains('/') {
         return None;
     }
     let name = percent_encoding::percent_decode_str(raw)
@@ -2220,6 +2253,13 @@ impl Call {
         // The query string: the first value of each name, as request.args.get() and .items() give
         let mut args: Vec<(String, String)> = Vec::new();
         if let Some(query) = parts.uri.query() {
+            // Text in another encoding: Python and form_urlencoded differ on what the invalid bytes become
+            if percent_encoding::percent_decode_str(query)
+                .decode_utf8()
+                .is_err()
+            {
+                return None;
+            }
             for (name, value) in form_urlencoded::parse(query.as_bytes()) {
                 if !args.iter().any(|(n, _)| *n == name) {
                     args.push((name.into_owned(), value.into_owned()));
@@ -2251,6 +2291,9 @@ impl Call {
             let is_json = mimetype == "application/json"
                 || (mimetype.starts_with("application/") && mimetype.ends_with("+json"));
             if is_json && !body.iter().all(u8::is_ascii_whitespace) {
+                if names_a_number(body) {
+                    return None;
+                }
                 match serde_json::from_slice::<Json>(body).ok()? {
                     Json::Object(map) => object = map,
                     _ => return None,
@@ -2365,6 +2408,24 @@ fn plain_seconds(text: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_body_that_may_hold_serde_json_s_own_number_is_python_s() {
+        for body in [
+            r#"{"params": {"id": {"$serde_json::private::Number": "1"}}}"#,
+            r#"{"params": {"id": {"\u0024serde_json::private::Number": "1"}}}"#,
+            r#"{"params": {"id": {"$\u0073erde_json::private::Number": "1"}}}"#,
+        ] {
+            assert!(names_a_number(body.as_bytes()), "{body}");
+        }
+        for body in [
+            "",
+            r#"{"params": {"name": "caf\u00e9 \u000a $5"}}"#,
+            r#"{"params": {"id": 12}}"#,
+        ] {
+            assert!(!names_a_number(body.as_bytes()), "{body}");
+        }
+    }
 
     #[test]
     fn a_query_name_is_one_decoded_segment() {

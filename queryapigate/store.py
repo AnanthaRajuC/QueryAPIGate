@@ -7,6 +7,7 @@ caller - resolve_saved_file()'s own docstring explains why that's now just the q
 filesystem path.
 """
 import contextlib
+import hashlib
 import json
 import logging
 import os
@@ -238,7 +239,12 @@ def refuse_store_access(details):
     database = details.get('database')
     if isinstance(database, str) and database not in ('', ':memory:'):
         path = database[len('file:'):] if database.startswith('file:') else database
-        if os.path.realpath(os.path.expanduser(path.split('?', 1)[0])) in guarded:
+        # A relative path is under QUERYAPIGATE_HOME, where the drivers look for it (runners._resolve_db_file()) -
+        # beside the store itself. Here, it used to be looked for under the folder the server was started in.
+        places = {os.path.join(str(config.home()), name)
+                  for name in (database, path, path.split('?', 1)[0], os.path.expanduser(path.split('?', 1)[0]))}
+        places |= {os.path.realpath(place) for place in (*places, os.path.abspath(path))}
+        if places & guarded or any(_same_file(place, store_file) for place in places):
             raise ApiError("A connection can't open this server's own store", 403, code='store_not_allowed')
     for entry in details.get('allowed_paths') or ():
         if isinstance(entry, str) and not entry.startswith(duckfiles.REMOTE_SCHEMES):
@@ -246,6 +252,15 @@ def refuse_store_access(details):
             if real in guarded or store_file.startswith(real.rstrip(os.sep) + os.sep):
                 raise ApiError(f"allowed_paths entry '{entry}' would let the connection read this server's own store "
                                '- allow a folder that does not contain it', 403, code='store_not_allowed')
+
+
+def _same_file(one, other):
+    """Whether two paths are one file: a hard link, or a name a case-insensitive disk reads alike, isn't a symbolic
+    link realpath() could follow."""
+    try:
+        return os.path.samefile(one, other)
+    except (OSError, ValueError):
+        return False
 
 
 def _expand_env(value):
@@ -353,12 +368,41 @@ def get_connection(connection_name):
     return secretrefs.resolve_credentials(resolved)  # a lease's user and password, when it names a source
 
 
+def database_of(connection_name):
+    """Which database a connection is - `db`, and the `jdbc_url` of a JDBC one: what sqltools.read_as() takes - without
+    its credentials, for what is checked while the server may not have them (an export saved before its secret is). None
+    when there is no such connection: the run that follows says so."""
+    workspace = scope.current()
+    row = db.connection().execute('SELECT db, details_json FROM connections WHERE workspace = ? AND name = ?',
+                                  (workspace, connection_name)).fetchone()
+    if row is None:
+        return None
+    url = json.loads(row['details_json']).get('jdbc_url')
+    try:
+        url = _expand_env(url)
+    except ApiError:  # an unset variable: read as a JDBC database that doesn't say which it is, by every rule
+        url = None
+    return {'db': row['db'], 'jdbc_url': url}
+
+
 def _is_plaintext_password(password):
     """A literal, unprotected password - not a ${VAR} reference and not already encrypted at rest. Used
     only for the startup warning and the auto-migration on start (plaintext_password_connections(),
     encrypt_plaintext_passwords_in_place()) - see mask_passwords() below for the broader "is this a real
     secret value" check used for API responses, which masks an encrypted value too."""
     return bool(password) and not _is_env_ref(password) and not _is_encrypted(password)
+
+
+def connection_stamp(details):
+    """A digest of which database get_connection()'s ``details`` reach, and as whom: it changes when the connection
+    is edited, or deleted and made again, or when an environment variable in its settings changes. What was kept or
+    approved for one database - a cached response, an agent's write - is good only while it is the same. Holds no
+    secret: a password isn't in it, nor is one in a URL or an option, nor a leased user, which changes by itself."""
+    from . import connsecrets, secretrefs
+    kept = {name: value for name, value in details.items() if name not in ('password', 'active')}
+    if secretrefs.credential_expiry(details) is not None:
+        kept.pop('user', None)
+    return hashlib.sha256(json.dumps(connsecrets.mask_details(kept), sort_keys=True, default=str).encode()).hexdigest()
 
 
 def mask_passwords(connections):

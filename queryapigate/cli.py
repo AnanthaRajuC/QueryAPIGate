@@ -73,7 +73,7 @@ def _mcp(args):
     optional `queryapigate[mcp]` extra (not a core dependency), imported lazily so `queryapigate serve`/other
     commands never need it installed."""
     try:
-        app = create_app()
+        app = create_app(role='mcp')
     except ValueError as error:
         print(f'queryapigate: {error}', file=sys.stderr)
         return 2
@@ -83,7 +83,6 @@ def _mcp(args):
         print('queryapigate: the "mcp" package is not installed - run `pip install "queryapigate[mcp]"`',
              file=sys.stderr)
         return 2
-    instances.register('mcp')  # create_app() recorded it as 'serve'
     args.port = args.port or config.mcp_port()
     logging.getLogger('queryapigate').info('Serving MCP tools for %s at http://%s:%s/mcp',
                                            config.home(), args.host, args.port)

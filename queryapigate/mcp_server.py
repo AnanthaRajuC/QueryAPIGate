@@ -17,6 +17,8 @@ truth - holds regardless of which process each server runs in.
 Every ``mcp`` package import is deferred into run()/build_server(), so this module (and its pure helpers,
 unit-tested without the optional ``queryapigate[mcp]`` extra installed) can be imported even when that
 package isn't."""
+import asyncio
+import contextvars
 import functools
 import json
 import logging
@@ -24,6 +26,7 @@ import os
 import re
 import time
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 
 from . import (
     apikeys,
@@ -125,16 +128,20 @@ def _is_runnable(data):
             or (data.get('query_type') == 'mongo' and isinstance(data.get('mongo_collection'), str)))
 
 
-def is_read_only(data):
+def is_read_only(data, connections=None):
     """Whether a saved query's own SQL is read-only - True unconditionally for a mongo find() (always
     read-only; see app.run_saved_mongo()'s own docstring). The v1 tools/list filter: only a read-only query
-    becomes an MCP tool at all."""
+    becomes an MCP tool at all. ``connections`` is store.read_connections(), for a caller asking about many."""
     if data.get('query_type') == 'mongo':
         return True
+    name = data.get('connection_name')
+    if connections is None:
+        connections = store.read_connections() if name else {}
+    read_as = sqltools.read_as(connections.get(name))
     if data.get('steps'):  # ADR 0040: every step reads
         from . import steps
-        return not any(steps.writes(step) for step in data['steps'])
-    return sqltools.is_read_only(data.get('sql_query') or '')
+        return not any(steps.writes(step, read_as.get('dialect')) for step in data['steps'])
+    return sqltools.is_read_only(data.get('sql_query') or '', **read_as)
 
 
 def input_schema(data):
@@ -175,6 +182,7 @@ def list_tools_for(permission):
     from . import resultcolumns
     tools = []
     records = resultcolumns.load_all()
+    connections = store.read_connections()
     for tool, name, data, collection, number in _saved_query_tools():
         if not _is_runnable(data):
             continue
@@ -189,7 +197,7 @@ def list_tools_for(permission):
         description = data.get('description') or name
         if on_its_way_out is not None:  # said first, where an agent choosing a tool reads
             description = f'{lifecycle.note(on_its_way_out)} {description}'
-        if is_read_only(data):
+        if is_read_only(data, connections):
             tools.append({
                 'name': tool,
                 'description': description,
@@ -758,7 +766,35 @@ def _replay(messages, receive):
     return replayed
 
 
-def gate(flask_app, inner):
+class _Threads:
+    """Where the MCP server's work runs. Everything it does waits for something - the store, Redis, a database for as
+    long as a query takes - and there is one event loop: done on it, one slow tool call held up every other client,
+    and /health. So it runs on threads, as REST's requests do: as many tool calls at once as a server process answers
+    requests (QUERYAPIGATE_THREADS), and what is quick - letting a caller in, the listings - on a few of its own, so
+    it never waits behind them. The threads are kept: each has its own connection to the store."""
+    QUICK = 4
+
+    def __init__(self):
+        self._calls = ThreadPoolExecutor(config.threads(), 'mcp-call')
+        self._quick = ThreadPoolExecutor(self.QUICK, 'mcp-quick')
+
+    async def call(self, function, *args, **kwargs):
+        return await self._run(self._calls, function, args, kwargs)
+
+    async def quick(self, function, *args, **kwargs):
+        return await self._run(self._quick, function, args, kwargs)
+
+    async def _run(self, executor, function, args, kwargs):
+        context = contextvars.copy_context()  # the caller's trace and workspace, as on the loop
+        return await asyncio.get_running_loop().run_in_executor(
+            executor, lambda: context.run(function, *args, **kwargs))
+
+    def close(self):
+        self._calls.shutdown(wait=False, cancel_futures=True)
+        self._quick.shutdown(wait=False, cancel_futures=True)
+
+
+def gate(flask_app, inner, threads):
     """The ASGI app in front of /mcp: the client's rate limit and authentication once per HTTP request, answering
     429, 401 or 403 at the HTTP level - which is where an MCP client looks for them, and an OAuth client's cue to
     sign the user in - and otherwise passing the request on with the caller in the scope's state."""
@@ -770,21 +806,22 @@ def gate(flask_app, inner):
     async def app(scope, receive, send):
         if scope['type'] != 'http':
             return await inner(scope, receive, send)
-        instances.heartbeat()
+        await threads.quick(instances.heartbeat)
         started = time.monotonic()
         headers = Headers(scope=scope)
         client_ip = scope['client'][0] if scope.get('client') else None
         from .app import new_request_id
         request_id = new_request_id(headers.get('x-request-id'))
-        verdict = governance.check_client_limit(flask_app, client_ip)
+        verdict = await threads.quick(governance.check_client_limit, flask_app, client_ip)
         if verdict is not None and not verdict.allowed:
             response = JSONResponse({'error': f'Rate limit exceeded - retry after {verdict.retry_after}s',
                                      'code': 'rate_limited', 'request_id': request_id}, status_code=429,
                                     headers={'Retry-After': str(verdict.retry_after), 'X-Request-Id': request_id})
         else:
             api_key, authorization = headers.get('x-api-key', ''), headers.get('authorization', '')
-            permission, refusal = governance.authenticate_mcp(api_key, authorization, client_ip,
-                                                              peer=scope.get(SOCKET_PEER))
+            permission, refusal = await threads.quick(
+                governance.authenticate_mcp, api_key, authorization, client_ip, peer=scope.get(SOCKET_PEER),
+                host=headers.get('host'), origin=headers.get('origin'))
             if permission is not None:
                 scope.setdefault('state', {})[PERMISSION_STATE] = permission
                 if scope.get('method') != 'POST':  # a GET's event stream, a DELETE: no body to read
@@ -810,7 +847,7 @@ def gate(flask_app, inner):
     return app
 
 
-def build_server(flask_app):
+def build_server(flask_app, threads):
     """The mcp.server.lowlevel.Server, wired to this module's helpers - low-level, not the higher-level
     FastMCP decorator API, because tool listing must be computed fresh per request (scoped to that
     request's own caller) rather than registered once at server construction time; FastMCP's @mcp.tool()
@@ -835,7 +872,7 @@ def build_server(flask_app):
                            annotations=types.ToolAnnotations(readOnlyHint=t['readOnlyHint'],
                                                              destructiveHint=t.get('destructiveHint'),
                                                              idempotentHint=t['idempotentHint']))
-                for t in list_tools_for(permission)]                          # caller sees an empty /catalog
+                for t in await threads.quick(list_tools_for, permission)]      # caller sees an empty /catalog
 
     @server.call_tool()
     async def call_tool(name, arguments):
@@ -845,8 +882,8 @@ def build_server(flask_app):
             result.pop('_status')
         else:
             request = server.request_context.request
-            result = call_as(flask_app, permission, name, arguments,
-                             headers=dict(request.headers) if request is not None else None)
+            result = await threads.call(call_as, flask_app, permission, name, arguments,
+                                        headers=dict(request.headers) if request is not None else None)
         return types.CallToolResult(content=[types.TextContent(**item) for item in result['content']],
                                     structuredContent=result.get('structuredContent'),
                                     isError=result.get('isError', False))
@@ -857,7 +894,7 @@ def build_server(flask_app):
         if permission is None:
             return []
         return [types.Resource(uri=r['uri'], name=r['name'], description=r['description'], mimeType=r['mimeType'])
-                for r in list_resources_for(permission)]
+                for r in await threads.quick(list_resources_for, permission)]
 
     @server.read_resource()
     async def read_resource(uri):
@@ -866,12 +903,22 @@ def build_server(flask_app):
         if permission is None:
             raise ValueError('Unauthorized')
         try:
-            text = read_resource_for(permission, uri)
+            text = await threads.quick(read_resource_for, permission, uri)
         except ApiError as error:
             raise ValueError(error.message) from None
         return [ReadResourceContents(content=text, mime_type='text/markdown')]
 
     return server
+
+
+class _Endpoint:
+    """An ASGI app as a route's endpoint, for every method: Starlette takes a function for a request handler."""
+
+    def __init__(self, app):
+        self._app = app
+
+    async def __call__(self, scope, receive, send):
+        await self._app(scope, receive, send)
 
 
 def build_asgi_app(flask_app):
@@ -884,36 +931,42 @@ def build_asgi_app(flask_app):
     from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
     from starlette.applications import Starlette
     from starlette.responses import JSONResponse, PlainTextResponse
-    from starlette.routing import Mount, Route
+    from starlette.routing import Route
 
     from . import __version__
 
-    server = build_server(flask_app)
+    threads = _Threads()
+    server = build_server(flask_app, threads)
     session_manager = StreamableHTTPSessionManager(app=server, stateless=True)
 
     @contextlib.asynccontextmanager
     async def lifespan(_starlette_app):
-        async with session_manager.run():
-            yield
+        try:
+            async with session_manager.run():
+                yield
+        finally:
+            threads.close()
 
     async def metrics_endpoint(request):
         if not metrics.authorized(request.headers.get('authorization'), request.scope.get(SOCKET_PEER)):
             return JSONResponse({'error': metrics.UNAUTHORIZED, 'code': 'unauthorized'}, status_code=401,
                                 headers={'WWW-Authenticate': 'Bearer realm="metrics"'})
-        return PlainTextResponse(metrics.render(flask_app.extensions.get('queryapigate_cache')),
+        return PlainTextResponse(await threads.quick(metrics.render, flask_app.extensions.get('queryapigate_cache')),
                                  media_type='text/plain; version=0.0.4; charset=utf-8')
 
     async def health(_request):
         return JSONResponse({'status': 'ok', 'version': __version__})
 
     async def ready(_request):  # readiness.py: the store this process reads keys and queries from answers
-        import anyio
-
         from . import readiness
-        status, body = await anyio.to_thread.run_sync(readiness.check)
+        status, body = await threads.quick(readiness.check)
         return JSONResponse(body, status_code=status)
 
-    routes = [Mount('/mcp', app=gate(flask_app, session_manager.handle_request)),
+    endpoint = _Endpoint(gate(flask_app, session_manager.handle_request, threads))
+    # Both spellings are the server itself, never a redirect from one to the other: its Location is an absolute URL, and
+    # behind a proxy that ends TLS and isn't in FORWARDED_ALLOW_IPS that is http:// - where a client that follows it
+    # sends its key in the clear
+    routes = [Route('/mcp', endpoint), Route('/mcp/', endpoint),
               Route('/metrics', metrics_endpoint), Route('/health', health), Route('/ready', ready)]
     if config.mcp_oauth_enabled():
         async def protected_resource(_request):

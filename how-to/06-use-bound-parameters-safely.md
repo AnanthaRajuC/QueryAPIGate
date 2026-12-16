@@ -16,10 +16,11 @@ text (the same mechanism every language's "parameterized query" refers to). It h
 surface by construction: a value can contain literally anything - quotes, semicolons, `DROP TABLE`, doesn't
 matter - because it's never parsed as SQL syntax at all.
 
-**`{name}` is substituted as text**, before the query runs - because of that, its value is restricted to
-numbers, booleans, or a string made only of letters, digits, whitespace and `. , : @ % + / -` (anything
-else, including a `--` comment sequence, is rejected outright). Use it only for what `:name` structurally
-can't express - an identifier (`ORDER BY {sort_col}`, a column or table name - never data), since a bound
+**`{name}` is substituted as text**, before the query runs - because of that, its value is restricted by where it
+stands. Outside quotes it may be a number, a boolean, a name (`price`, `shop.orders`), or a comma-separated list of
+those with `ASC`/`DESC`; inside quotes, letters, digits, whitespace and `. , : @ % + / -`. Anything else is rejected,
+unless the parameter's `enum` lists that exact text or it is its `default`. An `enum` is the better way anyway: it says
+which columns a caller may sort by. Use it only for what `:name` structurally can't express - an identifier (`ORDER BY {sort_col}`, a column or table name - never data), since a bound
 parameter can only ever stand in for a *value*, never for SQL syntax itself.
 
 **One real, verified difference worth knowing**: `{name}` text placeholders only work in a **saved**

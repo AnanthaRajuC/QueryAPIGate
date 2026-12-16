@@ -15,9 +15,11 @@ second one. A read run at once ignores it: running a read again changes nothing.
   be fixed by then (a database file that didn't exist yet, a grant since given). Keeping it replayed a stale error for
   a day (found running the merged build, 2026-12-01).
 
-A key is the caller's own (workspace, key or user): two callers never see each other's. It's kept hashed. A process
-that stops mid-write leaves its row `running`: after the lease (the query timeout and a minute) another call may take
-it over - only then, as by then the write either ran or never will.
+A key is the caller's own (workspace, key or user): two callers never see each other's - nor does a new API key given a
+deleted one's name, or the same caller once what they may read has changed (422, as for another request). It's kept
+hashed. A process that stops mid-write leaves its row `running`: after the lease (the query timeout and a minute; a day
+when there is no query timeout) another call may take it over - only then, as by then the write either ran or never
+will. A write that outlives its lease all the same keeps nothing: the row is another call's by then.
 
 An answer larger than MAX_KEPT_BYTES isn't kept: the key still stops a second write, and a retry gets
 `409 idempotency_response_not_kept`.
@@ -31,7 +33,7 @@ import time
 
 from flask import Response, g, request
 
-from . import config, db, scope
+from . import apikeys, config, db, scope
 from .errors import ApiError
 
 log = logging.getLogger('queryapigate')
@@ -43,6 +45,8 @@ MAX_KEPT_BYTES = 1024 * 1024
 _KEY_RE = re.compile(r'^[\x21-\x7e]{1,255}$')  # visible ASCII, as a structured-field string holds
 _KEPT_HEADERS = ('Content-Type', 'Content-Disposition', 'X-Page', 'X-Page-Size', 'X-Row-Count', 'X-Has-More',
                  'Location', 'Preference-Applied', 'Retry-After')  # the last three: a job's 202 (jobs.py)
+_MINE = "workspace = ? AND caller = ? AND key_hash = ? AND lease_until = ? AND status = 'running'"
+_RELEASE = f'DELETE FROM idempotency_keys WHERE {_MINE}'
 _PRUNE_EVERY = 600.0
 _last_pruned = 0.0
 
@@ -68,12 +72,15 @@ def _fingerprint(what):
     """The request a key was first used with: method, path, query string and body - and what the server made of it
     (``what``: the query and version that ran, or the statement), so the same bytes meaning another write differ."""
     args = sorted((k, v) for k, v in request.args.items(multi=True))
-    return _sha(json.dumps([request.method, request.path, args, _sha(request.get_data(cache=True)), what],
-                           sort_keys=True, default=str))
+    from . import jobs
+    caller = {name: value for name, value in jobs.identity(g.permission).items() if name != 'claims'}
+    return _sha(json.dumps([request.method, request.path, args, _sha(request.get_data(cache=True)), what, caller,
+                            apikeys.grants_digest(g.permission)], sort_keys=True, default=str))
 
 
 def _lease_seconds():
-    return (config.effective_timeout(None) or 300) + 60
+    timeout = config.effective_timeout(None)
+    return timeout + 60 if timeout else KEPT_SECONDS
 
 
 def _prune(conn, now):
@@ -103,10 +110,11 @@ def begin(caller, what):
                          (workspace, caller, key_hash))
             row = None
         if row is None:
+            lease = now + _lease_seconds()
             conn.execute('INSERT INTO idempotency_keys (workspace, caller, key_hash, fingerprint, status, created_at, '
                          "lease_until) VALUES (?, ?, ?, ?, 'running', ?, ?)",
-                         (workspace, caller, key_hash, fingerprint, now, now + _lease_seconds()))
-            g.idempotency = (workspace, caller, key_hash)
+                         (workspace, caller, key_hash, fingerprint, now, lease))
+            g.idempotency = (workspace, caller, key_hash, lease)  # the lease tells this claim from a later one
             return None
     if row['fingerprint'] != fingerprint:
         raise ApiError(f'This {HEADER} was used with another request - use a new key for a new write', 422,
@@ -131,12 +139,10 @@ def finish(response):
     claimed = g.pop('idempotency', None)
     if claimed is None:
         return
-    workspace, caller, key_hash = claimed
-    where = (workspace, caller, key_hash)
     try:
         if not 200 <= response.status_code < 300 or response.is_streamed:
             with db.transaction() as conn:
-                conn.execute('DELETE FROM idempotency_keys WHERE workspace = ? AND caller = ? AND key_hash = ?', where)
+                conn.execute(_RELEASE, claimed)
             return
         body = response.get_data()
         kept = {'status': response.status_code,
@@ -144,8 +150,7 @@ def finish(response):
                 'body': base64.b64encode(body).decode() if len(body) <= MAX_KEPT_BYTES else None}
         with db.transaction() as conn:
             conn.execute("UPDATE idempotency_keys SET status = 'done', lease_until = ?, response_json = ? "
-                         'WHERE workspace = ? AND caller = ? AND key_hash = ?',
-                         (time.time() + KEPT_SECONDS, json.dumps(kept), *where))
+                         f'WHERE {_MINE}', (time.time() + KEPT_SECONDS, json.dumps(kept), *claimed))
     except Exception:  # noqa: BLE001 - the write's answer still goes out; the key stays running until its lease ends
         log.exception('Could not keep the answer for an %s', HEADER)
 
@@ -157,6 +162,6 @@ def abandon():
         return
     try:
         with db.transaction() as conn:
-            conn.execute('DELETE FROM idempotency_keys WHERE workspace = ? AND caller = ? AND key_hash = ?', claimed)
+            conn.execute(_RELEASE, claimed)
     except Exception:  # noqa: BLE001 - its lease ends it
         log.exception('Could not release an %s', HEADER)

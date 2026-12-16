@@ -24,7 +24,9 @@ PostgreSQL ``"Customer"``) two tables differing only in case are one grant.
 
 A table-valued function names no table, so one that reads data - DuckDB's ``read_parquet(...)``, ``read_csv(...)``,
 ``glob(...)``, a ClickHouse ``url(...)`` - is refused outright for a table-restricted key; only pure generators
-(``range``, ``numbers``, ``generate_series``, ``unnest``) pass.
+(``range``, ``numbers``, ``generate_series``, ``unnest``) pass. So is an ordinary function that reads a table or a file
+named by its arguments (``_READERS``): PostgreSQL's ``table_to_xml('secret')``, ClickHouse's ``joinGet``, MySQL's
+``LOAD_FILE``. A function someone created in the database is not known here, and reads whatever it was written to.
 """
 import functools
 
@@ -71,7 +73,10 @@ def _extract_tables(sql, dialect, default_catalog, default_schema):
         except Exception:
             raise ApiError('This query could not be analyzed to enforce its table access restrictions', 403,
                            code='table_check_failed') from None
-    text = sqltools.substitute_placeholders(sql, dialect)
+    text = sqltools.checkable(sql, dialect)
+    if text is None:
+        raise ApiError('This query names something in U&"..." escapes, which can\'t be analyzed to enforce its table '
+                       'access restrictions', 403, code='table_check_failed')
     parsed = parse(text)
     if isinstance(parsed, exp.Command) and sqltools.first_keyword(text, dialect) == 'explain':
         explained = sqltools.explained_statement(text, dialect)
@@ -82,6 +87,10 @@ def _extract_tables(sql, dialect, default_catalog, default_schema):
         raise ApiError("This API key may only query its allowed tables - this kind of statement doesn't name the "
                        "tables it reads in a way that can be checked, so it isn't allowed", 403,
                        code='table_check_failed')
+    reader = reads_elsewhere(parsed)
+    if reader:
+        raise ApiError(f'This API key may only query its allowed tables - {reader}() reads what its arguments name, '
+                       "which the allow-list can't see, so it isn't allowed", 403, code='table_not_allowed')
     for source in [*parsed.find_all(exp.Table), *parsed.find_all(exp.Lateral)]:
         function = source.this
         if isinstance(function, exp.Func) and not _is_generator(function):
@@ -118,6 +127,30 @@ def qualify_grant(name, default_catalog, default_schema, dialect='trino'):
     return '.'.join(parts[-3:])
 
 
+# Functions, not table functions, that read a table, a query's result or a file their arguments name - in the databases
+# allowed_tables works on. By prefix where a family shares one.
+_READERS = {'query_to_xml', 'query_to_xmlschema', 'query_to_xml_and_xmlschema', 'table_to_xml', 'table_to_xmlschema',
+            'table_to_xml_and_xmlschema', 'schema_to_xml', 'schema_to_xmlschema', 'schema_to_xml_and_xmlschema',
+            'database_to_xml', 'database_to_xmlschema', 'database_to_xml_and_xmlschema', 'cursor_to_xml',
+            'cursor_to_xmlschema', 'ts_stat', 'ts_rewrite', 'loread', 'lo_get', 'lo_export', 'lo_import',  # PostgreSQL
+            'load_file',  # MySQL
+            'file', 'hascolumnintable', 'catboostevaluate',  # ClickHouse
+            'query', 'query_table', 'read_text', 'read_blob',  # DuckDB
+            'readfile', 'writefile', 'load_extension', 'edit', 'fts3_tokenizer'}  # SQLite
+_READER_PREFIXES = ('dblink', 'pg_read_', 'pg_ls_', 'pg_stat_file', 'pg_logical_', 'joinget', 'dictget', 'dicthas',
+                    'dictisin')
+
+
+def reads_elsewhere(parsed):
+    """The name of a function in a parsed statement that reads what its arguments name (_READERS), or None."""
+    from sqlglot import exp
+    for function in parsed.find_all(exp.Func):
+        name = (function.name if isinstance(function, exp.Anonymous) else function.sql_name()).lower()
+        if name in _READERS or name.startswith(_READER_PREFIXES):
+            return name
+    return None
+
+
 def real_tables(parsed, qualify):
     """The tables a parsed statement names that aren't references to one of its CTEs, each as ``qualify(table node)``
     returns it - the scoping walk extract_tables() checks with, for a caller that wants the names its own way
@@ -148,6 +181,13 @@ def _real_tables(node, visible, qualify):
                              and not node.args.get('catalog')):
             return set()
         return {qualify(node)} | _children(node, visible, qualify)
+    if isinstance(node, exp.In):  # SQLite and ClickHouse: `id IN secret` reads that table; sqlglot sees a column
+        field = node.args.get('field')
+        if isinstance(field, exp.Identifier):  # as the oldest sqlglot supported gives it
+            field = exp.Column(this=field.copy())
+        if isinstance(field, exp.Column) and isinstance(field.this, exp.Identifier):
+            named = exp.Table(this=field.this, db=field.args.get('table'), catalog=field.args.get('db'))
+            return _real_tables(named, visible, qualify) | _children(node, visible, qualify, skip=node.args['field'])
     found = set()
     with_ = sqltools.sqlglot_arg(node, 'with') if isinstance(node, exp.Expression) else None
     if isinstance(with_, exp.With):

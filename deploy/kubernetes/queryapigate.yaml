@@ -34,7 +34,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: queryapigate
-          image: ghcr.io/anantharajuc/queryapigate:0.60.0
+          image: ghcr.io/anantharajuc/queryapigate:0.61.0
           ports: [{name: http, containerPort: 5000}]
           envFrom: [{secretRef: {name: queryapigate}}]
           env:
@@ -42,8 +42,11 @@ spec:
           readinessProbe:
             httpGet: {path: /ready, port: http}
             periodSeconds: 10
+            timeoutSeconds: 5
           livenessProbe:
-            httpGet: {path: /health, port: http}
+            # A connection, not a request: /health waits for a free thread like any other call, so slow queries on
+            # every thread had a working pod killed, and its queries with it. gunicorn replaces a worker that hangs.
+            tcpSocket: {port: http}
             periodSeconds: 30
             failureThreshold: 3
           lifecycle:
@@ -99,6 +102,7 @@ spec:
     spec:
       enableServiceLinks: false
       automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 45
       securityContext:   # the image writes only to /data and /tmp - kept in step with the Helm chart's defaults
         runAsNonRoot: true
         runAsUser: 1000
@@ -107,7 +111,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: events
-          image: ghcr.io/anantharajuc/queryapigate:0.60.0
+          image: ghcr.io/anantharajuc/queryapigate:0.61.0
           command: ["queryapigate", "events", "--host", "0.0.0.0", "--port", "5002"]
           ports: [{name: http, containerPort: 5002}]
           envFrom: [{secretRef: {name: queryapigate}}]
@@ -116,10 +120,14 @@ spec:
           readinessProbe:
             httpGet: {path: /ready, port: http}
             periodSeconds: 10
+            timeoutSeconds: 5
           livenessProbe:
             httpGet: {path: /health, port: http}
             periodSeconds: 30
+            timeoutSeconds: 5
             failureThreshold: 3
+          lifecycle:
+            preStop: {exec: {command: ["sleep", "10"]}}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -142,7 +150,8 @@ spec:
   selector: {app: queryapigate-events}
   ports: [{name: http, port: 80, targetPort: http}]
 ---
-# One host for both: /events to the events server, the rest to the instances. ingress-nginx shown; with another
+# One host for both: /events and /live to the events server, the rest to the instances. Each workspace but `default` has
+# its own: add a pair of rules, /w/<workspace>/events and /w/<workspace>/live, or the instances answer those. ingress-nginx shown; with another
 # controller, keep the two rules and switch off response buffering for /events.
 apiVersion: networking.k8s.io/v1
 kind: Ingress

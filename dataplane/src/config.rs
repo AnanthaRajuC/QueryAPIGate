@@ -1,5 +1,6 @@
 //! The data plane's settings, from the environment - the same one the Python server reads.
 
+use std::collections::HashMap;
 use std::net::SocketAddr;
 
 use hyper::Uri;
@@ -19,15 +20,65 @@ pub struct Config {
     pub threads: usize,
 }
 
-impl Config {
-    pub fn from_env() -> Result<Config, String> {
-        Self::from(|name| {
-            std::env::var(name)
-                .ok()
-                .filter(|value| !value.trim().is_empty())
-        })
+/// The settings that are secrets (config.SECRET_SETTINGS): each can be given as a file, `NAME_FILE`, as to the Python
+/// server - those the data plane reads.
+const SECRET_SETTINGS: [&str; 8] = [
+    "QUERYAPIGATE_API_KEY",
+    "QUERYAPIGATE_ENCRYPTION_KEY",
+    "QUERYAPIGATE_SECRET_KEY",
+    "QUERYAPIGATE_DATABASE_URL",
+    "QUERYAPIGATE_REDIS_URL",
+    "QUERYAPIGATE_MASK_KEY",
+    "QUERYAPIGATE_RUN_STORE_URL",
+    "QUERYAPIGATE_DATAPLANE_SECRET",
+];
+
+/// The server's settings: the environment, and what each `NAME_FILE` holds. Not reading the files left this process
+/// with other settings than Python's - without QUERYAPIGATE_MASK_KEY_FILE's key, a hash mask gave another hash.
+#[derive(Clone, Default)]
+pub struct Env {
+    files: HashMap<&'static str, String>,
+}
+
+impl Env {
+    /// Reads each `NAME_FILE` that is set, once. Both set, or a file it can't read, is refused - as Python refuses it.
+    pub fn load(env: impl Fn(&str) -> Option<String>) -> Result<Env, String> {
+        let mut files = HashMap::new();
+        for name in SECRET_SETTINGS {
+            let Some(path) = env(&format!("{name}_FILE"))
+                .map(|path| path.trim().to_string())
+                .filter(|path| !path.is_empty())
+            else {
+                continue;
+            };
+            if env(name).is_some_and(|value| !value.trim().is_empty()) {
+                return Err(format!("{name} and {name}_FILE are both set - set one"));
+            }
+            let text = std::fs::read_to_string(&path)
+                .map_err(|error| format!("{name}_FILE: {path} could not be read: {error}"))?;
+            let value = text
+                .strip_suffix("\r\n")
+                .or_else(|| text.strip_suffix('\n'))
+                .unwrap_or(&text);
+            if value.trim().is_empty() {
+                return Err(format!("{name}_FILE: {path} is empty"));
+            }
+            files.insert(name, value.to_string());
+        }
+        Ok(Env { files })
     }
 
+    /// A setting's value - None when it isn't set, or is blank.
+    pub fn get(&self, name: &str) -> Option<String> {
+        self.files
+            .get(name)
+            .cloned()
+            .or_else(|| std::env::var(name).ok())
+            .filter(|value| !value.trim().is_empty())
+    }
+}
+
+impl Config {
     pub fn from(get: impl Fn(&str) -> Option<String>) -> Result<Config, String> {
         let listen =
             get("QUERYAPIGATE_DATAPLANE_LISTEN").unwrap_or_else(|| "127.0.0.1:5000".into());
@@ -137,5 +188,27 @@ mod tests {
                 .threads,
             4
         );
+    }
+
+    #[test]
+    fn a_secret_is_read_from_its_file_as_python_reads_it() {
+        let path = std::env::temp_dir().join(format!("qag-secret-{}", std::process::id()));
+        let file = path.to_str().unwrap().to_string();
+        let given = |name: &str| (name == "QUERYAPIGATE_MASK_KEY_FILE").then(|| file.clone());
+        for (text, value) in [("key \n", "key "), ("key\r\n", "key"), ("a\nb", "a\nb")] {
+            std::fs::write(&path, text).unwrap();
+            let env = Env::load(given).unwrap();
+            assert_eq!(env.get("QUERYAPIGATE_MASK_KEY").as_deref(), Some(value));
+        }
+        std::fs::write(&path, " \n").unwrap();
+        assert!(Env::load(given).is_err());
+        std::fs::write(&path, "key").unwrap();
+        let both = |name: &str| match name {
+            "QUERYAPIGATE_MASK_KEY" => Some("another".to_string()),
+            _ => given(name),
+        };
+        assert!(Env::load(both).is_err());
+        std::fs::remove_file(&path).unwrap();
+        assert!(Env::load(given).is_err());
     }
 }

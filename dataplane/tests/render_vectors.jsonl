@@ -146,7 +146,7 @@
 {"dialect":"postgres","sql":"SELECT 0.00000012::numeric AS v","actions":["mask"],"columns":[["v","NUMERIC"]],"hex":[["302e3030303030303132"]],"rust_error":null,"expected":"[{\"v\":null}]\n"}
 {"dialect":"postgres","sql":"SELECT 0.00000012::numeric AS v","actions":["hash"],"columns":[["v","NUMERIC"]],"hex":[["302e3030303030303132"]],"rust_error":null,"expected":"[{\"v\":\"1a993e3a4611ac71\"}]\n"}
 {"dialect":"postgres","sql":"SELECT 0.00000012::numeric AS v","actions":["keep"],"columns":[["v","NUMERIC"]],"hex":[["302e3030303030303132"]],"rust_error":null,"expected":"[{\"v\":1.2E-7}]\n"}
-{"dialect":"postgres","sql":"SELECT 1 AS a, 2 AS a, 3 AS a_2","actions":null,"columns":[["a","INT4"],["a","INT4"],["a_2","INT4"]],"hex":[["31","32","33"]],"rust_error":null,"expected":"[{\"a\":1,\"a_2\":3}]\n"}
+{"dialect":"postgres","sql":"SELECT 1 AS a, 2 AS a, 3 AS a_2","actions":null,"columns":[["a","INT4"],["a","INT4"],["a_2","INT4"]],"hex":[["31","32","33"]],"rust_error":null,"expected":"[{\"a\":1,\"a_3\":2,\"a_2\":3}]\n"}
 {"dialect":"postgres","sql":"SELECT 1 AS \"x y\", 'é' AS \"é\"","actions":null,"columns":[["x y","INT4"],["é","TEXT"]],"hex":[["31","c3a9"]],"rust_error":null,"expected":"[{\"x y\":1,\"\\u00e9\":\"\\u00e9\"}]\n"}
 {"dialect":"postgres","sql":"SELECT 1 AS a, 2 AS b","actions":null,"columns":[["a","INT4"],["b","INT4"]],"hex":[["31","32"]],"rust_error":null,"expected":"[{\"a\":1,\"b\":2}]\n"}
 {"dialect":"postgres","sql":"SELECT 'jane@example.com'::text AS e, 7 AS n","actions":["drop",null],"columns":[["e","TEXT"],["n","INT4"]],"hex":[["6a616e65406578616d706c652e636f6d","37"]],"rust_error":null,"expected":"[{\"n\":7}]\n"}
@@ -224,7 +224,7 @@
 {"dialect":"mysql","sql":"SELECT CAST(0.0000001 AS DECIMAL(10,7)) AS v","actions":["mask"],"columns":[["v","DECIMAL"]],"hex":[["302e30303030303031"]],"rust_error":null,"expected":"[{\"v\":null}]\n"}
 {"dialect":"mysql","sql":"SELECT CAST(0.0000001 AS DECIMAL(10,7)) AS v","actions":["hash"],"columns":[["v","DECIMAL"]],"hex":[["302e30303030303031"]],"rust_error":null,"expected":"[{\"v\":\"483760dbb94474f8\"}]\n"}
 {"dialect":"mysql","sql":"SELECT CAST(0.0000001 AS DECIMAL(10,7)) AS v","actions":["keep"],"columns":[["v","DECIMAL"]],"hex":[["302e30303030303031"]],"rust_error":null,"expected":"[{\"v\":1E-7}]\n"}
-{"dialect":"mysql","sql":"SELECT 1 AS a, 2 AS a, 3 AS a_2","actions":null,"columns":[["a","BIGINT"],["a","BIGINT"],["a_2","BIGINT"]],"hex":[["31","32","33"]],"rust_error":null,"expected":"[{\"a\":1,\"a_2\":3}]\n"}
+{"dialect":"mysql","sql":"SELECT 1 AS a, 2 AS a, 3 AS a_2","actions":null,"columns":[["a","BIGINT"],["a","BIGINT"],["a_2","BIGINT"]],"hex":[["31","32","33"]],"rust_error":null,"expected":"[{\"a\":1,\"a_3\":2,\"a_2\":3}]\n"}
 {"dialect":"mysql","sql":"SELECT 1 AS `x y`","actions":null,"columns":[["x y","BIGINT"]],"hex":[["31"]],"rust_error":null,"expected":"[{\"x y\":1}]\n"}
 {"dialect":"mysql","sql":"SELECT 'jane@example.com' AS e, 7 AS n","actions":["drop",null],"columns":[["e","VARCHAR"],["n","BIGINT"]],"hex":[["6a616e65406578616d706c652e636f6d","37"]],"rust_error":null,"expected":"[{\"n\":7}]\n"}
 {"dialect":"mysql","sql":"SELECT b1 AS v FROM render_bits ORDER BY id","actions":null,"columns":[["v","BIT"]],"hex":[["01"],["00"],[null],["01"]],"rust_error":null,"expected":"[{\"v\":1},{\"v\":0},{\"v\":null},{\"v\":1}]\n"}
@@ -314,7 +314,7 @@
 {"dialect":"mysql","sql":"SELECT CAST(0.0000001 AS DECIMAL(10,7)) AS v","actions":["mask"],"columns":[["v","DECIMAL"]],"hex":[["302e30303030303031"]],"rust_error":null,"expected":"[{\"v\":null}]\n"}
 {"dialect":"mysql","sql":"SELECT CAST(0.0000001 AS DECIMAL(10,7)) AS v","actions":["hash"],"columns":[["v","DECIMAL"]],"hex":[["302e30303030303031"]],"rust_error":null,"expected":"[{\"v\":\"483760dbb94474f8\"}]\n"}
 {"dialect":"mysql","sql":"SELECT CAST(0.0000001 AS DECIMAL(10,7)) AS v","actions":["keep"],"columns":[["v","DECIMAL"]],"hex":[["302e30303030303031"]],"rust_error":null,"expected":"[{\"v\":1E-7}]\n"}
-{"dialect":"mysql","sql":"SELECT 1 AS a, 2 AS a, 3 AS a_2","actions":null,"columns":[["a","INT"],["a","INT"],["a_2","INT"]],"hex":[["31","32","33"]],"rust_error":null,"expected":"[{\"a\":1,\"a_2\":3}]\n"}
+{"dialect":"mysql","sql":"SELECT 1 AS a, 2 AS a, 3 AS a_2","actions":null,"columns":[["a","INT"],["a","INT"],["a_2","INT"]],"hex":[["31","32","33"]],"rust_error":null,"expected":"[{\"a\":1,\"a_3\":2,\"a_2\":3}]\n"}
 {"dialect":"mysql","sql":"SELECT 1 AS `x y`","actions":null,"columns":[["x y","INT"]],"hex":[["31"]],"rust_error":null,"expected":"[{\"x y\":1}]\n"}
 {"dialect":"mysql","sql":"SELECT 'jane@example.com' AS e, 7 AS n","actions":["drop",null],"columns":[["e","VARCHAR"],["n","INT"]],"hex":[["6a616e65406578616d706c652e636f6d","37"]],"rust_error":null,"expected":"[{\"n\":7}]\n"}
 {"dialect":"mysql","sql":"SELECT b1 AS v FROM render_bits ORDER BY id","actions":null,"columns":[["v","BIT"]],"hex":[["01"],["00"],[null],["01"]],"rust_error":null,"expected":"[{\"v\":1},{\"v\":0},{\"v\":null},{\"v\":1}]\n"}
