@@ -122,6 +122,9 @@ without it.
 - **`{name}` placeholders outside quotes** take a number, a name, or a comma-separated list of names with `ASC`, `DESC`
   and `NULLS FIRST`/`LAST`. An expression is refused unless the parameter's `enum` lists it or it is the `default`. Add
   the texts you allow to an `enum`.
+- **On DuckDB**, a statement is refused (`400 sql_unreadable`) with a non-breaking or other Unicode space outside quotes,
+  a name in backticks that holds more than letters, digits, spaces and dots, or an `E'...'` string continued in a second
+  pair of quotes: DuckDB 2.0 has a parser of its own, and reads the last two otherwise than 1.x.
 - **Two columns of one name** beside a third called `name_2` came out as one: `a, a, a_2` lost a value. The repeated one
   now takes the next free number, `a_3`.
 - **Helm:** `events.enabled` or `mcp.enabled` with the SQLite store is refused - those pods started on an empty store of

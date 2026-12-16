@@ -110,9 +110,9 @@ class RequestTests(unittest.TestCase):
             self.skipTest('the store is a file only with SQLite')
         backup = os.path.join(self.home, 'backup.db')
         open(backup, 'w').close()
-        os.chmod(backup, 0o640)
+        os.chmod(backup, 0o700)
         self.assertGreater(db.backup_sqlite(backup), 0)
-        self.assertEqual(stat.S_IMODE(os.stat(backup).st_mode), 0o640)
+        self.assertEqual(stat.S_IMODE(os.stat(backup).st_mode), 0o700)
 
 
 class MongoOverMcpTests(McpTestCase):

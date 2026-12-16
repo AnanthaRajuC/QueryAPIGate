@@ -24,6 +24,7 @@ What differs, and where:
 ``\\'``              an escaped quote on MySQL, ClickHouse and Snowflake, and in PostgreSQL's and DuckDB's ``E'...'``
 ``$$ $$``           a string on PostgreSQL, DuckDB, H2, Snowflake and ClickHouse, with a tag between the dollars on some
 ``[ ]``             a quoted name on SQLite and SQL Server
+```` ` ` ````         a quoted name on MySQL, ClickHouse, SQLite and H2, and on DuckDB from 2.0
 ``q'[ ]'``          a string on Oracle
 ==================  ==================================================================================================
 """
@@ -77,7 +78,7 @@ PATTERNS = {
     'clickhouse': '|'.join((_ESCAPED_STRING, _ESCAPED_NAME, _ESCAPED_BACKTICK, _LINE, r'\#[ !][^\n]*+', _BLOCK,
                             _HEREDOC)),
     'postgres': '|'.join((_PG_E_STRING, _STRING, _NAME, _LINE_CR, _NESTED_BLOCK, _PG_DOLLAR)),
-    'duckdb': '|'.join((_PG_E_STRING, _STRING, _NAME, _LINE_CR, _BLOCK, _PG_DOLLAR)),
+    'duckdb': '|'.join((_PG_E_STRING, _STRING, _NAME, _BACKTICK, _LINE_CR, _BLOCK, _PG_DOLLAR)),
     'sqlite': '|'.join((_STRING, _NAME, _BACKTICK, _BRACKET, _LINE, _BLOCK)),
     'trino': '|'.join((_STRING, _NAME, _LINE_CR, _BLOCK)),
     'h2': '|'.join((_STRING, _NAME, _BACKTICK, _LINE, r'//[^\n]*+', _BLOCK, _DOLLAR)),
@@ -140,6 +141,25 @@ _LONE_CR_RE = re.compile(r'\r(?!\n|\Z)')
 _HINT_QUOTE_RE = re.compile(r'/\*\+[^`\'"]*+[`\'"]')
 
 
+# DuckDB takes these for a space, so an E'...' or a $$ after one opens a string there; PostgreSQL takes them for letters
+_UNICODE_SPACE = '\x85\xa0\u1680\u180e\u2000-\u200f\u2028-\u202f\u205f-\u206f\u3000\ufeff'
+_UNICODE_SPACE_RE = re.compile(f'[{_UNICODE_SPACE}]')
+_DOLLAR_TAG_RE = re.compile(r'\$[^$]*+\$')
+_ONE_E_STRING_RE = re.compile(rf'[eE]{_ESCAPED_STRING}', re.S)
+_PLAIN_BACKTICK_RE = re.compile(r'`[\w .]++`')
+
+
+def _duckdb_varies(text):
+    """Why DuckDB's versions don't agree where this string or name ends, or None. 2.0 has a parser of its own."""
+    if text[0] == '`' and not _PLAIN_BACKTICK_RE.fullmatch(text):
+        return 'a name in backticks has more in it than letters, digits, spaces and dots - quote it with "'
+    if text[0] in 'eE' and not _ONE_E_STRING_RE.fullmatch(text):
+        return "an E'...' string goes on in a second pair of quotes"
+    if text[0] == '$' and _UNICODE_SPACE_RE.search(_DOLLAR_TAG_RE.match(text).group(0)):
+        return 'a $...$ quote has a Unicode space in it'
+    return None
+
+
 def _nests_well(comment):
     """Whether every comment inside this one is closed, none deeper than is read."""
     depth = 0
@@ -170,7 +190,11 @@ def unreadable(sql, dialect):
                 return 'its comments are nested too deeply'
         elif is_comment(text) and _LONE_CR_RE.search(text):
             return 'a comment contains a carriage return that ends no line'
+        elif dialect == 'duckdb' and (reason := _duckdb_varies(text)):
+            return reason
     rest = masked(sql, dialect)
+    if dialect == 'duckdb' and _UNICODE_SPACE_RE.search(rest):
+        return 'it contains a non-breaking or other Unicode space outside quotes - use an ordinary one'
     if _CONTROL_RE.search(rest):
         return 'it contains a control character outside a string'
     if dialect in ('h2', 'snowflake') and re.search(r'[\x80-\U0010ffff]\$', sql):
@@ -208,6 +232,8 @@ def plain(sql, dialect):
             pieces.append('\n' if '\n' in text else ' ')
         elif text[0] in 'eE$':
             pieces.append("'x'")
+        elif text[0] == '`' and dialect == 'duckdb':  # plain inside: _duckdb_varies()
+            pieces.append(f'"{text[1:-1]}"')
         else:
             pieces.append(text)
         position = match.end()

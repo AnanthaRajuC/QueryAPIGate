@@ -32,6 +32,13 @@ HIDDEN = [
     ('duckdb', f"SELECT 'x' || E'\\'' ; {GONE} --'"),
     ('duckdb', f"SELECT 'x' || $$'$$ ; {GONE} --'"),
     ('duckdb', f"SELECT 1 /* /* */ ' */ ; {GONE} --'"),
+    # DuckDB 2.0's own parser: names in backticks, and no escapes where an E'...' goes on
+    ('duckdb', f"SELECT 1 `'`; {GONE} --'"),
+    ('duckdb', f"SELECT 'x' || E'a'\n'\\' ; {GONE} --'"),
+    ('duckdb', f"SELECT 'x' || E'a' --\n'\\' ; {GONE} --'"),
+    # ... and, in every version, spaces that are letters to PostgreSQL
+    *(('duckdb', f"SELECT 'x' ||{space}{opened} ; {GONE} --'")
+      for space in '\xa0\u2003\u200b\u202f\u205f\u3000\ufeff' for opened in ("E'\\''", "$$'$$")),
     ('mysql', f"SELECT 1 #'\n; {GONE} #'"),
     ('mysql', f'SELECT 1 --1 ; {GONE}'),
     ('mysql', f'SELECT 1 /*! ; {GONE} */'),
@@ -62,7 +69,9 @@ ORDINARY = {
     'mysql': ["SELECT 'it\\'s; DELETE'", 'SELECT "a;b"', 'SELECT `a;b` FROM orders', 'SELECT 1 # a; comment',
               'SELECT 1 -- a; comment', 'SELECT 5--3', 'SELECT /*+ MAX_EXECUTION_TIME(100) */ 1', 'SELECT 1 /* ok; */',
               'SHOW TABLES', 'DESCRIBE orders', "SELECT doc->'$.a' FROM orders"],
-    'duckdb': ['SELECT $$a; b$$', "SELECT [1, 2, 3][1], {'a': 1}", "SELECT E'\\'; x'", 'FROM orders SELECT id'],
+    'duckdb': ['SELECT $$a; b$$', "SELECT [1, 2, 3][1], {'a': 1}", "SELECT E'\\'; x'", 'FROM orders SELECT id',
+               'SELECT id AS `a b` FROM orders', "SELECT 'a\xa0b' AS \"c\u3000d\"", "SELECT 'a'\n'b'",
+               'SELECT $$a\xa0b$$ -- c\xa0d'],
     'sqlite': ['SELECT [a;b], `c;d`, "e;f" FROM orders', "SELECT 'it''s'", 'SELECT 1 -- x; y'],
     'clickhouse': ["SELECT 'it\\'s; x'", 'SELECT `a;b` FROM orders', 'SELECT 1 -- a; b', "SELECT map('a', 1)['a']",
                    'SELECT * FROM orders FORMAT JSON'],
@@ -160,6 +169,10 @@ class TableReadingTests(unittest.TestCase):
             with self.subTest(dialect=dialect, sql=sql):
                 self.refused(sql, dialect)
 
+    def test_a_duckdb_name_in_backticks_is_a_table(self):
+        self.refused('SELECT id FROM `secret`', 'duckdb')
+        sqltools.validate_sql('SELECT id FROM `orders`', 'duckdb', allow_writes=False, allowed_tables=['orders'])
+
     def test_a_function_that_reads_a_table_named_in_text_is_refused(self):
         for dialect, sql in (
                 ('postgres', "SELECT table_to_xml('secret', true, false, '')"),
@@ -252,7 +265,8 @@ HIT = 'INSERT INTO queryapigate_hits VALUES (1)'
 PIECES = ["'", "'", "'", '"', '"', '`', '\\', '\\\\', "''", '""', "E'", "e'", "U&'", "N'", '$$', '$$', '$a$', '$b$',
           '$1', '$', '/*', '/*', '*/', '*/', '/', '*', '--', '--', '-- ', '-', '#', '# ', '#!', '//', '\n', '\n', '\r',
           '\r\n', '\t', '\f', '\v', ' ', ' ', '|| ', 'AS x', '1', ',', '(', ')', '[', ']', "q'[", "]'", '{', '}', 'é',
-          '\u20ac', '\xa0', f'; {HIT}; SELECT 1 ', f'; {HIT}; SELECT 1 ', f'; {HIT}; -- ', f'; {HIT} ', f' {HIT} ',
+          '\u20ac', '\xa0', '\u3000', '\ufeff', '`', "E'a'\n'", "\\' ",
+          f'; {HIT}; SELECT 1 ', f'; {HIT}; SELECT 1 ', f'; {HIT}; -- ', f'; {HIT} ', f' {HIT} ',
           '/*+', '+', "\\'", '\\"', "'a'", '$$a$$', "E'\\''", '/**/', '%', '?']
 
 

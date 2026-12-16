@@ -140,6 +140,14 @@ class ObjectStorageTests(unittest.TestCase):
             with self.subTest(sql=sql):
                 self.check(sql, args)
 
+    def test_a_duckdb_that_describes_a_statement_otherwise_is_refused(self):
+        """2.0 changed how, and the paths it named went unseen."""
+        def parse(text):
+            return [{'node': {'from_table': {'type': 'TABLE_FUNCTION', 'function': {'function_name': 'read_text'}}}}]
+        with self.assertRaises(ApiError) as caught:
+            duckfiles._require_readable(parse)
+        self.assertEqual(caught.exception.code, 'path_not_allowed')
+
     def test_only_a_connection_with_an_object_storage_folder_is_asked(self):
         import duckdb
         for allowed, asked in ((['/tmp/'], False), (['s3://b/pub/'], True), (['gs://b/'], True), ([], False)):

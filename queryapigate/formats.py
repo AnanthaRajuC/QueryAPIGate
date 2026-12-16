@@ -93,7 +93,7 @@ def _unique(names):
 
 
 # What XML 1.0 has no way to write, escaped or not: a document holding one is refused whole by its reader
-_NOT_XML_RE = re.compile('[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]')
+_NOT_XML_RE = re.compile('[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]')
 
 
 def _cell(value):

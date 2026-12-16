@@ -343,6 +343,10 @@ _PLAIN = frozenset({'||', 'concat', 'concat_ws', 'list_value', 'array_value', 's
                     'date_trunc', 'year', 'month', 'day', 'lpad', 'lower', 'upper', 'to_days', 'to_months', 'to_hours'})
 _FILE_FUNCTION_RE = re.compile(r'\b(?:read_\w+|parquet_\w+|\w+_scan|glob|sniff_csv|query|query_table|json_execute\w*'
                                r'|from_substrait\w*)\s*\(', re.I)
+# What the check below must refuse, or it can't read what this DuckDB's parser gives: 2.0 changed the shape of it
+_KNOWN_REROUTES = ("SELECT * FROM read_text('s3://b/x?y')", "SELECT * FROM 's3://b/x?y'",
+                   "SELECT * FROM read_text(['s3://b/a', 's3://b/' || lower('x?y')])",
+                   "SELECT (SELECT max(content) FROM read_text('s3://b/../y'::VARCHAR))")
 _REROUTED = ("This connection reads object storage, so a path in its SQL is text and parameters joined together, with "
              "no '?' (DuckDB reads settings after one, the server to ask among them) and no '..': {}")
 
@@ -367,6 +371,19 @@ def _plain_text(value):
     return [value] if isinstance(value, str) else []
 
 
+def _arguments(function):
+    """A function's arguments in a parsed statement: `children`, and from DuckDB 2.0 each under `expression`."""
+    return [*(function.get('children') or []),
+            *(argument['expression'] for argument in function.get('arguments') or [])]
+
+
+def _constant(node):
+    """The texts a constant holds: `value`, and from DuckDB 2.0 `literal`."""
+    if 'value' not in node and 'literal' not in node:
+        _refuse("what one here says can't be told")
+    return _plain_text((node.get('value') or {}).get('value')) + _plain_text((node.get('literal') or {}).get('text'))
+
+
 def _path_parameters(tree):
     """The parameters (DuckDB's own numbers for them) a parsed statement puts in what it reads - refusing a path that
     has a `?`, or could be given one by something other than a parameter."""
@@ -379,14 +396,14 @@ def _path_parameters(tree):
             return
         kind = node.get('class')
         if kind == 'CONSTANT':
-            if any(_strays(text) for text in _plain_text((node.get('value') or {}).get('value'))):
+            if any(_strays(text) for text in _constant(node)):
                 _refuse('one here has')
         elif kind == 'PARAMETER':
             found.add(str(node.get('identifier')))
         elif kind == 'CAST':
             path(node['child'])
         elif kind == 'FUNCTION' and str(node.get('function_name')).lower() in _PLAIN:
-            path(node.get('children') or [])
+            path(_arguments(node))
         else:
             _refuse(f"{node.get('function_name') or kind or 'an expression'} isn't one of the ways to make one")
 
@@ -405,7 +422,7 @@ def _path_parameters(tree):
             if name in _RUNS_TEXT:
                 _refuse(f'{name}() runs SQL of its own')
             if not _OPENS_NOTHING_RE.fullmatch(name):
-                for argument in function.get('children') or []:
+                for argument in _arguments(function):
                     if not (argument.get('type') == 'COMPARE_EQUAL'  # an option: delim = '?', never a path
                             and (argument.get('left') or {}).get('class') == 'COLUMN_REF'):
                         path(argument)
@@ -441,6 +458,20 @@ def _checked(sql, parse):
     return frozenset()
 
 
+@functools.lru_cache(maxsize=1)
+def _require_readable(parse):
+    """Refuse every statement where the paths in known ones aren't found: a DuckDB whose parser answers in a shape that
+    _path_parameters() doesn't know would otherwise pass them all."""
+    for sql in _KNOWN_REROUTES:
+        try:
+            _path_parameters(parse(sql))
+        except ApiError:
+            continue
+        _refuse("this version of DuckDB describes a statement in a way that isn't known")
+    if _path_parameters(parse("SELECT * FROM read_text('s3://b/' || ?)")) != {'1'}:
+        _refuse("this version of DuckDB describes a statement in a way that isn't known")
+
+
 def refuse_rerouted(session, sql, args):
     """Refuse a statement that would have DuckDB ask another server than the connection's for an object - see above.
     ``sql`` and ``args`` are as DuckDB is given them. Asked of a connection that has an object storage prefix only: a
@@ -458,6 +489,7 @@ def refuse_rerouted(session, sql, args):
         answer = json.loads(conn.execute('SELECT json_serialize_sql(?::VARCHAR, skip_null := true)',
                                          [text]).fetchone()[0])
         return None if answer.get('error') else answer['statements']
+    _require_readable(_Parser(parse))
     used = _checked(sql, _Parser(parse))
     for number in used:
         value = args[int(number) - 1] if number.isdigit() and args and int(number) <= len(args) else '?'

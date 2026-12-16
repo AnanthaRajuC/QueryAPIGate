@@ -183,9 +183,11 @@ def _real_tables(node, visible, qualify):
         return {qualify(node)} | _children(node, visible, qualify)
     if isinstance(node, exp.In):  # SQLite and ClickHouse: `id IN secret` reads that table; sqlglot sees a column
         field = node.args.get('field')
+        if isinstance(field, exp.Identifier):  # as the oldest sqlglot supported gives it
+            field = exp.Column(this=field.copy())
         if isinstance(field, exp.Column) and isinstance(field.this, exp.Identifier):
             named = exp.Table(this=field.this, db=field.args.get('table'), catalog=field.args.get('db'))
-            return _real_tables(named, visible, qualify) | _children(node, visible, qualify, skip=field)
+            return _real_tables(named, visible, qualify) | _children(node, visible, qualify, skip=node.args['field'])
     found = set()
     with_ = sqltools.sqlglot_arg(node, 'with') if isinstance(node, exp.Expression) else None
     if isinstance(with_, exp.With):
