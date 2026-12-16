@@ -85,6 +85,8 @@ schema change, so back it up first
 
 Found by an outside review and an audit of the whole project on 2026-12-16. Every one is fixed with a test that fails
 without it.
+The statement-reading flaw - a read-only key reaching past its grants - is published as
+[GHSA-p73j-4h5j-63wr](https://github.com/AnanthaRajuC/QueryAPIGate/security/advisories/GHSA-p73j-4h5j-63wr) (CVSS 8.8).
 
 - **A read-only key could run a second statement, or a write.** The check on a statement read its strings and comments
   by one set of rules, and databases differ. Each database now has its own rules, checked against real servers in CI,
