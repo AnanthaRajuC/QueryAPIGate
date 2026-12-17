@@ -62,7 +62,7 @@ class ExtractTablesTests(unittest.TestCase):
         # Found by differential fuzzing, 2026-10-26: CTE names were matched case-insensitively, but PostgreSQL's
         # "Customer" (an ORM's quoted table name) is not the CTE customer - so a key allowed only orders read it
         # through `WITH customer AS (SELECT 1) SELECT * FROM "Customer"`. Confirmed against PostgreSQL 16.
-        for sql, tables in (('WITH customer AS (SELECT 1 AS n) SELECT * FROM "Customer"', {'customer'}),
+        for sql, tables in (('WITH customer AS (SELECT 1 AS n) SELECT * FROM "Customer"', {'Customer'}),
                             ('WITH "Customer" AS (SELECT 1 AS n) SELECT * FROM customer', {'customer'}),
                             ('WITH customer AS (SELECT 1 AS n) SELECT * FROM CUSTOMER', set()),
                             ('WITH "Customer" AS (SELECT 1 AS n) SELECT * FROM "Customer"', set())):
@@ -248,7 +248,7 @@ class QualifiedNameTests(unittest.TestCase):
                          {'memory.main.orders'})
 
     def test_qualify_grant_fills_only_a_bare_name(self):
-        self.assertEqual(tableguard.qualify_grant('Customer', None, 'crm', 'mysql'), 'crm.customer')
+        self.assertEqual(tableguard.qualify_grant('Customer', None, 'crm', 'mysql'), 'crm.Customer')
         self.assertEqual(tableguard.qualify_grant('billing.customer', None, 'crm', 'mysql'), 'billing.customer')
         self.assertEqual(tableguard.qualify_grant('shop.public.orders', None, 'public', 'postgres'),
                          'shop.public.orders')
@@ -282,6 +282,45 @@ class QualifiedNameTests(unittest.TestCase):
         with self.assertRaises(ApiError) as ctx:
             self._check('WITH customer AS (SELECT 1 AS id) SELECT * FROM customer, billing.customer', {'orders'})
         self.assertIn('billing.customer', ctx.exception.message)
+
+
+class CaseFoldingTests(unittest.TestCase):
+    """A grant must reach only tables the database treats as the one it names. Before 0.62 names were compared
+    lower-cased on every dialect, so on a case-sensitive server (ClickHouse, MySQL with lower_case_table_names=0, a
+    quoted PostgreSQL "Customer") a key allowed `customer` also reached a distinct `Customer` (F-01, fixed 2026-12-16).
+    Names now fold the way each database compares them - see tableguard._fold()."""
+
+    def _allowed(self, sql, grants, dialect, schema='crm', catalog=None):
+        sqltools.validate_sql(sql, dialect=dialect, allow_writes=False, allowed_tables=set(grants),
+                              default_schema=schema, default_catalog=catalog)
+
+    def _refused(self, sql, grants, dialect, schema='crm', catalog=None):
+        with self.assertRaises(ApiError) as ctx:
+            self._allowed(sql, grants, dialect, schema, catalog)
+        self.assertEqual(ctx.exception.code, 'table_not_allowed')
+
+    def test_postgres_grant_does_not_reach_a_quoted_table_differing_only_in_case(self):
+        # The F-01 hole: grant `customer`, a distinct ORM table "Customer". Confirmed distinct on PostgreSQL 16.
+        self._refused('SELECT * FROM "Customer"', {'customer'}, 'postgres')
+        self._allowed('SELECT * FROM customer', {'customer'}, 'postgres')  # unquoted folds to customer
+        self._allowed('SELECT * FROM Customer', {'customer'}, 'postgres')  # PostgreSQL lowercases it too
+        self._allowed('SELECT * FROM "Customer"', {'"Customer"'}, 'postgres')  # granted by quoting it
+        self._refused('SELECT * FROM customer', {'"Customer"'}, 'postgres')  # the quoted grant is a different table
+
+    def test_case_sensitive_dialects_keep_case(self):
+        for dialect in ('mysql', 'clickhouse'):
+            with self.subTest(dialect=dialect):
+                self._refused('SELECT * FROM Customer', {'customer'}, dialect)
+                self._allowed('SELECT * FROM Customer', {'Customer'}, dialect)
+                self._allowed('SELECT * FROM customer', {'customer'}, dialect)
+
+    def test_case_insensitive_dialects_match_regardless_of_case(self):
+        for dialect in ('sqlite', 'duckdb'):
+            with self.subTest(dialect=dialect):
+                self._allowed('SELECT * FROM Customer', {'customer'}, dialect)
+                self._allowed('SELECT * FROM CUSTOMER', {'customer'}, dialect)
+                self._allowed('SELECT * FROM customer', {'Customer'}, dialect)
+        self._allowed('SELECT * FROM Orders', {'orders'}, 'trino', schema='sf1', catalog='hive')
 
 
 class StatementKindTests(unittest.TestCase):

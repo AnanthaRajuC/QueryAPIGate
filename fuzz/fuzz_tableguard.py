@@ -19,7 +19,9 @@ def TestOneInput(data):
         tables = tableguard.extract_tables(sql, dialect)
     except ApiError:
         return
-    assert isinstance(tables, frozenset) and all(isinstance(t, str) and t == t.lower() for t in tables), tables
+    assert isinstance(tables, frozenset) and all(isinstance(t, str) for t in tables), tables
+    if dialect in ('sqlite', 'duckdb'):  # case-insensitive dialects fold names to lowercase; the rest keep case
+        assert all(t == t.lower() for t in tables), tables
 
 
 if __name__ == '__main__':
