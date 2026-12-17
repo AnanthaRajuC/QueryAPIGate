@@ -340,8 +340,8 @@ export function ApiKeyDetailPage() {
               </div>
               {k.refuse_unknown_functions ? (
                 <div style={{ padding: '0 14px 12px' }} className="dim">
-                  Statements calling a function QueryAPIGate doesn't recognise as a built-in (e.g. a database-defined
-                  UDF) are refused — what they read can't be checked against this allow-list.
+                  Statements calling a function QueryAPIGate doesn't recognise as a built-in (e.g. a
+                  database-defined UDF) are refused — what they read can't be checked against this allow-list.
                 </div>
               ) : null}
             </>

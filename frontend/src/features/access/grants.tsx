@@ -409,8 +409,8 @@ export function WriteFields({ prefix, state, onChange }: SectionProps) {
         />
         Refuse unknown functions
         <span className="hint">
-          — refuse any statement calling a function we don't recognise as a built-in (e.g. a database-defined UDF),
-          since what it reads can't be checked against the allowed tables. Needs allowed tables.
+          — refuse any statement calling a function we don't recognise as a built-in (e.g. a database-defined
+          UDF), since what it reads can't be checked against the allowed tables. Needs allowed tables.
         </span>
       </label>
     </>
