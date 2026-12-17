@@ -730,6 +730,10 @@
             "nullable": true,
             "type": "integer"
           },
+          "refuse_unknown_functions": {
+            "description": "See Grants.refuse_unknown_functions. Default false.",
+            "type": "boolean"
+          },
           "role": {
             "description": "Create only: copy this role's grants (no grant fields then).",
             "type": "string"
@@ -1484,6 +1488,13 @@
             "nullable": true,
             "type": "string"
           },
+          "max_connections": {
+            "description": "How many queries may use this connection at once (F-03). Over the limit, a query gets 503 pool_exhausted rather than opening another socket. Null for no limit. Enforced while connection pooling is on (QUERYAPIGATE_POOL_SIZE > 0).",
+            "maximum": 100000,
+            "minimum": 1,
+            "nullable": true,
+            "type": "integer"
+          },
           "name": {
             "type": "string"
           },
@@ -1541,6 +1552,7 @@
           "database",
           "user",
           "example",
+          "max_connections",
           "created_at",
           "updated_at",
           "usage"
@@ -1597,6 +1609,13 @@
           "host": {
             "nullable": true,
             "type": "string"
+          },
+          "max_connections": {
+            "description": "See Connection.max_connections. Null (or omitted) for no limit.",
+            "maximum": 100000,
+            "minimum": 1,
+            "nullable": true,
+            "type": "integer"
           },
           "name": {
             "description": "Create only.",
@@ -2701,6 +2720,10 @@
             "minimum": 1,
             "nullable": true,
             "type": "integer"
+          },
+          "refuse_unknown_functions": {
+            "description": "With allowed_tables set, refuse any SQL that calls a function QueryAPIGate does not recognise as a built-in (e.g. a database-defined UDF): what such a function reads cannot be checked against the allowed tables, so it is blocked with 403 table_not_allowed. No effect without allowed_tables.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -2717,7 +2740,8 @@
           "max_concurrent",
           "query_timeout",
           "max_rows",
-          "quota"
+          "quota",
+          "refuse_unknown_functions"
         ],
         "type": "object"
       },
@@ -5695,6 +5719,10 @@
             "minimum": 1,
             "nullable": true,
             "type": "integer"
+          },
+          "refuse_unknown_functions": {
+            "description": "See Grants.refuse_unknown_functions. Default false.",
+            "type": "boolean"
           },
           "require_claim_binding": {
             "description": "See Role.require_claim_binding. Default false.",

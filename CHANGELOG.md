@@ -69,6 +69,24 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   also reached a distinct `Customer`. Names are now folded the way each database compares them: SQLite, DuckDB and
   Trino stay case-insensitive (lower-cased); PostgreSQL lower-cases an unquoted name and keeps a quoted one's case;
   ClickHouse and MySQL keep case. Found by the 2026-12-16 audit (F-01); fixed with tests that fail without it.
+- **A JWT role without `require_claim_binding` is now called out in the security posture report (F-04).** When JWT
+  sign-in is enabled, a role that doesn't bind its queries to a claim lets a signed-in user run a query that returns
+  every user's rows, not only their own. The posture report (`GET /api/v1/security/posture`, and the Console's
+  Security view) now lists such roles as a manual check to review - whether a role is customer-facing is the
+  operator's call. No behaviour change; it surfaces an existing risk.
+
+### Added
+
+- **`refuse_unknown_functions`, a new API-key/role grant field (F-02).** With `allowed_tables` set, turning this on
+  refuses any statement that calls a function QueryAPIGate doesn't recognise as a built-in - a function the database
+  defines (a UDF) is opaque to the table guard and could read tables the allow-list doesn't cover, so it is blocked
+  with `403 table_not_allowed`. Off by default (some dialect-specific built-ins aren't modelled by the parser and
+  would be refused); it has no effect without `allowed_tables`. See
+  [Restrict a key to tables](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/how-to/16-restrict-a-key-to-tables.md).
+- **`max_connections`, a per-connection concurrency cap (F-03).** A connection may limit how many queries use it at
+  once; over the limit a query gets `503 pool_exhausted` rather than opening another socket to a database that has
+  its own connection limit. Set it on the connection (API, or the Console's connection form); null for no limit.
+  Enforced while connection pooling is on (`QUERYAPIGATE_POOL_SIZE > 0`). Adds the error `code` `pool_exhausted`.
 
 ### Breaking
 
@@ -79,6 +97,10 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
 
 ### Changed
 
+- **The multi-instance startup/alerts warning now names what degrades without shared Redis (F-05).** When several
+  instances run without a shared Redis, it spells out that rate limits, per-caller concurrency limits
+  (`max_concurrent`) and the response cache are counted per process - so each process allows the full limit on its
+  own - rather than leaving the consequence implicit.
 - **CI:** the upgrade fixtures from 0.61.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.61.0.
 

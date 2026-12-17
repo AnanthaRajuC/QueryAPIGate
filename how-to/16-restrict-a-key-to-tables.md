@@ -78,6 +78,18 @@ tables.
   (`table_not_allowed`): they name no table the list could check. Pure generators (`range`, `numbers`,
   `generate_series`, `unnest`) are fine. On DuckDB, give files a name with a view and list the view
   ([guide 41](41-publish-files-in-s3-as-an-api.md)).
+- **Functions the database defines (UDFs) are opaque** - the table guard can't see which tables they read. By
+  default a scalar function name it doesn't recognise is allowed (it may be a built-in the parser hasn't modelled);
+  set **`refuse_unknown_functions: true`** alongside `allowed_tables` to refuse any statement that calls a function
+  QueryAPIGate doesn't recognise as a built-in (`403 table_not_allowed`). Turn it on for keys whose SQL should touch
+  only the listed tables and nothing a UDF could reach behind them; leave it off if the key legitimately calls
+  dialect-specific functions the parser doesn't yet know. It has no effect without `allowed_tables`.
+
+  ```bash
+  curl -X PATCH http://127.0.0.1:5000/api/v1/api-keys/support-desk -H 'X-API-Key: demo-key' \
+    -H 'Content-Type: application/json' \
+    -d '{"allowed_tables": ["orders", "customers"], "refuse_unknown_functions": true}'
+  ```
 
 `allowed_tables` is defence in depth on top of a database user with only the rights it needs - not a replacement for
 one.

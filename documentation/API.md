@@ -1797,6 +1797,15 @@ Omitted (or `null`) means no restriction, exactly today's behaviour. `PATCH /api
 explicit `{"allowed_tables": null}` clears an existing restriction, the same pattern the other grant fields
 use.
 
+**Functions the database defines are opaque.** A table-valued function that reads data (`read_parquet`, `url`,
+`table_changes`, ...) is already refused for a table-restricted key (it names no table the list could check); a
+*scalar* function the parser doesn't recognise, though, might be a user-defined function that reads whatever it
+likes. By default such a name is allowed (it may be a built-in the parser hasn't modelled). Set
+`refuse_unknown_functions: true` alongside `allowed_tables` to refuse any statement that calls a function
+QueryAPIGate doesn't recognise as a built-in, with `403 table_not_allowed`. Off by default, no effect without
+`allowed_tables`, and - like `allowed_tables` itself - defence in depth on top of a database user with only the
+rights it needs, not a replacement for one.
+
 ### Column masking
 
 > **Stable** since 0.20, under the compatibility promise ([what that means](../CHANGELOG.md#versioning-and-compatibility)). Actions, and query shapes masking can
@@ -3597,7 +3606,8 @@ events` and MCP tool calls - has the same shape:
 - **`request_id`** is also the response's `X-Request-Id` and appears on the server's log lines for the request, so
   a support conversation can find them. (`queryapigate events` errors have no `request_id`.)
 - Some errors add fields: `errors` (a map of parameter name to problem, for `param_invalid`, `param_required` and
-  invalid query definitions), `retry_after` (seconds, for `rate_limited`, also sent as `Retry-After`), `timeout`
+  invalid query definitions), `retry_after` (seconds, for `rate_limited` and the "try again shortly" refusals -
+  `too_many_concurrent`, `query_busy`, `pool_exhausted` - also sent as `Retry-After`), `timeout`
   (for `query_timeout`) and `detail`.
 - **`detail`** carries the database's own message when a query fails - except for a saved query (`/q/<name>`)
   called with a scoped key, which gets only the generic error, since the database's text
@@ -3751,6 +3761,7 @@ An error with no more specific code gets the one for its status: `invalid_reques
 | `result_shape_changed` | 500 | An export's value doesn't fit its column's described type: the query's result has changed shape - describe it again |
 | `query_busy` | 429 | The saved query already has its own `max_concurrent` runs in progress, across every caller; retry when one finishes (`Retry-After: 1`) |
 | `query_share` | 503 | The saved query is slow right now and already holds its share of this server process's request threads (`QUERYAPIGATE_QUERY_SHARE`); retry when one of its runs finishes (`Retry-After: 1`) |
+| `pool_exhausted` | 503 | The connection is at its `max_connections` limit of queries at once (per process); retry when one finishes (`Retry-After: 1`) |
 | `jobs_disabled`, `webhooks_disabled` | 404 | [Async jobs](#async-jobs) are off on this server (`QUERYAPIGATE_JOBS`); a webhook's test send while [webhooks](#webhooks) are off (`QUERYAPIGATE_WEBHOOKS`) - they can be set up, and wait |
 | `too_many_jobs` | 429 | The caller already has `QUERYAPIGATE_JOB_MAX_QUEUED` jobs queued or running; retry when one ends |
 | `job_not_found` | 404 | No such job - or it's another caller's |

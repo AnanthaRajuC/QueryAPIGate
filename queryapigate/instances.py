@@ -105,8 +105,9 @@ def problems(now=None):
     unshared = [i for i in running if not i['shared_limits']]
     if len(running) > 1 and unshared:
         found.append(('instances_not_shared', f'{len(running)} processes share this store, and {len(unshared)} of them '
-                      'without Redis, so their rate limits and response cache are counted and kept per process. '
-                      'Set the same QUERYAPIGATE_REDIS_URL on every instance.'))
+                      'without Redis, so their rate limits, per-caller concurrency limits (max_concurrent) and '
+                      'response cache are counted and kept per process - each process allows the full limit on its '
+                      'own. Set the same QUERYAPIGATE_REDIS_URL on every instance.'))
     # by URL: two URLs for one server (localhost and 127.0.0.1) read as two - a URL every instance shares is the fix
     caches = sorted({i['cache']['url'] for i in running if i['cache']})
     if len(caches) > 1:

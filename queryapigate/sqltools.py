@@ -173,7 +173,7 @@ def is_paginated(sql, dialect=None):
 
 
 def validate_sql(sql, dialect=None, allow_writes=None, allowed_write_ops=None, allowed_tables=None,
-                 default_catalog=None, default_schema=None, jdbc_url=None):
+                 default_catalog=None, default_schema=None, jdbc_url=None, refuse_unknown_functions=False):
     """Normalise a client-supplied statement and enforce the single-statement/read-only rules.
 
     ``dialect`` should be the target connection's ``db`` value, so literals are read with the rules that
@@ -226,7 +226,8 @@ def validate_sql(sql, dialect=None, allow_writes=None, allowed_write_ops=None, a
                            f"{', '.join(sorted(allowed_write_ops))}.", 403, code='write_op_not_allowed')
     if allowed_tables is not None:
         from . import tableguard  # deferred: keeps this module's own import surface as light as today
-        found = tableguard.extract_tables(sql, dialect, default_catalog, default_schema)  # unless this is used
+        found = tableguard.extract_tables(sql, dialect, default_catalog, default_schema,  # unless this is used
+                                          strict=refuse_unknown_functions)
         # Names come back qualified (schema.table; Trino's catalog.schema.table); qualify the grants the same way so a
         # bare grant doesn't match the same table name in another schema, database or catalog.
         allowed = {tableguard.qualify_grant(g, default_catalog, default_schema, dialect) for g in allowed_tables}

@@ -20,7 +20,7 @@ from ..errors import ApiError
 _SERVER_FIELDS = ('name', 'created_at', 'updated_at', 'usage', 'example')
 # A connection's own fields; every other one is a driver option, given under `options` (rc1, B8: a field the API
 # didn't know became one, so a typo - `hots` - was saved as an option and `bogus` answered 201).
-TOP_FIELDS = ('db', 'active', 'host', 'port', 'user', 'password', 'database', 'credentials')
+TOP_FIELDS = ('db', 'active', 'host', 'port', 'user', 'password', 'database', 'credentials', 'max_connections')
 _NAME_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9 ._-]{0,99}$')
 # What may change on an H2 or JDBC connection without choosing what it opens: everything else - a URL, a jar, a
 # driver option - can name a file, or code, on this server.
@@ -92,6 +92,8 @@ def to_item(name, details):
         'host': details.get('host') or None, 'port': details.get('port') or None,
         'database': details.get('database') if isinstance(details.get('database'), str) else None,
         'user': details.get('user') or None, 'example': details.get('example') is True,
+        'max_connections': details.get('max_connections') if isinstance(details.get('max_connections'), int)
+        and not isinstance(details.get('max_connections'), bool) else None,
         'created_at': details.get('created_at'), 'updated_at': details.get('updated_at'),
         'usage': {'queries': usage.get('queries', 0), 'errors': usage.get('errors', 0), 'rows': usage.get('rows', 0),
                   'avg_duration_ms': usage.get('avg_duration_ms')},
@@ -139,6 +141,11 @@ def _fields(data):
         raise ApiError(f"Set {', '.join(clash)} directly, not inside options", code='invalid_body')
     if 'active' in fields and not isinstance(fields['active'], bool):
         raise ApiError('active must be true or false', code='invalid_body')
+    cap = fields.get('max_connections')
+    if 'max_connections' in fields and cap is not None and (not isinstance(cap, int) or isinstance(cap, bool)
+                                                            or not 1 <= cap <= 100000):
+        raise ApiError('max_connections must be an integer from 1 to 100000, or null for no limit',
+                       code='invalid_body')
     if 'db' in fields and fields['db'] not in config.SUPPORTED_DB_TYPES:
         raise ApiError(f"db must be one of: {', '.join(config.SUPPORTED_DB_TYPES)}", code='invalid_body')
     return {**options, **fields}

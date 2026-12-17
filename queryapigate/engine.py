@@ -110,7 +110,7 @@ def logged_sql(sql):
 
 
 def check_sql(sql, connection_name, allow_writes=True, allowed_write_ops=None, database=None, allowed_tables=None,
-              mask=None):
+              mask=None, refuse_unknown_functions=False):
     """What execute_sql() and stream_sql() check before anything runs - the statement against the caller's writes,
     write operations and tables, and that masking can follow it - for a call that runs later: a job (jobs.py), refused
     at submission as the call itself would be. The connection's database is asked nothing but, with masking rules, its
@@ -120,13 +120,13 @@ def check_sql(sql, connection_name, allow_writes=True, allowed_write_ops=None, d
     sql = validate_sql(sql, dialect=details['db'], allow_writes=config.allow_writes() and allow_writes,
                        allowed_write_ops=allowed_write_ops, allowed_tables=allowed_tables,
                        default_catalog=default_catalog, default_schema=default_schema,
-                       jdbc_url=details.get('jdbc_url'))
+                       jdbc_url=details.get('jdbc_url'), refuse_unknown_functions=refuse_unknown_functions)
     masking.prepare(mask, sql, connection_name, details['db'], database)
 
 
 def execute_sql(sql, connection_name, limit, offset, params=None, timeout=None, allow_writes=True, key_name='-',
                 allowed_write_ops=None, database=None, allowed_tables=None, mask=None, query_limits=None,
-                keyset=None):
+                keyset=None, refuse_unknown_functions=False):
     """Run ``sql`` on a named connection and return the requested page as a ResultSetDTO.
 
     ``allow_writes`` is the caller's own permission (e.g. a scoped API key); the connection is only ever
@@ -148,7 +148,7 @@ def execute_sql(sql, connection_name, limit, offset, params=None, timeout=None, 
     sql = validate_sql(sql, dialect=details['db'], allow_writes=effective_allow_writes,
                        allowed_write_ops=allowed_write_ops, allowed_tables=allowed_tables,
                        default_catalog=default_catalog, default_schema=default_schema,
-                       jdbc_url=details.get('jdbc_url'))
+                       jdbc_url=details.get('jdbc_url'), refuse_unknown_functions=refuse_unknown_functions)
     # The caller's column-masking rules (masking.py): traced before the query runs, so a query masking can't follow
     # is refused without touching the database.
     masked = masking.prepare(mask, sql, connection_name, details['db'], database)
@@ -417,7 +417,8 @@ def list_collections(details):
 
 
 def execute_agent_write(sql, connection_name, params, max_affected_rows, timeout=None, key_name='-',
-                        allowed_write_ops=None, allowed_tables=None, mask=None, query_limits=None):
+                        allowed_write_ops=None, allowed_tables=None, mask=None, query_limits=None,
+                        refuse_unknown_functions=False):
     """An AI agent's write through a saved query (ADR 0008): checked as every statement is - the server's write
     ceiling, the caller's allowed_write_ops and allowed_tables, masking on what a RETURNING clause gives back - then run
     in a transaction that is committed only if it changed at most `max_affected_rows` rows. Returns (ResultSetDTO,
@@ -429,7 +430,7 @@ def execute_agent_write(sql, connection_name, params, max_affected_rows, timeout
     sql = validate_sql(sql, dialect=details['db'], allow_writes=config.allow_writes(),
                        allowed_write_ops=allowed_write_ops, allowed_tables=allowed_tables,
                        default_catalog=default_catalog, default_schema=default_schema,
-                       jdbc_url=details.get('jdbc_url'))
+                       jdbc_url=details.get('jdbc_url'), refuse_unknown_functions=refuse_unknown_functions)
     # Only rows a RETURNING clause gives back can carry a masked value; a write without one returns none.
     returns_rows = re.search(r'\bRETURNING\b', sql, re.IGNORECASE) is not None
     masked = masking.prepare(mask, sql, connection_name, details['db'], None) if mask and returns_rows else None
@@ -470,7 +471,8 @@ def execute_agent_write(sql, connection_name, params, max_affected_rows, timeout
     return result, affected
 
 
-def check_steps(saved, connection_name, allow_writes=True, allowed_write_ops=None, allowed_tables=None, mask=None):
+def check_steps(saved, connection_name, allow_writes=True, allowed_write_ops=None, allowed_tables=None, mask=None,
+                refuse_unknown_functions=False):
     """A steps version (ADR 0040, steps.py) checked as check_sql() checks one statement, each step on its own: the
     server's write ceiling and the caller's writes, write operations and tables. Returns (details, each step's SQL as
     run, the masking prepared for the result step's rows or None)."""
@@ -488,7 +490,8 @@ def check_steps(saved, connection_name, allow_writes=True, allowed_write_ops=Non
                                      allow_writes=config.allow_writes() and allow_writes,
                                      allowed_write_ops=allowed_write_ops, allowed_tables=allowed_tables,
                                      default_catalog=default_catalog, default_schema=default_schema,
-                                     jdbc_url=details.get('jdbc_url')))
+                                     jdbc_url=details.get('jdbc_url'),
+                                     refuse_unknown_functions=refuse_unknown_functions))
         except ApiError as error:
             error.extra.setdefault('step', step['name'])
             raise
@@ -501,13 +504,15 @@ def check_steps(saved, connection_name, allow_writes=True, allowed_write_ops=Non
 
 
 def execute_steps(saved, connection_name, values, timeout=None, allow_writes=True, key_name='-',
-                  allowed_write_ops=None, allowed_tables=None, mask=None, query_limits=None):
+                  allowed_write_ops=None, allowed_tables=None, mask=None, query_limits=None,
+                  refuse_unknown_functions=False):
     """Run a steps version (ADR 0040) in one transaction: every step checked first (check_steps()), then run in
     order (steps.work()), committed only if all succeed. Returns (ResultSetDTO of the result step's rows, each step's
     {name, rows, ms}). A step the database refuses is a query_failed naming the step (and the item, when its items ran
     one by one); nothing is changed."""
     details, sqls, masked = check_steps(saved, connection_name, allow_writes=allow_writes,
-                                        allowed_write_ops=allowed_write_ops, allowed_tables=allowed_tables, mask=mask)
+                                        allowed_write_ops=allowed_write_ops, allowed_tables=allowed_tables, mask=mask,
+                                        refuse_unknown_functions=refuse_unknown_functions)
     dialect = details['db']
     timeout = limits.timeout(timeout)
     log.info('Steps on %s (%s): %s', connection_name, dialect, ', '.join(step['name'] for step in saved['steps']),
@@ -551,7 +556,7 @@ def execute_steps(saved, connection_name, values, timeout=None, allow_writes=Tru
 
 
 def stream_sql(sql, connection_name, params=None, timeout=None, key_name='-', allowed_tables=None, mask=None,
-               database=None, query_limits=None):
+               database=None, query_limits=None, refuse_unknown_functions=False):
     """Like execute_sql, but for the whole result rather than one page - and, unlike execute_sql, always
     read-only regardless of QUERYAPIGATE_ALLOW_WRITES or the caller's own permission. A large export has no
     business mutating data, and forcing this sidesteps a lot of incidental complexity around commit timing
@@ -571,7 +576,7 @@ def stream_sql(sql, connection_name, params=None, timeout=None, key_name='-', al
     default_catalog, default_schema = _table_defaults(details)
     sql = validate_sql(sql, dialect=details['db'], allow_writes=False, allowed_tables=allowed_tables,
                        default_catalog=default_catalog, default_schema=default_schema,
-                       jdbc_url=details.get('jdbc_url'))
+                       jdbc_url=details.get('jdbc_url'), refuse_unknown_functions=refuse_unknown_functions)
     # before the query runs, as execute_sql's
     masked = masking.prepare(mask, sql, connection_name, details['db'], database)
     timeout = limits.timeout(timeout)

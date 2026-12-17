@@ -180,6 +180,7 @@ describe('API keys', () => {
       allowed_ips: ['10.0.0.1', '10.0.0.2'],
       allowed_write_ops: null,
       allowed_tables: null,
+      refuse_unknown_functions: false,
       mask: null,
       max_concurrent: null,
       query_timeout: null,

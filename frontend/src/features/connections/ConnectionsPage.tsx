@@ -482,6 +482,9 @@ function ConnectionFormFields({
   const [showPassword, setShowPassword] = useState(false);
   const [database, setDatabase] = useState(existing?.database ?? '');
   const [active, setActive] = useState(existing ? existing.active : true);
+  const [maxConnections, setMaxConnections] = useState(
+    existing?.max_connections != null ? String(existing.max_connections) : '',
+  );
   const [databases, setDatabases] = useState<string[] | null>(null);
   const [dbResult, setDbResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
@@ -558,6 +561,7 @@ function ConnectionFormFields({
     user: user || undefined,
     password,
     database: isFiles ? ':memory:' : (!isJdbc && database) || undefined,
+    max_connections: maxConnections.trim() ? Number(maxConnections) : undefined,
     ...(isEdit ? { name } : {}),
     ...optionFields(undefined),
   });
@@ -612,6 +616,7 @@ function ConnectionFormFields({
           user: user || null,
           password,
           database: isFiles ? ':memory:' : (!isJdbc && database) || null,
+          max_connections: maxConnections.trim() ? Number(maxConnections) : null,
           ...optionFields(null),
         };
         unwrap(
@@ -926,6 +931,21 @@ function ConnectionFormFields({
         Active
         <span className="hint">— inactive connections refuse queries</span>
       </label>
+      <Field
+        id="c-max-connections"
+        label="Max concurrent connections"
+        hint="Optional — how many queries may use this connection at once. Over the limit, a query gets 503 pool_exhausted rather than opening another socket to the database. Blank for no limit."
+      >
+        <input
+          id="c-max-connections"
+          type="number"
+          min={1}
+          max={100000}
+          value={maxConnections}
+          placeholder="No limit"
+          onChange={(e) => setMaxConnections(e.target.value)}
+        />
+      </Field>
     </>
   );
   const testRow = (

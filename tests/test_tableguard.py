@@ -323,6 +323,29 @@ class CaseFoldingTests(unittest.TestCase):
         self._allowed('SELECT * FROM Orders', {'orders'}, 'trino', schema='sf1', catalog='hive')
 
 
+class StrictFunctionsTests(unittest.TestCase):
+    """F-02 (refuse_unknown_functions): with strict=True, a function the database defines - opaque to the allow-list,
+    it reads whatever it was written to - is refused, while recognised built-ins and pure generators still pass."""
+
+    def test_an_unknown_function_is_refused_only_in_strict_mode(self):
+        for dialect in ('postgres', 'mysql', 'clickhouse', 'sqlite', 'duckdb'):
+            with self.subTest(dialect=dialect):
+                self.assertEqual(tableguard.extract_tables('SELECT my_udf(id) FROM customer', dialect, None, 'crm'),
+                                 {'crm.customer'})  # off by default: the function is allowed
+                with self.assertRaises(ApiError) as ctx:
+                    tableguard.extract_tables('SELECT my_udf(id) FROM customer', dialect, None, 'crm', strict=True)
+                self.assertEqual(ctx.exception.code, 'table_not_allowed')
+                self.assertIn('my_udf', ctx.exception.message)
+
+    def test_builtins_and_generators_still_pass_in_strict_mode(self):
+        for sql in ('SELECT COUNT(*), LOWER(name), COALESCE(a, b) FROM customer',
+                    'SELECT * FROM customer WHERE id IN (SELECT MAX(id) FROM customer)'):
+            with self.subTest(sql=sql):
+                self.assertEqual(tableguard.extract_tables(sql, 'postgres', None, 'crm', strict=True), {'crm.customer'})
+        self.assertEqual(tableguard.extract_tables('SELECT * FROM generate_series(1, 10)', 'postgres', None, 'crm',
+                                                   strict=True), set())  # a pure generator names no table
+
+
 class StatementKindTests(unittest.TestCase):
     """A table-restricted key may run only statements whose tables can be read off their parse. Before 0.43 a read-only
     key could read a forbidden table's DDL and columns (SHOW CREATE TABLE, SHOW COLUMNS, EXPLAIN), and one that may

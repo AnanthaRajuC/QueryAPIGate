@@ -87,6 +87,8 @@ export interface GrantState {
   allowWrites: boolean;
   writeOps: string;
   tables: string;
+  /** With tables set, refuse SQL calling a function we don't recognise as a built-in (e.g. a database UDF) */
+  refuseUnknownFunctions: boolean;
   rateLimit: string;
   /** How many of the rate limit's calls may come at once - '' for the whole count */
   rateBurst: string;
@@ -118,6 +120,7 @@ export function initialGrants(existing?: RoleEntry): GrantState {
     allowWrites: Boolean(existing?.allow_writes),
     writeOps: (existing?.allowed_write_ops ?? []).join(', '),
     tables: (existing?.allowed_tables ?? []).join(', '),
+    refuseUnknownFunctions: Boolean(existing?.refuse_unknown_functions),
     rateLimit: existing?.rate_limit ?? '',
     rateBurst: existing?.rate_limit_burst?.toString() ?? '',
     ips: (existing?.allowed_ips ?? []).join(', '),
@@ -159,6 +162,7 @@ export function grantsPayload(state: GrantState, connectionNames: string[], quer
     allowed_ips: list(state.ips),
     allowed_write_ops: list(state.writeOps, true),
     allowed_tables: list(state.tables, true),
+    refuse_unknown_functions: state.refuseUnknownFunctions,
     mask: maskPayload(state.mask, null),
     max_concurrent: num(state.maxConcurrent),
     query_timeout: num(state.queryTimeout),
@@ -395,6 +399,20 @@ export function WriteFields({ prefix, state, onChange }: SectionProps) {
           onChange={(e) => set({ tables: e.target.value })}
         />
       </Field>
+      <label className="switch" style={dimmed(!state.tables.trim())}>
+        <input
+          id={`${prefix}-refuse-unknown-functions`}
+          type="checkbox"
+          checked={state.refuseUnknownFunctions}
+          disabled={!state.tables.trim()}
+          onChange={(e) => set({ refuseUnknownFunctions: e.target.checked })}
+        />
+        Refuse unknown functions
+        <span className="hint">
+          — refuse any statement calling a function we don't recognise as a built-in (e.g. a database-defined
+          UDF), since what it reads can't be checked against the allowed tables. Needs allowed tables.
+        </span>
+      </label>
     </>
   );
 }

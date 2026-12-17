@@ -71,6 +71,24 @@ with 8 threads, one connection used both ways (`K` = 2), and one MCP server: 4 Ã
 plane on, 4 Ã— 16 more - where a smaller `QUERYAPIGATE_DATAPLANE_POOL_SIZE`, or a pooler such as PgBouncer in front of the
 database, is usually the better answer than a larger `max_connections`.
 
+## Capping one connection's concurrency
+
+The settings above size the pool as a whole. One *connection* can also set its own cap - `max_connections`, in the
+connection's definition (the API, or the Console's connection form) - on how many queries may use it at once:
+
+~~~bash
+curl -X PATCH http://127.0.0.1:5000/api/v1/connections/reporting-db -H 'X-API-Key: admin' \
+  -H 'Content-Type: application/json' -d '{"max_connections": 10}'
+~~~
+
+A query that would be the 11th gets `503 pool_exhausted` (`Retry-After: 1`) rather than opening another socket - so a
+burst against one database can't exhaust its server-side connection limit or starve other connections. Read-only and
+read-write calls to that connection share the one count, and it is a per-process cap, like the pool itself: with
+several QueryAPIGate processes, each enforces it on its own. It is enforced while pooling is on
+(`QUERYAPIGATE_POOL_SIZE > 0`); null (or omitting it) means no cap. Use it for a database with a tight connection
+budget, or one connection you want to keep from crowding out the rest; leave it unset otherwise and let the thread
+count bound concurrency.
+
 Symptoms and what to change:
 
 | You see | Likely cause | Change |

@@ -38,7 +38,13 @@ export function summarize(payload: Payload) {
           ? 'Only through the queries marked write'
           : 'None',
     ],
-    ['Tables', payload.allowed_tables ? payload.allowed_tables.join(', ') : 'Any'],
+    [
+      'Tables',
+      payload.allowed_tables
+        ? payload.allowed_tables.join(', ') +
+          (payload.refuse_unknown_functions ? ' (unknown functions refused)' : '')
+        : 'Any',
+    ],
     ['Masking', payload.mask ? plural(Object.keys(payload.mask).length, 'rule') : 'None of its own'],
     ['Rate limit', rateLimitText(payload)],
     [

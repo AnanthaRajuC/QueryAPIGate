@@ -310,6 +310,22 @@ class ConnectionTests(V1TestCase):
         self.assertEqual(store.read_audit_log()[-1]['action'], 'create_connection')
         self.assertNotIn('s3cret', str(store.read_audit_log()[-1]))
 
+    def test_max_connections_round_trips_and_is_validated(self):
+        """F-03: a connection may cap how many of it run at once; the API stores a positive integer and refuses
+        anything else."""
+        body = self.create(max_connections=5).get_json()
+        self.assertEqual(body['max_connections'], 5)
+        self.assertEqual(store.read_connections()['pg']['max_connections'], 5)
+        self.assertEqual(self.call('get', '/api/v1/connections/pg', self.C, 200).get_json()['max_connections'], 5)
+        for bad in (0, -1, 'lots', 1.5, True, 200000):
+            self.assertEqual(self.call('post', '/api/v1/connections', '/api/v1/connections', 400,
+                                       json={'name': 'bad', 'db': 'sqlite', 'max_connections': bad}).get_json()['code'],
+                             'invalid_body')
+        # null clears it
+        self.call('patch', '/api/v1/connections/pg', self.C, 200, json={'max_connections': None})
+        self.assertIsNone(self.call('get', '/api/v1/connections/pg', self.C, 200).get_json()['max_connections'])
+        self.assertNotIn('max_connections', store.read_connections()['pg'])
+
     def test_a_taken_name_and_a_bad_body_are_refused(self):
         self.create()
         self.assertEqual(self.call('post', '/api/v1/connections', '/api/v1/connections', 409,

@@ -1689,8 +1689,8 @@ SCHEMAS = {
     },
     'Connection': {
         'type': 'object',
-        'required': ['name', 'db', 'active', 'host', 'port', 'database', 'user', 'example', 'created_at', 'updated_at',
-                     'usage'],
+        'required': ['name', 'db', 'active', 'host', 'port', 'database', 'user', 'example', 'max_connections',
+                     'created_at', 'updated_at', 'usage'],
         'properties': {
             'name': {'type': 'string'}, 'db': {'type': 'string'}, 'active': {'type': 'boolean'},
             'host': _NULLABLE_STRING,
@@ -1698,6 +1698,11 @@ SCHEMAS = {
             'database': {'type': 'string', 'nullable': True,
                          'description': 'The database name, or the file path for SQLite/DuckDB/H2.'},
             'user': _NULLABLE_STRING,
+            'max_connections': {'type': 'integer', 'nullable': True, 'minimum': 1, 'maximum': 100000,
+                                'description': 'How many queries may use this connection at once (F-03). Over the '
+                                               'limit, a query gets 503 pool_exhausted rather than opening another '
+                                               'socket. Null for no limit. Enforced while connection pooling is on '
+                                               '(QUERYAPIGATE_POOL_SIZE > 0).'},
             'example': {'type': 'boolean', 'description': 'Installed by the example APIs.'},
             'created_at': _NULLABLE_STRING, 'updated_at': _NULLABLE_STRING,
             'usage': {'type': 'object', 'required': ['queries', 'errors', 'rows', 'avg_duration_ms'],
@@ -1733,6 +1738,8 @@ SCHEMAS = {
             'database': _NULLABLE_STRING,
             'credentials': {'type': 'object', 'nullable': True, 'additionalProperties': True,
                             'description': 'Short-lived credentials instead of a password: {"source": "aws-rds-iam"}.'},
+            'max_connections': {'type': 'integer', 'nullable': True, 'minimum': 1, 'maximum': 100000,
+                                'description': 'See Connection.max_connections. Null (or omitted) for no limit.'},
             'options': {'type': 'object', 'additionalProperties': True,
                         'description': 'Driver options (sslmode, jdbc_url, allowed_paths, ...) - any other field is '
                                        'refused (unknown_field). On PATCH, merged in; null removes one.'},
@@ -1775,7 +1782,7 @@ SCHEMAS = {
         'type': 'object',
         'required': ['connections', 'queries', 'collections', 'allow_writes', 'allowed_write_ops', 'allowed_tables',
                      'rate_limit', 'rate_limit_burst', 'allowed_ips', 'mask', 'max_concurrent', 'query_timeout',
-                     'max_rows', 'quota'],
+                     'max_rows', 'quota', 'refuse_unknown_functions'],
         'properties': {
             'mask': {'type': 'array', 'nullable': True, 'items': _ref('MaskRule'),
                      'description': 'Column-masking rules applied to everything this caller receives.'},
@@ -1794,6 +1801,12 @@ SCHEMAS = {
             'allow_writes': {'type': 'boolean', 'description': 'Still capped by QUERYAPIGATE_ALLOW_WRITES.'},
             'allowed_write_ops': {'type': 'array', 'items': {'type': 'string'}, 'nullable': True},
             'allowed_tables': {'type': 'array', 'items': {'type': 'string'}, 'nullable': True},
+            'refuse_unknown_functions': {
+                'type': 'boolean',
+                'description': 'With allowed_tables set, refuse any SQL that calls a function QueryAPIGate does not '
+                               'recognise as a built-in (e.g. a database-defined UDF): what such a function reads '
+                               "cannot be checked against the allowed tables, so it is blocked with 403 "
+                               'table_not_allowed. No effect without allowed_tables.'},
             'rate_limit': {'type': 'string', 'nullable': True, 'description': 'e.g. 100/minute.'},
             'rate_limit_burst': {'type': 'integer', 'nullable': True, 'minimum': 1,
                                  'description': "How many of rate_limit's calls may come at once: the bucket's size, "
@@ -1886,6 +1899,8 @@ SCHEMAS = {
             'allow_writes': {'type': 'boolean'},
             'allowed_write_ops': {'type': 'array', 'items': {'type': 'string'}, 'nullable': True},
             'allowed_tables': {'type': 'array', 'items': {'type': 'string'}, 'nullable': True},
+            'refuse_unknown_functions': {'type': 'boolean',
+                                         'description': 'See Grants.refuse_unknown_functions. Default false.'},
             'mask': {'type': 'array', 'items': _ref('MaskRule'), 'nullable': True},
             'rate_limit': {'type': 'string', 'nullable': True},
             'rate_limit_burst': {'type': 'integer', 'nullable': True, 'minimum': 1},
@@ -1921,6 +1936,8 @@ SCHEMAS = {
             'allow_writes': {'type': 'boolean'},
             'allowed_write_ops': {'type': 'array', 'items': {'type': 'string'}, 'nullable': True},
             'allowed_tables': {'type': 'array', 'items': {'type': 'string'}, 'nullable': True},
+            'refuse_unknown_functions': {'type': 'boolean',
+                                         'description': 'See Grants.refuse_unknown_functions. Default false.'},
             'mask': {'type': 'array', 'items': _ref('MaskRule'), 'nullable': True},
             'rate_limit': {'type': 'string', 'nullable': True},
             'rate_limit_burst': {'type': 'integer', 'nullable': True, 'minimum': 1},

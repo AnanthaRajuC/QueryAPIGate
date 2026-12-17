@@ -114,9 +114,9 @@ Permission = namedtuple('Permission', ['name', 'admin', 'connections', 'allow_wr
                                        'allowed_write_ops', 'collections', 'allowed_tables', 'claims', 'role',
                                        'via', 'mask', 'max_concurrent', 'query_timeout', 'max_rows', 'quota',
                                        'claim_binding', 'workspace', 'memberships', 'server_wide',
-                                       'rate_limit_burst'],
+                                       'rate_limit_burst', 'refuse_unknown_functions'],
                         defaults=(frozenset(), None, None, None, None, None, None, None, None, None, False,
-                                  'default', None, True, None))
+                                  'default', None, True, None, False))
 # `claims`: a signed-in user's verified token claims (jwtauth.py) - None for every API key, admin included.
 # `role`: the administrator role (adminroles.py) - 'owner' for the shared key and an open server, an administrator's
 # own role for an admin token, None for a scoped key or a signed-in app user (they can't manage anything).
@@ -501,7 +501,8 @@ def _validate_allowed_tables(allowed_tables):
 
 def normalize_grants(connections=None, allow_writes=False, queries=None, collections=None, rate_limit=None,
                      allowed_ips=None, allowed_write_ops=None, allowed_tables=None, mask=None, max_concurrent=None,
-                     query_timeout=None, max_rows=None, quota=None, rate_limit_burst=None):
+                     query_timeout=None, max_rows=None, quota=None, rate_limit_burst=None,
+                     refuse_unknown_functions=False):
     """A key's or role's grants, checked and normalised as they're stored - without writing anything, or checking that
     the collections named exist (_require_existing_collections() does, where they're saved). The one place a grant's
     rules are applied: creating a key or role, and reading one from a configuration file (configcode.py)."""
@@ -520,7 +521,18 @@ def normalize_grants(connections=None, allow_writes=False, queries=None, collect
         'query_timeout': _validate_limit('query_timeout', query_timeout),
         'max_rows': _validate_limit('max_rows', max_rows),
         'quota': quotas.validate(quota),
+        # kept only when on, so an entry that never set it stays as it was (like require_claim_binding)
+        **({'refuse_unknown_functions': True} if _validate_bool('refuse_unknown_functions', refuse_unknown_functions)
+           else {}),
     }
+
+
+def _validate_bool(field, value):
+    if value is None:
+        return False
+    if not isinstance(value, bool):
+        raise ApiError(f'{field} must be true or false', code='invalid_body')
+    return value
 
 
 def is_expired(entry):
@@ -594,7 +606,7 @@ def secret_hashes():
 def create_key(name, connections=None, allow_writes=None, queries=None, expires_at=None, rate_limit=None,
                allowed_ips=None, allowed_write_ops=None, role=None, collections=None, allowed_tables=None,
                example=False, mask=None, max_concurrent=None, query_timeout=None, max_rows=None, quota=None,
-               rate_limit_burst=None):
+               rate_limit_burst=None, refuse_unknown_functions=None):
     if not isinstance(name, str) or not _NAME_RE.match(name):
         raise ApiError("API key name may only contain letters, digits, spaces, '.', '_' and '-'", code='invalid_name')
     if name in admins.RESERVED_NAMES:  # `admin` is every administrator's label in /metrics, `-` no caller's
@@ -611,7 +623,9 @@ def create_key(name, connections=None, allow_writes=None, queries=None, expires_
                                             ('allowed_write_ops', allowed_write_ops),
                                             ('allowed_tables', allowed_tables), ('mask', mask),
                                             ('max_concurrent', max_concurrent), ('query_timeout', query_timeout),
-                                            ('max_rows', max_rows), ('quota', quota)) if value is not None]
+                                            ('max_rows', max_rows), ('quota', quota),
+                                            ('refuse_unknown_functions', refuse_unknown_functions))
+                 if value is not None]
         if given:
             raise ApiError(f"Cannot combine 'role' with explicit {', '.join(given)} - create the key from "
                            "the role, then update it afterward to customize.", code='invalid_body')
@@ -630,6 +644,7 @@ def create_key(name, connections=None, allow_writes=None, queries=None, expires_
         query_timeout = role_entry.get('query_timeout')
         max_rows = role_entry.get('max_rows')
         quota = role_entry.get('quota')
+        refuse_unknown_functions = role_entry.get('refuse_unknown_functions', False)
     secret = 'sk_' + secrets.token_urlsafe(32)
     with db.transaction() as conn:
         if conn.execute('SELECT 1 FROM api_keys WHERE workspace = ? AND name = ?',
@@ -639,7 +654,8 @@ def create_key(name, connections=None, allow_writes=None, queries=None, expires_
             'hash': _hash(secret),
             **normalize_grants(connections, allow_writes, queries, collections, rate_limit, allowed_ips,
                                allowed_write_ops, allowed_tables, mask, max_concurrent, query_timeout, max_rows,
-                               quota, rate_limit_burst=rate_limit_burst),
+                               quota, rate_limit_burst=rate_limit_burst,
+                               refuse_unknown_functions=refuse_unknown_functions),
             'expires_at': _validate_expiry(expires_at),
             'created_from_role': role,
             'active': True,
@@ -653,7 +669,7 @@ def create_key(name, connections=None, allow_writes=None, queries=None, expires_
 def update_key(name, connections=None, allow_writes=None, active=None, queries=None, expires_at=_UNSET,
                rate_limit=_UNSET, allowed_ips=_UNSET, allowed_write_ops=_UNSET, collections=None,
                allowed_tables=_UNSET, mask=_UNSET, max_concurrent=_UNSET, query_timeout=_UNSET, max_rows=_UNSET,
-               quota=_UNSET, rate_limit_burst=_UNSET):
+               quota=_UNSET, rate_limit_burst=_UNSET, refuse_unknown_functions=_UNSET):
     with db.transaction() as conn:
         row = conn.execute(
             'SELECT hash, active, expires_at, created_at, details_json FROM api_keys WHERE workspace = ? AND name = ?',
@@ -692,7 +708,16 @@ def update_key(name, connections=None, allow_writes=None, active=None, queries=N
                 entry[field] = _validate_limit(field, value)
         if quota is not _UNSET:
             entry['quota'] = quotas.validate(quota)
+        _apply_refuse_unknown_functions(entry, refuse_unknown_functions)
         _upsert(conn, name, entry)
+
+
+def _apply_refuse_unknown_functions(entry, value):
+    """Set or clear the stored refuse_unknown_functions flag (kept only when on), for an update of a key or role."""
+    if value is not _UNSET:
+        entry.pop('refuse_unknown_functions', None)
+        if _validate_bool('refuse_unknown_functions', value):
+            entry['refuse_unknown_functions'] = True
 
 
 def _validate_grace(grace_minutes):
@@ -828,7 +853,7 @@ def list_roles():
 def create_role(name, connections=None, allow_writes=False, queries=None, rate_limit=None, allowed_ips=None,
                 allowed_write_ops=None, collections=None, example=False, allowed_tables=None, mask=None,
                 max_concurrent=None, query_timeout=None, max_rows=None, quota=None, require_claim_binding=False,
-                rate_limit_burst=None):
+                rate_limit_burst=None, refuse_unknown_functions=False):
     if not isinstance(name, str) or not _NAME_RE.match(name):
         raise ApiError("Role name may only contain letters, digits, spaces, '.', '_' and '-'", code='invalid_name')
     require_claim_binding = _validate_claim_binding(require_claim_binding)
@@ -843,7 +868,8 @@ def create_role(name, connections=None, allow_writes=False, queries=None, rate_l
         entry = {
             **normalize_grants(connections, allow_writes, queries, collections, rate_limit, allowed_ips,
                                allowed_write_ops, allowed_tables, mask, max_concurrent, query_timeout, max_rows,
-                               quota, rate_limit_burst=rate_limit_burst),
+                               quota, rate_limit_burst=rate_limit_burst,
+                               refuse_unknown_functions=refuse_unknown_functions),
             'created_at': store.now(),
             **({'example': True} if example else {}),  # installed by `examples load` - see examples.py
             **({'require_claim_binding': True} if require_claim_binding else {}),
@@ -855,7 +881,7 @@ def create_role(name, connections=None, allow_writes=False, queries=None, rate_l
 def update_role(name, connections=None, allow_writes=None, queries=None, rate_limit=_UNSET, allowed_ips=_UNSET,
                 allowed_write_ops=_UNSET, collections=None, allowed_tables=_UNSET, mask=_UNSET,
                 max_concurrent=_UNSET, query_timeout=_UNSET, max_rows=_UNSET, quota=_UNSET,
-                require_claim_binding=_UNSET, rate_limit_burst=_UNSET):
+                require_claim_binding=_UNSET, rate_limit_burst=_UNSET, refuse_unknown_functions=_UNSET):
     with db.transaction() as conn:
         row = conn.execute('SELECT name, created_at, details_json FROM roles WHERE workspace = ? AND name = ?',
                            (scope.current(), name)).fetchone()
@@ -893,6 +919,7 @@ def update_role(name, connections=None, allow_writes=None, queries=None, rate_li
             entry.pop('require_claim_binding', None)
             if _validate_claim_binding(require_claim_binding):
                 entry['require_claim_binding'] = True
+        _apply_refuse_unknown_functions(entry, refuse_unknown_functions)
         _check_claim_bound_role(entry)
         _upsert_role(conn, name, entry)
 
@@ -1044,6 +1071,7 @@ def permission_from_grants(name, entry, claims=None, workspace=None):
                       query_timeout=entry.get('query_timeout'), max_rows=entry.get('max_rows'),
                       quota=entry.get('quota'),
                       claim_binding=claims is not None and entry.get('require_claim_binding') is True,
+                      refuse_unknown_functions=entry.get('refuse_unknown_functions') is True,
                       workspace=workspace or scope.current())
 
 
