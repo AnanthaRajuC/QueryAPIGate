@@ -586,7 +586,8 @@ def execute_sql_tool(permission, arguments):
     try:
         result, elapsed_ms = engine.timed(engine.execute_sql, sql, connection_name, page_size, 0, query_params, None,
                                           allow_writes=False, key_name=permission.name or '-', database=database,
-                                          allowed_tables=permission.allowed_tables, mask=permission.mask)
+                                          allowed_tables=permission.allowed_tables, mask=permission.mask,
+                                          refuse_unknown_functions=permission.refuse_unknown_functions)
     except ApiError as error:
         history.record_adhoc({**entry, 'status': 'error', 'error': error.message, 'code': error.code}, sql,
                              query_params)

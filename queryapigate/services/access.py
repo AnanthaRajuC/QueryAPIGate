@@ -16,11 +16,11 @@ from ..errors import ApiError
 # A grant's fields, shared by keys and roles.
 GRANT_FIELDS = ('connections', 'queries', 'collections', 'allow_writes', 'allowed_write_ops', 'allowed_tables',
                 'rate_limit', 'rate_limit_burst', 'allowed_ips', 'mask', 'max_concurrent', 'query_timeout',
-                'max_rows', 'quota')
+                'max_rows', 'quota', 'refuse_unknown_functions')
 LIMIT_FIELDS = ('max_concurrent', 'query_timeout', 'max_rows')  # ADR 0011
 # Fields where an explicit null means "clear it" (apikeys' _UNSET sentinel), so presence matters, not just value.
 _CLEARABLE = ('expires_at', 'rate_limit', 'rate_limit_burst', 'allowed_ips', 'allowed_write_ops', 'allowed_tables',
-              'mask', *LIMIT_FIELDS, 'quota')
+              'mask', *LIMIT_FIELDS, 'quota', 'refuse_unknown_functions')
 
 
 def _diff(before, after):
@@ -43,6 +43,7 @@ def _grants(entry):
         'mask': entry.get('mask'),
         **{field: entry.get(field) for field in LIMIT_FIELDS},
         'quota': entry.get('quota'),
+        'refuse_unknown_functions': entry.get('refuse_unknown_functions') is True,
     }
 
 
@@ -224,6 +225,7 @@ def create_role(data, actor):
                         collections=data.get('collections'), allowed_tables=data.get('allowed_tables'),
                         mask=data.get('mask'), quota=data.get('quota'),
                         require_claim_binding=data.get('require_claim_binding'),
+                        refuse_unknown_functions=data.get('refuse_unknown_functions'),
                         **{field: data.get(field) for field in LIMIT_FIELDS})
     store.record_audit(actor, 'create_role', name, apikeys.list_roles().get(name))
     return name

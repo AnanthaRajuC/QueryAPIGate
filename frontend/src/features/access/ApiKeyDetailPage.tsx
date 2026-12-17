@@ -330,13 +330,21 @@ export function ApiKeyDetailPage() {
         <div role="tabpanel" id="key-tables" aria-labelledby="key-tab-tables" hidden={tab !== 'tables'}>
           <TabNote>Its table allow-list, the writes it may make, and the columns masked for it.</TabNote>
           {tables.length ? (
-            <div style={{ padding: '12px 14px', display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-              {tables.map((t) => (
-                <span key={t} className="tag mono">
-                  {t}
-                </span>
-              ))}
-            </div>
+            <>
+              <div style={{ padding: '12px 14px', display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {tables.map((t) => (
+                  <span key={t} className="tag mono">
+                    {t}
+                  </span>
+                ))}
+              </div>
+              {k.refuse_unknown_functions ? (
+                <div style={{ padding: '0 14px 12px' }} className="dim">
+                  Statements calling a function QueryAPIGate doesn't recognise as a built-in (e.g. a database-defined
+                  UDF) are refused — what they read can't be checked against this allow-list.
+                </div>
+              ) : null}
+            </>
           ) : (
             <div style={{ padding: '12px 14px' }} className="dim">
               No table allow-list — this key may read every table on the connections it reaches.

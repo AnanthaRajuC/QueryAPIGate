@@ -2,8 +2,10 @@
 
 Only *idle* connections are pooled: a connection is checked out exclusively by one request, and on the way
 back it is reset (its transaction ended) and kept for reuse - unless the request failed, in which case its
-state is unknown and it is closed instead. The number of concurrent connections is not limited here; the
-pool only bounds how many idle ones are kept around.
+state is unknown and it is closed instead. The pool bounds how many idle connections are kept around, and -
+when a connection sets max_connections (F-03) - how many of that one connection may be checked out at once:
+over the cap, checkout() fails fast with 503 pool_exhausted rather than opening an unbounded number of
+sockets to a database that has its own connection limit.
 """
 import atexit
 import hashlib
@@ -15,6 +17,7 @@ from collections import deque
 from contextlib import contextmanager
 
 from . import config, scope
+from .errors import ApiError
 
 log = logging.getLogger('queryapigate')
 
@@ -43,6 +46,13 @@ class Session:
             log.debug('Error while closing a connection', exc_info=True)
 
 
+def _cap(details):
+    """A connection's max_connections, or None for no cap. Guards against a bad stored value (a cap set before
+    validation existed, a hand-edited store) so a non-positive or non-integer one never silently caps at 0."""
+    cap = details.get('max_connections') if isinstance(details, dict) else None
+    return cap if isinstance(cap, int) and not isinstance(cap, bool) and cap >= 1 else None
+
+
 def fingerprint(details, read_only):
     """Pool key: connections are interchangeable when their settings and read-only mode are identical - within one
     workspace (ADR 0023). Two workspaces' connections with the same settings never share a session: a session keeps
@@ -54,29 +64,53 @@ def fingerprint(details, read_only):
 class ConnectionPool:
     def __init__(self):
         self._idle = {}  # key -> deque of Sessions, least recently used on the left
-        self._active = 0  # checked out right now (not capped - see module docstring), for observability only
+        self._active = 0  # total checked out right now, for observability (idle_count()'s live counterpart)
+        self._active_by_conn = {}  # connection hash (fingerprint()[0]) -> checked out now, for the per-connection cap
         self._lock = threading.Lock()
 
     @contextmanager
     def checkout(self, driver, details, read_only):
         key = fingerprint(details, read_only)
-        session = self._acquire(key)
-        if session is None:
-            from . import secretrefs
-            session = Session(driver.connect(details, read_only), driver, secretrefs.credential_expiry(details))
-        with self._lock:
-            self._active += 1
+        self._reserve(key[0], _cap(details))  # fails fast with 503 if this connection is already at its cap
+        try:
+            session = self._acquire(key)
+            if session is None:
+                from . import secretrefs
+                session = Session(driver.connect(details, read_only), driver, secretrefs.credential_expiry(details))
+        except BaseException:
+            self._unreserve(key[0])  # never acquired a session - give the slot straight back
+            raise
         try:
             yield session
         except BaseException:
             session.close()  # after an error its state is unknown - never reuse it
             raise
         finally:
-            with self._lock:
-                self._active -= 1
+            self._unreserve(key[0])
         self._release(key, session)
 
     # ---- internals ------------------------------------------------------------------
+
+    def _reserve(self, conn_hash, cap):
+        """Take a concurrency slot for this connection, or refuse when it is already at its cap. A read-only and a
+        read-write checkout of the same connection share the count: the cap is on sockets to that database."""
+        with self._lock:
+            in_use = self._active_by_conn.get(conn_hash, 0)
+            if cap is not None and in_use >= cap:
+                raise ApiError(f'This connection is at its limit of {cap} concurrent '
+                               f'{"query" if cap == 1 else "queries"} (max_connections); try again shortly', 503,
+                               code='pool_exhausted', retry_after=1)
+            self._active += 1
+            self._active_by_conn[conn_hash] = in_use + 1
+
+    def _unreserve(self, conn_hash):
+        with self._lock:
+            self._active -= 1
+            remaining = self._active_by_conn.get(conn_hash, 0) - 1
+            if remaining > 0:
+                self._active_by_conn[conn_hash] = remaining
+            else:
+                self._active_by_conn.pop(conn_hash, None)
 
     def _acquire(self, key):
         while True:
@@ -144,8 +178,8 @@ class ConnectionPool:
             return sum(len(q) for q in self._idle.values())
 
     def active_count(self):
-        """Connections checked out right now - across every distinct connection, like idle_count(). Not a
-        capacity figure (nothing here is capped - see module docstring): purely for observability."""
+        """Connections checked out right now - across every distinct connection, like idle_count(). A total for
+        observability; the per-connection cap (max_connections) is counted separately in _active_by_conn."""
         with self._lock:
             return self._active
 

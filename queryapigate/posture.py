@@ -339,12 +339,35 @@ def _unmasked_pii(keys, roles, versions, connections):
 
 def _read_only_accounts(connections):
     return _check('read_only_accounts', 'Database accounts can only read', 'medium', 'manual',
-                  'QueryAPIGate refuses writes it is not allowed, but it cannot see what a database account may do. '
-                  'An account that can only read is the last line of defence.',
+                  'QueryAPIGate refuses writes it is not allowed, and narrows reads to allowed_tables, but it cannot '
+                  'see what a database account may do - nor inside a function the database defines, which reads '
+                  'whatever it was written to. The account is what ultimately bounds any query, so one with only the '
+                  'rights its queries need is the last line of defence.',
                   'Give each connection an account with SELECT on the tables its queries need, and nothing more - '
-                  'write access only where a key or agent writes.',
+                  'write access only where a key or agent writes. Then a table restriction can\'t be stepped around '
+                  'by a stored function.',
                   [_item(name, 'connection', conn.get('db')) for name, conn in sorted(connections.items())
                    if conn.get('active', True)])
+
+
+def _jwt_row_binding(roles):
+    """F-04: when JWT sign-in is on, a role without require_claim_binding lets its users run a query that doesn't bind
+    a parameter from their token (from_claim) - which returns every user's rows, not only theirs. Whether a role is
+    customer-facing is the operator's call, so this is a manual check, not a fail."""
+    if not config.jwt_enabled():
+        return _check('jwt_row_binding', 'Signed-in users see only their own rows', 'high', 'pass',
+                      'JWT sign-in is not enabled, so no role maps to externally signed-in users.', scope='server')
+    unbound = [_item(name, 'role') for name, entry in sorted(roles.items())
+               if entry.get('active') is not False and not entry.get('require_claim_binding')]
+    if not unbound:
+        return _check('jwt_row_binding', 'Signed-in users see only their own rows', 'high', 'pass',
+                      'Every role binds its queries to the caller\'s token (require_claim_binding).', scope='server')
+    return _check('jwt_row_binding', 'Signed-in users see only their own rows', 'high', 'manual',
+                  f'{_plural(len(unbound), "role")} {_verb(len(unbound), "does", "do")} not set '
+                  'require_claim_binding: a signed-in user who calls a query that takes no parameter from their '
+                  'token (from_claim) gets every user\'s rows, not only their own.',
+                  'For a role whose users are your customers, set require_claim_binding and give each of its queries '
+                  'a from_claim parameter. Leave it off only for trusted, internal roles.', unbound, scope='server')
 
 
 def _every_workspace():
@@ -376,7 +399,7 @@ def assess(server_wide=True, now=None):
         every_key, every_role, every_version = _every_workspace()
         exposed = sorted(name for name, data in every_version if data.get('mcp', True))
         checks += [_open_server(), _shared_admin_key(), _server_rate_limit(), _stale_admins(now), _mcp_oauth(exposed),
-                   _writes_unused(every_key, every_role, every_version)]
+                   _writes_unused(every_key, every_role, every_version), _jwt_row_binding(every_role)]
     checks += [_unmasked_pii(keys, roles, versions, connections), _plaintext_passwords(), _broad_writes(keys, roles),
                _every_connection(keys, roles), _unused_keys(active, now), _agent_inserts(versions),
                _keys_without_expiry(active), _expired_keys(keys, now.date()), _keys_without_ips(active),

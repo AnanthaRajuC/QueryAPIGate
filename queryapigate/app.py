@@ -792,7 +792,8 @@ def get_stream_flag():
 
 
 def stream_sql_response(sql, connection_name, params, timeout, output_format, filename, saved=None,
-                        allowed_tables=None, database=None, mask=None, parquet_types=None):
+                        allowed_tables=None, database=None, mask=None, parquet_types=None,
+                        refuse_unknown_functions=False):
     """Shared by execute_sql_endpoint() and run_saved(): validates the stream=true-specific constraints
     (format, no pagination) and returns the chunked Response, the run recorded in history once the stream
     finishes - in its saved query's, when ``saved`` is (path, version), or as an ad-hoc run."""
@@ -804,7 +805,8 @@ def stream_sql_response(sql, connection_name, params, timeout, output_format, fi
     key_name = metrics_key_name()
     columns, rows = engine.stream_sql(sql, connection_name, params, timeout, key_name=key_name,
                                       allowed_tables=allowed_tables, mask=mask, database=database,
-                                      query_limits=g.get('query_limits'))
+                                      query_limits=g.get('query_limits'),
+                                      refuse_unknown_functions=refuse_unknown_functions)
     # Captured here, not inside _record_stream_history(): that generator's body runs lazily, as the response
     # streams out - by then the request/app context this view function runs in is long gone (no
     # flask.stream_with_context() wrapping is used), so g, caller_key_name() and current_app are only safe to read
@@ -984,12 +986,14 @@ def execute_sql_endpoint():
     if as_job:  # checked as the run would check it, then queued (jobs.py, ADR 0035)
         engine.check_sql(data['sql'], data['connection_name'], allow_writes=g.permission.allow_writes,
                          allowed_write_ops=g.permission.allowed_write_ops, database=database,
-                         allowed_tables=g.permission.allowed_tables, mask=effective_mask)
+                         allowed_tables=g.permission.allowed_tables, mask=effective_mask,
+                         refuse_unknown_functions=g.permission.refuse_unknown_functions)
         return jobs.submit('adhoc', None, None, None, data['connection_name'], output_format, writes, data)
     if get_stream_flag():
         return stream_sql_response(data['sql'], data['connection_name'], params, timeout, output_format,
                                    filename=data['connection_name'], allowed_tables=g.permission.allowed_tables,
-                                   database=database, mask=effective_mask)
+                                   database=database, mask=effective_mask,
+                                   refuse_unknown_functions=g.permission.refuse_unknown_functions)
     limit, offset, page = get_pagination()
     entry = run_entry(data['connection_name'])
     if database:
@@ -999,7 +1003,8 @@ def execute_sql_endpoint():
                                           params, timeout, allow_writes=g.permission.allow_writes,
                                           key_name=metrics_key_name(), allowed_write_ops=g.permission.allowed_write_ops,
                                           database=database, allowed_tables=g.permission.allowed_tables,
-                                          mask=effective_mask)
+                                          mask=effective_mask,
+                                          refuse_unknown_functions=g.permission.refuse_unknown_functions)
     except ApiError as error:
         _record_adhoc_and_broadcast(data['sql'], params,
                                     {**entry, 'status': 'error', 'error': error.message, 'code': error.code})
@@ -1330,7 +1335,8 @@ def _run_saved(ref, body, url_params, url_lists=None):
     if as_job:  # checked as the run would check it, then queued (jobs.py, ADR 0035)
         engine.check_sql(sql, connection_name, allow_writes=effective_allow_writes,
                          allowed_write_ops=g.permission.allowed_write_ops,
-                         allowed_tables=g.permission.allowed_tables, mask=effective_mask)
+                         allowed_tables=g.permission.allowed_tables, mask=effective_mask,
+                         refuse_unknown_functions=g.permission.refuse_unknown_functions)
         return jobs.submit('saved', ref, query_name, number, connection_name, output_format, writes, body,
                            uuid=saved.get('uuid'))
 
@@ -1341,6 +1347,7 @@ def _run_saved(ref, body, url_params, url_lists=None):
         return stream_sql_response(sql, connection_name, values, timeout, output_format, filename=ref,
                                    saved=(path, number), allowed_tables=g.permission.allowed_tables,
                                    mask=effective_mask,
+                                   refuse_unknown_functions=g.permission.refuse_unknown_functions,
                                    parquet_types=resultcolumns.parquet_types_for(query_name, number, saved)
                                    if output_format == 'parquet' else None)
 
@@ -1396,6 +1403,7 @@ def _run_saved(ref, body, url_params, url_lists=None):
                                           allow_writes=effective_allow_writes, key_name=metrics_key_name(),
                                           allowed_write_ops=g.permission.allowed_write_ops,
                                           allowed_tables=g.permission.allowed_tables, mask=effective_mask,
+                                          refuse_unknown_functions=g.permission.refuse_unknown_functions,
                                           query_limits=g.get('query_limits'),
                                           keyset=(keys, after) if keys is not None else None)
         next_cursor = None
@@ -1485,7 +1493,8 @@ def run_saved_steps(saved, path, number, ref, query_name, connection_name, raw, 
     if as_job:  # checked as the run would check it, then queued (jobs.py, ADR 0035)
         engine.check_steps(saved, connection_name, allow_writes=effective_allow_writes,
                            allowed_write_ops=g.permission.allowed_write_ops,
-                           allowed_tables=g.permission.allowed_tables, mask=effective_mask)
+                           allowed_tables=g.permission.allowed_tables, mask=effective_mask,
+                           refuse_unknown_functions=g.permission.refuse_unknown_functions)
         return jobs.submit('saved', ref, query_name, number, connection_name, output_format, writes, body,
                            uuid=saved.get('uuid'))
     entry = run_entry(connection_name)
@@ -1493,7 +1502,8 @@ def run_saved_steps(saved, path, number, ref, query_name, connection_name, raw, 
         (result, timings), elapsed_ms = engine.timed(
             engine.execute_steps, saved, connection_name, values, timeout, allow_writes=effective_allow_writes,
             key_name=metrics_key_name(), allowed_write_ops=g.permission.allowed_write_ops,
-            allowed_tables=g.permission.allowed_tables, mask=effective_mask, query_limits=g.get('query_limits'))
+            allowed_tables=g.permission.allowed_tables, mask=effective_mask, query_limits=g.get('query_limits'),
+            refuse_unknown_functions=g.permission.refuse_unknown_functions)
     except ApiError as error:
         _record_and_broadcast(path, number, {**entry, 'status': 'error', 'error': error.message, 'code': error.code,
                                              **{key: error.extra[key] for key in ('step', 'item')
@@ -1565,7 +1575,8 @@ def _execute_agent_write(request, saved, path, number, connection_name, values, 
                                                    key_name=metrics_key_name(),
                                                    allowed_write_ops=g.permission.allowed_write_ops,
                                                    allowed_tables=g.permission.allowed_tables, mask=effective_mask,
-                                                   query_limits=g.get('query_limits'))
+                                                   query_limits=g.get('query_limits'),
+                                                   refuse_unknown_functions=g.permission.refuse_unknown_functions)
             affected = sum(timing['rows'] for step, timing in zip(held['steps'], timings, strict=False)
                            if steps.writes(step, dialect))
         else:
@@ -1574,7 +1585,8 @@ def _execute_agent_write(request, saved, path, number, connection_name, values, 
                                                           key_name=metrics_key_name(),
                                                           allowed_write_ops=g.permission.allowed_write_ops,
                                                           allowed_tables=g.permission.allowed_tables,
-                                                          mask=effective_mask, query_limits=g.get('query_limits'))
+                                                          mask=effective_mask, query_limits=g.get('query_limits'),
+                                                          refuse_unknown_functions=g.permission.refuse_unknown_functions)
     except ApiError as error:
         agentwrites.finish(request['id'], error={'error': error.message, 'code': error.code or 'internal_error'})
         _record_and_broadcast(path, number,

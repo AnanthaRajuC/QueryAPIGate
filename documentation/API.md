@@ -1797,6 +1797,15 @@ Omitted (or `null`) means no restriction, exactly today's behaviour. `PATCH /api
 explicit `{"allowed_tables": null}` clears an existing restriction, the same pattern the other grant fields
 use.
 
+**Functions the database defines are opaque.** A table-valued function that reads data (`read_parquet`, `url`,
+`table_changes`, ...) is already refused for a table-restricted key (it names no table the list could check); a
+*scalar* function the parser doesn't recognise, though, might be a user-defined function that reads whatever it
+likes. By default such a name is allowed (it may be a built-in the parser hasn't modelled). Set
+`refuse_unknown_functions: true` alongside `allowed_tables` to refuse any statement that calls a function
+QueryAPIGate doesn't recognise as a built-in, with `403 table_not_allowed`. Off by default, no effect without
+`allowed_tables`, and - like `allowed_tables` itself - defence in depth on top of a database user with only the
+rights it needs, not a replacement for one.
+
 ### Column masking
 
 > **Stable** since 0.20, under the compatibility promise ([what that means](../CHANGELOG.md#versioning-and-compatibility)). Actions, and query shapes masking can
@@ -3597,7 +3606,8 @@ events` and MCP tool calls - has the same shape:
 - **`request_id`** is also the response's `X-Request-Id` and appears on the server's log lines for the request, so
   a support conversation can find them. (`queryapigate events` errors have no `request_id`.)
 - Some errors add fields: `errors` (a map of parameter name to problem, for `param_invalid`, `param_required` and
-  invalid query definitions), `retry_after` (seconds, for `rate_limited`, also sent as `Retry-After`), `timeout`
+  invalid query definitions), `retry_after` (seconds, for `rate_limited` and the "try again shortly" refusals -
+  `too_many_concurrent`, `query_busy`, `pool_exhausted` - also sent as `Retry-After`), `timeout`
   (for `query_timeout`) and `detail`.
 - **`detail`** carries the database's own message when a query fails - except for a saved query (`/q/<name>`)
   called with a scoped key, which gets only the generic error, since the database's text

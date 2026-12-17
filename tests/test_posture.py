@@ -203,8 +203,17 @@ class ServerTests(PostureTestCase):
         with self.app.test_request_context('/'):
             ids = {c['id'] for c in posture.assess(server_wide=False)['checks']}
         self.assertFalse(ids & {'open_server', 'shared_admin_key', 'server_rate_limit', 'stale_admins', 'mcp_oauth',
-                                'writes_unused'})
+                                'writes_unused', 'jwt_row_binding'})
         self.assertIn('pii_masked', ids)
+
+    def test_jwt_roles_without_claim_binding(self):
+        self.post('/api/v1/roles', {'name': 'customers', 'connections': []})  # no require_claim_binding
+        self.post('/api/v1/roles', {'name': 'tenants', 'connections': [], 'require_claim_binding': True})
+        self.assertEqual(self.check('jwt_row_binding')['status'], 'pass')  # JWT off: nothing to flag
+        with mock.patch('queryapigate.config.jwt_enabled', return_value=True):
+            check = self.check('jwt_row_binding')
+        self.assertEqual((check['status'], check['severity']), ('manual', 'high'))
+        self.assertEqual([i['name'] for i in check['items']], ['customers'])  # the bound role isn't listed
 
     def test_it_takes_access_read(self):
         from queryapigate import adminroles

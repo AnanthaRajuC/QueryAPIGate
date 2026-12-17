@@ -363,6 +363,42 @@ class IntegrationBase:
         self.assertEqual(browsed.status_code, 200, browsed.get_data(as_text=True))
         self.assertEqual([t['name'].lower() for t in browsed.get_json()['tables']], ['queryapigate_it'])
 
+    def test_refuse_unknown_functions_blocks_a_udf_the_table_guard_cannot_see_into(self):
+        """F-02: with refuse_unknown_functions, a key scoped to its tables may still call built-in functions, but a
+        function the database defines - opaque to the table guard, free to read anything - is refused before it runs.
+        Without the flag the same call is not blocked by the guard (the allowed table is all it checks)."""
+        if self.db not in tableguard._DIALECT_MAP:
+            self.skipTest(f"allowed_tables refuses every query on {self.db}")
+        # An admin key, so the server is not in open-access mode (which the first created key would end anyway) and
+        # this test can create its two scoped keys.
+        patcher = mock.patch.dict(os.environ, {'QUERYAPIGATE_API_KEY': 'admin'})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        admin = {'X-API-Key': 'admin'}
+
+        def make(name, **grant):
+            res = self.client.post('/api/v1/api-keys', headers=admin, json={
+                'name': name, 'connections': ['it'], 'allowed_tables': ['queryapigate_it'], **grant})
+            self.assertEqual(res.status_code, 201, res.get_data(as_text=True))
+            return {'X-API-Key': res.get_json()['secret']}
+
+        def run(headers, sql):
+            return self.client.post('/execute_sql?page_size=100', headers=headers,
+                                    json={'sql': sql, 'connection_name': 'it'})
+
+        strict = make('scoped-strict', refuse_unknown_functions=True)
+        builtin = run(strict, 'SELECT UPPER(name) AS n FROM queryapigate_it')
+        self.assertEqual(builtin.status_code, 200, builtin.get_data(as_text=True))
+        self.assertEqual(len(builtin.get_json()), 7)
+        refused = run(strict, 'SELECT secret_lookup(id) FROM queryapigate_it')
+        self.assertEqual((refused.status_code, refused.get_json()['code']), (403, 'table_not_allowed'))
+
+        lenient = make('scoped-lenient')
+        past_guard = run(lenient, 'SELECT secret_lookup(id) FROM queryapigate_it')
+        # the guard lets it through to the database (which then errors on the unknown function) - it is not refused
+        # as an unallowed table the way the strict key refuses it.
+        self.assertNotEqual((past_guard.status_code, (past_guard.get_json(silent=True) or {}).get('code')),
+                            (403, 'table_not_allowed'))
 
     def test_comments_are_imported_as_descriptions(self):
         """The database's own comments become descriptions (BACKLOG #86) - where it has a way to read them."""

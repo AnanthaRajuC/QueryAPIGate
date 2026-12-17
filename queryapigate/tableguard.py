@@ -30,7 +30,10 @@ A table-valued function names no table, so one that reads data - DuckDB's ``read
 ``glob(...)``, a ClickHouse ``url(...)`` - is refused outright for a table-restricted key; only pure generators
 (``range``, ``numbers``, ``generate_series``, ``unnest``) pass. So is an ordinary function that reads a table or a file
 named by its arguments (``_READERS``): PostgreSQL's ``table_to_xml('secret')``, ClickHouse's ``joinGet``, MySQL's
-``LOAD_FILE``. A function someone created in the database is not known here, and reads whatever it was written to.
+``LOAD_FILE``. A function someone created in the database is not known here, and reads whatever it was written to -
+so a key with ``refuse_unknown_functions`` (F-02, 2026-12-17) runs ``strict``: any function sqlglot doesn't model as
+a built-in (it comes back ``exp.Anonymous``) is refused too. Off by default, since a dialect function sqlglot doesn't
+model is refused with it; the database account's own privileges are the control that always holds (THREAT_MODEL.md).
 """
 import functools
 
@@ -69,16 +72,18 @@ def _fold_grant_part(part, dialect):
     return _fold(part, False, dialect)
 
 
-def extract_tables(sql, dialect, default_catalog=None, default_schema=None):
+def extract_tables(sql, dialect, default_catalog=None, default_schema=None, strict=False):
     """The real base tables ``sql`` touches, case-folded per dialect - see _extract_tables(). Cached: the answer is a
-    pure function of these four arguments, and a saved query's SQL never changes between calls, so parsing it again on
+    pure function of these five arguments, and a saved query's SQL never changes between calls, so parsing it again on
     every call of a table-restricted key was wasted work. A frozenset, so no caller can change the cached answer; a
-    query that is refused isn't cached and raises again each time."""
-    return _extract_tables(sql, dialect, default_catalog, default_schema)
+    query that is refused isn't cached and raises again each time. ``strict`` (F-02, a key's own
+    ``refuse_unknown_functions``): also refuse any function QueryAPIGate doesn't recognise, since a function the
+    database defines is opaque and reads whatever it was written to - what the allow-list can't see."""
+    return _extract_tables(sql, dialect, default_catalog, default_schema, strict)
 
 
 @functools.lru_cache(maxsize=1024)  # bounded: varied ad-hoc SQL from a table-restricted key can't grow it
-def _extract_tables(sql, dialect, default_catalog, default_schema):
+def _extract_tables(sql, dialect, default_catalog, default_schema, strict=False):
     """The real base tables ``sql`` touches, each case-folded the way its dialect compares identifiers (``_fold``) -
     or raises ApiError if that can't be determined for
     this dialect or this specific query. A failure here must reject the query, never degrade quietly the
@@ -130,6 +135,12 @@ def _extract_tables(sql, dialect, default_catalog, default_schema):
             name = function.sql_name().lower() if not isinstance(function, exp.Anonymous) else function.name.lower()
             raise ApiError(f'This API key may only query its allowed tables - a table function such as {name}() '
                            "reads data the allow-list can't see, so it isn't allowed", 403, code='table_not_allowed')
+    if strict:  # F-02: a function the database defines is opaque - refuse any sqlglot doesn't recognise as a builtin
+        for function in parsed.find_all(exp.Anonymous):
+            if not _is_generator(function):
+                raise ApiError(f"This API key may only query its allowed tables - the function {function.name.lower()}"
+                               "() is not one QueryAPIGate recognises, so what it reads can't be checked and it isn't "
+                               'allowed', 403, code='table_not_allowed')
     def part(ident, default):  # fold a Table node's part (its catalog/db/name Identifier), or the default if it's bare
         if isinstance(ident, exp.Identifier):
             return _fold(ident.this, ident.quoted, dialect)
