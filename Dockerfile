@@ -14,7 +14,7 @@ RUN npm run build
 # over. The toolchain is the one dataplane/rust-toolchain.toml names (tests/test_dataplane.py checks), on the Debian
 # release the image below is built on, so the binary links against the same glibc. cargo-auditable records the
 # crates in the binary, for the image's SBOM and scanners.
-FROM --platform=$BUILDPLATFORM rust:1.100.1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS dataplane
+FROM --platform=$BUILDPLATFORM rust:1.100.1-slim-trixie@sha256:ad7ede69a91f2774ba938f9beeb7971568f056854f269b7be7b27cfb4d72062e AS dataplane
 ARG TARGETARCH
 ARG BUILDARCH
 RUN case "$TARGETARCH" in \
