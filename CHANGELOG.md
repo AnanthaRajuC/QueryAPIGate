@@ -103,6 +103,10 @@ sooner, saying why. The list of what is deprecated now is `queryapigate/deprecat
   own - rather than leaving the consequence implicit.
 - **CI:** the upgrade fixtures from 0.61.0 are added (SQLite, PostgreSQL and the ClickHouse run store), and the
   rolling-upgrade and Helm checks now start from 0.61.0.
+- **A release without an upgrade fixture now fails the tests.** The check asked for a minimum number and a few named
+  releases, so 0.7.0, 0.16.0 to 0.20.1 and 0.22.1 had none. Every release the changelog dates since 0.7.0 must now
+  have one for each store it had, and those nine are added from the published packages (SQLite, and PostgreSQL from
+  0.16.0).
 
 ## [0.61.0] - 2026-12-16
 
