@@ -4,7 +4,8 @@ wrong. Never a server that starts and then fails, or quietly loses data.
 
 Each tests/fixtures/stores/<version>.tar.gz is a home that release's own server built through its own API
 (fixtures/stores/generate.py): a connection, a saved query with two versions, a run of it, a scoped key and a role.
-A new release adds its fixture; this test then covers it with no change here.
+A new release adds its fixture; this test then covers it with no change here. ReleaseCoverageTests fails when one
+is missing.
 
 Releases with the PostgreSQL store (0.12.0 on) also have <version>.postgres.tar.gz: the same estate in a PostgreSQL
 schema, dumped as plain SQL. When the suite runs against PostgreSQL, each is restored into the test's own schema and
@@ -27,19 +28,35 @@ import tempfile
 import unittest
 from unittest import mock
 
-from queryapigate import create_app, db, events, history, runstore
+from queryapigate import __version__, create_app, db, events, history, runstore
 from tests import TEST_DATABASE_URL, TEST_RUN_STORE_URL
 from tests.helpers import needs_sqlite_335
 
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixtures', 'stores')
 ADMIN = {'X-API-Key': 'fixture-admin-key'}
+CHANGELOG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'CHANGELOG.md')
+# The first release with each kind of store - for SQLite/JSON homes, the first published to PyPI (0.1 to 0.6 never were)
+FIRST_RELEASE = {'': '0.7.0', '.postgres': '0.12.0', '.runstore': '0.45.0'}
 
 
 def fixture_versions(kind=''):
     """The releases with a fixture: SQLite/JSON homes (kind ''), or PostgreSQL dumps (kind '.postgres')."""
     suffix = kind + '.tar.gz'
     names = [os.path.basename(p)[:-len(suffix)] for p in glob.glob(os.path.join(FIXTURES, '*' + suffix))]
-    return sorted((n for n in names if n.replace('.', '').isdigit()), key=lambda v: tuple(int(p) for p in v.split('.')))
+    return sorted((n for n in names if n.replace('.', '').isdigit()), key=release_key)
+
+
+def release_key(version):
+    return tuple(int(p) for p in version.split('.'))
+
+
+def releases_needing_a_fixture(kind=''):
+    """Every release CHANGELOG.md dates, from the first with this kind of store - except this code's own version, which
+    has no published package to make a fixture from until it is released. The next version bump makes it required."""
+    with open(CHANGELOG, encoding='utf-8') as f:
+        dated = re.findall(r'^## \[(\d+\.\d+\.\d+)\] - \d', f.read(), re.M)
+    first = release_key(FIRST_RELEASE[kind])
+    return [v for v in dated if v != __version__ and release_key(v) >= first]
 
 
 def restore_postgres(sql):
@@ -218,12 +235,22 @@ class StoreChecks(FixtureTestCase):
             self.assertEqual([row[0] for row in events._replay_page(newest, None, {})], [newest + 1])
 
 
+class ReleaseCoverageTests(unittest.TestCase):
+    """No server needed and never skipped: a release without a fixture fails every run of the suite."""
+
+    def test_every_release_has_a_fixture_for_each_store_it_had(self):
+        for kind in FIRST_RELEASE:
+            with self.subTest(kind=kind or 'sqlite'):
+                releases = releases_needing_a_fixture(kind)
+                self.assertIn(FIRST_RELEASE[kind], releases)  # the changelog was read
+                missing = sorted(set(releases) - set(fixture_versions(kind)), key=release_key)
+                self.assertEqual(missing, [], 'make each from the published package: tests/fixtures/stores/generate.py '
+                                              '(CONTRIBUTING.md, Releasing)')
+
+
 @unittest.skipIf(TEST_DATABASE_URL, 'the SQLite stores and JSON homes')
 @unittest.skipIf(TEST_RUN_STORE_URL, "each fixture's runs are in its own metadata store, until copied to a run store")
 class UpgradeTests(StoreChecks):
-    def test_there_is_a_fixture_for_every_supported_release(self):
-        self.assertGreaterEqual(len(fixture_versions()), 7)
-
     def test_every_release_store_starts_with_its_data_intact(self):
         self.check_every_release()
 
@@ -238,9 +265,6 @@ class UpgradeTests(StoreChecks):
 class PostgresUpgradeTests(StoreChecks):
     kind = '.postgres'
 
-    def test_there_is_a_fixture_for_every_release_with_the_postgres_store(self):
-        self.assertLessEqual({'0.12.0', '0.13.0', '0.14.0', '0.15.0'}, set(fixture_versions('.postgres')))
-
     def test_every_release_store_starts_with_its_data_intact(self):
         self.check_every_release()
 
@@ -254,9 +278,6 @@ class PostgresUpgradeTests(StoreChecks):
 @unittest.skipUnless(TEST_RUN_STORE_URL, 'set QUERYAPIGATE_TEST_RUN_STORE_URL to run')
 class RunStoreUpgradeTests(StoreChecks):
     kind = '.runstore'
-
-    def test_there_is_a_fixture_for_every_release_with_the_run_store(self):
-        self.assertLessEqual({'0.45.0', '0.46.0', '0.47.0', '0.48.0'}, set(fixture_versions(self.kind)))
 
     def test_every_release_store_starts_with_its_data_intact(self):
         self.check_every_release()

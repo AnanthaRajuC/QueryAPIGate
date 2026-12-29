@@ -202,7 +202,8 @@ mkdocs serve
    Release (the files, their `.intoto.jsonl`, the changelog's section as notes); the Docker workflow publishes the
    image. Check one: `gh attestation verify <the wheel> --owner AnanthaRajuC`.
 3. Add the release's upgrade fixtures (`tests/fixtures/stores/`, BACKLOG #65) from the published package, on a
-   branch with step 4, so every later version is tested against a store it really wrote:
+   branch with step 4, so every later version is tested against a store it really wrote. `tests/test_upgrades.py`
+   fails from the next version bump if a release has none:
 
    ~~~bash
    python -m venv /tmp/qag-X.Y.Z && /tmp/qag-X.Y.Z/bin/pip install "queryapigate[server,postgres]==X.Y.Z"
