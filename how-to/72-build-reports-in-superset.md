@@ -77,7 +77,10 @@ SELECT * FROM read_parquet('http://queryapigate:5000/q/orders_report?stream=true
 
 Make a table chart from it (`region`, `SUM` of `total`, `COUNT(*)`), put both charts on a dashboard, and add a filter
 on `region`. With no filter, the API sends 50,000 rows. With *West* picked, it sends 6,250, and with West and a time
-range of March, 823. The totals were the same as PostgreSQL's each time.
+range of March (`2026-03-01` to `2026-04-01`), 823. The totals were the same as PostgreSQL's each time.
+
+The March table counts 797 orders, not 823, and 797 is right. Superset's time range leaves out its end date, but the
+API's `until` includes it, so the 26 West orders of 1 April are sent too and Superset drops them.
 
 Superset still applies its own filter to what arrives, so the parameters only save work; they can't make a chart
 wrong. Two details keep it that way:
