@@ -18,8 +18,9 @@ Security fixes are made against the latest released version.
 
 From 0.31, every image (`ghcr.io/anantharajuc/queryapigate`, and its `-h2` variant) and the Helm chart
 (`oci://ghcr.io/anantharajuc/charts/queryapigate`) is signed keyless with [cosign](https://docs.sigstore.dev/), by
-digest, by this repository's release workflow - and carries SLSA provenance, an SBOM and a GitHub attestation
-([ADR 0018](documentation/adr/0018-signed-releases.md)). A signature you can trust names exactly this identity:
+digest, by this repository's release workflow - and carries SLSA provenance as a GitHub attestation. Each image also
+carries an SBOM; the chart has none ([ADR 0018](documentation/adr/0018-signed-releases.md)). A signature you can trust
+names exactly this identity:
 
 ```bash
 cosign verify ghcr.io/anantharajuc/queryapigate:0.31.0 \
@@ -30,7 +31,7 @@ gh attestation verify oci://ghcr.io/anantharajuc/queryapigate:0.31.0 --owner Ana
 
 The same for the chart, `ghcr.io/anantharajuc/charts/queryapigate:0.31.0`. Anything else - another repository,
 another workflow, another tag, or no signature - isn't a release of this project. To have a cluster refuse it, and
-to read the SBOM: [guide 59](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/how-to/59-verify-a-release-before-you-run-it.md).
+to read an image's SBOM: [guide 59](https://github.com/AnanthaRajuC/QueryAPIGate/blob/main/how-to/59-verify-a-release-before-you-run-it.md).
 Releases before 0.31 aren't signed.
 
 ### SLSA level

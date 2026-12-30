@@ -4,7 +4,7 @@
 release workflow, from the commit it names - and a cluster that refuses anything else.
 
 From 0.31, every image and the Helm chart is signed keyless with cosign, by digest, by `.github/workflows/docker.yml`
-on the release's tag, with SLSA provenance, an SBOM and a GitHub attestation
+on the release's tag, with SLSA provenance as a GitHub attestation. Each image also carries an SBOM; the chart has none
 ([ADR 0018](../documentation/adr/0018-signed-releases.md)). Keyless means there's no key to trust: the signing
 certificate names the workflow and the tag it ran on, and the signature is recorded in Sigstore's public log.
 
@@ -88,6 +88,8 @@ Rust image is `linux/amd64` for both platforms, because the data plane is cross-
 ([ADR 0030](../documentation/adr/0030-shipping-the-data-plane.md)).
 
 ## Read the SBOM
+
+The images carry one. The Helm chart doesn't.
 
 ```bash
 docker buildx imagetools inspect ghcr.io/anantharajuc/queryapigate-rehearsal:rehearsal-61cfb4fc727d --format '{{json .SBOM}}'

@@ -1,9 +1,9 @@
 name: Publish Docker image
 
 # Builds the image (plain and H2 variants) and the Helm chart and publishes them to GitHub Container Registry when a
-# version tag is pushed - each signed keyless with cosign, with SLSA provenance, an SBOM and a GitHub attestation, and
-# verified before the job ends (ADR 0018). Images: ghcr.io/<owner>/queryapigate:<version>, :latest, :<version>-h2,
-# :latest-h2; the chart: oci://ghcr.io/<owner>/charts/queryapigate.
+# version tag is pushed - each signed keyless with cosign, with SLSA provenance and a GitHub attestation (the images
+# with an SBOM too), and verified before the job ends (ADR 0018). Images: ghcr.io/<owner>/queryapigate:<version>,
+# :latest, :<version>-h2, :latest-h2; the chart: oci://ghcr.io/<owner>/charts/queryapigate.
 #
 # By hand (Actions -> Publish Docker image -> Run workflow): on a branch it builds and pushes nothing; with `rehearse`,
 # it does everything a release does - push, sign, attest, verify - to queryapigate-rehearsal and charts-rehearsal,
